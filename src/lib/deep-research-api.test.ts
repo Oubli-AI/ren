@@ -15,6 +15,7 @@ import {
   normalizeDeepResearchSnapshot,
   parseResearchUrl,
   reduceDeepResearchEvent,
+  researchDepth,
   researchUrl,
   resolveResearchArtifactUrl,
   saveReportDocument,
@@ -57,7 +58,7 @@ const meta = {
   query: 'Solid-state battery supply chain 2026',
   context: 'Focus on electrolyte scaling',
   title: 'Solid-state battery supply chain 2026',
-  depth: 'ultra',
+  depth: 'max',
   status: 'running',
   active: true,
   created_at: '2026-11-17T10:00:00Z',
@@ -121,15 +122,15 @@ test('the REST helpers call /deep-research/* and read the run back', async () =>
   assert.deepEqual(status.depths, ['high'])
 
   const started = await startDeepResearchRun(
-    { query: '  Solid-state battery supply chain 2026  ', user_id: 'user-7', depth: 'ultra', outcome: 'deck', context: ' Focus ' },
+    { query: '  Solid-state battery supply chain 2026  ', user_id: 'user-7', depth: 'max', outcome: 'deck', context: ' Focus ' },
     options,
   )
-  assert.deepEqual([started.session_id, started.depth, started.status, started.active], ['dr-101', 'ultra', 'running', true])
+  assert.deepEqual([started.session_id, started.depth, started.status, started.active], ['dr-101', 'max', 'running', true])
   assert.ok(calls[1])
   assert.deepEqual(JSON.parse(calls[1].body), {
     query: 'Solid-state battery supply chain 2026',
     user_id: 'user-7',
-    depth: 'ultra',
+    depth: 'max',
     outcome: 'deck',
     context: 'Focus',
     provider: null,
@@ -464,4 +465,10 @@ test('Deep Research HTTP requests attach no default timeout AbortSignal', async 
   await fetchDeepResearchStatus({ baseUrl: 'http://127.0.0.1:8765', fetcher, signal: controller.signal })
   assert.equal(capturedInits.length, 2)
   assert.equal(capturedInits[1]?.signal, controller.signal)
+})
+
+test('a depth kept or sent as ultra is max; the levels are fast to max', () => {
+  assert.equal(researchDepth('ultra'), 'max')
+  assert.equal(researchDepth('xhigh'), 'xhigh')
+  assert.equal(researchDepth('exhaustive'), undefined)
 })

@@ -34,7 +34,7 @@ DEEP_RESEARCH_DIRECTIVE: str = (
     "`deep_research_start(query, context=\"\", depth=\"medium\", outcome=\"report\")` (`outcome`: `\"report\"`, "
     "`\"deck\"`, `\"datagrid\"`, `\"web_app\"`, `\"website\"` or `\"mobile_app\"`; `depth`, fastest to most "
     "complete: "
-    "`\"fast\"`, `\"low\"`, `\"medium\"`, `\"high\"`, `\"xhigh\"` or `\"ultra\"`). It runs in the background and returns `session_id` and `ron://research/<session_id>` at once.\n"
+    "`\"fast\"`, `\"low\"`, `\"medium\"`, `\"high\"`, `\"xhigh\"` or `\"max\"`). It runs in the background and returns `session_id` and `ron://research/<session_id>` at once.\n"
     "- `deep_research_status(session_id=...)` says how the run stands and lists its workspace files (omit "
     "`session_id` to list recent runs); `deep_research_cancel(session_id=...)` stops it."
 )
@@ -58,7 +58,7 @@ def deep_research_tools(*, user_id: str = "default") -> list[AgentTool]:
         Args:
             query: The research question.
             context: Background, constraints or prior findings.
-            depth: fastest to most complete: "fast", "low", "medium" (default), "high", "xhigh" or "ultra".
+            depth: fastest to most complete: "fast", "low", "medium" (default), "high", "xhigh" or "max".
             outcome: "report" (a Document, printed to PDF from it), "deck" (a Slidev deck written from the report),
                 "datagrid" (a spreadsheet of the researched data with formulas, as a Document that downloads as Excel
                 or CSV), "web_app" or "website" (built and deployed by OpenCode, opened in Ren's browser from

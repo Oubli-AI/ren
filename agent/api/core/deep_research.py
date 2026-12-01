@@ -79,11 +79,11 @@ from agent.api.core.web_tools import hosted_web_tools
 
 logger = logging.getLogger(__name__)
 
-ResearchDepth = Literal["fast", "low", "medium", "high", "xhigh", "ultra"]
-VALID_DEPTHS: Final[tuple[ResearchDepth, ...]] = ("fast", "low", "medium", "high", "xhigh", "ultra")
+ResearchDepth = Literal["fast", "low", "medium", "high", "xhigh", "max"]
+VALID_DEPTHS: Final[tuple[ResearchDepth, ...]] = ("fast", "low", "medium", "high", "xhigh", "max")
 DEFAULT_DEPTH: Final[ResearchDepth] = "medium"
 #: The levels runs were saved with before these: the lowest, the default and the highest.
-LEGACY_DEPTHS: Final[dict[str, ResearchDepth]] = {"standard": "low", "deep": "medium", "exhaustive": "ultra"}
+LEGACY_DEPTHS: Final[dict[str, ResearchDepth]] = {"standard": "low", "deep": "medium", "exhaustive": "max", "ultra": "max"}
 RunStatus = Literal["running", "completed", "failed", "cancelled"]
 #: What a Squad run ends in: a report is a Document; a deck is a Slidev deck beside the report it is written from; a
 #: datagrid is a spreadsheet, which opens as a Document too.

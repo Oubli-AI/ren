@@ -17,8 +17,14 @@ import type { Application } from './context-api.ts'
 import type { SteeringRecord } from './panel-stream.ts'
 
 /** `ResearchDepth` in `agent/api/core/deep_research.py`, the depth the user asks the lead for. */
-export type ResearchDepth = 'fast' | 'low' | 'medium' | 'high' | 'xhigh' | 'ultra'
-export const RESEARCH_DEPTHS: readonly ResearchDepth[] = ['fast', 'low', 'medium', 'high', 'xhigh', 'ultra']
+export type ResearchDepth = 'fast' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+export const RESEARCH_DEPTHS: readonly ResearchDepth[] = ['fast', 'low', 'medium', 'high', 'xhigh', 'max']
+
+/** A depth as kept or sent before the levels took these names: `ultra` is `max`. */
+export function researchDepth(value: unknown): ResearchDepth | undefined {
+  const name = value === 'ultra' ? 'max' : value
+  return RESEARCH_DEPTHS.find((depth) => depth === name)
+}
 export const DEFAULT_RESEARCH_DEPTH: ResearchDepth = 'medium'
 /** What a Squad run ends in (`Outcome` in `agent/api/core/deep_research.py`). */
 export type SquadOutcome = 'report' | 'deck' | 'datagrid' | 'web_app' | 'website' | 'mobile_app'
@@ -41,7 +47,7 @@ export const DEPTH_METADATA: readonly DepthMetadata[] = [
   { id: 'medium', label: 'Medium', description: 'Several angles, checked and cited.' },
   { id: 'high', label: 'High', description: 'More questions, more sources, more checking.' },
   { id: 'xhigh', label: 'Extra High', description: 'A long investigation with code and data.' },
-  { id: 'ultra', label: 'Ultra', description: 'Every angle the agents can find.' },
+  { id: 'max', label: 'Max', description: 'Every angle the agents can find.' },
 ]
 
 export type FormationNodeKind = 'graph' | 'swarm' | 'agent'
@@ -447,7 +453,7 @@ function withMeta(snapshot: DeepResearchSnapshot, raw: Json): DeepResearchSnapsh
     query: asString(raw["query"]) || snapshot.query,
     context: asString(raw["context"]) || snapshot.context,
     title: asString(raw["title"]) || snapshot.title,
-    depth: RESEARCH_DEPTHS.find((value) => value === raw["depth"]) ?? snapshot.depth,
+    depth: researchDepth(raw["depth"]) ?? snapshot.depth,
     outcome: SQUAD_OUTCOMES.find((value) => value === raw["outcome"]) ?? snapshot.outcome,
     status,
     active: typeof raw["active"] === 'boolean' ? raw["active"] : snapshot.active,
