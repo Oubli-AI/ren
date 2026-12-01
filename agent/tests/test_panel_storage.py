@@ -137,7 +137,7 @@ def test_storage_roundtrip_search_and_missing(backend, hf):
         assert all(thread != main_thread and token is False for _, thread, token in hf[1].calls)
 
 
-@pytest.mark.parametrize("operation", ["write", "read", "delete", "paths-iterate", "list-iterate", "search"])
+@pytest.mark.parametrize("operation", ["write", "read", "delete", "paths-iterate", "list-iterate"])
 @pytest.mark.parametrize("status", [401, 403, 404, 429, 500])
 def test_hf_failures_are_not_missing_or_partial_results(hf, operation, status):
     storage, client = hf
@@ -145,7 +145,7 @@ def test_hf_failures_are_not_missing_or_partial_results(hf, operation, status):
     error = HfHubHTTPError("synthetic failure", response=httpx.Response(
         status, request=httpx.Request("GET", "https://example.invalid/bucket"),
     ))
-    client.fail["read" if operation == "search" else operation] = error
+    client.fail[operation] = error
 
     async def run():
         with pytest.raises(StorageError) as caught:
@@ -155,13 +155,22 @@ def test_hf_failures_are_not_missing_or_partial_results(hf, operation, status):
                 await storage.delete("key")
             elif operation == "list-iterate":
                 await storage.list("")
-            elif operation == "search":
-                await storage.search("coffee")
             else:
                 await storage.read("key")
         assert caught.value.__cause__ is error
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 429, 500])
+def test_hf_read_failure_skips_the_entry_in_search(hf, status):
+    """``KeywordSearchStrategy``: "Entries whose ``read()`` raises ``StorageError`` are skipped."""
+    storage, client = hf
+    client.data["key"] = b"coffee"
+    client.fail["read"] = HfHubHTTPError("synthetic failure", response=httpx.Response(
+        status, request=httpx.Request("GET", "https://example.invalid/bucket"),
+    ))
+    assert asyncio.run(storage.search("coffee")) == []
 
 
 def test_hf_local_download_failure_is_not_absence(hf):

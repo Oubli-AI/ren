@@ -8,7 +8,6 @@ import { DEFAULT_AGENT_MODEL, type AgentModelSelection } from '@/components/agen
 import { openInternalUrl } from '@/components/board/task-detail/editor/extensions/blocks/workspace'
 import {
   BUILD_OUTCOMES,
-  DEFAULT_FORMATION_TOPOLOGY,
   DEFAULT_RESEARCH_DEPTH,
   DEFAULT_SQUAD_OUTCOME,
   RESEARCH_DEPTHS,
@@ -29,7 +28,6 @@ import {
   type DeepResearchEvent,
   type DeepResearchSelection,
   type DeepResearchSnapshot,
-  type FormationTopology,
   type ResearchDepth,
   type SquadOutcome,
 } from '@/lib/deep-research-api'
@@ -67,9 +65,6 @@ export interface DeepResearchState {
   available: boolean
   statusChecked: boolean
   defaultSelection: DeepResearchSelection
-  topology: FormationTopology
-  /** Each outcome's team, the formation a run with that outcome draws. */
-  topologies: Partial<Record<SquadOutcome, FormationTopology>>
   outcomes: SquadOutcome[]
   preferredOutcome: SquadOutcome
   depths: ResearchDepth[]
@@ -218,8 +213,6 @@ export const useDeepResearchStore = create<DeepResearchState>()(
         available: true,
         statusChecked: false,
         defaultSelection: { provider: null, model_id: null, reasoning_effort: null },
-        topology: DEFAULT_FORMATION_TOPOLOGY,
-        topologies: {},
         outcomes: SQUAD_OUTCOMES.filter((outcome) => !BUILD_OUTCOMES.includes(outcome)),
         preferredOutcome: DEFAULT_SQUAD_OUTCOME,
         depths: [...RESEARCH_DEPTHS],
@@ -255,8 +248,6 @@ export const useDeepResearchStore = create<DeepResearchState>()(
                   statusChecked: true,
                   defaultSelection: status.default_selection,
                   depths: status.depths,
-                  topology: status.topology,
-                  topologies: status.topologies,
                   ...(status.outcomes.length > 0 ? { outcomes: status.outcomes } : {}),
                 })
               })

@@ -14,7 +14,7 @@ Built exclusively on the native ``strands_harness`` configuration system:
   Apify's ``places_search``, Olostep) and ``http_request`` (Brave's while ``RON_BRAVE_TOOLS=1``), and progressive reasoning effort
   per research level mapped onto the efforts the model accepts (``resolve_search_effort``).
 - The Search Agent delegates shopping and store discovery to its native ``subagent`` tool
-  (``strands_harness.tools.subagent.make_subagent`` with the ``"shopping"`` ``Preset``), whose
+  (``strands.vended_tools.subagent.make_subagent`` with the ``"shopping"`` ``Preset``), whose
   builder calls ``create_harness()`` to find both online retailer product links and local
   brick-and-mortar store links.
 - Multi-turn conversational follow-up is backed by ``create_harness(session={"id": ..., "dir": ...})``
@@ -40,7 +40,9 @@ import httpx
 from strands import Agent
 from strands.memory import MemoryManager
 from strands.memory.types import MemoryStore
+from strands.multiagent.spec import AgentSpec, Choice, Fixed, Preset
 from strands.types.tools import AgentTool
+from strands.vended_tools.subagent import make_subagent
 from strands_harness import (
     HARNESS_CONTRACT,
     build_system_prompt,
@@ -48,7 +50,6 @@ from strands_harness import (
     define_harness_agent_config,
     harness_agent_kwargs_from_config,
 )
-from strands_harness.tools.subagent import AgentSpec, Choice, Fixed, Preset, make_subagent
 
 from agent.api.core import config as app_config
 from agent.api.core.brave_answers_tool import answers_client
@@ -244,7 +245,7 @@ def build_harness_from_config(
         (isinstance(builtin_cfg, Mapping) and bool(builtin_cfg.get("programmatic_tool_caller")))
         or (isinstance(builtin_cfg, Sequence) and not isinstance(builtin_cfg, str) and "programmatic_tool_caller" in builtin_cfg)
     )
-    ptc_tools = [] if has_builtin_ptc else [make_programmatic_tool_caller(hot_reload=True)]
+    ptc_tools = [] if has_builtin_ptc else [make_programmatic_tool_caller()]
 
     existing = list(kwargs.get("tools", []))
     seen = {getattr(t, "tool_name", None) for t in existing if getattr(t, "tool_name", None)}
@@ -254,7 +255,7 @@ def build_harness_from_config(
         "background_tasks",
         {
             "always": ["*"],
-            "never": ["subagent", "load_tool", "todo_write", *sorted(DEEP_RESEARCH_TOOL_NAMES)],
+            "never": ["load_tool", "todo_write", *sorted(DEEP_RESEARCH_TOOL_NAMES)],
             "wait_for_completion": True,
         },
     )
@@ -349,18 +350,13 @@ def build_shopping_subagent_tool(
             "shopping": Preset(
                 instructions=instructions,
                 description=description,
-                context="none",
             )
         },
         default_preset="shopping",
         instructions=Fixed(instructions),
         tools=Fixed(None),
-        mcp_servers=Fixed(None),
         model=Fixed(None),
         context=Choice(["none", "no_tools"]),
-        background=True,
-        stall_timeout=45.0,
-        max_consecutive_errors=3,
     )
 
 
@@ -851,11 +847,9 @@ async def stream_search_session(
             return
         tool_use = stream.get("tool_use")
         tool_use_id = tool_use.get("toolUseId") if isinstance(tool_use, Mapping) else None
-        tool_input = tool_use.get("input") if isinstance(tool_use, Mapping) else None
-        is_bg_subagent = isinstance(tool_input, Mapping) and isinstance(tool_input.get("subagent_id"), str)
         state = getattr(agent, "state", None)
         tasks = state.get("strands.background_tasks") if state is not None and hasattr(state, "get") else None
-        if not is_bg_subagent and (
+        if (
             not tool_use_id
             or not isinstance(tasks, list)
             or not any(isinstance(t, Mapping) and t.get("tool_use_id") == tool_use_id for t in tasks)

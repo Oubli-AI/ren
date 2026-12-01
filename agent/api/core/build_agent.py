@@ -197,7 +197,7 @@ def _background(options: dict[str, Any]) -> Any:
     return {
         "always": ["*"],
         "wait_for_completion": True,
-        "never": ["subagent", "load_tool", "todo_write", *sorted(DEEP_RESEARCH_TOOL_NAMES)],
+        "never": ["load_tool", "todo_write", *sorted(DEEP_RESEARCH_TOOL_NAMES)],
     }
 
 
@@ -264,8 +264,8 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
         mcp_servers=None,
         builtin_tools={
             "*": False,
-            "programmatic_tool_caller": {"hot_reload": True},
-            "subagent": {"background": True, "stall_timeout": 60.0, "max_consecutive_errors": 3},
+            "programmatic_tool_caller": True,
+            "subagent": True,
         },
         builtin_plugins=["todos"],
         background_tasks=_background(options),

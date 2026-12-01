@@ -44,7 +44,6 @@ import {
   DEPTH_METADATA,
   REPORT_OUTCOMES,
   type DeepResearchSelection,
-  type FormationTopology,
   type ResearchDepth,
   type SquadOutcome,
 } from '@/lib/deep-research-api'
@@ -185,7 +184,6 @@ export interface DeepResearchHeroProps {
   starting: boolean
   available: boolean
   error: string | null
-  topology: FormationTopology
   containerWidth: number
   onDepthChange: (depth: ResearchDepth) => void
   onOutcomeChange: (outcome: SquadOutcome) => void
@@ -212,7 +210,6 @@ export function DeepResearchHero({
   starting,
   available,
   error,
-  topology: _topology,
   containerWidth,
   onDepthChange,
   onOutcomeChange,

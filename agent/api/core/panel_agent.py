@@ -775,6 +775,7 @@ def _provider_model(
         if not provider_api_key("nim"):
             raise ValueError("NVIDIA_NIM_API_KEY is not configured.")
         from agent.api.core.nim_model import RonNIMModel
+        from strands.models.openai import OpenAIModel
 
         supported = NIM_REASONING_EFFORTS_BY_MODEL.get(model_id, ())
         if reasoning_effort and reasoning_effort not in supported:
@@ -794,11 +795,10 @@ def _provider_model(
         if effective_timeout > 0:
             # openai.AsyncOpenAI takes an httpx.Timeout; its own retries (2 by default) would repeat a silent call.
             client_args["timeout"] = httpx.Timeout(effective_timeout, connect=min(10.0, effective_timeout))
-        return RonNIMModel(
-            client_args=client_args,
-            model_id=model_id,
-            **({"params": {"reasoning_effort": reasoning_effort}} if reasoning_effort else {}),
-        )
+        nim_config: OpenAIModel.OpenAIConfig = {"model_id": model_id}
+        if reasoning_effort:
+            nim_config["params"] = {"reasoning_effort": reasoning_effort}
+        return RonNIMModel(client_args=client_args, **nim_config)
 
     if provider == "openai":
         client_args = _native_client_args(provider)
@@ -816,12 +816,10 @@ def _provider_model(
         tools = openai_hosted_tools(model_id) if hosted_tools else []
         if tools:
             openai_params["tools"] = tools
-        return OpenAIResponsesModel(
-            client_args=client_args,
-            model_id=model_id,
-            stateful=False,
-            **({"params": openai_params} if openai_params else {}),
-        )
+        openai_config: OpenAIResponsesModel.OpenAIResponsesConfig = {"model_id": model_id, "stateful": False}
+        if openai_params:
+            openai_config["params"] = openai_params
+        return OpenAIResponsesModel(client_args=client_args, **openai_config)
 
     if provider == "telnyx":
         client_args = {**_native_client_args(provider), "base_url": TELNYX_INFERENCE_BASE_URL}
@@ -836,6 +834,8 @@ def _provider_model(
             RonTelnyxChatModel,
             RonTelnyxModel,
         )
+        from strands.models.openai import OpenAIModel
+        from strands.models.openai_responses import OpenAIResponsesModel
 
         if reasoning_effort:
             supported = telnyx_reasoning_efforts(model_id)
@@ -843,18 +843,15 @@ def _provider_model(
                 raise ValueError(f"{model_id} does not accept reasoning_effort={reasoning_effort!r}; "
                                  + (f"supported: {', '.join(supported)}" if supported else "no efforts are documented"))
         if model_id in TELNYX_CHAT_COMPLETIONS_MODELS:
-            return RonTelnyxChatModel(
-                client_args=client_args,
-                model_id=model_id,
-                **({"params": {"reasoning_effort": reasoning_effort}} if reasoning_effort else {}),
-            )
+            chat_config: OpenAIModel.OpenAIConfig = {"model_id": model_id}
+            if reasoning_effort:
+                chat_config["params"] = {"reasoning_effort": reasoning_effort}
+            return RonTelnyxChatModel(client_args=client_args, **chat_config)
         # Telnyx keeps no response ids ("Response id parameter is not supported"): stateless, full history per call.
-        return RonTelnyxModel(
-            client_args=client_args,
-            model_id=model_id,
-            stateful=False,
-            **({"params": {"reasoning": {"effort": reasoning_effort}}} if reasoning_effort else {}),
-        )
+        responses_config: OpenAIResponsesModel.OpenAIResponsesConfig = {"model_id": model_id, "stateful": False}
+        if reasoning_effort:
+            responses_config["params"] = {"reasoning": {"effort": reasoning_effort}}
+        return RonTelnyxModel(client_args=client_args, **responses_config)
 
     if provider == "anthropic":
         client_args = _native_client_args(provider)
@@ -1437,9 +1434,6 @@ def create_panel_agent(
                 builder=build_panel_subagent_child,
                 presets={"generalist": GENERALIST},
                 context=Choice(["none", "all", "no_tools"]),
-                background=True,
-                stall_timeout=60.0,
-                max_consecutive_errors=3,
             )
             catalog.add_tools([
                 *core,
@@ -1594,15 +1588,14 @@ def create_panel_agent(
         formation_names = [raw["name"] for raw in raw_formations] \
             if raw_formations is not None else [spec.name for spec in _default_formations()]
         if options.get("background", True) or kwargs["background_tasks"]:
-            # All execution tools run asynchronously in the background by default (always=["*"]),
-            # while subagent uses its native async supervision (background=True) and instant
-            # control/registry gates remain synchronous in "never".
+            # All execution tools, subagent included, run asynchronously in the background by default
+            # (always=["*"]), while instant control/registry gates remain synchronous in "never".
             background = kwargs["background_tasks"]
             background = dict(background) if isinstance(background, dict) else {}
             background["wait_for_completion"] = True
             never = list(dict.fromkeys([
                 *background.get("never", []),
-                "tool_catalog", "load_tool", "mcp_client", "ask_user", "subagent", "todo_write",
+                "tool_catalog", "load_tool", "mcp_client", "ask_user", "todo_write",
                 *sorted(DEEP_RESEARCH_TOOL_NAMES),
             ]))
             background["never"] = never
@@ -1615,12 +1608,10 @@ def create_panel_agent(
                     "- Every execution tool runs asynchronously in the background (`Task ID: <uuid>`) so you can keep "
                     "working in parallel. Inspect, poll, or cancel in-flight tasks with `strands_manage_background_task` "
                     "(`mode`: `\"list\"`, `\"get\"`, or `\"cancel\"` with `task_id`).\n"
-                    "- `subagent` also runs non-blocking in the background (`action`: `\"spawn\"` default, `\"status\"`, "
-                    "`\"steer\"`, `\"recover\"`, `\"cancel\"`), injecting live telemetry and waking you on completion or "
-                    "hangup so you can steer or recover without losing completed child steps.\n"
+                    "- `subagent` always runs in the background too; its result arrives when the child finishes.\n"
                     "- If any tool fails, stalls, or lacks a needed capability, cancel it if hung, retry or pivot to an "
-                    "alternative tool, or author a `@tool`-decorated Python file under `./tools/<name>.py` (automatically "
-                    "hot-reloaded by Strands `ToolWatcher`) or load one via `load_tool(path=..., name=...)` and compose "
+                    "alternative tool, or author a `@tool`-decorated Python file under `./tools/<name>.py` (loaded by "
+                    "Strands `ToolWatcher`) or load one via `load_tool(path=..., name=...)` and compose "
                     "calls with `programmatic_tool_caller`."
                 )
         agent = config_to_agent(str(path), **kwargs)

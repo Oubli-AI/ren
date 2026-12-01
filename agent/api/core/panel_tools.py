@@ -957,11 +957,11 @@ def build_core_tools(project_tools_dir: Path, *, names: Sequence[str] | None = N
     from agent.api.core.render_ui_tool import render_ui_tools
 
     tools.extend(t for t in render_ui_tools() if allowed is None or t.tool_name in allowed)
-    # Native strands_harness Monty Rust-VM sandboxed Python tool orchestrator with hot_reload enabled.
+    # Native strands_harness Monty Rust-VM sandboxed Python tool orchestrator.
     if allowed is None or "programmatic_tool_caller" in allowed:
         from strands_harness.tools.programmatic_tool_caller import make_programmatic_tool_caller
 
-        tools.append(make_programmatic_tool_caller(hot_reload=True))
+        tools.append(make_programmatic_tool_caller())
     return tools
 
 

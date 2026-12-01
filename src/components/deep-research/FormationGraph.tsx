@@ -71,7 +71,6 @@ import { Button } from '@/components/ui/button'
 import {
   nodePathKey,
   type DeepResearchSnapshot,
-  type FormationTopology,
   type FormationTopologyNode,
 } from '@/lib/deep-research-api'
 import {
@@ -431,15 +430,15 @@ const edgeTypes = {
 
 export interface FormationGraphProps {
   snapshot: DeepResearchSnapshot
-  topology: FormationTopology
 }
 
-export function FormationGraph({ snapshot, topology }: FormationGraphProps) {
+export function FormationGraph({ snapshot }: FormationGraphProps) {
+  const topology = snapshot.formation
   const [scopePath, setScopePath] = useState<string[]>([])
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
 
   const scopeKey = nodePathKey(scopePath)
-  // A path that no longer names a formation (the topology changed) falls back to the root graph.
+  // A path that names no formation yet falls back to the root.
   const scope = useMemo(
     () => resolveScope(topology, scopePath) ?? resolveScope(topology, []),
     [topology, scopePath],

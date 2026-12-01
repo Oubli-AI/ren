@@ -251,7 +251,7 @@ def test_a_gemini_3_lead_gets_function_response_parts_and_gemini_2_5_keeps_the_v
     assert response.parts[0].inline_data.mime_type == "image/png" and response.parts[0].inline_data.data == png
 
     vended = RonGeminiModel(client_args={"api_key": "offline"}, model_id="gemini-2.5-flash")._format_request_content(messages)
-    assert vended[1].parts[0].function_response.parts is None
+    assert vended[1].parts[0].function_response.response == {"output": [{"text": "header"}, {"$ref": "image.png"}]}
 
 
 # --- a blind lead gets GLM 5.3 Flash's description ----------------------------------------------------

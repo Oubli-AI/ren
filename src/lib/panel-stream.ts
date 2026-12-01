@@ -363,91 +363,6 @@ function isSyntheticBackgroundGet(name: unknown, id: unknown, input: unknown): b
   return name === BACKGROUND_MANAGE_TOOL && fields["mode"] === 'get' && typeof id === 'string' && fields["task_id"] === id
 }
 
-interface SubagentControlResult {
-  kind: 'spawn' | 'recover' | 'cancel'
-  subagentId: string
-  recoveredFrom?: string
-}
-
-/** Parse native `_SubagentTool(background=True)` spawn, recover, or cancel JSON envelopes. */
-function parseSubagentControlResult(content: unknown): SubagentControlResult | null {
-  if (!Array.isArray(content) || content.length === 0) return null
-  const body = record(record(content[0])["json"])
-  if (typeof body["subagent_id"] === 'string' && body["status"] === 'running') {
-    if (typeof body["recovered_from"] === 'string' && body["recovered_from"]) {
-      return { kind: 'recover', subagentId: body["subagent_id"], recoveredFrom: body["recovered_from"] }
-    }
-    return { kind: 'spawn', subagentId: body["subagent_id"] }
-  }
-  const cancelled = record(body["cancelled"])
-  if (typeof cancelled["subagent_id"] === 'string' && cancelled["subagent_id"]) {
-    return { kind: 'cancel', subagentId: cancelled["subagent_id"] }
-  }
-  return null
-}
-
-interface SubagentResumeEntry {
-  subagentId: string
-  status: string
-  output?: string | undefined
-  hangupReason?: string | undefined
-}
-
-/** Parse `[subagent-completed]` and `[subagent-hangup]` `AfterInvocationEvent.resume` blocks. */
-function parseSubagentResume(text: unknown): { kind: 'completed' | 'hangup'; entries: SubagentResumeEntry[] } | null {
-  if (typeof text !== 'string') return null
-  const isCompleted = text.startsWith('[subagent-completed]')
-  const isHangup = text.startsWith('[subagent-hangup]')
-  if (!isCompleted && !isHangup) return null
-  const bracketIdx = text.indexOf('\n[')
-  if (bracketIdx < 0) return null
-  try {
-    const parsed = JSON.parse(text.slice(bracketIdx + 1))
-    if (!Array.isArray(parsed)) return null
-    const entries: SubagentResumeEntry[] = []
-    for (const rawItem of parsed) {
-      const item = record(rawItem)
-      if (typeof item["subagent_id"] !== 'string') continue
-      const out = typeof item["result"] === 'string'
-        ? item["result"]
-        : typeof item["error"] === 'string'
-          ? item["error"]
-          : undefined
-      entries.push({
-        subagentId: item["subagent_id"],
-        status: typeof item["status"] === 'string' ? item["status"] : 'completed',
-        output: out,
-        hangupReason: typeof item["hangup_reason"] === 'string' ? item["hangup_reason"] : undefined,
-      })
-    }
-    return entries.length ? { kind: isCompleted ? 'completed' : 'hangup', entries } : null
-  } catch {
-    return null
-  }
-}
-
-function applySubagentResumeToParts(parts: PanelPart[], resume: { kind: 'completed' | 'hangup'; entries: SubagentResumeEntry[] }): void {
-  for (const entry of resume.entries) {
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i]
-      if (!part || part.kind !== 'tool' || (part.taskId !== entry.subagentId && part.id !== entry.subagentId)) continue
-      if (resume.kind === 'completed') {
-        parts[i] = {
-          ...part,
-          finished: true,
-          status: entry.status === 'completed' ? 'success' : 'error',
-          output: entry.output !== undefined ? [{ text: entry.output }] : part.output,
-        }
-      } else if (entry.hangupReason && !part.finished) {
-        const note = `Hangup detected: ${entry.hangupReason}`
-        if (!part.progress.includes(note)) {
-          parts[i] = { ...part, progress: [...part.progress, note] }
-        }
-      }
-    }
-  }
-}
-
 function foldBackgroundChildEvent(
   parts: PanelPart[],
   runId: string,
@@ -831,27 +746,9 @@ export function reducePanelEvent(state: PanelState, event: PanelEvent): PanelSta
     // Identical results are harmless; transformed/corrected results remain authoritative.
     if (event.type === 'tool_result') {
       const dispatchedTaskId = parseBackgroundDispatchTaskId(event["content"])
-      const subControl = parseSubagentControlResult(event["content"])
       if (dispatchedTaskId && !existing?.finished) {
         tool.taskId = dispatchedTaskId
-      } else if (subControl?.kind === 'spawn' && !existing?.finished) {
-        tool.taskId = subControl.subagentId
       } else {
-        if (subControl?.kind === 'recover' && subControl.recoveredFrom) {
-          const origPos = parts.findIndex((p) => p.kind === 'tool' && JSON.stringify(p.path) === pathKey &&
-            (p.taskId === subControl.recoveredFrom || p.id === subControl.recoveredFrom))
-          if (origPos >= 0) {
-            const orig = parts[origPos] as ToolPart
-            parts[origPos] = { ...orig, taskId: subControl.subagentId, finished: false, status: undefined }
-          }
-        } else if (subControl?.kind === 'cancel') {
-          const origPos = parts.findIndex((p) => p.kind === 'tool' && JSON.stringify(p.path) === pathKey &&
-            (p.taskId === subControl.subagentId || p.id === subControl.subagentId))
-          if (origPos >= 0) {
-            const orig = parts[origPos] as ToolPart
-            parts[origPos] = { ...orig, finished: true, status: 'error', output: orig.output ?? [{ text: 'Subagent cancelled.' }] }
-          }
-        }
         tool.output = event["content"]
         tool.status = typeof event["status"] === 'string' ? event["status"] : 'success'
         tool.finished = true
@@ -862,10 +759,7 @@ export function reducePanelEvent(state: PanelState, event: PanelEvent): PanelSta
   } else if (event.type === 'background_event') {
     const payload = record(event["event"])
     const taskId = typeof event["task_id"] === 'string' ? event["task_id"] : typeof payload["task_id"] === 'string' ? payload["task_id"] : ''
-    const subResume = parseSubagentResume(payload["subagent_resume"])
-    if (subResume) {
-      applySubagentResumeToParts(parts, subResume)
-    } else if (payload["tool_result"]) {
+    if (payload["tool_result"]) {
       const toolResult = record(payload["tool_result"])
       const toolUse = record(payload["tool_use"])
       const toolUseId = typeof toolUse["toolUseId"] === 'string' ? toolUse["toolUseId"] : typeof toolResult["toolUseId"] === 'string' ? toolResult["toolUseId"] : ''
@@ -1029,17 +923,7 @@ export function hydratePanelSession(sessionId: string, value: unknown): PanelSta
     const blocks = Array.isArray(message["content"]) ? message["content"] : []
     // Legacy sessions (before ephemeral request-context injection) persisted the
     // browser-context block as user text; never render it.
-    if (message["role"] === 'user') {
-      for (const rawBlock of blocks) {
-        const subResume = parseSubagentResume(record(rawBlock)["text"])
-        if (subResume) {
-          for (const msg of state.messages) {
-            if (msg.role === 'assistant') applySubagentResumeToParts(msg.parts, subResume)
-          }
-        }
-      }
-    }
-    const userBlocks = blocks.filter((block) => !record(block)["toolResult"] && !record(block)["interruptResponse"] && !isRequestContextBlock(block) && !parseSubagentResume(record(block)["text"]))
+    const userBlocks = blocks.filter((block) => !record(block)["toolResult"] && !record(block)["interruptResponse"] && !isRequestContextBlock(block))
     if (message["role"] === 'user' && userBlocks.length) {
       state.messages.push({ id: `history-user-${messageIndex}`, role: 'user', parts: userBlocks.map((block, i) => ({
         kind: 'text', key: `history-${messageIndex}-${i}`, path: [],
@@ -1066,36 +950,10 @@ export function hydratePanelSession(sessionId: string, value: unknown): PanelSta
           if (String(result["toolUseId"]) === settled.taskId) return
         }
         const dispatchedTaskId = parseBackgroundDispatchTaskId(result["content"])
-        const subControl = parseSubagentControlResult(result["content"])
-        if (subControl?.kind === 'recover' && subControl.recoveredFrom) {
-          for (const msg of state.messages) {
-            if (msg.role !== 'assistant') continue
-            for (const part of msg.parts) {
-              if (part.kind === 'tool' && (part.taskId === subControl.recoveredFrom || part.id === subControl.recoveredFrom)) {
-                part.taskId = subControl.subagentId
-                part.finished = false
-                part.status = undefined
-              }
-            }
-          }
-        } else if (subControl?.kind === 'cancel') {
-          for (const msg of state.messages) {
-            if (msg.role !== 'assistant') continue
-            for (const part of msg.parts) {
-              if (part.kind === 'tool' && (part.taskId === subControl.subagentId || part.id === subControl.subagentId)) {
-                part.finished = true
-                part.status = 'error'
-                part.output = part.output ?? [{ text: 'Subagent cancelled.' }]
-              }
-            }
-          }
-        }
         for (const part of assistant?.parts ?? []) {
           if (part.kind === 'tool' && part.id === result["toolUseId"] && !part.finished) {
             if (dispatchedTaskId) {
               part.taskId = dispatchedTaskId
-            } else if (subControl?.kind === 'spawn') {
-              part.taskId = subControl.subagentId
             } else {
               part.finished = true; part.output = result["content"]; part.status = String(result["status"] || 'success')
             }

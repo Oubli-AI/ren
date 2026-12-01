@@ -92,7 +92,7 @@ class StartDeepResearchRequest(BaseModel):
 
 @router.get("/status")
 async def get_deep_research_status() -> dict[str, object]:
-    """Whether Squad is on, the default model, the depths, the outcomes and each outcome's formation."""
+    """Whether Squad is on, the default model, the depths and the outcomes."""
     selection = deep_research.resolve_selection()
     return {
         "available": app_config.deep_research_enabled(),
@@ -102,9 +102,7 @@ async def get_deep_research_status() -> dict[str, object]:
             "reasoning_effort": None,
         },
         "depths": list(deep_research.VALID_DEPTHS),
-        "topology": deep_research.FORMATION_TOPOLOGY,
         "outcomes": list(deep_research.available_outcomes()),
-        "topologies": {outcome: deep_research.outcome_topology(outcome) for outcome in deep_research.available_outcomes()},
     }
 
 

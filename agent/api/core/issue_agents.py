@@ -568,7 +568,7 @@ class IssueAgentRuntime:
                 # natively by a multimodal lead (view_media), else described by RON_MEDIA_MODEL (understand_media).
                 intake = [installed_http_request(), *media_tools(lambda: service.identity,
                     provider=agent_record["provider"], model_id=agent_record["model_id"])]
-                base_issue_tools = [*assigned, *intake, *brave_tools(), *web_tools(), *learned, make_programmatic_tool_caller(hot_reload=True)]
+                base_issue_tools = [*assigned, *intake, *brave_tools(), *web_tools(), *learned, make_programmatic_tool_caller()]
 
                 def build_task_subagent_child(spec: AgentSpec) -> Agent:
                     pool = {t.tool_name: t for t in base_issue_tools if hasattr(t, "tool_name")}
@@ -590,9 +590,6 @@ class IssueAgentRuntime:
                     builder=build_task_subagent_child,
                     presets={"generalist": GENERALIST},
                     context=Choice(["none", "all", "no_tools"]),
-                    background=True,
-                    stall_timeout=60.0,
-                    max_consecutive_errors=3,
                 )
                 agent = config_to_agent({"name": "Task Ren", "model": agent_record["model_id"], "prompt": prompt + MEMORY_PROTOCOL, "tools": []},
                     model=model,
@@ -601,7 +598,7 @@ class IssueAgentRuntime:
                     memory_manager={"stores": [get_teaching_service().get_memory_store(service.identity.user_id, agent_scope),
                                                *agent_memory(service.identity.user_id, agent_scope)],
                                     "injection": INDEX_INJECTION},
-                    background_tasks={"always": ["*"], "never": ["subagent", "todo_write", *sorted(DEEP_RESEARCH_TOOL_NAMES)], "wait_for_completion": True},
+                    background_tasks={"always": ["*"], "never": ["todo_write", *sorted(DEEP_RESEARCH_TOOL_NAMES)], "wait_for_completion": True},
                     agent_id=agent_record["id"], session_manager=session, callback_handler=None,
                     checkpointing=False, load_tools_from_directory=False, plugins=plugins, hooks=[activity])
                 agents.append(agent)

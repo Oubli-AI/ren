@@ -15,6 +15,7 @@ This subclass moves a tool result's images into ``FunctionResponse.parts`` for t
 """
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any
 
 from google import genai
@@ -32,16 +33,20 @@ class RonGeminiModel(GeminiModel):
     """``GeminiModel`` that sends tool-result images as ``FunctionResponse.parts`` on Gemini 3 series models."""
 
     @override
-    def _format_request_content_part(self, content: ContentBlock, tool_use_id_to_name: dict[str, str]) -> genai.types.Part:
+    def _format_request_content_part(
+        self, content: ContentBlock, tool_use_id_to_name: dict[str, str], skipped: Counter[str]
+    ) -> genai.types.Part:
         if "toolResult" not in content or not media_capability("gemini", self.config["model_id"]).tool_result_images:
-            return super()._format_request_content_part(content, tool_use_id_to_name)
+            return super()._format_request_content_part(content, tool_use_id_to_name, skipped)
         result = content["toolResult"]
         images = [item for item in result["content"]
                   if "image" in item and item["image"]["format"] in FUNCTION_RESPONSE_IMAGE_TYPES]
         if not images:
-            return super()._format_request_content_part(content, tool_use_id_to_name)
+            return super()._format_request_content_part(content, tool_use_id_to_name, skipped)
         rest: list[Any] = [item for item in result["content"] if not any(item is image for image in images)]
-        part = super()._format_request_content_part({"toolResult": {**result, "content": rest}}, tool_use_id_to_name)
+        part = super()._format_request_content_part(
+            {"toolResult": {**result, "content": rest}}, tool_use_id_to_name, skipped
+        )
         if part.function_response is None:
             raise TypeError("toolResult did not format as a function response")
         part.function_response.parts = [

@@ -80,7 +80,7 @@ import httpx
 from strands import Agent
 from strands.agent.agent_result import AgentResult
 from strands.hooks.events import (
-    AfterInvocationEvent, AfterModelCallEvent, AfterToolCallEvent, BeforeModelCallEvent, MessageAddedEvent,
+    AfterInvocationEvent, AfterModelCallEvent, AfterToolCallEvent, BeforeModelCallEvent,
 )
 from strands.hooks.registry import HookRegistry
 from strands.multiagent.base import MultiAgentResult, NodeResult
@@ -237,7 +237,6 @@ class SessionRun:
         self._results: dict[tuple[tuple[str, ...], str], Any] = {}
         self._inputs: dict[tuple[tuple[str, ...], str], Any] = {}
         self._background_results: dict[str, Any] = {}
-        self._emitted_subagent_resumes: set[str] = set()
         self._attempt = 0
         self._cycle: str | None = None
         self._model_attempt = 0
@@ -268,7 +267,6 @@ class SessionRun:
         registry.add_callback(BeforeModelCallEvent, self._before_model, order=_HOOK_ORDER)
         registry.add_callback(AfterModelCallEvent, self._after_model, order=_HOOK_ORDER)
         registry.add_callback(AfterInvocationEvent, self._after_invocation, order=_HOOK_ORDER)
-        registry.add_callback(MessageAddedEvent, self._message_added, order=_HOOK_ORDER)
 
     def _runtime_options(self) -> dict[str, Any]:
         return {
@@ -565,25 +563,6 @@ class SessionRun:
                     await self._emit_locked("steering_applied", id=record["id"], message=record["message"])
             self._injected.clear()
 
-    async def _message_added(self, event: MessageAddedEvent) -> None:
-        msg = event.message
-        if not isinstance(msg, Mapping) or msg.get("role") != "user":
-            return
-        for block in msg.get("content", []):
-            text = block.get("text") if isinstance(block, Mapping) else None
-            if isinstance(text, str) and (
-                text.startswith("[subagent-completed]") or text.startswith("[subagent-hangup]")
-            ):
-                if text not in self._emitted_subagent_resumes:
-                    self._emitted_subagent_resumes.add(text)
-                    if threading.get_ident() != self._thread:
-                        future = asyncio.run_coroutine_threadsafe(
-                            self._emit("background_event", event={"subagent_resume": text}), self._loop
-                        )
-                        await asyncio.wrap_future(future)
-                    else:
-                        await self._emit("background_event", event={"subagent_resume": text})
-
     async def _after_invocation(self, event: AfterInvocationEvent) -> None:
         result = event.result
         async with self._lock:
@@ -635,14 +614,12 @@ class SessionRun:
 
     def _callback(self, **event: Any) -> None:
         # Both foreground tool tasks and background tasks can run on this loop.
-        # Accept streams from native _BackgroundTasks AND native _SubagentTool(background=True).
+        # Accept streams from native _BackgroundTasks.
         stream = event.get("tool_stream_event")
         if not isinstance(stream, Mapping):
             return
         tool_use = stream.get("tool_use") if isinstance(stream.get("tool_use"), Mapping) else {}
-        tool_input = tool_use.get("input") if isinstance(tool_use.get("input"), Mapping) else {}
-        subagent_id = tool_input.get("subagent_id") if isinstance(tool_input.get("subagent_id"), str) else None
-        background_id = self._background_id(tool_use.get("toolUseId")) or subagent_id
+        background_id = self._background_id(tool_use.get("toolUseId"))
         if background_id is None:
             return
         # Whitelist the stream envelope: invocation_state also contains host
@@ -783,18 +760,11 @@ class SessionRun:
         if "tool_result" in event:
             await self._tool_result(event["tool_result"], path)
         msg = event.get("message", {})
-        is_user_msg = isinstance(msg, Mapping) and msg.get("role") == "user"
         for block in (msg.get("content", []) if isinstance(msg, Mapping) else []):
             if "toolResult" in block:
                 await self._tool_result(block["toolResult"], path)
             if "toolUse" in block:
                 await self._tool_input(block["toolUse"], path)
-            if is_user_msg and isinstance(block.get("text"), str) and (
-                block["text"].startswith("[subagent-completed]") or block["text"].startswith("[subagent-hangup]")
-            ):
-                if block["text"] not in self._emitted_subagent_resumes:
-                    self._emitted_subagent_resumes.add(block["text"])
-                    await self._emit("background_event", node_path=path, event={"subagent_resume": block["text"]})
         if "event_loop_throttled_delay" in event:
             if not path:
                 # SDK emits this AFTER AfterModelCallEvent for the same attempt.

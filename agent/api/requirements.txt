@@ -27,7 +27,7 @@ python-dotenv==1.2.1
 
 # AI/LLM Dependencies
 openai==2.50.0
-anthropic==0.76.0
+anthropic==2.15.0
 google-genai==2.24.0
 
 # Strands Agent Framework
