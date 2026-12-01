@@ -89,6 +89,12 @@ class StartDeepResearchRequest(BaseModel):
             raise ValueError("query must not be empty")
         return cleaned
 
+    @field_validator("depth", mode="before")
+    @classmethod
+    def _legacy_depth(cls, value: object) -> object:
+        """A depth sent under an earlier name (``ultra``) as the level it is now."""
+        return deep_research.LEGACY_DEPTHS.get(value, value) if isinstance(value, str) else value
+
 
 @router.get("/status")
 async def get_deep_research_status() -> dict[str, object]:

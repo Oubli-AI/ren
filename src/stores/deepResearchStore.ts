@@ -11,6 +11,7 @@ import {
   DEFAULT_RESEARCH_DEPTH,
   DEFAULT_SQUAD_OUTCOME,
   RESEARCH_DEPTHS,
+  researchDepth,
   SQUAD_OUTCOMES,
   cancelDeepResearchRun,
   deleteDeepResearchRun,
@@ -470,13 +471,13 @@ export const useDeepResearchStore = create<DeepResearchState>()(
       name: 'ron-deep-research-prefs',
       storage: createJSONStorage(() => localStorage),
       version: 1,
-      // A depth kept from before the levels changed (standard, deep, exhaustive) becomes the default.
+      // A depth kept from before the levels changed (standard, deep, exhaustive) becomes the default; `ultra` is `max`.
       merge: (persisted, current) => {
         if (typeof persisted !== 'object' || persisted === null) return current
         const merged = { ...current, ...persisted }
         return {
           ...merged,
-          preferredDepth: RESEARCH_DEPTHS.find((depth) => depth === merged.preferredDepth) ?? DEFAULT_RESEARCH_DEPTH,
+          preferredDepth: researchDepth(merged.preferredDepth) ?? DEFAULT_RESEARCH_DEPTH,
           preferredOutcome: SQUAD_OUTCOMES.find((outcome) => outcome === merged.preferredOutcome) ?? DEFAULT_SQUAD_OUTCOME,
         }
       },
