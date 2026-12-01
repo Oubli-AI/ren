@@ -14,6 +14,7 @@
  */
 import { API_BASE_URL } from './api-base.ts'
 import type { Application } from './context-api.ts'
+import type { SteeringRecord } from './panel-stream.ts'
 
 /** `ResearchDepth` in `agent/api/core/deep_research.py`, the depth the user asks the lead for. */
 export type ResearchDepth = 'fast' | 'low' | 'medium' | 'high' | 'xhigh' | 'ultra'
@@ -193,6 +194,8 @@ export interface DeepResearchSnapshot {
   trace: DeepResearchTraceEntry[]
   /** The lead and the graphs and swarms it started, as its tool calls declared them. */
   formation: FormationTopology
+  /** Messages sent to the run's agents and whether each has read it. */
+  steering?: SteeringRecord[] | undefined
   usage: DeepResearchUsage
   execution_time_ms: number
   files: string[]
@@ -839,6 +842,14 @@ function foldEvent(snapshot: DeepResearchSnapshot, path: string[], event: Json, 
   switch (event["type"]) {
     case 'multiagent_node_stream':
       return foldEvent(snapshot, nodePath, asRecord(event["event"]), seq)
+    case 'steering_accepted':
+    case 'steering_applied':
+    case 'steering_expired': {
+      const id = asString(event["id"])
+      const status = event["type"] === 'steering_accepted' ? 'queued' : event["type"] === 'steering_applied' ? 'applied' : 'expired'
+      const steered: SteeringRecord = { id, agent: asString(event["agent"]), message: asString(event["message"]), runId: snapshot.session_id, status }
+      return { ...snapshot, steering: [...(snapshot.steering ?? []).filter((item) => item.id !== id), steered] }
+    }
     case 'multiagent_node_start': {
       const key = nodePathKey(nodePath)
       const nodeType = asString(event["node_type"])
@@ -1060,6 +1071,19 @@ export async function cancelDeepResearchRun(
   previous?: DeepResearchSnapshot,
 ): Promise<DeepResearchSnapshot> {
   return normalizeDeepResearchSnapshot(await request(runPath(sessionId, userId, '/cancel'), options, { method: 'POST' }), previous)
+}
+
+/** Send a message to one running agent of the run: `""` is the lead, `subagent` its subagent, else a node id. */
+export async function steerDeepResearchRun(
+  sessionId: string,
+  agent: string,
+  message: string,
+  userId = 'default',
+  options: RequestOptions = {},
+): Promise<void> {
+  await request(runPath(sessionId, userId, '/steer'), options, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agent, message }),
+  })
 }
 
 /** The run's report as a Document page: its title and the editor's HTML, with workflows and figures in place. */

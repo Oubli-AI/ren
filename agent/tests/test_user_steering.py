@@ -97,7 +97,7 @@ def test_messages_name_the_root_the_subagent_and_nodes():
     assert [steer.id for steer in steering.take()] == ["b"]
 
 
-def test_the_panel_refuses_a_message_to_a_child_when_nothing_runs_and_expires_unread_ones():
+def test_the_panel_takes_a_message_only_for_a_running_child_and_expires_it_when_the_child_stops():
     async def scenario():
         manager = manager_for(factory_for(OfflineModel()))
         session = await manager.start("u", "children", "go")
@@ -109,13 +109,20 @@ def test_the_panel_refuses_a_message_to_a_child_when_nothing_runs_and_expires_un
         manager = manager_for(factory_for(OfflineModel(entered=entered, release=release)))
         session = await manager.start("u", "expiry", "go")
         await entered.wait()
+        with pytest.raises(RuntimeConflict):
+            await manager.steer("u", "expiry", "nobody", agent="researcher")
+        node = {"type": "multiagent_node_start", "node_id": "researcher"}
+        await session._translate({"type": "multiagent_node_stream", "node_id": "team", "event": node})
         record = await manager.steer("u", "expiry", "for a child", agent="researcher", steering_id="child")
         assert record["agent"] == "researcher" and record["status"] == "queued"
+        await session._translate({**node, "type": "multiagent_node_stop"})
+        assert session.steering[0]["status"] == "expired"
+        with pytest.raises(RuntimeConflict):
+            await manager.steer("u", "expiry", "again", agent="researcher")
         release.set()
         events = await finished(session)
         expired = [event for event in events if event["type"] == "steering_expired"]
         assert [(event["id"], event["agent"]) for event in expired] == [("child", "researcher")]
-        assert session.steering[0]["status"] == "expired"
         await manager.shutdown()
 
     asyncio.run(scenario())

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   CHAIN_TOOLS, PanelReplayOverflow, PanelSSEParser, emptyPanelState, groupThinkParts, hydratePanelSession, parsePanelEvent, readPanelStream, reconcilePanelSession, isBrowserUnavailable, isHitlApproval, repairToolTitle, isNativePart, reducePanelEvent, resolveBrowserSelection, shouldFollowPanel,
-  interruptQuestion, toolDisplayName, toolResultDisplay, toolResultText,
+  interruptQuestion, runningAgents, toolDisplayName, toolResultDisplay, toolResultText,
   type NativePart, type PanelEvent, type PanelPart, type ToolPart,
 } from './panel-stream.ts'
 
@@ -1012,5 +1012,37 @@ test('native background tasks stay running on dispatch, stream nested child even
   assert.deepEqual(hydratedTools.map((t) => t.kind === 'tool' ? [t.id, t.finished, t.status] : []), [
     ['sub-1', true, 'success'],
     ['scr-1', true, 'error'],
+  ])
+})
+
+test('a running subagent and each started, unstopped node can take a message; a steering event reads as who and what', () => {
+  let state = reducePanelEvent(emptyPanelState('session'), event(1, 'run_started'))
+  state = reducePanelEvent(state, event(2, 'tool_input', { id: 'sub-1', name: 'subagent', input: { task: 'find prices' } }))
+  state = reducePanelEvent(state, event(3, 'node_event', { node_path: ['graph-1'], event: { type: 'multiagent_node_start', node_id: 'researcher' } }))
+  state = reducePanelEvent(state, event(4, 'node_event', { node_path: ['graph-1'], event: { type: 'multiagent_node_start', node_id: 'writer' } }))
+  state = reducePanelEvent(state, event(5, 'node_event', { node_path: ['graph-1'], event: { type: 'multiagent_node_stop', node_id: 'writer' } }))
+  const running = runningAgents(state.messages.find((message) => message.runId === 'run'))
+  assert.deepEqual(running, [
+    { agent: 'subagent', label: 'Subagent', count: 1, detail: 'find prices' },
+    { agent: 'researcher', label: 'researcher', detail: '', count: 1 },
+  ])
+
+  state = reducePanelEvent(state, event(6, 'steering_accepted', { id: 's1', agent: 'researcher', message: 'check 2025' }))
+  assert.deepEqual(state.steering, [{ id: 's1', agent: 'researcher', message: 'check 2025', runId: 'run', status: 'queued' }])
+  state = reducePanelEvent(state, event(7, 'steering_applied', { id: 's1', agent: 'researcher', message: 'check 2025' }))
+  assert.equal(state.steering?.[0]?.status, 'applied')
+  state = reducePanelEvent(state, event(8, 'tool_result', { id: 'sub-1', name: 'subagent', content: [{ text: 'done' }] }))
+  assert.deepEqual(runningAgents(state.messages.find((message) => message.runId === 'run')).map((agent) => agent.agent), ['researcher'])
+  state = reducePanelEvent(state, event(9, 'steering_expired', { id: 's2', agent: 'subagent', message: 'too late' }))
+  const lines = state.messages.flatMap((message) => message.parts).filter((part) => part.kind === 'activity').map((part) => part.kind === 'activity' ? part.text : '')
+  assert.deepEqual(lines.slice(-3), ['You → researcher · check 2025', 'researcher read your message · check 2025', 'Subagent finished before reading your message · too late'])
+})
+
+test('a snapshot brings back every steering message and its state', () => {
+  const state = hydratePanelSession('session', { run_id: 'run', status: 'running',
+    steering: [{ id: 's1', agent: 'subagent', message: 'focus', status: 'queued', run_id: 'run' }, { id: 's2', message: 'root', status: 'applied', run_id: 'run' }] })
+  assert.deepEqual(state.steering, [
+    { id: 's1', agent: 'subagent', message: 'focus', runId: 'run', status: 'queued' },
+    { id: 's2', agent: '', message: 'root', runId: 'run', status: 'applied' },
   ])
 })

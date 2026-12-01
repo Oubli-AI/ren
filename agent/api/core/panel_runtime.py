@@ -71,7 +71,7 @@ import logging
 import threading
 import time
 import uuid
-from collections import deque
+from collections import Counter, deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import aclosing, suppress
 from typing import Any, Protocol
@@ -92,7 +92,7 @@ from strands.vended_plugins.context_injector import ContextInjector, InjectionCo
 
 from .panel_storage import ThreadSessionManager, get_user_session_storage, thread_agent_id
 from .panel_tools import serializable_event
-from .user_steering import ROOT, Steer, UserSteering
+from .user_steering import ROOT, SUBAGENT, Steer, UserSteering, node_changes
 
 STEERING_STATE_KEY = "panel.runtime.steering"
 _HOOK_ORDER = 200
@@ -250,6 +250,10 @@ class SessionRun:
         # so a legitimately long silent tool gets the longer tool window.
         self._last_event_at = time.monotonic()
         self._tools_in_flight: set[str] = set()
+        # The children a message can name while they run: the subagent tool's calls and the graph or swarm nodes
+        # (multiagent_node_start / multiagent_node_stop). A child's unread messages expire when it stops.
+        self._subagents: set[str] = set()
+        self._nodes: Counter[str] = Counter()
         self._stall_reason: str | None = None
         # In-run recovery: the current stream attempt (the watchdog cancels only this), the
         # per-run respawn count and the note the ContextInjector adds after a respawn.
@@ -623,6 +627,10 @@ class SessionRun:
             await self._emit("background_event", task_id=background, event=payload)
         else:
             await self._tool_result(payload["tool_result"], (), name=payload["tool_use"]["name"])
+        if not payload["retry"] and payload["tool_use"]["name"] == SUBAGENT:
+            self._subagents.discard(str(payload["tool_use"]["toolUseId"]))
+            if not self._subagents:
+                await self._mark_steering([steer.id for steer in self._user_steering.take(SUBAGENT)], "expired")
 
     def _callback(self, **event: Any) -> None:
         # Both foreground tool tasks and background tasks can run on this loop.
@@ -642,10 +650,15 @@ class SessionRun:
                 self._loop.call_soon_threadsafe(self._enqueue_callback, payload)
 
     def _enqueue_callback(self, event: dict[str, Any]) -> None:
-        task = self._loop.create_task(self._emit("background_event", event=event))
+        task = self._loop.create_task(self._background_event(event))
         self._callback_tasks.add(task)
         task.add_done_callback(self._callback_tasks.discard)
         task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+
+    async def _background_event(self, event: dict[str, Any]) -> None:
+        await self._emit("background_event", event=event)
+        for kind, node_id in node_changes(event):
+            await self._track_node(kind, node_id)
 
     async def _announce_repair_proposal(self) -> None:
         """Investigations start from the native tool hook (``ToolRepairTrigger`` -> ``RepairService``);
@@ -714,6 +727,8 @@ class SessionRun:
             return
         self._inputs[key] = payload
         self._tools_in_flight.add(str(use.get("toolUseId", "")))
+        if not path and use.get("name") == SUBAGENT:
+            self._subagents.add(str(use.get("toolUseId", "")))
         await self._emit("tool_input", node_path=path, id=key[1], name=use.get("name", ""), input=use.get("input", {}))
 
     async def _translate(self, event: Mapping[str, Any], path: tuple[str, ...] = ()) -> None:
@@ -745,6 +760,7 @@ class SessionRun:
             return
         if str(kind).startswith("multiagent_"):
             await self._emit("node_event", node_path=path, event=event)
+            await self._track_node(kind, str(event.get("node_id", "")))
             return
         if "tool_interrupt_event" in event:
             interrupt = event["tool_interrupt_event"]
@@ -935,8 +951,22 @@ class SessionRun:
         self.task = asyncio.create_task(self._execute(restart), name=f"panel-{self.session_id}-{self.run_id}")
         self.task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
 
+    async def _track_node(self, kind: str, node_id: str) -> None:
+        if kind == "multiagent_node_start":
+            self._nodes[node_id] += 1
+        elif kind == "multiagent_node_stop" and self._nodes[node_id] > 0:
+            self._nodes[node_id] -= 1
+            if not self._nodes[node_id]:
+                await self._mark_steering([steer.id for steer in self._user_steering.take(node_id)], "expired")
+
+    def running_children(self) -> set[str]:
+        """The child agents a message can name now."""
+        return {node for node, count in self._nodes.items() if count > 0} | ({SUBAGENT} if self._subagents else set())
+
     async def _expire_children_locked(self) -> None:
         """As a run ends, the children that ran in it are gone: their unread messages expire."""
+        self._subagents.clear()
+        self._nodes.clear()
         for steer in self._user_steering.take():
             if steer.target == ROOT:
                 self._user_steering.send(steer)
@@ -1162,8 +1192,7 @@ class PanelRuntimeManager:
                     if record["message"] != message or record.get("agent", ROOT) != target:
                         raise RuntimeConflict("Steering id already has different content")
                     return copy.deepcopy(record)
-            running = session.active and session.status in ("starting", "running")
-            if target != ROOT and not running:
+            if target != ROOT and target not in session.running_children():
                 raise RuntimeConflict(f"{target} is not running")
             record = {"id": record_id, "message": message, "status": "queued", "run_id": session.run_id,
                       "agent": target}

@@ -74,7 +74,7 @@ from agent.api.core.panel_storage import get_user_session_storage
 from agent.api.core.panel_tools import installed_http_request
 from agent.api.core.render_ui_tool import render_workflow, workflow_block_html, workflow_graph
 from agent.api.core.threads import owner_uuid
-from agent.api.core.user_steering import ROOT, SUBAGENT, Steer, UserSteering
+from agent.api.core.user_steering import ROOT, SUBAGENT, Steer, UserSteering, node_changes
 from agent.api.core.web_tools import hosted_web_tools
 
 logger = logging.getLogger(__name__)
@@ -452,19 +452,6 @@ async def _checkpoint(run: _Run) -> None:
         logger.warning("session_id=<%s> | deep research checkpoint not saved", run.meta["session_id"], exc_info=True)
 
 
-def _node_changes(event: Mapping[str, object]) -> list[tuple[str, str]]:
-    """The ``multiagent_node_start`` and ``multiagent_node_stop`` events in a kept event, however deep its tool
-    streams nest them, as (type, node id)."""
-    kind, node_id = event.get("type"), event.get("node_id")
-    if kind in ("multiagent_node_start", "multiagent_node_stop") and isinstance(node_id, str):
-        return [(str(kind), node_id)]
-    inner = event.get("event")
-    tool_stream = event.get("tool_stream_event")
-    if isinstance(tool_stream, Mapping):
-        inner = tool_stream.get("data")
-    return _node_changes(inner) if isinstance(inner, Mapping) else []
-
-
 def _expire(run: _Run, target: str | None = None) -> None:
     """The messages an agent didn't read before it finished: one agent's, or, as the run ends, every agent's."""
     if run.steering is None:
@@ -474,7 +461,7 @@ def _expire(run: _Run, target: str | None = None) -> None:
 
 
 def _track_nodes(run: _Run, event: Mapping[str, object]) -> None:
-    for kind, node_id in _node_changes(event):
+    for kind, node_id in node_changes(event):
         if kind == "multiagent_node_start":
             run.running.add(node_id)
         else:

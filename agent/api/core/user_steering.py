@@ -15,7 +15,7 @@ name share its messages: the first to call its model reads them.
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -81,3 +81,16 @@ class UserSteering(InterventionHandler):
         if self._on_delivered is not None:
             self._on_delivered(target, steers)
         return Guide(feedback="\n\n".join(steer.message for steer in steers))
+
+
+def node_changes(event: Mapping[str, object]) -> list[tuple[str, str]]:
+    """The ``multiagent_node_start`` and ``multiagent_node_stop`` events in a kept event, however deep its tool
+    streams nest them, as (type, node id)."""
+    kind, node_id = event.get("type"), event.get("node_id")
+    if kind in ("multiagent_node_start", "multiagent_node_stop") and isinstance(node_id, str):
+        return [(str(kind), node_id)]
+    inner = event.get("event")
+    tool_stream = event.get("tool_stream_event")
+    if isinstance(tool_stream, Mapping):
+        inner = tool_stream.get("data")
+    return node_changes(inner) if isinstance(inner, Mapping) else []
