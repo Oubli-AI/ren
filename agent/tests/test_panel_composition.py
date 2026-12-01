@@ -153,9 +153,10 @@ def test_real_constructor_defaults_stream_and_complete_cleanup(offline):
     assert isinstance(kwargs["tool_executor"], ConcurrentToolExecutor)
     assert kwargs["background_tasks"]["always"] == ["*"]
     assert kwargs["background_tasks"]["wait_for_completion"] is True
-    assert {"tool_catalog", "load_tool", "mcp_client", "ask_user", "subagent", "todo_write"} <= set(
+    assert {"tool_catalog", "load_tool", "mcp_client", "ask_user", "todo_write"} <= set(
         kwargs["background_tasks"]["never"]
     )
+    assert "subagent" not in kwargs["background_tasks"]["never"]
     assert kwargs["retry_strategy"]._max_attempts == 6
     names = set(agent.tool_registry.registry)
     assert "strands_manage_background_task" in names
@@ -363,9 +364,8 @@ def test_goal_judge_fresh_and_background_delegation_foreground_only(offline):
     assert len(models) == 2  # parent + fresh judge
     background = kwargs["background_tasks"]
     assert background["always"] == ["*"] and background["wait_for_completion"] is True
-    assert {"tool_catalog", "load_tool", "mcp_client", "ask_user", "subagent", "todo_write"} <= set(
-        background["never"]
-    )
+    assert {"tool_catalog", "load_tool", "mcp_client", "ask_user", "todo_write"} <= set(background["never"])
+    assert "subagent" not in background["never"]
 
 
 @pytest.mark.parametrize("checkpoint", [False, True])
@@ -633,7 +633,7 @@ def test_runtime_background_config_cannot_detach_or_background_children(offline)
     build(runtime_options={"background_tasks": background})
     actual = constructed[-1][1]["background_tasks"]
     assert actual["wait_for_completion"] is True
-    assert {"custom", "think", "tool_catalog", "load_tool", "mcp_client", "ask_user", "subagent", "todo_write"} <= set(
+    assert {"custom", "think", "tool_catalog", "load_tool", "mcp_client", "ask_user", "todo_write"} <= set(
         actual["never"]
     )
     assert actual["always"] == ["*"] and "think" in actual["never"]

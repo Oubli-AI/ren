@@ -249,7 +249,7 @@ def _reasoning_aware_content(blocks: Sequence[Mapping[str, Any]], vended: Any) -
         return None
     vended_chunks: list[dict[str, Any]] = []
     if isinstance(vended, list):
-        vended_chunks = [c for c in vended if isinstance(c, dict) and c.get("type") != "text"]
+        vended_chunks = [c for c in vended if isinstance(c, dict) and c.get("type") not in ("text", "thinking")]
     content: list[dict[str, Any]] = []
     for block in blocks:
         if "reasoningContent" in block:
@@ -296,7 +296,6 @@ class RonMistralModel(MistralModel):
         if self.reasoning_effort:
             # Values outside the SDK literal (``max``) are added on the wire by the hook.
             request["reasoning_effort"] = self.reasoning_effort
-        self._tool_results_before_user_messages(messages, request["messages"])
         self._replay_reasoning(messages, request["messages"])
         return request
 
@@ -334,71 +333,33 @@ class RonMistralModel(MistralModel):
                 continue
             if "text" in b or "image" in b or "toolUse" in b:
                 return True
+            if "reasoningContent" in b and ((b["reasoningContent"] or {}).get("reasoningText") or {}).get("text"):
+                return True
         return False
 
     @classmethod
-    def _tool_results_before_user_messages(cls, messages: Messages, formatted: list[dict[str, Any]]) -> None:
-        """Keep ``role: "tool"`` messages ahead of ``role: "user"`` when one source message holds both.
-
-        During a tool loop, SDK injection middleware (``ContextInjector``, memory injection) appends
-        ``dynamic_trailing_blocks`` ``text`` onto the trailing ``user`` message that carries ``toolResult``
-        blocks. The vended ``MistralModel._format_request_messages`` appends the ``user`` message before
-        extending ``tool_messages``, producing ``assistant -> user -> tool``, which Mistral rejects with
-        HTTP 400 code 3230 (``Unexpected role 'tool' after role 'user'``).
-        """
-        cursor = 1 if formatted and formatted[0].get("role") == "system" else 0
-        for source in messages:
-            blocks = list(source["content"])
-            has_role_msg = cls._yields_vended_role_message(blocks)
-            tool_results = sum(1 for b in blocks if "toolResult" in b)
-            span = (1 if has_role_msg else 0) + tool_results
-            if cursor + span > len(formatted):
-                return
-            if source["role"] == "user" and has_role_msg and tool_results:
-                if (
-                    formatted[cursor].get("role") == "user"
-                    and all(formatted[cursor + 1 + i].get("role") == "tool" for i in range(tool_results))
-                ):
-                    user_msg = formatted[cursor]
-                    formatted[cursor : cursor + span] = [*formatted[cursor + 1 : cursor + span], user_msg]
-            cursor += span
-
-    @classmethod
     def _replay_reasoning(cls, messages: Messages, formatted: list[dict[str, Any]]) -> None:
-        """Replay stored ``reasoningContent`` as ``thinking`` chunks on assistant messages.
+        """Keep each stored ``reasoningContent`` block's ``signature`` on its ``thinking`` chunk.
 
-        The vended formatter skips ``reasoningContent`` blocks. Mistral asks callers to replay
-        the full assistant message (thinking included) across turns. The native message is
-        walked in order so thinking/text interleaving and each block's ``signature`` are kept;
-        a reasoning-only assistant message (which the vended formatter drops entirely) is
-        re-inserted at its position as a thinking-only assistant message. Images in the same
-        assistant message are passed through from the vended rendering. ``redactedContent``
-        has no Mistral representation and is skipped.
+        The vended formatter replays reasoning text as ``thinking`` chunks in order but drops the
+        signature (``ThinkChunk.signature``: "Signature to replay some reasoning blocks across turns").
+        It emits a message's ``tool`` messages first, then its role message; the walk follows that.
         """
         cursor = 1 if formatted and formatted[0].get("role") == "system" else 0
         for source in messages:
             blocks = list(source["content"])
-            yields_role_message = cls._yields_vended_role_message(blocks)
-            tool_results = sum(1 for b in blocks if "toolResult" in b)
+            cursor += sum(1 for b in blocks if "toolResult" in b)
+            if not cls._yields_vended_role_message(blocks):
+                continue
+            if cursor >= len(formatted) or formatted[cursor].get("role") != source["role"]:
+                return  # unexpected shape: leave the vended request untouched
+            target = formatted[cursor]
+            cursor += 1
             if source["role"] != "assistant":
-                cursor += (1 if yields_role_message else 0) + tool_results
                 continue
-            target: dict[str, Any] | None = None
-            if yields_role_message:
-                if cursor >= len(formatted) or formatted[cursor].get("role") != "assistant":
-                    return  # unexpected shape: leave the vended request untouched
-                target = formatted[cursor]
-                cursor += 1
-            insert_at = cursor
-            cursor += tool_results
-            rendered = _reasoning_aware_content(blocks, target.get("content") if target else None)
-            if rendered is None:
-                continue
-            if target is not None:
+            rendered = _reasoning_aware_content(blocks, target.get("content"))
+            if rendered is not None:
                 target["content"] = rendered
-            else:
-                formatted.insert(insert_at, {"role": "assistant", "content": rendered})
-                cursor += 1
 
     @override
     async def stream(

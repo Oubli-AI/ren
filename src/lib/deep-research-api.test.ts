@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   BUILD_OUTCOMES,
-  DEFAULT_FORMATION_TOPOLOGY,
   DeepResearchSSEParser,
   REPORT_OUTCOMES,
   SQUAD_OUTCOMES,
@@ -14,7 +13,6 @@ import {
   getDeepResearchRun,
   listDeepResearchRuns,
   normalizeDeepResearchSnapshot,
-  normalizeFormationTopology,
   parseResearchUrl,
   reduceDeepResearchEvent,
   researchUrl,
@@ -31,17 +29,27 @@ type StreamEvent = DeepResearchEvent['event']
 const jsonResponse = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
-/** `event` as the outer graph streams it from inside the nodes on `path`. */
-function at(path: readonly string[], event: StreamEvent): StreamEvent {
-  return path.reduceRight<StreamEvent>((inner, nodeId) => ({ type: 'multiagent_node_stream', node_id: nodeId, event: inner }), event)
-}
-
 function run(events: StreamEvent[], from = emptyDeepResearchSnapshot('dr-1')): DeepResearchSnapshot {
   return events.reduce(
     (state, event, index) => reduceDeepResearchEvent(state, { sequence: from.sequence + index + 1, event }),
     from,
   )
 }
+
+const SWARM_USE = {
+  toolUseId: 'research_swarm',
+  name: 'swarm',
+  input: { task: 'Research the supply chain', agents: [{ name: 'researcher', instructions: 'Find primary sources.' }, { name: 'fact_checker' }] },
+}
+const GRAPH_USE = {
+  toolUseId: 'report_graph',
+  name: 'graph',
+  input: { task: 'Write the report', nodes: [{ name: 'outliner' }, { name: 'writer' }], edges: [{ from_node: 'outliner', to_node: 'writer' }] },
+}
+/** `event` as the lead's `swarm` call streams it. */
+const inSwarm = (event: StreamEvent): StreamEvent => ({ tool_stream_event: { tool_use: SWARM_USE, data: event } })
+/** `event` as the lead's `graph` call streams it. */
+const inGraph = (event: StreamEvent): StreamEvent => ({ tool_stream_event: { tool_use: GRAPH_USE, data: event } })
 
 const meta = {
   session_id: 'dr-101',
@@ -80,7 +88,7 @@ test('the REST helpers call /deep-research/* and read the run back', async () =>
     const method = init?.method ?? 'GET'
     calls.push({ url, method, body: typeof init?.body === 'string' ? init.body : '' })
     if (url.endsWith('/deep-research/status')) {
-      return jsonResponse({ available: true, default_selection: meta.selection, depths: ['high'], topology: DEFAULT_FORMATION_TOPOLOGY })
+      return jsonResponse({ available: true, default_selection: meta.selection, depths: ['high'] })
     }
     if (url.endsWith('/deep-research/runs') && method === 'POST') return jsonResponse(meta)
     if (url.includes('/deep-research/runs?')) return jsonResponse({ runs: [{ ...meta, status: 'completed', active: false }] })
@@ -111,7 +119,6 @@ test('the REST helpers call /deep-research/* and read the run back', async () =>
   assert.equal(status.available, true)
   assert.equal(status.default_selection.provider, 'telnyx')
   assert.deepEqual(status.depths, ['high'])
-  assert.deepEqual(status.topology, DEFAULT_FORMATION_TOPOLOGY)
 
   const started = await startDeepResearchRun(
     { query: '  Solid-state battery supply chain 2026  ', user_id: 'user-7', depth: 'ultra', outcome: 'deck', context: ' Focus ' },
@@ -176,26 +183,7 @@ test('the REST helpers call /deep-research/* and read the run back', async () =>
   await assert.rejects(getDeepResearchRun('dr-404', 'user-7', options), /HTTP 404: Not found/)
 })
 
-test('the build outcomes come from the backend with their team, and a run carries the app it listed', async () => {
-  const team = {
-    id: 'deep_research_graph',
-    label: 'Squad',
-    kind: 'graph',
-    nodes: [
-      { id: 'research_swarm', label: 'Research Swarm', kind: 'swarm', children: [{ id: 'researcher', label: 'Researcher', kind: 'agent' }], edges: [] },
-      {
-        id: 'build_swarm',
-        label: 'Build Swarm',
-        kind: 'swarm',
-        children: [
-          { id: 'app_builder', label: 'App Builder', kind: 'agent' },
-          { id: 'app_qa', label: 'App QA', kind: 'agent' },
-        ],
-        edges: [],
-      },
-    ],
-    edges: [{ from: 'research_swarm', to: 'build_swarm' }],
-  }
+test('the build outcomes come from the backend, and a run carries the app it listed', async () => {
   const application = {
     id: 'app-1a2b3c4d5e',
     name: 'Tide',
@@ -212,9 +200,7 @@ test('the build outcomes come from the backend with their team, and a run carrie
         available: true,
         default_selection: meta.selection,
         depths: ['medium'],
-        topology: DEFAULT_FORMATION_TOPOLOGY,
         outcomes: [...SQUAD_OUTCOMES, 'podcast'],
-        topologies: { mobile_app: team, podcast: team },
       })
     }
     if (url.includes('/runs/dr-101/cancel')) return jsonResponse(built)
@@ -228,12 +214,6 @@ test('the build outcomes come from the backend with their team, and a run carrie
   assert.deepEqual(status.outcomes, SQUAD_OUTCOMES)
   assert.deepEqual(BUILD_OUTCOMES, ['web_app', 'website', 'mobile_app'])
   assert.deepEqual(REPORT_OUTCOMES, ['report', 'deck'])
-  assert.deepEqual(Object.keys(status.topologies), ['mobile_app'])
-  assert.deepEqual(status.topologies.mobile_app?.nodes.map((node) => [node.id, node.kind]), [
-    ['research_swarm', 'swarm'],
-    ['build_swarm', 'swarm'],
-  ])
-  assert.deepEqual(status.topologies.mobile_app?.nodes[1]?.children?.map((node) => node.id), ['app_builder', 'app_qa'])
 
   const opened = await getDeepResearchRun('dr-101', 'user-7', options)
   assert.equal(opened.outcome, 'mobile_app')
@@ -285,83 +265,60 @@ test('the SSE parser takes any chunk split and streamDeepResearchEvents ends on 
   assert.equal(requested[0], 'http://localhost:8765/deep-research/runs/dr-101/events?user_id=user-7&after=0')
 })
 
-test('reduceDeepResearchEvent folds the nested formations, handoffs and the result, once per event', () => {
-  const swarm = ['research_swarm']
+test('the graph and swarm calls of the lead draw the formation, and their nodes fold under it, once per event', () => {
   const state = run([
-    { type: 'multiagent_node_start', node_id: 'research_swarm', node_type: 'multiagent' },
-    at(swarm, { type: 'multiagent_node_start', node_id: 'researcher', node_type: 'agent' }),
-    at(swarm, { type: 'multiagent_handoff', from_node_ids: ['researcher'], to_node_ids: ['fact_checker'], message: 'Check the claims.' }),
-    at(swarm, { type: 'multiagent_node_stop', node_id: 'researcher', node_result: { status: 'completed', execution_time: 4000 } }),
-    at(swarm, { type: 'multiagent_node_start', node_id: 'fact_checker', node_type: 'agent' }),
-    at(swarm, {
+    { data: 'Planning the team.' },
+    inSwarm({ type: 'multiagent_node_start', node_id: 'researcher', node_type: 'agent' }),
+    inSwarm({ type: 'multiagent_node_stream', node_id: 'researcher', event: { data: 'Found the filings.' } }),
+    inSwarm({ type: 'multiagent_handoff', from_node_ids: ['researcher'], to_node_ids: ['fact_checker'], message: 'Check the claims.' }),
+    inSwarm({ type: 'multiagent_node_stop', node_id: 'researcher', node_result: { status: 'completed', execution_time: 4000 } }),
+    inSwarm({ type: 'multiagent_node_start', node_id: 'fact_checker', node_type: 'agent' }),
+    inSwarm({
       type: 'multiagent_node_stop',
       node_id: 'fact_checker',
       node_result: { status: 'failed', execution_time: 10, result: { type: 'exception', message: 'Telnyx 403' } },
     }),
-    {
-      type: 'multiagent_node_stop',
-      node_id: 'research_swarm',
-      node_result: {
-        status: 'failed',
-        execution_time: 4100,
-        result: {
-          type: 'multiagent_result',
-          status: 'failed',
-          results: {
-            fact_checker: { status: 'failed', execution_time: 10, result: { type: 'exception', message: 'Telnyx 403' } },
-          },
-        },
-      },
-    },
-    {
-      type: 'multiagent_result',
-      result: {
-        type: 'multiagent_result',
-        status: 'failed',
-        execution_time: 4200,
-        accumulated_usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
-        results: {
-          research_swarm: {
-            status: 'failed',
-            execution_time: 4100,
-            result: {
-              type: 'multiagent_result',
-              status: 'failed',
-              results: {
-                fact_checker: { status: 'failed', execution_time: 10, result: { type: 'exception', message: 'Telnyx 403' } },
-              },
-            },
-          },
-        },
-      },
-    },
+    inGraph({ type: 'multiagent_node_start', node_id: 'writer', node_type: 'agent' }),
   ])
 
   assert.equal(state.sequence, 8)
-  assert.equal(state.status, 'failed')
-  assert.equal(state.error, 'Telnyx 403')
-  const researcherNode = state.nodes['research_swarm/researcher']
-  const swarmNode = state.nodes["research_swarm"]
-  const factCheckerNode = state.nodes['research_swarm/fact_checker']
-  assert.ok(researcherNode && swarmNode && factCheckerNode)
-  assert.equal(researcherNode.status, 'completed')
-  assert.equal(researcherNode.node_type, 'agent')
-  assert.equal(swarmNode.node_type, 'swarm')
-  assert.equal(swarmNode.error, 'Telnyx 403')
-  assert.equal(factCheckerNode.error, 'Telnyx 403')
+  assert.deepEqual(state.formation.nodes.map((node) => [node.id, node.label, node.kind]), [
+    ['lead', 'Lead', 'agent'],
+    ['research_swarm', 'Swarm', 'swarm'],
+    ['report_graph', 'Graph', 'graph'],
+  ])
+  assert.deepEqual(state.formation.edges, [{ from: 'lead', to: 'research_swarm' }, { from: 'lead', to: 'report_graph' }])
+  const swarm = state.formation.nodes[1]
+  assert.equal(swarm?.description, 'Research the supply chain')
+  assert.deepEqual(swarm?.children?.map((node) => [node.id, node.description]), [
+    ['researcher', 'Find primary sources.'],
+    ['fact_checker', undefined],
+  ])
+  const graph = state.formation.nodes[2]
+  assert.deepEqual(graph?.children?.map((node) => node.id), ['outliner', 'writer'])
+  assert.deepEqual(graph?.edges, [{ from: 'outliner', to: 'writer' }])
+
+  const lead = state.nodes['lead']
+  const researcher = state.nodes['research_swarm/researcher']
+  const factChecker = state.nodes['research_swarm/fact_checker']
+  assert.ok(lead && researcher && factChecker)
+  assert.equal(lead.status, 'executing')
+  assert.equal(lead.streaming_text, 'Planning the team.')
+  assert.equal(researcher.status, 'completed')
+  assert.equal(researcher.node_type, 'agent')
+  assert.equal(researcher.streaming_text, 'Found the filings.')
+  assert.equal(factChecker.error, 'Telnyx 403')
+  assert.equal(state.nodes['report_graph/writer']?.status, 'executing')
   assert.deepEqual(state.completed_nodes, ['research_swarm/researcher'])
-  assert.deepEqual(state.failed_nodes, ['research_swarm/fact_checker', 'research_swarm'])
-  assert.deepEqual(state.execution_order, ['research_swarm', 'research_swarm/researcher', 'research_swarm/fact_checker'])
+  assert.deepEqual(state.failed_nodes, ['research_swarm/fact_checker'])
+  assert.deepEqual(state.execution_order, ['research_swarm/researcher', 'research_swarm/fact_checker', 'report_graph/writer'])
   assert.deepEqual(state.handoffs.map((h) => [h.from_node, h.to_node, h.message, h.node_path]), [
     ['researcher', 'fact_checker', 'Check the claims.', ['research_swarm']],
   ])
-  assert.deepEqual(state.trace.map((entry) => entry.kind), ['node', 'node', 'handoff', 'node', 'node', 'node', 'node'])
-  assert.deepEqual(state.active_node_path, [])
-  assert.deepEqual(state.usage, { inputTokens: 10, outputTokens: 5, totalTokens: 15 })
-  assert.equal(state.execution_time_ms, 4200)
+  assert.deepEqual(state.active_node_path, ['report_graph', 'writer'])
 
   // An event already folded is skipped: a reconnect that replays it changes nothing.
-  assert.equal(reduceDeepResearchEvent(state, { sequence: 8, event: { type: 'multiagent_node_start', node_id: 'writing_swarm' } }), state)
+  assert.equal(reduceDeepResearchEvent(state, { sequence: 8, event: { data: 'again' } }), state)
 })
 
 test('a run is folded from its saved events, and a cancelled node keeps its message', () => {
@@ -385,7 +342,7 @@ test('a run is folded from its saved events, and a cancelled node keeps its mess
   assert.equal(snapshot.selection.model_id, 'moonshotai/Kimi-K3.1-Pro')
 })
 
-test('resolveResearchArtifactUrl adds the user and the download flag; the topology falls back to the built-in one', () => {
+test('resolveResearchArtifactUrl adds the user and the download flag', () => {
   assert.equal(
     resolveResearchArtifactUrl('/deep-research/runs/dr-1/artifacts/report.pdf', 'user-7', { baseUrl: 'http://localhost:8765/' }),
     'http://localhost:8765/deep-research/runs/dr-1/artifacts/report.pdf?user_id=user-7',
@@ -396,33 +353,25 @@ test('resolveResearchArtifactUrl adds the user and the download flag; the topolo
   )
   assert.equal(resolveResearchArtifactUrl('  ', 'user-7'), null)
 
-  assert.equal(normalizeFormationTopology({}), DEFAULT_FORMATION_TOPOLOGY)
-  assert.equal(normalizeFormationTopology({ nodes: [{ id: 'x', kind: 'nope' }] }), DEFAULT_FORMATION_TOPOLOGY)
-  const custom = normalizeFormationTopology({ id: 'g', nodes: [{ id: 'only_agent', kind: 'agent' }], edges: [{ from: 'a' }] })
-  assert.deepEqual(custom.nodes.map((node) => [node.id, node.label]), [['only_agent', 'Only Agent']])
-  assert.deepEqual(custom.edges, [])
 })
 
 test('backgrounded subagent and tool calls stay running on dispatch, stream live child events, and settle cleanly', () => {
-  const path = ['research_swarm', 'researcher']
   const state = run([
-    { type: 'multiagent_node_start', node_id: 'research_swarm', node_type: 'multiagent' },
-    at(['research_swarm'], { type: 'multiagent_node_start', node_id: 'researcher', node_type: 'agent' }),
-    // Researcher dispatches subagent in background
-    at(path, {
+    // The lead dispatches subagent, which the harness always runs in the background
+    {
       message: {
         role: 'assistant',
         content: [{ toolUse: { toolUseId: 'sub-1', name: 'subagent', input: { task: 'Fetch benchmark numbers' } } }],
       },
-    }),
-    at(path, {
+    },
+    {
       message: {
         role: 'user',
         content: [{ toolResult: { toolUseId: 'sub-1', status: 'success', content: [{ text: 'Background task dispatched.\n\nTask ID: bg-sub-1\nTool: subagent\nStatus: working' }] } }],
       },
-    }),
+    },
     // Inside sub-1, child dispatches a background olostep_scrape_website, which stays running on dispatch ack, then is cancelled
-    at(path, {
+    {
       tool_stream_event: {
         tool_use: { toolUseId: 'sub-1', name: 'subagent', input: { task: 'Fetch benchmark numbers' } },
         data: {
@@ -432,8 +381,8 @@ test('backgrounded subagent and tool calls stay running on dispatch, stream live
           },
         },
       },
-    }),
-    at(path, {
+    },
+    {
       tool_stream_event: {
         tool_use: { toolUseId: 'sub-1', name: 'subagent', input: { task: 'Fetch benchmark numbers' } },
         data: {
@@ -443,19 +392,19 @@ test('backgrounded subagent and tool calls stay running on dispatch, stream live
           },
         },
       },
-    }),
-    at(path, {
+    },
+    {
       tool_stream_event: {
         tool_use: { toolUseId: 'sub-1', name: 'subagent', input: { task: 'Fetch benchmark numbers' } },
         data: {
           message: {
             role: 'assistant',
-            content: [{ toolUse: { toolUseId: 'bg-scr-1', name: 'strands_manage_background_task', input: { mode: 'get', task_id: 'bg-scr-1' } } }],
+            content: [{ toolUse: { toolUseId: 'bg-scr-1', name: 'manage_background_task', input: { mode: 'get', task_id: 'bg-scr-1' } } }],
           },
         },
       },
-    }),
-    at(path, {
+    },
+    {
       tool_stream_event: {
         tool_use: { toolUseId: 'sub-1', name: 'subagent', input: { task: 'Fetch benchmark numbers' } },
         data: {
@@ -465,32 +414,32 @@ test('backgrounded subagent and tool calls stay running on dispatch, stream live
           },
         },
       },
-    }),
-    at(path, {
+    },
+    {
       tool_stream_event: {
         tool_use: { toolUseId: 'sub-1', name: 'subagent', input: { task: 'Fetch benchmark numbers' } },
         data: { data: 'Threshold is 1.0%.' },
       },
-    }),
-    // Parent Researcher receives sub-1 synthetic settlement
-    at(path, {
+    },
+    // The lead receives sub-1's synthetic settlement
+    {
       message: {
         role: 'assistant',
-        content: [{ toolUse: { toolUseId: 'bg-sub-1', name: 'strands_manage_background_task', input: { mode: 'get', task_id: 'bg-sub-1' } } }],
+        content: [{ toolUse: { toolUseId: 'bg-sub-1', name: 'manage_background_task', input: { mode: 'get', task_id: 'bg-sub-1' } } }],
       },
-    }),
-    at(path, {
+    },
+    {
       message: {
         role: 'user',
         content: [{ toolResult: { toolUseId: 'bg-sub-1', status: 'success', content: [{ json: { task_id: 'bg-sub-1', tool_use_id: 'sub-1', status: 'completed' } }, { text: 'Threshold is 1.0%.' }] } }],
       },
-    }),
+    },
   ])
 
-  const researcher = state.nodes['research_swarm/researcher']
-  assert.ok(researcher)
-  assert.equal(researcher.skill_invocations.length, 1)
-  const sub = researcher.skill_invocations[0]
+  const lead = state.nodes['lead']
+  assert.ok(lead)
+  assert.equal(lead.skill_invocations.length, 1)
+  const sub = lead.skill_invocations[0]
   assert.ok(sub)
   assert.equal(sub.id, 'sub-1')
   assert.equal(sub.status, 'completed')
@@ -500,77 +449,11 @@ test('backgrounded subagent and tool calls stay running on dispatch, stream live
   ])
 })
 
-test('deep research folds native _SubagentTool(background=True) spawn, subagent_id stream, recover, and [subagent-completed]', () => {
-  const path = ['research_swarm', 'researcher']
-  const state = run([
-    { type: 'multiagent_node_start', node_id: 'research_swarm' },
-    at(['research_swarm'], { type: 'multiagent_node_start', node_id: 'researcher' }),
-    at(path, {
-      message: {
-        role: 'assistant',
-        content: [{ toolUse: { toolUseId: 'call-1', name: 'subagent', input: { task: 'Gather filings' } } }],
-      },
-    }),
-    at(path, {
-      message: {
-        role: 'user',
-        content: [{ toolResult: { toolUseId: 'call-1', status: 'success', content: [{ json: { subagent_id: 'subagent-1111', status: 'running' } }] } }],
-      },
-    }),
-    at(path, {
-      tool_stream_event: {
-        tool_use: { toolUseId: 'subagent-1111', name: 'subagent', input: { task: 'Gather filings', subagent_id: 'subagent-1111' } },
-        data: { data: '10-K located. ' },
-      },
-    }),
-    at(path, {
-      message: {
-        role: 'user',
-        content: [{ text: '[subagent-hangup] Background subagent hangup detected:\n[\n  {"subagent_id": "subagent-1111", "status": "running", "hangup_reason": "scraper stalled"}\n]' }],
-      },
-    }),
-    at(path, {
-      message: {
-        role: 'assistant',
-        content: [{ toolUse: { toolUseId: 'call-rec', name: 'subagent', input: { action: 'recover', subagent_id: 'subagent-1111', task: 'Use custom EDGAR tool' } } }],
-      },
-    }),
-    at(path, {
-      message: {
-        role: 'user',
-        content: [{ toolResult: { toolUseId: 'call-rec', status: 'success', content: [{ json: { recovered_from: 'subagent-1111', subagent_id: 'subagent-2222', status: 'running' } }] } }],
-      },
-    }),
-    at(path, {
-      tool_stream_event: {
-        tool_use: { toolUseId: 'subagent-2222', name: 'subagent', input: { task: 'Use custom EDGAR tool', subagent_id: 'subagent-2222' } },
-        data: { data: 'Revenue verified.' },
-      },
-    }),
-    at(path, {
-      message: {
-        role: 'user',
-        content: [{ text: '[subagent-completed] Background subagent(s) finished:\n[\n  {"subagent_id": "subagent-2222", "status": "completed", "result": "10-K located. Revenue verified."}\n]' }],
-      },
-    }),
-  ])
-
-  const researcher = state.nodes['research_swarm/researcher']
-  assert.ok(researcher)
-  assert.equal(researcher.skill_invocations.length, 1)
-  const sub = researcher.skill_invocations[0]
-  assert.ok(sub)
-  assert.equal(sub.id, 'call-1')
-  assert.equal(sub.subagent_id, 'subagent-2222')
-  assert.equal(sub.status, 'completed')
-  assert.equal(sub.output_text, '10-K located. Revenue verified.')
-})
-
 test('Deep Research HTTP requests attach no default timeout AbortSignal', async () => {
   const capturedInits: Array<RequestInit | undefined> = []
   const fetcher: typeof fetch = async (_input, init) => {
     capturedInits.push(init)
-    return jsonResponse({ enabled: true, configured: true, topology: DEFAULT_FORMATION_TOPOLOGY })
+    return jsonResponse({ enabled: true, configured: true })
   }
 
   await fetchDeepResearchStatus({ baseUrl: 'http://127.0.0.1:8765', fetcher })

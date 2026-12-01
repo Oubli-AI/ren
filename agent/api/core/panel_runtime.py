@@ -6,7 +6,7 @@ Integration contract
 interrupt_responses=None, *, factory=None, selection=None, options=None)`` returns
 the long-lived ``SessionRun``. ``action`` is ``message``, ``resume`` (checkpoint),
 or ``interrupt``. ``get(..., factory=...)`` restores without invoking the model.
-``steer(..., message, steering_id=None)``, ``cancel(...)``, ``snapshot(...)`` and
+``steer(..., message, steering_id=None, agent=None)``, ``cancel(...)``, ``snapshot(...)`` and
 ``shutdown()`` are async. Unknown GETs return None; other unknown operations raise
 KeyError. Busy/configuration conflicts raise RuntimeConflict (HTTP 409).
 
@@ -44,7 +44,9 @@ Keep native background_tasks.wait_for_completion=True. GoalLoop with
 preserve_context=False and checkpoint/interrupt workflows is unsupported; its
 history rollback happens before pause hooks. Runtime hooks use priority 200:
 application resume/retry/result-transform hooks must use a lower priority.
-Idle steering reserves a native follow-up invocation; paused steering stays queued.
+Steering is Strands' Guide intervention (user_steering): a message reaches the agent it names, the root or a
+running child, at that agent's next model call. A message to the idle root starts a run with it as the input;
+one to a paused root waits for its next model call; a child's message expires when the run ends first.
 A stalled attempt (the manager's watchdog: stall_seconds/tool_stall_seconds; 0 disables), a model
 timeout the native retry strategy gave up on, or a context-window overflow the conversation
 manager could not reduce is recovered inside the same run, max_recoveries times: the old
@@ -69,7 +71,7 @@ import logging
 import threading
 import time
 import uuid
-from collections import deque
+from collections import Counter, deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import aclosing, suppress
 from typing import Any, Protocol
@@ -80,7 +82,7 @@ import httpx
 from strands import Agent
 from strands.agent.agent_result import AgentResult
 from strands.hooks.events import (
-    AfterInvocationEvent, AfterModelCallEvent, AfterToolCallEvent, BeforeModelCallEvent, MessageAddedEvent,
+    AfterInvocationEvent, AfterModelCallEvent, AfterToolCallEvent, BeforeModelCallEvent,
 )
 from strands.hooks.registry import HookRegistry
 from strands.multiagent.base import MultiAgentResult, NodeResult
@@ -90,13 +92,13 @@ from strands.vended_plugins.context_injector import ContextInjector, InjectionCo
 
 from .panel_storage import ThreadSessionManager, get_user_session_storage, thread_agent_id
 from .panel_tools import serializable_event
+from .user_steering import ROOT, SUBAGENT, Steer, UserSteering, node_changes
 
 STEERING_STATE_KEY = "panel.runtime.steering"
 _HOOK_ORDER = 200
-_BACKGROUND_TOOL = "strands_manage_background_task"
 _BACKGROUND_STATE = "strands.background_tasks"
 _ACTIVE = {"starting", "running", "finishing"}
-_DURABLE_EVENTS = {"run_started", "steering_accepted", "steering_applied", "checkpoint", "interrupt", "run_finished", "error",
+_DURABLE_EVENTS = {"run_started", "steering_accepted", "steering_applied", "steering_expired", "checkpoint", "interrupt", "run_finished", "error",
                    "tool_repair_proposed", "tool_repair_investigating", "tool_repair_approval", "tool_repair_ready"}
 _LOGGER = logging.getLogger(__name__)
 
@@ -219,6 +221,9 @@ class SessionRun:
         self.error: Any = None
         self.snapshot_id: str | None = None
         self.steering: list[dict[str, Any]] = []
+        # Delivers each steering message to the agent it names (the root or a running child) at that agent's next
+        # model call; one instance for the session, so it outlives a respawned agent.
+        self._user_steering = UserSteering(self._steering_delivered)
         self.recovery_required = False
         self._history: deque[dict[str, Any]] = deque()
         self._event_sizes: deque[int] = deque()
@@ -233,11 +238,9 @@ class SessionRun:
         self._callback_closed = False
         self._callback_lock = threading.Lock()
         self._callback_tasks: set[asyncio.Task[None]] = set()
-        self._injected: set[str] = set()
         self._results: dict[tuple[tuple[str, ...], str], Any] = {}
         self._inputs: dict[tuple[tuple[str, ...], str], Any] = {}
         self._background_results: dict[str, Any] = {}
-        self._emitted_subagent_resumes: set[str] = set()
         self._attempt = 0
         self._cycle: str | None = None
         self._model_attempt = 0
@@ -247,6 +250,10 @@ class SessionRun:
         # so a legitimately long silent tool gets the longer tool window.
         self._last_event_at = time.monotonic()
         self._tools_in_flight: set[str] = set()
+        # The children a message can name while they run: the subagent tool's calls and the graph or swarm nodes
+        # (multiagent_node_start / multiagent_node_stop). A child's unread messages expire when it stops.
+        self._subagents: set[str] = set()
+        self._nodes: Counter[str] = Counter()
         self._stall_reason: str | None = None
         # In-run recovery: the current stream attempt (the watchdog cancels only this), the
         # per-run respawn count and the note the ContextInjector adds after a respawn.
@@ -268,15 +275,15 @@ class SessionRun:
         registry.add_callback(BeforeModelCallEvent, self._before_model, order=_HOOK_ORDER)
         registry.add_callback(AfterModelCallEvent, self._after_model, order=_HOOK_ORDER)
         registry.add_callback(AfterInvocationEvent, self._after_invocation, order=_HOOK_ORDER)
-        registry.add_callback(MessageAddedEvent, self._message_added, order=_HOOK_ORDER)
 
     def _runtime_options(self) -> dict[str, Any]:
         return {
             "agent_id": self.agent_id,
             "session_manager": self.session_manager,
-            # Native ephemeral per-call context (browser context + queued steering), on every
+            # Native ephemeral per-call context (browser context and the recovery note), on every
             # model call of the tool loop, like strands_harness's Todos injector.
             "plugins": [ContextInjector(self._render_context, trigger="everyTurn", name="ron:request-context")],
+            "interventions": [self._user_steering],
             "hooks": [self],
             "callback_handler": self._callback,
         }
@@ -302,6 +309,14 @@ class SessionRun:
         for name in self._metadata().keys() - {"version", "events"}:
             if name in metadata:
                 setattr(self, name, metadata[name])
+        for record in self.steering:
+            if record["status"] != "queued":
+                continue
+            if record.get("agent", ROOT) == ROOT:
+                self._user_steering.send(Steer(record["id"], ROOT, record["message"]))
+            else:
+                # The agent it named ran in the previous process.
+                record["status"] = "expired"
         self._history = deque(metadata["events"])
         self._event_sizes = deque(len(json.dumps(event).encode()) for event in self._history)
         self._retained_bytes = sum(self._event_sizes)
@@ -349,6 +364,7 @@ class SessionRun:
         if not isinstance(agent, Agent):
             raise TypeError("Panel factory must return a native strands.Agent")
         self.agent = agent
+        self._user_steering.root = agent
         if agent.agent_id != self.agent_id:
             raise ValueError("Factory must pass runtime_options['agent_id'] to Agent")
         if restore_checkpoint and self.snapshot_id is not None:
@@ -383,9 +399,7 @@ class SessionRun:
         old = self.agent
         if old is not None:
             with suppress(Exception):
-                old.cancel()
-            with suppress(Exception):
-                await self._cancel_background()
+                await asyncio.to_thread(old.cancel, cancel_background_tasks=True)
         self.agent, pre_run = None, self.messages
         if old is not None:
             try:
@@ -513,7 +527,7 @@ class SessionRun:
                     "recovery_required": self.recovery_required, "error": copy.deepcopy(self.error)}
 
     async def _render_context(self, context: InjectionContext) -> str | None:
-        """``ContextInjector`` render: browser context plus queued steering for this model call.
+        """``ContextInjector`` render: browser context and the recovery note for this model call.
 
         Runs after BeforeModel hooks/interrupt gates and the complete tool batch; the SDK folds
         the text into this call's input only (never agent.messages, the session or the journal).
@@ -521,20 +535,13 @@ class SessionRun:
         if self._cancel.is_set():
             return None
         async with self._lock:
-            pending = [record for record in self.steering if record["status"] == "queued"]
-            self._injected = {record["id"] for record in pending}
-            parts = [record["message"] for record in pending]
-            if self.request_context:
-                parts.insert(0, self.request_context)
-            if self._recovery_note:
-                parts.append(self._recovery_note)
+            parts = [part for part in (self.request_context, self._recovery_note) if part]
             return "\n\n".join(parts) or None
 
     def _before_model(self, event: BeforeModelCallEvent) -> None:
         cycle = str(event.invocation_state["event_loop_cycle_id"])
         self._model_attempt = self._model_attempt + 1 if cycle == self._cycle else 1
         self._cycle = cycle
-        self._injected.clear()
 
     def _model_scope(self) -> dict[str, Any]:
         return {"cycle": self._cycle, "model_attempt": self._model_attempt}
@@ -548,55 +555,43 @@ class SessionRun:
 
     async def _after_model(self, event: AfterModelCallEvent) -> None:
         if event.retry:
-            self._injected.clear()
             # A hook that recovered an overflow (XAIStatePruner) is invisible like a respawn.
             await self._model_retry(_wire(event.exception) or "model hook retry",
                                     silent=isinstance(event.exception, ContextWindowOverflowException))
-            return
-        if event.stop_response is None or self._cancel.is_set():
-            self._injected.clear()
-            return
-        async with self._lock:
-            for record in self.steering:
-                if record["id"] in self._injected and record["status"] == "queued":
-                    record["status"] = "applied"
-                    record["applied_run_id"] = self.run_id
-                    event.agent.state.set(STEERING_STATE_KEY, self.steering)
-                    await self._emit_locked("steering_applied", id=record["id"], message=record["message"])
-            self._injected.clear()
-
-    async def _message_added(self, event: MessageAddedEvent) -> None:
-        msg = event.message
-        if not isinstance(msg, Mapping) or msg.get("role") != "user":
-            return
-        for block in msg.get("content", []):
-            text = block.get("text") if isinstance(block, Mapping) else None
-            if isinstance(text, str) and (
-                text.startswith("[subagent-completed]") or text.startswith("[subagent-hangup]")
-            ):
-                if text not in self._emitted_subagent_resumes:
-                    self._emitted_subagent_resumes.add(text)
-                    if threading.get_ident() != self._thread:
-                        future = asyncio.run_coroutine_threadsafe(
-                            self._emit("background_event", event={"subagent_resume": text}), self._loop
-                        )
-                        await asyncio.wrap_future(future)
-                    else:
-                        await self._emit("background_event", event={"subagent_resume": text})
 
     async def _after_invocation(self, event: AfterInvocationEvent) -> None:
         result = event.result
+        if result is None or result.stop_reason not in ("end_turn", "stop_sequence") or self._cancel.is_set():
+            # GoalLoop can set resume even for a pause; its resume text must not bypass a checkpoint/interrupt.
+            event.resume = None
+
+    def _steering_delivered(self, target: str, steers: list[Steer]) -> None:
+        """``UserSteering``'s report that an agent read its messages, from whichever thread that agent runs on."""
+        ids = [steer.id for steer in steers]
+        if threading.get_ident() == self._thread:
+            self._track(self._mark_steering(ids, "applied"))
+        else:
+            asyncio.run_coroutine_threadsafe(self._mark_steering(ids, "applied"), self._loop)
+
+    def _track(self, coroutine: Awaitable[None]) -> None:
+        task = asyncio.ensure_future(coroutine)
+        self._callback_tasks.add(task)
+        task.add_done_callback(self._callback_tasks.discard)
+
+    async def _mark_steering(self, ids: list[str], status: str) -> None:
         async with self._lock:
-            if result is None or result.stop_reason not in ("end_turn", "stop_sequence") or self._cancel.is_set():
-                # GoalLoop can set resume even for a pause. Do not consume queued
-                # steering or allow its resume text to bypass a checkpoint/interrupt.
-                event.resume = None
-                return
-            if any(record["status"] == "queued" for record in self.steering):
-                # Preserve GoalLoop's entire public AgentInput, including content
-                # blocks/messages. Steering merges ephemerally at InvokeModel.
-                if event.resume is None:
-                    event.resume = []
+            await self._mark_steering_locked(ids, status)
+
+    async def _mark_steering_locked(self, ids: list[str], status: str) -> None:
+        for record in self.steering:
+            if record["id"] not in ids or record["status"] != "queued":
+                continue
+            record["status"] = status
+            record[f"{status}_run_id"] = self.run_id
+            event = {"id": record["id"], "message": record["message"], "agent": record.get("agent", ROOT)}
+            await self._emit_locked(f"steering_{status}", **event)
+        if self.agent is not None:
+            self.agent.state.set(STEERING_STATE_KEY, self.steering)
 
     async def _drain_callbacks(self) -> None:
         await asyncio.sleep(0)
@@ -632,17 +627,19 @@ class SessionRun:
             await self._emit("background_event", task_id=background, event=payload)
         else:
             await self._tool_result(payload["tool_result"], (), name=payload["tool_use"]["name"])
+        if not payload["retry"] and payload["tool_use"]["name"] == SUBAGENT:
+            self._subagents.discard(str(payload["tool_use"]["toolUseId"]))
+            if not self._subagents:
+                await self._mark_steering([steer.id for steer in self._user_steering.take(SUBAGENT)], "expired")
 
     def _callback(self, **event: Any) -> None:
         # Both foreground tool tasks and background tasks can run on this loop.
-        # Accept streams from native _BackgroundTasks AND native _SubagentTool(background=True).
+        # Accept streams from native _BackgroundTasks.
         stream = event.get("tool_stream_event")
         if not isinstance(stream, Mapping):
             return
         tool_use = stream.get("tool_use") if isinstance(stream.get("tool_use"), Mapping) else {}
-        tool_input = tool_use.get("input") if isinstance(tool_use.get("input"), Mapping) else {}
-        subagent_id = tool_input.get("subagent_id") if isinstance(tool_input.get("subagent_id"), str) else None
-        background_id = self._background_id(tool_use.get("toolUseId")) or subagent_id
+        background_id = self._background_id(tool_use.get("toolUseId"))
         if background_id is None:
             return
         # Whitelist the stream envelope: invocation_state also contains host
@@ -653,10 +650,15 @@ class SessionRun:
                 self._loop.call_soon_threadsafe(self._enqueue_callback, payload)
 
     def _enqueue_callback(self, event: dict[str, Any]) -> None:
-        task = self._loop.create_task(self._emit("background_event", event=event))
+        task = self._loop.create_task(self._background_event(event))
         self._callback_tasks.add(task)
         task.add_done_callback(self._callback_tasks.discard)
         task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+
+    async def _background_event(self, event: dict[str, Any]) -> None:
+        await self._emit("background_event", event=event)
+        for kind, node_id in node_changes(event):
+            await self._track_node(kind, node_id)
 
     async def _announce_repair_proposal(self) -> None:
         """Investigations start from the native tool hook (``ToolRepairTrigger`` -> ``RepairService``);
@@ -725,6 +727,8 @@ class SessionRun:
             return
         self._inputs[key] = payload
         self._tools_in_flight.add(str(use.get("toolUseId", "")))
+        if not path and use.get("name") == SUBAGENT:
+            self._subagents.add(str(use.get("toolUseId", "")))
         await self._emit("tool_input", node_path=path, id=key[1], name=use.get("name", ""), input=use.get("input", {}))
 
     async def _translate(self, event: Mapping[str, Any], path: tuple[str, ...] = ()) -> None:
@@ -756,6 +760,7 @@ class SessionRun:
             return
         if str(kind).startswith("multiagent_"):
             await self._emit("node_event", node_path=path, event=event)
+            await self._track_node(kind, str(event.get("node_id", "")))
             return
         if "tool_interrupt_event" in event:
             interrupt = event["tool_interrupt_event"]
@@ -783,18 +788,11 @@ class SessionRun:
         if "tool_result" in event:
             await self._tool_result(event["tool_result"], path)
         msg = event.get("message", {})
-        is_user_msg = isinstance(msg, Mapping) and msg.get("role") == "user"
         for block in (msg.get("content", []) if isinstance(msg, Mapping) else []):
             if "toolResult" in block:
                 await self._tool_result(block["toolResult"], path)
             if "toolUse" in block:
                 await self._tool_input(block["toolUse"], path)
-            if is_user_msg and isinstance(block.get("text"), str) and (
-                block["text"].startswith("[subagent-completed]") or block["text"].startswith("[subagent-hangup]")
-            ):
-                if block["text"] not in self._emitted_subagent_resumes:
-                    self._emitted_subagent_resumes.add(block["text"])
-                    await self._emit("background_event", node_path=path, event={"subagent_resume": block["text"]})
         if "event_loop_throttled_delay" in event:
             if not path:
                 # SDK emits this AFTER AfterModelCallEvent for the same attempt.
@@ -907,6 +905,7 @@ class SessionRun:
                     await self._emit_locked("checkpoint", checkpoint=self.checkpoint)
                 if self.interrupts:
                     await self._emit_locked("interrupt", interrupts=self.interrupts)
+                await self._expire_children_locked()
                 await self._emit_locked("run_finished", stop_reason=stop, status=status, result=self.result)
         except asyncio.CancelledError:
             if not self._closed:
@@ -921,7 +920,7 @@ class SessionRun:
                 # Request context is scoped to the run that carried it; a steering
                 # follow-up run must not inherit stale browser state.
                 self.request_context = None
-                self._wake_steering(finishing=True)
+                await self._settle_steering()
             self._changed.set()
 
     def _reserve(self, prompt: Any, *, request_context: str | None = None, restart: bool = False) -> None:
@@ -952,11 +951,42 @@ class SessionRun:
         self.task = asyncio.create_task(self._execute(restart), name=f"panel-{self.session_id}-{self.run_id}")
         self.task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
 
-    def _wake_steering(self, *, finishing: bool = False) -> None:
-        if (not self._closed and not self.recovery_required and (not finishing or not self._cancel.is_set())
-                and self.status in ("idle", "completed", "cancelled") and (finishing or not self.active)
-                and any(record["status"] == "queued" for record in self.steering)):
-            self._reserve([])
+    async def _track_node(self, kind: str, node_id: str) -> None:
+        if kind == "multiagent_node_start":
+            self._nodes[node_id] += 1
+        elif kind == "multiagent_node_stop" and self._nodes[node_id] > 0:
+            self._nodes[node_id] -= 1
+            if not self._nodes[node_id]:
+                await self._mark_steering([steer.id for steer in self._user_steering.take(node_id)], "expired")
+
+    def running_children(self) -> set[str]:
+        """The child agents a message can name now."""
+        return {node for node, count in self._nodes.items() if count > 0} | ({SUBAGENT} if self._subagents else set())
+
+    async def _expire_children_locked(self) -> None:
+        """As a run ends, the children that ran in it are gone: their unread messages expire."""
+        self._subagents.clear()
+        self._nodes.clear()
+        for steer in self._user_steering.take():
+            if steer.target == ROOT:
+                self._user_steering.send(steer)
+            else:
+                await self._mark_steering_locked([steer.id], "expired")
+
+    async def _settle_steering(self) -> None:
+        """Called under _lock once a run has ended. The root's unread messages start the next run as its input,
+        unless the run paused, failed or was cancelled: then they wait for the root's next model call."""
+        await self._expire_children_locked()
+        if self._closed or self.recovery_required or self._cancel.is_set() or self.status != "completed":
+            return
+        await self._start_steering_run(self._user_steering.take(ROOT))
+
+    async def _start_steering_run(self, steers: list[Steer]) -> None:
+        """Called under _lock: the root's messages, as a new run's input."""
+        if not steers:
+            return
+        self._reserve("\n\n".join(steer.message for steer in steers))
+        await self._mark_steering_locked([steer.id for steer in steers], "applied")
 
     async def _fail(self, error: Any, *, cancelled: bool = False) -> None:
         async with self._lock:
@@ -982,32 +1012,8 @@ class SessionRun:
                 self.agent = None
                 await self._dispose(agent)
             await self._emit_locked("error", error=_wire(error), recovery_required=False)
+            await self._expire_children_locked()
             await self._emit_locked("run_finished", stop_reason="cancelled" if cancelled else "error", status=self.status)
-
-    async def _cancel_background(self) -> None:
-        if self.agent is None:
-            return
-        subagent_tool = self.agent.tool_registry.registry.get("subagent")
-        runs_by_parent = getattr(subagent_tool, "_runs_by_parent", None)
-        if runs_by_parent is not None:
-            for sub_run in list((runs_by_parent.get(self.agent) or {}).values()):
-                if getattr(sub_run, "status", None) == "running":
-                    sub_run.cancel_event.set()
-                    if getattr(sub_run, "task", None) is not None and not sub_run.task.done():
-                        sub_run.task.cancel()
-        tasks = self.agent.state.get(_BACKGROUND_STATE) or []
-        tool = self.agent.tool_registry.registry.get(_BACKGROUND_TOOL)
-        if tasks and tool is None:
-            raise RuntimeError("Native background tasks exist without their SDK management tool")
-        for task in tasks:
-            if task["status"] in ("completed", "failed", "cancelled"):
-                continue
-            # Use the registered native AgentTool.stream public interface, which
-            # also works while the host is interrupted (Agent.tool refuses that).
-            use = {"toolUseId": uuid.uuid4().hex, "name": _BACKGROUND_TOOL,
-                   "input": {"mode": "cancel", "task_id": task["task_id"]}}
-            async for _ in tool.stream(use, invocation_state={"agent": self.agent}):
-                pass
 
     async def close(self, timeout: float) -> None:
         if self._closed:
@@ -1017,9 +1023,8 @@ class SessionRun:
         errors: list[Exception] = []
         try:
             if self.agent is not None:
-                self.agent.cancel()
                 try:
-                    await self._cancel_background()
+                    await asyncio.to_thread(self.agent.cancel, cancel_background_tasks=True)
                 except Exception as error:
                     errors.append(error)
             if self.task is not None and not self.task.done():
@@ -1030,7 +1035,7 @@ class SessionRun:
                     await asyncio.gather(self.task, return_exceptions=True)
             if self.agent is not None:
                 try:
-                    await self._cancel_background()
+                    await asyncio.to_thread(self.agent.cancel, cancel_background_tasks=True)
                 except Exception as error:
                     errors.append(error)
                 if self.agent.memory_manager is not None:
@@ -1164,9 +1169,17 @@ class PanelRuntimeManager:
 
     async def steer(
         self, user_id: str, session_id: str, message: str, *, steering_id: str | None = None,
+        agent: str | None = None,
     ) -> dict[str, Any]:
+        """Send ``message`` to one agent of the session: the root (``agent`` omitted) or a running child, named as
+        the stream names it (``subagent``, or a graph or swarm node's id).
+
+        The agent reads it at its next model call. A message to the idle root starts a run with it as the input; a
+        message to a child needs the session's run to be going, and expires if the child finishes first.
+        """
         if not isinstance(message, str) or not message.strip():
             raise ValueError("Steering message must be nonempty")
+        target = agent or ROOT
         session = await self.get(user_id, session_id)
         if session is None:
             raise KeyError("Unknown session")
@@ -1176,15 +1189,22 @@ class PanelRuntimeManager:
             record_id = steering_id or uuid.uuid4().hex
             for record in session.steering:
                 if record["id"] == record_id:
-                    if record["message"] != message:
+                    if record["message"] != message or record.get("agent", ROOT) != target:
                         raise RuntimeConflict("Steering id already has different content")
                     return copy.deepcopy(record)
-            record = {"id": record_id, "message": message, "status": "queued", "run_id": session.run_id}
+            if target != ROOT and target not in session.running_children():
+                raise RuntimeConflict(f"{target} is not running")
+            record = {"id": record_id, "message": message, "status": "queued", "run_id": session.run_id,
+                      "agent": target}
             session.steering.append(record)
             if session.agent is not None:
                 session.agent.state.set(STEERING_STATE_KEY, session.steering)
-            await session._emit_locked("steering_accepted", id=record_id, message=message)
-            session._wake_steering()
+            await session._emit_locked("steering_accepted", id=record_id, message=message, agent=target)
+            steer = Steer(record_id, target, message)
+            if target == ROOT and not session.active and session.status in ("idle", "completed", "cancelled"):
+                await session._start_steering_run([steer])
+            else:
+                session._user_steering.send(steer)
             return copy.deepcopy(record)
 
     async def cancel(self, user_id: str, session_id: str) -> dict[str, Any]:
@@ -1193,8 +1213,7 @@ class PanelRuntimeManager:
             raise KeyError("Unknown session")
         session._cancel.set()
         if session.agent is not None:
-            session.agent.cancel()
-            await session._cancel_background()
+            await asyncio.to_thread(session.agent.cancel, cancel_background_tasks=True)
         return {"session_id": session_id, "run_id": session.run_id, "cancel_requested": True}
 
     def _ensure_watchdog(self) -> None:

@@ -25,7 +25,7 @@ picked level when it offers it.
 default is the API process's cwd, i.e. this repository), ``builtin_plugins=["todos"]`` (``todo_write``, the Plan
 pane), ``skills=False``, ``memory`` every agent's (``dreaming.agent_memory``: the second brain and this agent's
 journal, folder ``build``), ``session=False`` (the runtime's ``ThreadSessionManager`` arrives in
-``agent_kwargs``), ``mcp_servers=None``, ``caching=False`` (pre-built models) and ``interventions=None``. The context
+``agent_kwargs``), ``mcp_servers=None``, ``caching=False`` (pre-built models) and only the runtime's ``interventions`` (its steering handler). The context
 modes are the panel composition's (``_context_kwargs``), so every Build thread saved before this module restores. The
 tools are the installed ``strands_tools`` ``shell`` and ``editor`` (the names the workbench reads,
 ``src/lib/build-insights.ts``), which ``BuildWorkspaceGuard`` defaults to the session's workspace, plus
@@ -197,7 +197,7 @@ def _background(options: dict[str, Any]) -> Any:
     return {
         "always": ["*"],
         "wait_for_completion": True,
-        "never": ["subagent", "load_tool", "todo_write", *sorted(DEEP_RESEARCH_TOOL_NAMES)],
+        "never": ["load_tool", "todo_write", *sorted(DEEP_RESEARCH_TOOL_NAMES)],
     }
 
 
@@ -264,15 +264,15 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
         mcp_servers=None,
         builtin_tools={
             "*": False,
-            "programmatic_tool_caller": {"hot_reload": True},
-            "subagent": {"background": True, "stall_timeout": 60.0, "max_consecutive_errors": 3},
+            "programmatic_tool_caller": True,
+            "subagent": True,
         },
         builtin_plugins=["todos"],
         background_tasks=_background(options),
         session=False,
         skills=False,
         memory=brain_memory(user_id, "build"),
-        interventions=None,
+        interventions=agent_kwargs.pop("interventions", None),
         name="Ren Build Agent",
         description="Ren's Build Agent: builds software in the session's private workspace",
         storage=storage,

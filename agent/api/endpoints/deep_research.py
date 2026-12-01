@@ -92,7 +92,7 @@ class StartDeepResearchRequest(BaseModel):
 
 @router.get("/status")
 async def get_deep_research_status() -> dict[str, object]:
-    """Whether Squad is on, the default model, the depths, the outcomes and each outcome's formation."""
+    """Whether Squad is on, the default model, the depths and the outcomes."""
     selection = deep_research.resolve_selection()
     return {
         "available": app_config.deep_research_enabled(),
@@ -102,9 +102,7 @@ async def get_deep_research_status() -> dict[str, object]:
             "reasoning_effort": None,
         },
         "depths": list(deep_research.VALID_DEPTHS),
-        "topology": deep_research.FORMATION_TOPOLOGY,
         "outcomes": list(deep_research.available_outcomes()),
-        "topologies": {outcome: deep_research.outcome_topology(outcome) for outcome in deep_research.available_outcomes()},
     }
 
 
@@ -204,6 +202,25 @@ async def set_deep_research_document(
     if meta is None:
         raise HTTPException(status_code=404, detail="Deep Research run not found")
     return meta
+
+
+class SteerRequest(BaseModel):
+    #: The agent to message, as the run's events name it: empty for the lead, ``subagent``, or a node's id.
+    agent: str = ""
+    message: str
+
+
+@router.post("/runs/{session_id}/steer")
+async def steer_deep_research_run(session_id: str, body: SteerRequest, user_id: str = "default") -> dict[str, object]:
+    """Send a message to one running agent of the run (404 when unknown, 409 when it has finished)."""
+    try:
+        event = await deep_research.steer_run(user_id=user_id, session_id=session_id, agent=body.agent,
+                                              message=body.message)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    if event is None:
+        raise HTTPException(status_code=404, detail="Deep Research run not found")
+    return event
 
 
 @router.post("/runs/{session_id}/cancel")

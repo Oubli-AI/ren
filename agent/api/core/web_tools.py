@@ -234,6 +234,13 @@ def web_tools() -> list[AgentTool]:
         from strands_tools import bright_data
 
         tools.append(bright_data.bright_data)
+    tools.extend(hosted_web_tools())
+    return tools
+
+
+def hosted_web_tools() -> list[AgentTool]:
+    """Apify (``places_search`` and its MCP server), Olostep and Firecrawl, each where its key is set."""
+    tools: list[AgentTool] = []
     if app_config.APIFY_TOKEN:
         tools.append(places_search)
         if app_config.APIFY_MCP_URL:

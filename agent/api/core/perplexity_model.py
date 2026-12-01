@@ -47,6 +47,7 @@ import inspect
 import json
 import logging
 import re
+from collections import Counter
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -222,7 +223,13 @@ class PerplexityResponsesModel(OpenAIResponsesModel):
 
     @classmethod
     @override
-    def _format_request_messages(cls, messages: Messages) -> list[dict[str, Any]]:
+    def _format_request_messages(
+        cls,
+        messages: Messages,
+        *,
+        skipped_blocks: Counter[str] | None = None,
+        reasoning_model_id: str | None = None,
+    ) -> list[dict[str, Any]]:
         """Parent formatting, except a tool-result turn's text follows its ``function_call_output`` items.
 
         The SDK's ``ContextInjector(trigger="everyTurn")`` appends text to the last user message,
@@ -233,7 +240,9 @@ class PerplexityResponsesModel(OpenAIResponsesModel):
         """
         formatted: list[dict[str, Any]] = []
         for message in messages:
-            items = super()._format_request_messages([message])
+            items = super()._format_request_messages(
+                [message], skipped_blocks=skipped_blocks, reasoning_model_id=reasoning_model_id
+            )
             if message["role"] == "user" and any("toolResult" in block for block in message["content"]):
                 items.sort(key=lambda item: item.get("type") != "function_call_output")
             formatted.extend(items)

@@ -107,34 +107,6 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     run = {**config, "session": False, "memory": False,
            "mcpServers": {name: value for name, value in servers.items() if name not in browsers} if connect_mcp else {}}
     kwargs = harness_agent_kwargs_from_config(run, base_dir=PROJECT_TOOLS_DIR)
-    # Upgrade built-in subagent and programmatic_tool_caller to async background + hot_reload when enabled.
-    bt_raw = kwargs.get("builtin_tools")
-    if bt_raw is None:
-        kwargs["builtin_tools"] = {
-            "programmatic_tool_caller": {"hot_reload": True},
-            "subagent": {"background": True, "stall_timeout": 60.0, "max_consecutive_errors": 3},
-        }
-    elif isinstance(bt_raw, list):
-        kwargs["builtin_tools"] = {
-            "*": False,
-            **{
-                name: (
-                    {"hot_reload": True}
-                    if name == "programmatic_tool_caller"
-                    else {"background": True, "stall_timeout": 60.0, "max_consecutive_errors": 3}
-                    if name == "subagent"
-                    else True
-                )
-                for name in bt_raw
-            },
-        }
-    elif isinstance(bt_raw, dict):
-        upgraded = dict(bt_raw)
-        if upgraded.get("programmatic_tool_caller") is True:
-            upgraded["programmatic_tool_caller"] = {"hot_reload": True}
-        if upgraded.get("subagent") is True:
-            upgraded["subagent"] = {"background": True, "stall_timeout": 60.0, "max_consecutive_errors": 3}
-        kwargs["builtin_tools"] = upgraded
     if config.get("memory") is not False:
         kwargs["memory"] = brain_memory(owner_id, config["name"])
         kwargs["instructions"] = f"{kwargs.get('instructions') or ''}{MEMORY_PROTOCOL}"
@@ -166,6 +138,11 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     kwargs.setdefault("load_tools_from_directory", True)
     if plugins:
         kwargs["plugins"] = [*(kwargs.get("plugins") or []), *plugins]
+    if "interventions" in agent_kwargs:
+        # The specialist's own interventions, then the caller's (the panel's steering handler).
+        configured = kwargs.get("interventions")
+        own = [] if configured is None else configured if isinstance(configured, list) else [configured]
+        agent_kwargs = {**agent_kwargs, "interventions": [*own, *agent_kwargs["interventions"]]}
     return harness_factory(**{"callback_handler": None, **kwargs, **agent_kwargs})
 
 

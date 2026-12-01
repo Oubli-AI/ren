@@ -4,9 +4,8 @@
 
 Use the project `venv/` and `agent/api/requirements.txt`. The native integration
 uses the complete Python Strands (`strands-py`) and Strands Harness (`harness-py`)
-packages from GitHub commit `563f57d7a387931760a2c3106014cd7c0db4c9bc`, plus the
-recorded native patch `deploy/strands-subagent-async.patch` (the bidi package
-is unpatched), and **`huggingface_hub==1.20.1`**.
+packages from GitHub commit `7e5722136c5ecb80fd706a0d554a1cd0839f497a` (python/v1.68.0,
+the same commit as harness-python/v0.6.0), unpatched, and **`huggingface_hub==1.20.1`**.
 `requirements-full.txt` is not the authoritative dependency list.
 
 ```bash
@@ -27,10 +26,9 @@ Run installation commands from the repository root. The SDK checkout lives at
 `agent/api/core/harness-sdk` beside Ron's Bidi composition. Both
 `strands-py/src/strands/experimental/bidi` (upstream import shims) and
 `strands-py/src/strands/bidi` (implementation) are preserved.
-The checkout is ignored by Git/rsync and reconstructed from the pinned remote
-plus `deploy/strands-subagent-async.patch`. Preparation refuses mismatched revisions/origins
-and never resets an existing checkout. Local modifications to native SDK source
-must be recorded in that patch before deployment.
+The checkout is ignored by Git/rsync and reconstructed from the pinned remote.
+Preparation refuses mismatched revisions/origins and never resets an existing checkout.
+The SDK source is not modified.
 
 The panel Live agent and Teach Ron import `strands.bidi.BidiAgent` and
 `strands.bidi.models.google.GoogleGeminiLiveModel` from that editable checkout.
@@ -237,7 +235,7 @@ issue workspace.
 | `context` | `auto` (default): `ContextOffloader` on the session storage (`retrieve_offloaded_content`) and `SummarizingConversationManager` with proactive compression. Summaries are produced by a fresh `Agent` on the panel model and written back into this thread's session. `agentic`: native context-manager tools (`summarize_context`, `truncate_context`, `pin_context`, `retrieve_context`). `sliding`: `SlidingWindowConversationManager`, still with `ContextOffloader`. |
 | `tool_execution` | Native `concurrent` (default) or `sequential` executor. |
 | `checkpointing` | Root native checkpoints; default false. Resume through the runtime. |
-| `background` | Native Strands `background_tasks` (`wait_for_completion=True`, `agentic=["*"]`); default `true`. Delegated subagents, skills and formations (`think`, `run_skill`, `use_skill`, `research_review`, `reasoning_swarm`, `nested_research_review`) run asynchronously in `always`, and every agent receives native `strands_manage_background_task(mode="list"\|"get"\|"cancel")` to poll or cancel in-flight tool calls and persist when tools fail or stall. Registry-mutating/interactive/handle tools (`tool_catalog`, `mcp_client`, `editor`, `ask_user`, `programmatic_tool_caller`, `deep_research_*`) stay in `never`. |
+| `background` | Native Strands `background_tasks` (`wait_for_completion=True`, `agentic=["*"]`); default `true`. Delegated subagents, skills and formations (`subagent`, `think`, `run_skill`, `use_skill`, `research_review`, `reasoning_swarm`, `nested_research_review`) run asynchronously in `always`, and every agent receives native `strands_manage_background_task(mode="list"\|"get"\|"cancel")` to poll or cancel in-flight tool calls and persist when tools fail or stall. Registry-mutating/interactive/handle tools (`tool_catalog`, `mcp_client`, `editor`, `ask_user`, `programmatic_tool_caller`, `deep_research_*`) stay in `never`. |
 | `goal` | Nonempty text enables native GoalLoop with a fresh judge model, no attempt/time cutoff and preserved history. User cancellation remains available. |
 
 `ask_user(question)` uses native `ToolContext.interrupt`; there is no custom
@@ -335,7 +333,7 @@ vendored Strands `@tool`:
 | `environment` | `strands_tools.environment` | read/manage environment variables |
 | `http_request` | `strands_tools.http_request` | HTTP requests |
 | `load_tool` | `strands_tools.load_tool` | load a Python `@tool` module into `agent.tool_registry` at runtime |
-| `programmatic_tool_caller` | `strands_harness.tools.programmatic_tool_caller` (`hot_reload=True`) | Monty sandboxed Python orchestrating registered + hot-reloaded tools |
+| `programmatic_tool_caller` | `strands_harness.tools.programmatic_tool_caller` | Monty sandboxed Python orchestrating the registered tools |
 | `subagent` | `strands.vended_tools.subagent.make_subagent` (`background=True`) | non-blocking background subagent (`spawn` / `status` / `steer` / `recover` / `cancel`) |
 | `perplexity_search` | `agent/tools/strands_tools/research/perplexity_search_api.py` (async `@tool`, official `perplexityai` SDK, exposed under this name) | live web search |
 | `tool_catalog` | `panel_tools.create_tool_catalog` | `list` / `search` / `describe` / `load` over the project library, and `load` of a configured MCP server by name (`user_browser` / `cloud_browser`) |
@@ -343,11 +341,11 @@ vendored Strands `@tool`:
 
 ### Native async execution, subagent supervision and tool hot-reload
 
-Every agent runs execution tools asynchronously by default (`background_tasks={"always": ["*"], "never": ["tool_catalog", "load_tool", "mcp_client", "ask_user", "subagent", "todo_write", ...], "wait_for_completion": True}`), so callers continue working while tools execute, poll or cancel hung tasks via `strands_manage_background_task(mode="list" | "get" | "cancel")`, and automatically settle completions at `AfterInvocationEvent`.
+Every agent runs execution tools asynchronously by default (`background_tasks={"always": ["*"], "never": ["tool_catalog", "load_tool", "mcp_client", "ask_user", "todo_write", ...], "wait_for_completion": True}`), so callers continue working while tools execute, poll or cancel hung tasks via `strands_manage_background_task(mode="list" | "get" | "cancel")`, and automatically settle completions at `AfterInvocationEvent`.
 
-`subagent` runs with `background=True, stall_timeout=60.0, max_consecutive_errors=3`: `action="spawn"` returns `{subagent_id, status: "running"}` immediately, streams child `ToolStreamEvent`s via `SessionRun._callback`, injects live telemetry via `ContextInjector(trigger="everyTurn")`, wakes the parent via `AfterInvocationEvent.resume` on `[subagent-completed]` or `[subagent-hangup]` (emitted live over SSE via `MessageAddedEvent`), and supports mid-flight `steer`, `cancel`, and history-salvaging `recover` (`_SubagentTool._fork_messages`).
+`subagent` is the SDK's vended subagent tool as v1.68.0 ships it, with no ren options.
 
-Agents also enable `load_tools_from_directory=True` (`ToolWatcher` watching `./tools/*.py` across `on_created`, `on_moved`, and `on_modified`), `load_tool`, and `make_programmatic_tool_caller(hot_reload=True)` (syncing newly loaded `@tool` functions into Monty's `external_lookup` and stripping `"event_loop_cycle_id"` so inner Monty `await` calls execute inline even under `always: ["*"]`).
+Agents also enable `load_tools_from_directory=True` (`ToolWatcher` on `./tools/*.py`), `load_tool`, and `make_programmatic_tool_caller()` as the harness ships it.
 
 ### Agent per chat
 

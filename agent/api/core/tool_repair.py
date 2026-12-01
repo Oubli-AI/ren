@@ -1071,7 +1071,7 @@ def build_fixer(run: RepairRun, *, models: Sequence[str], effort: str | None = D
             "read": True,
             "write": True,
             "edit": True,
-            "programmatic_tool_caller": {"hot_reload": True},
+            "programmatic_tool_caller": True,
         },
         builtin_plugins=["todos", "environment"],
         sandbox=environment, memory=brain_memory(run.user_id, "tool-fixer"), session=False, skills=False, caching=None,

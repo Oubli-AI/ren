@@ -2,7 +2,7 @@
 node_modules
 venv/
 .venv/
-# Recreated from GitHub by deploy/prepare-strands.sh, with the tracked native patch.
+# Recreated from GitHub by deploy/prepare-strands.sh.
 agent/api/core/harness-sdk/
 
 # secrets

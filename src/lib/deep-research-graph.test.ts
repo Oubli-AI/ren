@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  DEFAULT_FORMATION_TOPOLOGY,
   emptyDeepResearchSnapshot,
   reduceDeepResearchEvent,
   type DeepResearchEvent,
   type DeepResearchSnapshot,
+  type FormationTopology,
 } from './deep-research-api.ts'
 import {
   GAP_X,
@@ -22,7 +22,196 @@ import {
   scopeTrail,
 } from './deep-research-graph.ts'
 
-const topology = DEFAULT_FORMATION_TOPOLOGY
+/** A formation as a lead could build it with nested graph and swarm calls. */
+const topology: FormationTopology = {
+  id: 'deep_research_graph',
+  label: 'Squad',
+  kind: 'graph',
+  nodes: [
+    {
+      id: 'research_swarm',
+      label: 'Research Swarm',
+      kind: 'swarm',
+      description: 'Researches the inquiry from primary sources, fact-checks every claim and cites it.',
+      children: [
+        {
+          id: 'researcher',
+          label: 'Researcher',
+          kind: 'agent',
+          skill: 'research',
+          description: 'Researches the inquiry from primary sources, follows every claim back to the source that owns it, and writes research.md, every claim with its source URL.',
+        },
+        {
+          id: 'fact_checker',
+          label: 'Fact Checker',
+          kind: 'agent',
+          skill: 'scientific-critical-thinking',
+          description: 'The only agent that opens sources: opens the source of every claim in research.md, records a verdict per claim in fact-check.md and fixes or removes what fails.',
+        },
+        {
+          id: 'citation_manager',
+          label: 'Citation Manager',
+          kind: 'agent',
+          skill: 'citation-management',
+          description: 'Numbers the citations in research.md and lists each source once in references.md, from the URLs in research.md and fact-check.md, without opening them.',
+        },
+        {
+          id: 'research_qa',
+          label: 'Research QA',
+          kind: 'agent',
+          skill: 'peer-review',
+          description: 'Checks research.md, fact-check.md and references.md against each other, without opening sources: every claim cited, every citation in the reference list, every claim passed in fact-check.md.',
+        },
+      ],
+      edges: [],
+    },
+    {
+      id: 'data_analysis_graph',
+      label: 'Data Analysis Graph',
+      kind: 'graph',
+      description: 'Chooses the data visuals that matter, builds them with code, cites them and checks them.',
+      children: [
+        {
+          id: 'visual_planner',
+          label: 'Visual Planner',
+          kind: 'agent',
+          skill: 'data-storytelling',
+          description: 'Chooses the data visuals that matter for the inquiry and specifies each in visuals.md: what it shows, the chart type and the data points with their citation numbers.',
+        },
+        {
+          id: 'data_analyst',
+          label: 'Data Analyst',
+          kind: 'agent',
+          skill: 'data-visualization',
+          description: 'Builds every visual in visuals.md with Python: figures/<name>.png and the script that made it, figures/<name>.py.',
+        },
+        {
+          id: 'visual_citation',
+          label: 'Visual Citation',
+          kind: 'agent',
+          skill: 'citation-management',
+          description: 'Adds each chart\'s caption and the reference numbers its data came from to visuals.md.',
+        },
+        {
+          id: 'visual_qa',
+          label: 'Visual QA',
+          kind: 'agent',
+          skill: 'scientific-visualization',
+          description: 'Checks every chart in figures/ against its data and citations in visuals.md and its script, without opening sources, and fixes what is not.',
+        },
+      ],
+      edges: [
+        { from: 'visual_planner', to: 'data_analyst' },
+        { from: 'data_analyst', to: 'visual_citation' },
+        { from: 'visual_citation', to: 'visual_qa' },
+      ],
+    },
+    {
+      id: 'writing_swarm',
+      label: 'Writing Swarm',
+      kind: 'swarm',
+      description: 'Designs the report and the deck, writes both, and checks each.',
+      children: [
+        {
+          id: 'report_designer',
+          label: 'Report Designer',
+          kind: 'agent',
+          skill: 'theme-factory',
+          description: 'Designs the report in report-layout.md: sections and their order, where each chart goes, typography, colour and page style.',
+        },
+        {
+          id: 'deck_designer',
+          label: 'Deck Designer',
+          kind: 'agent',
+          skill: 'slidev',
+          description: 'Designs the Slidev deck in deck-layout.md: an art direction that follows the subject, the theme, palette, type and motion, and each slide\'s layout, chart, Vue component and transition, with three.js scenes where the subject has a shape worth seeing in 3D.',
+        },
+        {
+          id: 'layout_qa',
+          label: 'Layout QA',
+          kind: 'agent',
+          skill: 'verification-before-completion',
+          description: 'Checks report-layout.md and deck-layout.md against the inquiry, research.md and figures/.',
+        },
+        {
+          id: 'report_writer',
+          label: 'Report Writer',
+          kind: 'agent',
+          skill: 'scientific-writing',
+          description: 'Writes report.md, the run\'s Document, as report-layout.md lays it out: every claim with its citation number, charts as ![caption](figures/<name>.png), processes and timelines as workflows, real videos, pages, maps and PDFs as embeds, and the reference list at the end.',
+        },
+        {
+          id: 'report_qa',
+          label: 'Report QA',
+          kind: 'agent',
+          skill: 'peer-review',
+          description: 'Checks report.md against research.md, references.md, figures/ and report-layout.md, without opening sources.',
+        },
+        {
+          id: 'deck_writer',
+          label: 'Deck Writer',
+          kind: 'agent',
+          skill: 'scientific-slides',
+          description: 'Writes deck-copy.md as deck-layout.md lays it out: each slide\'s title, points, speaker notes, citation numbers and chart.',
+        },
+        {
+          id: 'deck_qa',
+          label: 'Deck QA',
+          kind: 'agent',
+          skill: 'copy-editing',
+          description: 'Checks deck-copy.md against report.md and deck-layout.md.',
+        },
+      ],
+      edges: [],
+    },
+    {
+      id: 'production_graph',
+      label: 'Production Graph',
+      kind: 'graph',
+      description: 'Builds the PDF report and the Slidev deck in parallel, each checked by its own QA.',
+      children: [
+        {
+          id: 'pdf_publisher',
+          label: 'PDF Publisher',
+          kind: 'agent',
+          skill: 'pdf',
+          description: 'Builds report.pdf from report.md as report-layout.md styles it, with its charts, citations and reference page.',
+        },
+        {
+          id: 'pdf_qa',
+          label: 'PDF QA',
+          kind: 'agent',
+          skill: 'pdf',
+          description: 'Checks report.pdf: charts present, styling as report-layout.md specifies, citations and the reference page intact; fixes what is not.',
+        },
+        {
+          id: 'deck_producer',
+          label: 'Slidev Producer',
+          kind: 'agent',
+          skill: 'slidev',
+          description: 'Builds the deck as a Slidev project in the workspace from deck-copy.md and deck-layout.md: slides.md (routerMode: hash), the charts from figures/, Vue components in components/ with three.js scenes, layouts and styles; builds it into slides/ (slidev build --out slides --base ./) and exports slides.pdf.',
+        },
+        {
+          id: 'deck_build_qa',
+          label: 'Slidev QA',
+          kind: 'agent',
+          skill: 'slidev',
+          description: 'Checks slides.md, slides/ and slides.pdf against deck-layout.md by looking at every slide: art direction, nothing clipped or overflowing, charts, 3D scenes and citations in place; fixes what is not.',
+        },
+      ],
+      edges: [
+        { from: 'pdf_publisher', to: 'pdf_qa' },
+        { from: 'deck_producer', to: 'deck_build_qa' },
+      ],
+    },
+  ],
+  edges: [
+    { from: 'research_swarm', to: 'data_analysis_graph' },
+    { from: 'data_analysis_graph', to: 'writing_swarm' },
+    { from: 'writing_swarm', to: 'production_graph' },
+  ],
+}
+
 type StreamEvent = DeepResearchEvent['event']
 
 /** `event` as the outer graph streams it from inside the nodes on `path`. */
