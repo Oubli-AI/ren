@@ -342,7 +342,8 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
     - ``context_manager``: the ``context`` option, ``auto``/``agentic`` -> the SDK presets, ``sliding`` -> ``False``
       (the SDK's default ``SlidingWindowConversationManager``); passed to ``Agent`` at agent.py:468-472.
     - ``caching=False``: on a pre-built ``Model`` the harness ignores caching and only warns (models.py:431-437).
-    - ``interventions=None``: no approval gate (agent.py:548); a gate would park runs as interrupts.
+    - ``interventions``: only the runtime's steering handler, no approval gate (agent.py:548); a gate would park runs
+      as interrupts.
     - ``background_tasks``: see ``_issue_chat_background``; ``subagent`` is off, so nothing is forced (agent.py:532-539).
     """
     from strands.tools.executors import ConcurrentToolExecutor, SequentialToolExecutor
@@ -415,7 +416,7 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
         session=False,
         skills=False,
         memory=brain_memory(user_id, agent_scope, [get_teaching_service().get_memory_store(owner_id, agent_scope)]),
-        interventions=None,
+        interventions=agent_kwargs.pop("interventions", None),
         name="Issue Ren",
         description="Ren for one canonical issue, in the issue's Ren tab",
         storage=storage,

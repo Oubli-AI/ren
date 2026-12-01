@@ -213,7 +213,9 @@ def test_native_checkpoint_restart_resume_and_queued_steering():
         assert restored.status == "completed", events
         assert calls == ["work"]
         assert "prefer brief output" in json.dumps(model.calls[-1])
-        assert "prefer brief output" not in json.dumps(restored.agent.messages)
+        # Guide injects the message as a user message, which the conversation keeps.
+        assert {"text": "[user] prefer brief output"} in [
+            block for message in restored.agent.messages if message["role"] == "user" for block in message["content"]]
         assert [e["id"] for e in events if e["type"] == "steering_applied"] == ["direction"]
         await second.shutdown()
 
@@ -305,8 +307,9 @@ def test_steering_waits_for_entire_tool_batch_and_results_are_deduplicated():
         assert len(results) == 2
         applied = next(e for e in events if e["type"] == "steering_applied")
         assert applied["sequence"] > max(e["sequence"] for e in results)
-        assert "change direction" in json.dumps(model.calls[1])
-        assert "change direction" not in json.dumps(session.agent.messages)
+        assert model.calls[1][-1]["content"][0] == {"text": "[user] change direction"}
+        assert model.calls[1][-2]["role"] == "user" and all("toolResult" in block for block in model.calls[1][-2]["content"])
+        assert "change direction" in json.dumps(session.agent.messages)
         await manager.shutdown()
 
     asyncio.run(scenario())
@@ -702,7 +705,9 @@ def test_native_background_cancel_on_shutdown():
         await asyncio.wait_for(manager.shutdown(), 3)
         await asyncio.wait_for(stopped.wait(), 1)
         assert session.task.done()
-        assert session.status != "completed" and not session.recovery_required
+        # cancel(cancel_background_tasks=True) cancels the task; an invocation that was only waiting for it returns
+        # its natural stop reason (Agent.cancel).
+        assert not session.recovery_required
 
     asyncio.run(scenario())
 
@@ -810,12 +815,13 @@ def test_browser_context_and_steering_survive_native_tool_roundtrip(monkeypatch,
         events = await finished(session)
         assert session.status == "completed", events
         assert len(requests) == 2
-        # ContextInjector(trigger="everyTurn") appends ONE text block to the last user message
-        # (the tool-result turn) for this call only; every tool reply is still serialized.
+        # The steering message follows the whole tool-result turn as its own user message (Guide on
+        # before_model_call), and the ContextInjector folds the browser context into that last user message.
         internal, formatted = requests[1]
+        assert [next(iter(block)) for block in internal[-2]["content"]] == ["toolResult"] * tool_count
         last = internal[-1]["content"]
-        assert [next(iter(block)) for block in last] == ["toolResult"] * tool_count + ["text"]
-        assert last[-1]["text"].strip().startswith("Browser context: example.test\n\nBe brief")
+        assert last[0] == {"text": "[user] Be brief"}
+        assert last[-1]["text"].strip() == "Browser context: example.test"
         replies = [m for m in formatted if m.get("type", m.get("role")) in ("tool", "function_call_output")]
         assert len(replies) == tool_count
         assert "Browser context: example.test" in json.dumps(formatted)
@@ -847,11 +853,13 @@ def test_context_and_steering_retry_remain_ephemeral():
         assert session.status == "completed", events
         assert len(model.calls) == 3
         assert model.calls[1] == model.calls[2]
-        assert model.calls[2][-1]["content"][-1]["text"].strip() == "Private browser context\n\nBe brief"
-        assert all("toolResult" in block for block in model.calls[2][-1]["content"][:-1])
+        assert model.calls[2][-1]["content"][0] == {"text": "[user] Be brief"}
+        assert model.calls[2][-1]["content"][-1]["text"].strip() == "Private browser context"
+        assert all("toolResult" in block for block in model.calls[2][-2]["content"])
         assert len([event for event in events if event["type"] == "steering_applied"]) == 1
         assert "Private browser context" not in json.dumps(await session.snapshot())
-        assert "Be brief" not in json.dumps(session.agent.messages)
+        # The steering message reached the model once, through the retry, and the conversation keeps it.
+        assert json.dumps(session.agent.messages).count("Be brief") == 1
         cursor = session.sequence
         await manager.start("u", "context-retry", "next")
         await finished(session, cursor)

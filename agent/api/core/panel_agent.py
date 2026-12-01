@@ -1428,6 +1428,8 @@ def create_panel_agent(
                     session_manager=None,
                     checkpointing=False,
                     load_tools_from_directory=True,
+                    # The runtime's steering handler, so a message the user sends the running subagent reaches it.
+                    interventions=list(runtime.get("interventions", [])),
                 )
 
             panel_subagent = make_subagent(
@@ -1530,11 +1532,9 @@ def create_panel_agent(
             "aux_model": (build_model("perplexity", memory_aux_model_id(), None, hosted_tools=False)
                           if provider_api_key("perplexity") else None),
         }
-        if PANEL_INTERVENTIONS:
-            # strands_harness intervention sugar ("ask" | "smart" | policy | .cedar) onto the
-            # native Agent(interventions=...); ask=None parks flagged calls as interrupts.
-            from strands_harness.interventions import resolve_interventions
-            kwargs["interventions"] = resolve_interventions(PANEL_INTERVENTIONS)
+        # strands_harness intervention sugar ("ask" | "smart" | policy | .cedar) onto the
+        # native Agent(interventions=...); ask=None parks flagged calls as interrupts.
+        from strands_harness.interventions import resolve_interventions
         if context != "agentic":
             # Oversized tool results are stored on this user's session storage (namespaced
             # ``offloader``) and the native ``retrieve_offloaded_content`` tool reads them back.
@@ -1566,6 +1566,8 @@ def create_panel_agent(
             )
         kwargs.update(runtime)
         kwargs["plugins"] = [*plugins, *runtime.get("plugins", [])]
+        kwargs["interventions"] = [*(resolve_interventions(PANEL_INTERVENTIONS) if PANEL_INTERVENTIONS else []),
+                                   *runtime.get("interventions", [])]
         # Application hooks (e.g. browser availability) register before runtime hooks (order 200).
         kwargs["hooks"] = [*hooks, *runtime.get("hooks", [])]
         if repair_config.enabled:

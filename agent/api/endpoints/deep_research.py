@@ -204,6 +204,25 @@ async def set_deep_research_document(
     return meta
 
 
+class SteerRequest(BaseModel):
+    #: The agent to message, as the run's events name it: empty for the lead, ``subagent``, or a node's id.
+    agent: str = ""
+    message: str
+
+
+@router.post("/runs/{session_id}/steer")
+async def steer_deep_research_run(session_id: str, body: SteerRequest, user_id: str = "default") -> dict[str, object]:
+    """Send a message to one running agent of the run (404 when unknown, 409 when it has finished)."""
+    try:
+        event = await deep_research.steer_run(user_id=user_id, session_id=session_id, agent=body.agent,
+                                              message=body.message)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    if event is None:
+        raise HTTPException(status_code=404, detail="Deep Research run not found")
+    return event
+
+
 @router.post("/runs/{session_id}/cancel")
 async def cancel_deep_research_run(session_id: str, user_id: str = "default") -> deep_research.RunMeta:
     """Cancel an active run (404 when unknown)."""

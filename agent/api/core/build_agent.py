@@ -25,7 +25,7 @@ picked level when it offers it.
 default is the API process's cwd, i.e. this repository), ``builtin_plugins=["todos"]`` (``todo_write``, the Plan
 pane), ``skills=False``, ``memory`` every agent's (``dreaming.agent_memory``: the second brain and this agent's
 journal, folder ``build``), ``session=False`` (the runtime's ``ThreadSessionManager`` arrives in
-``agent_kwargs``), ``mcp_servers=None``, ``caching=False`` (pre-built models) and ``interventions=None``. The context
+``agent_kwargs``), ``mcp_servers=None``, ``caching=False`` (pre-built models) and only the runtime's ``interventions`` (its steering handler). The context
 modes are the panel composition's (``_context_kwargs``), so every Build thread saved before this module restores. The
 tools are the installed ``strands_tools`` ``shell`` and ``editor`` (the names the workbench reads,
 ``src/lib/build-insights.ts``), which ``BuildWorkspaceGuard`` defaults to the session's workspace, plus
@@ -272,7 +272,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
         session=False,
         skills=False,
         memory=brain_memory(user_id, "build"),
-        interventions=None,
+        interventions=agent_kwargs.pop("interventions", None),
         name="Ren Build Agent",
         description="Ren's Build Agent: builds software in the session's private workspace",
         storage=storage,

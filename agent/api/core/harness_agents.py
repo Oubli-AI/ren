@@ -138,6 +138,11 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     kwargs.setdefault("load_tools_from_directory", True)
     if plugins:
         kwargs["plugins"] = [*(kwargs.get("plugins") or []), *plugins]
+    if "interventions" in agent_kwargs:
+        # The specialist's own interventions, then the caller's (the panel's steering handler).
+        configured = kwargs.get("interventions")
+        own = [] if configured is None else configured if isinstance(configured, list) else [configured]
+        agent_kwargs = {**agent_kwargs, "interventions": [*own, *agent_kwargs["interventions"]]}
     return harness_factory(**{"callback_handler": None, **kwargs, **agent_kwargs})
 
 

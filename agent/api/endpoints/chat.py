@@ -400,6 +400,9 @@ class SessionControl(BaseModel):
 class SteeringRequest(SessionControl):
     message: str = Field(min_length=1)
     steering_id: Identifier | None = None
+    #: The running agent to message, as the stream names it (``subagent``, or a graph or swarm node's id); the
+    #: session's main agent when omitted.
+    agent: str | None = None
 
 
 #: The process's RepairService (bound by main.py's lifespan). Each panel agent gets its
@@ -982,7 +985,7 @@ async def get_session_events(
 async def steer_session(session_id: Identifier, control: SteeringRequest, request: Request):
     try:
         return await _manager(request).steer(control.user_id, session_id, control.message,
-                                             steering_id=control.steering_id)
+                                             steering_id=control.steering_id, agent=control.agent)
     except (RuntimeConflict, KeyError, ValueError) as error:
         raise _runtime_error(error) from error
 

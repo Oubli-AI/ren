@@ -9,6 +9,8 @@ picks from the lead's own (``strands.multiagent.spec``).
 
 - Session: one ``SnapshotSessionManager`` on the lead
   (https://strandsagents.com/docs/user-guide/concepts/agents/session-management/).
+- Steering: a message the user sends the lead or any running agent of its graphs, swarms and subagent reaches that
+  agent at its next model call, through Strands' ``Guide`` intervention (``core/user_steering.py``).
 - Streaming: the lead's ``stream_async`` events, each graph and swarm reaching it as its tool's stream, kept with the
   docs' own filter pattern (Event Serialization, https://strandsagents.com/docs/user-guide/concepts/streaming/).
 
@@ -72,6 +74,7 @@ from agent.api.core.panel_storage import get_user_session_storage
 from agent.api.core.panel_tools import installed_http_request
 from agent.api.core.render_ui_tool import render_workflow, workflow_block_html, workflow_graph
 from agent.api.core.threads import owner_uuid
+from agent.api.core.user_steering import ROOT, SUBAGENT, Steer, UserSteering
 from agent.api.core.web_tools import hosted_web_tools
 
 logger = logging.getLogger(__name__)
@@ -189,6 +192,9 @@ class _Run:
     events: list[JsonDict] = field(default_factory=list)
     changed: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task[None] | None = None
+    steering: UserSteering | None = None
+    #: The graph and swarm nodes started and not yet stopped, by node id.
+    running: set[str] = field(default_factory=set)
 
 
 _RUNS: dict[tuple[str, str], _Run] = {}
@@ -272,6 +278,7 @@ def build_squad_agent(
     depth: ResearchDepth,
     outcome: Outcome = DEFAULT_OUTCOME,
     on_application: Callable[[Application], None] | None = None,
+    steering: UserSteering | None = None,
 ) -> Agent:
     """The run's lead: a harness agent with Strands' ``graph`` and ``swarm`` tools, which forms its own team."""
     from agent.api.core.build_agent import _context_kwargs
@@ -331,6 +338,8 @@ def build_squad_agent(
         },
         builtin_plugins=[],
         caching=False,
+        # The graph, swarm and subagent children share the lead's handlers, so the user can message any of them.
+        interventions=None if steering is None else [steering],
         session=SnapshotSessionManager(
             session_id=session_id, storage=get_user_session_storage(user_id), save_latest_on="message"
         ),
@@ -443,6 +452,36 @@ async def _checkpoint(run: _Run) -> None:
         logger.warning("session_id=<%s> | deep research checkpoint not saved", run.meta["session_id"], exc_info=True)
 
 
+def _node_changes(event: Mapping[str, object]) -> list[tuple[str, str]]:
+    """The ``multiagent_node_start`` and ``multiagent_node_stop`` events in a kept event, however deep its tool
+    streams nest them, as (type, node id)."""
+    kind, node_id = event.get("type"), event.get("node_id")
+    if kind in ("multiagent_node_start", "multiagent_node_stop") and isinstance(node_id, str):
+        return [(str(kind), node_id)]
+    inner = event.get("event")
+    tool_stream = event.get("tool_stream_event")
+    if isinstance(tool_stream, Mapping):
+        inner = tool_stream.get("data")
+    return _node_changes(inner) if isinstance(inner, Mapping) else []
+
+
+def _expire(run: _Run, target: str | None = None) -> None:
+    """The messages an agent didn't read before it finished: one agent's, or, as the run ends, every agent's."""
+    if run.steering is None:
+        return
+    for steer in run.steering.take(target):
+        _append(run, {"type": "steering_expired", "id": steer.id, "agent": steer.target, "message": steer.message})
+
+
+def _track_nodes(run: _Run, event: Mapping[str, object]) -> None:
+    for kind, node_id in _node_changes(event):
+        if kind == "multiagent_node_start":
+            run.running.add(node_id)
+        else:
+            run.running.discard(node_id)
+            _expire(run, node_id)
+
+
 async def _execute(run: _Run, lead: Agent, task: str) -> None:
     saved_at = time.monotonic()
     # The save runs beside the stream, one at a time, so a slow bucket never holds the run's events.
@@ -454,6 +493,7 @@ async def _execute(run: _Run, lead: Agent, task: str) -> None:
                 if kept is None:
                     continue
                 _append(run, kept)
+                _track_nodes(run, kept)
                 if (checkpoint is None or checkpoint.done()) and time.monotonic() - saved_at > _SAVE_INTERVAL_SECONDS:
                     checkpoint = asyncio.create_task(_checkpoint(run))
                     saved_at = time.monotonic()
@@ -464,6 +504,8 @@ async def _execute(run: _Run, lead: Agent, task: str) -> None:
         logger.exception("session_id=<%s> | squad run failed", run.meta["session_id"])
         _finish(run, "failed", str(error) or type(error).__name__)
     finally:
+        run.running.clear()
+        _expire(run)
         await asyncio.to_thread(lead.cleanup)
         if checkpoint is not None:
             await checkpoint
@@ -524,10 +566,20 @@ async def start_run(
     def on_application(application: Application) -> None:
         run.meta["application"] = application.model_dump()
 
+    loop = asyncio.get_running_loop()
+
+    def on_delivered(target: str, steers: list[Steer]) -> None:
+        # Called on the thread the reading agent runs on; a background subagent runs on Strands' own loop.
+        for steer in steers:
+            event: JsonDict = {"type": "steering_applied", "id": steer.id, "agent": target, "message": steer.message}
+            loop.call_soon_threadsafe(_append, run, event)
+
+    run.steering = UserSteering(on_delivered)
     lead = build_squad_agent(
         session_id=session_id, user_id=user_id, model=model, depth=depth, outcome=outcome,
-        on_application=on_application,
+        on_application=on_application, steering=run.steering,
     )
+    run.steering.root = lead
     _RUNS[(user_id, session_id)] = run
     await _save(run)
     run.task = asyncio.create_task(_execute(run, lead, _task_text(query, context)))
@@ -689,6 +741,29 @@ async def stream_events(*, user_id: str, session_id: str, after: int = 0) -> Asy
             yield f"event: run\ndata: {json.dumps(run.meta)}\n\n"
             return
         await changed.wait()
+
+
+async def steer_run(*, user_id: str, session_id: str, agent: str, message: str) -> JsonDict | None:
+    """Send ``message`` to one running agent of the run: the lead (``agent`` empty), the ``subagent`` tool's child,
+    or a graph or swarm node by its id. It reads it at its next model call.
+
+    Raises:
+        ValueError: When the message is empty, or the run or that agent is no longer running.
+    """
+    if not message.strip():
+        raise ValueError("The message is empty.")
+    run = await _load(user_id, session_id)
+    if run is None:
+        return None
+    if not run.meta["active"] or run.steering is None:
+        raise ValueError("This run has finished.")
+    if agent not in (ROOT, SUBAGENT) and agent not in run.running:
+        raise ValueError(f"{agent} has finished.")
+    steer = Steer(uuid.uuid4().hex, agent, message)
+    run.steering.send(steer)
+    event: JsonDict = {"type": "steering_accepted", "id": steer.id, "agent": agent, "message": message}
+    _append(run, event)
+    return event
 
 
 async def cancel_run(*, user_id: str, session_id: str) -> RunMeta | None:
