@@ -1460,6 +1460,11 @@ ipcMain.on('screen-share:chosen', (event, requestId: unknown, sourceId: unknown)
 })
 
 async function pickScreenShareSource(win: BrowserWindow): Promise<Electron.DesktopCapturerSource | null> {
+  if (process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') === 'denied') {
+    // macOS lists no screen or window to an app it hasn't let record the screen; the switch is in this pane.
+    await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture')
+    return null
+  }
   const listed = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 480, height: 300 }, fetchWindowIcons: true })
   if (!listed.length || win.isDestroyed()) return null
   const sources: ScreenShareSource[] = listed.map((source) => ({
