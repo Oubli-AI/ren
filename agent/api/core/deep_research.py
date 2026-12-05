@@ -45,6 +45,7 @@ from strands.multiagent import Fixed
 from strands.multiagent.base import MultiAgentResult, NodeResult
 from strands.session import SnapshotSessionManager
 from strands.tools.mcp import MCPServerConfig
+from strands.types.content import ContentBlock
 from strands.types.exceptions import StorageError
 from strands.types.session import encode_bytes_values
 from strands.vended_plugins.skills import Skill
@@ -103,6 +104,8 @@ DEEP_RESEARCH_SKILLS_DIR: Final[Path] = (
 
 _RUNS_PREFIX: Final[str] = "deep_research/runs"
 _SAVE_INTERVAL_SECONDS: Final[float] = 5.0
+#: Fresh leads a run may start in a row after a model failure, as the panel runtime's default.
+_MAX_RECOVERIES: Final[int] = 2
 
 #: The files Ren reads from a run's workspace (``get_run``, ``report_document`` and the run page) and their formats.
 _REPORT_FILE: Final[str] = (
@@ -469,21 +472,38 @@ def _track_nodes(run: _Run, event: Mapping[str, object]) -> None:
             _expire(run, node_id)
 
 
-async def _execute(run: _Run, lead: Agent, task: str) -> None:
+async def _execute(run: _Run, lead: Agent, task: str, respawn: Callable[[], Agent]) -> None:
     saved_at = time.monotonic()
     # The save runs beside the stream, one at a time, so a slow bucket never holds the run's events.
     checkpoint: asyncio.Task[None] | None = None
+    prompt: str | list[ContentBlock] = task
+    recoveries = 0
     try:
-        async with lead:
-            async for event in lead.stream_async(task):
-                kept = filter_event(event)
-                if kept is None:
-                    continue
-                _append(run, kept)
-                _track_nodes(run, kept)
-                if (checkpoint is None or checkpoint.done()) and time.monotonic() - saved_at > _SAVE_INTERVAL_SECONDS:
-                    checkpoint = asyncio.create_task(_checkpoint(run))
-                    saved_at = time.monotonic()
+        while True:
+            try:
+                async with lead:
+                    async for event in lead.stream_async(prompt):
+                        if "message" in event:
+                            recoveries = 0
+                        kept = filter_event(event)
+                        if kept is None:
+                            continue
+                        _append(run, kept)
+                        _track_nodes(run, kept)
+                        if (checkpoint is None or checkpoint.done()) and time.monotonic() - saved_at > _SAVE_INTERVAL_SECONDS:
+                            checkpoint = asyncio.create_task(_checkpoint(run))
+                            saved_at = time.monotonic()
+                break
+            except Exception as error:
+                # Strands' retry strategy retries throttling only; any other model failure gets a fresh lead on the
+                # same session, which the SnapshotSessionManager restores on construction, and [] continues it.
+                if recoveries == _MAX_RECOVERIES:
+                    raise
+                recoveries += 1
+                logger.warning("session_id=<%s>, recovery=<%d/%d>, error=<%s> | respawning the squad lead",
+                               run.meta["session_id"], recoveries, _MAX_RECOVERIES, error)
+                await asyncio.to_thread(lead.cleanup)
+                lead, prompt = respawn(), []
         _finish(run, "completed", None)
     except asyncio.CancelledError:
         _finish(run, "cancelled", None)
@@ -529,7 +549,6 @@ async def start_run(
         raise ValueError("No model provider is configured for Squad.")
     chosen_provider, chosen_model = selection
     session_id = f"dr-{uuid.uuid4().hex[:16]}"
-    model = build_research_model(chosen_provider, chosen_model, reasoning_effort)
     created = _now()
     run = _Run(
         meta={
@@ -562,14 +581,19 @@ async def start_run(
             loop.call_soon_threadsafe(_append, run, event)
 
     run.steering = UserSteering(on_delivered)
-    lead = build_squad_agent(
-        session_id=session_id, user_id=user_id, model=model, depth=depth, outcome=outcome,
-        on_application=on_application, steering=run.steering,
-    )
-    run.steering.root = lead
+
+    def lead_agent() -> Agent:
+        lead = build_squad_agent(
+            session_id=session_id, user_id=user_id, model=build_research_model(chosen_provider, chosen_model, reasoning_effort),
+            depth=depth, outcome=outcome, on_application=on_application, steering=run.steering,
+        )
+        run.steering.root = lead
+        return lead
+
+    lead = lead_agent()
     _RUNS[(user_id, session_id)] = run
     await _save(run)
-    run.task = asyncio.create_task(_execute(run, lead, _task_text(query, context)))
+    run.task = asyncio.create_task(_execute(run, lead, _task_text(query, context), lead_agent))
     return run.meta
 
 

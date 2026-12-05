@@ -226,8 +226,8 @@ async def test_a_build_outcome_needs_the_computer_a_mobile_app_an_account_and_th
         listeners.append(kwargs["on_application"])
         return build(**kwargs)
 
-    async def hold(run: Any, lead: Agent, task: str) -> None:
-        del run, lead, task
+    async def hold(run: Any, lead: Agent, task: str, respawn: Any) -> None:
+        del run, lead, task, respawn
 
     monkeypatch.setattr(deep_research, "build_squad_agent", capture)
     monkeypatch.setattr(deep_research, "_execute", hold)
@@ -238,6 +238,50 @@ async def test_a_build_outcome_needs_the_computer_a_mobile_app_an_account_and_th
                                     created_at=1.0)
     listeners[0](app)
     assert meta.get("application") == app.model_dump()
+
+
+class FailsOnceModel(ScriptedModel):
+    """The lead's first model call after its graph fails, as a provider's 503 would."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.failed = False
+
+    async def stream(
+        self,
+        messages: Any,
+        tool_specs: list[Any] | None = None,
+        system_prompt: str | None = None,
+        **kwargs: Any,
+    ) -> AsyncIterator[StreamEvent]:
+        if not self.failed and "graph" in {spec["name"] for spec in tool_specs or ()} and self.nodes:
+            self.failed = True
+            raise RuntimeError("503 Service Unavailable")
+        async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+            yield event
+
+
+@pytest.mark.asyncio
+async def test_a_model_failure_respawns_the_lead_on_the_same_session(
+    isolated: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = FailsOnceModel()
+    leads: list[Agent] = []
+    build = deep_research.build_squad_agent
+
+    def capture(**kwargs: Any) -> Agent:
+        leads.append(build(**kwargs))
+        return leads[-1]
+
+    monkeypatch.setattr(deep_research, "build_squad_agent", capture)
+    monkeypatch.setattr(deep_research, "build_model", lambda *args, **kwargs: model)
+    monkeypatch.setattr(deep_research, "resolve_selection", lambda *args: ("gemini", "scripted"))
+    meta = await deep_research.start_run(user_id="u1", query="Grid storage", depth="fast")
+    run = await _wait_until_done("u1", meta["session_id"])
+    assert run["status"] == "completed" and model.failed and len(leads) == 2
+    # The graph ran once: the fresh lead restored it from the session and went on from there.
+    assert model.nodes == ["researcher", "writer"]
+    assert any("toolResult" in block for message in leads[1].messages for block in message["content"])
 
 
 @pytest.mark.asyncio
