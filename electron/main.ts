@@ -1024,7 +1024,7 @@ const repairSurface = new RepairSurface({
 })
 
 // Floats beside System Settings while macOS keeps Ren from recording the screen (electron/screen-access-surface.ts).
-const screenAccessSurface = new ScreenAccessSurface(join(__dirname, 'screen-access-preload.js'))
+const screenAccessSurface = new ScreenAccessSurface(join(__dirname, 'screen-access-preload.js'), () => renAppIconFile())
 
 const contextSurface = new ContextSurface({
   window: () => mainWindow,
@@ -1537,11 +1537,16 @@ function openMainWindow(): Promise<void> {
   return openingMainWindow
 }
 
-/** The Ren mark in the macOS Dock: dev and `npm run start` run the stock Electron bundle, whose icon is Electron's. */
+/** Ren's app icon: dev and `npm run start` run the stock Electron bundle, whose icon is Electron's. */
+function renAppIconFile(): string | undefined {
+  return [join(app.getAppPath(), 'public', 'ren-app-icon.png'), join(__dirname, '../renderer/ren-app-icon.png')]
+    .find((candidate) => existsSync(candidate))
+}
+
+/** The Ren mark in the macOS Dock. */
 function setDockIcon() {
   if (process.platform !== 'darwin' || !app.dock) return
-  const file = [join(app.getAppPath(), 'public', 'ren-app-icon.png'), join(__dirname, '../renderer/ren-app-icon.png')]
-    .find((candidate) => existsSync(candidate))
+  const file = renAppIconFile()
   if (file) app.dock.setIcon(nativeImage.createFromPath(file))
 }
 

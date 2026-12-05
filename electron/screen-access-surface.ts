@@ -68,7 +68,11 @@ export class ScreenAccessSurface {
   private watch: NodeJS.Timeout | null = null
   private icon: NativeImage | null = null
 
-  constructor(private readonly preload: string) {
+  constructor(
+    private readonly preload: string,
+    /** Ren's own icon, shown and dragged in place of the bundle's (Electron's when run from source). */
+    private readonly renIcon: () => string | undefined,
+  ) {
     ipcMain.on('screen-access:drag', (event) => {
       const bundle = appBundle()
       if (!this.win || event.sender !== this.win.webContents || !bundle || !this.icon) return
@@ -87,7 +91,8 @@ export class ScreenAccessSurface {
       this.win.moveTop()
       return
     }
-    this.icon ??= await nativeImage.createThumbnailFromPath(bundle, { width: 128, height: 128 })
+    const renIcon = this.renIcon()
+    this.icon ??= renIcon ? nativeImage.createFromPath(renIcon) : await nativeImage.createThumbnailFromPath(bundle, { width: 128, height: 128 })
     const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
     const surfaceSession = session.fromPartition(PARTITION)
     surfaceSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
@@ -138,7 +143,7 @@ export class ScreenAccessSurface {
     this.watch = setInterval(() => {
       if (systemPreferences.getMediaAccessStatus('screen') !== 'denied') this.close()
     }, 1000)
-    await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(HTML.replace('{{icon}}', this.icon.toDataURL()))}`)
+    await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(HTML.replace('{{icon}}', this.icon.resize({ width: 128, height: 128 }).toDataURL()))}`)
   }
 
   close(): void {
