@@ -219,6 +219,38 @@ def test_native_a2a_durable_restart_task_and_user_isolation(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_a_model_failure_respawns_the_task_agent_on_the_same_session(monkeypatch):
+    configured(monkeypatch)
+
+    class FailingModel(OfflineModel):
+        async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+            self.calls.append({"messages": list(messages), "tools": tool_specs or [], "prompt": system_prompt})
+            raise RuntimeError("503 Service Unavailable")
+            yield  # pragma: no cover
+
+    async def scenario():
+        db = Database()
+        owner, issue = db.service()
+        models = []
+
+        def model_factory(provider, model_id, **kwargs):
+            model = FailingModel() if not models else OfflineModel('task reply')
+            models.append(model)
+            return model
+
+        runtime = IssueAgentRuntime(model_factory)
+        record = await runtime.start(owner, issue, 'finish the task')
+        await asyncio.gather(*(run.task for run in runtime.active.values()))
+        assert db.runs[record['run']['id']]['status'] == 'completed'
+        assert db.runs[record['run']['id']]['output'] == 'task reply'
+        # The fresh agent restored the failed turn from the session and was told why it took over.
+        sent = json.dumps(models[1].calls[0]['messages'])
+        assert sent.count('finish the task') == 1 and 'The previous model call failed.' in sent
+        await runtime.shutdown()
+
+    asyncio.run(scenario())
+
+
 def test_concurrency_cancel_and_interrupted_recovery(monkeypatch):
     configured(monkeypatch)
 

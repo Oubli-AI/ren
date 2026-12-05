@@ -40,6 +40,7 @@ from typing import Any
 from strands import tool
 from strands.bidi import BidiAgent
 from strands.tools.loader import load_tools_from_module
+from strands.types.content import Messages
 from strands.types.tools import AgentTool
 
 from agent.api.core import config
@@ -200,6 +201,7 @@ def create_live_agent(
     emit: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     session_id: str | None = None,
     context: str = "",
+    messages: Messages | None = None,
 ) -> tuple[BidiAgent, str]:
     """``BidiAgent(tools=[browser MCPClient, *tools])``; the registry owns the client's lifecycle.
 
@@ -250,7 +252,7 @@ def create_live_agent(
     if hooks:
         session_kwargs["hooks"] = hooks
     try:
-        agent = BidiAgent(model=model, tools=[client, *tools, *music_tools],
+        agent = BidiAgent(model=model, tools=[client, *tools, *music_tools], messages=messages,
                           system_prompt=live_system_prompt(browser) + music_addendum + (f"\n\n{context}" if context else ""),
                           **session_kwargs)
     except BaseException:

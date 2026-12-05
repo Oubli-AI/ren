@@ -745,11 +745,14 @@ def test_provider_failure_preserves_history_and_error_across_reload(failure_call
             tool_calls.append("done")
             return "done"
 
-        async def fail_once(count):
-            if count == failure_call:
+        down = [True]
+
+        async def fail_while_down(count):
+            # Down from ``failure_call`` on: the first attempt and both fresh agents fail.
+            if count >= failure_call and down[0]:
                 raise RuntimeError("503 Service Unavailable")
 
-        model = OfflineModel(tools=("work",), on_call=fail_once)
+        model = OfflineModel(tools=("work",), on_call=fail_while_down)
         manager = manager_for(factory_for(model, tools=[work]))
         session = await manager.start("u", "provider-failure", "go")
         events = await finished(session)
@@ -761,6 +764,7 @@ def test_provider_failure_preserves_history_and_error_across_reload(failure_call
         assert tool_calls == (["done"] if failure_call == 2 else [])
         await manager.shutdown()
 
+        down[0] = False
         restored_manager = PanelRuntimeManager(factory=manager.factory, storage_factory=manager.storage_factory)
         restored = await restored_manager.get("u", "provider-failure")
         assert restored.messages == before["messages"]
@@ -1378,6 +1382,26 @@ def test_model_timeout_respawns_on_the_same_session():
         assert session.status == "completed" and len(agents) == 2
         assert not [e for e in events if e["type"] == "error"]
         assert "timed out" in _injected_text(model)
+        await manager.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_any_provider_failure_respawns_on_the_same_session():
+    async def scenario():
+        agents = []
+
+        async def fail_once(count):
+            if count == 1:
+                raise RuntimeError("503 Service Unavailable")
+
+        model = OfflineModel(on_call=fail_once)
+        manager = manager_for(factory_for(model, constructed=agents))
+        session = await manager.start("u", "provider-503", "go")
+        events = await finished(session)
+        assert session.status == "completed" and len(agents) == 2
+        assert not [e for e in events if e["type"] == "error"]
+        assert "model call failed (503 Service Unavailable)" in _injected_text(model)
         await manager.shutdown()
 
     asyncio.run(scenario())

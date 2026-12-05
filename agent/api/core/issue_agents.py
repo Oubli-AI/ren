@@ -29,10 +29,12 @@ from strands.vended_plugins.goal import GoalLoop, JudgeConfig
 from strands.hooks import HookProvider, HookRegistry
 from strands.hooks.events import BeforeToolCallEvent, AfterToolCallEvent
 
+from agent.api.core import config as app_config
 from agent.api.core.dreaming import INDEX_INJECTION, MEMORY_PROTOCOL, agent_memory, brain_memory
 from agent.api.core.issue_agent_storage import IssueA2ATaskStore, IssueAgentStorage
 from agent.api.core.media_understanding import CONTEXT_READING
 from agent.api.core.panel_agent import build_model, default_selection
+from agent.api.core.panel_runtime import RECOVERY_NOTE
 from agent.api.core.projects import IssueScope, ProjectIdentity, ProjectService, ScopedIssueService
 
 logger = logging.getLogger(__name__)
@@ -617,36 +619,53 @@ class IssueAgentRuntime:
                 return A2AServer(agent_factory=factory, task_store=IssueA2ATaskStore(storage),
                                  enable_a2a_compliant_streaming=True, max_contexts=1)
 
-            active.server = await asyncio.to_thread(build)
-            if active.cancel_requested:
-                state = "canceled"
-                return
-            params = MessageSendParams(message=Message(role="user", message_id=run["id"], context_id=agent_record["id"],
-                parts=[Part(root=TextPart(text=run["message"]))]))
-            # Use the native A2A request handler/executor, not a replacement SDK loop.
-            last_flush = 0.0
-            async for event in active.server.request_handler.on_message_send_stream(params):
-                if isinstance(event, Task):
-                    active.native_id = event.id
-                    if active.cancel_requested:
-                        await active.server.request_handler.on_cancel_task(TaskIdParams(id=event.id))
-                if isinstance(event, TaskArtifactUpdateEvent):
-                    text = "".join(part.root.text for part in event.artifact.parts if isinstance(part.root, TextPart))
-                    aid = event.artifact.artifact_id
-                    artifacts[aid] = artifacts.get(aid, "") + text if event.append else text
-                    output = "\n\n".join(artifacts.values())
-                    now = asyncio.get_running_loop().time()
-                    if now - last_flush >= 0.15:
-                        await self._save(active, {"output": output})
-                        last_flush = now
-                if isinstance(event, TaskStatusUpdateEvent):
-                    native_state = event.status.state.value
-                    if native_state in {"completed", "canceled", "failed"}:
-                        state = native_state
-                    elif event.final:
-                        state = "failed"
-                    if state == "failed" and event.final:
-                        error = "Agent execution failed or requires unsupported input. Review the issue before retrying."
+            # The A2A executor turns an agent's exception into a failed task. Strands' retry strategy retries
+            # throttling only, so any other model failure gets a fresh agent: build() makes it on the same
+            # SnapshotSessionManager, which restores the snapshot the failed invocation saved on construction.
+            prompt_text, message_id = run["message"], run["id"]
+            for recovery in range(app_config.PANEL_RUN_MAX_RECOVERIES + 1):
+                active.server = await asyncio.to_thread(build)
+                if active.cancel_requested:
+                    state = "canceled"
+                    return
+                state, error = "failed", None
+                params = MessageSendParams(message=Message(role="user", message_id=message_id, context_id=agent_record["id"],
+                    parts=[Part(root=TextPart(text=prompt_text))]))
+                # Use the native A2A request handler/executor, not a replacement SDK loop.
+                last_flush = 0.0
+                async for event in active.server.request_handler.on_message_send_stream(params):
+                    if isinstance(event, Task):
+                        active.native_id = event.id
+                        if active.cancel_requested:
+                            await active.server.request_handler.on_cancel_task(TaskIdParams(id=event.id))
+                    if isinstance(event, TaskArtifactUpdateEvent):
+                        text = "".join(part.root.text for part in event.artifact.parts if isinstance(part.root, TextPart))
+                        aid = event.artifact.artifact_id
+                        artifacts[aid] = artifacts.get(aid, "") + text if event.append else text
+                        output = "\n\n".join(artifacts.values())
+                        now = asyncio.get_running_loop().time()
+                        if now - last_flush >= 0.15:
+                            await self._save(active, {"output": output})
+                            last_flush = now
+                    if isinstance(event, TaskStatusUpdateEvent):
+                        native_state = event.status.state.value
+                        if native_state in {"completed", "canceled", "failed"}:
+                            state = native_state
+                        elif event.final:
+                            state = "failed"
+                        if state == "failed" and event.final:
+                            error = "Agent execution failed or requires unsupported input. Review the issue before retrying."
+                if state != "failed" or active.cancel_requested or recovery == app_config.PANEL_RUN_MAX_RECOVERIES:
+                    break
+                logger.warning("run=<%s>, recovery=<%d/%d> | respawning the task agent on the same session",
+                               run["id"], recovery + 1, app_config.PANEL_RUN_MAX_RECOVERIES)
+                for spent in agents:
+                    await asyncio.to_thread(spent.cleanup)
+                agents.clear()
+                active.native_id = None
+                prompt_text = RECOVERY_NOTE.format(what="The previous model call failed.", attempt=recovery + 1,
+                                                   limit=app_config.PANEL_RUN_MAX_RECOVERIES, tools="")
+                message_id = f"{run['id']}-recovery-{recovery + 1}"
             # Explicit native flush: persistence errors must not become a successful run.
             await session.save_snapshot(agents[0], is_latest=True)
             if active.cancel_requested:

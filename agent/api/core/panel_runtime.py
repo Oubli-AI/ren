@@ -117,6 +117,7 @@ RECOVERY_TOOL_NOTE = (
 RECOVERY_REASONS = {
     "stall": "{detail}; the previous attempt was stopped.",
     "timeout": "The previous model call timed out ({detail}).",
+    "error": "The previous model call failed ({detail}).",
     "restart": "{detail}",
     "overflow": "The previous model call exceeded the model's context window; the reference context "
                 "attached to this request was shortened to fit.",
@@ -870,11 +871,10 @@ class SessionRun:
                         raise
                     recovery = ("overflow", overflow)
                 except Exception as failure:
-                    # Timeouts reach here after the native retry strategy's attempts.
-                    # NIM timeouts indicate a stalled NVCF container and must surface immediately without respawning.
-                    if not is_model_timeout(failure) or self.selection.get("provider") == "nim" or not self._can_recover():
+                    # Any model or provider failure, after the native retry strategy's attempts, gets a fresh agent.
+                    if not self._can_recover():
                         raise
-                    recovery = ("timeout", failure)
+                    recovery = ("timeout" if is_model_timeout(failure) else "error", failure)
             async with self._lock:
                 self.status = "finishing"
             await self._announce_repair_proposal()

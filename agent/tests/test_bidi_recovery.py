@@ -1,0 +1,50 @@
+"""The Live socket starts a fresh BidiAgent when a run fails, carrying the conversation."""
+
+from types import SimpleNamespace
+from typing import Any
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from agent.api.endpoints import bidi
+
+
+class FakeLive:
+    def __init__(self, messages: list[dict[str, Any]] | None, fails: bool) -> None:
+        self.messages = list(messages or [])
+        self.fails = fails
+        self.tool_names: list[str] = []
+        self.tool_registry = SimpleNamespace(cleanup=lambda: None)
+
+    async def run(self, *, inputs: Any, outputs: Any) -> None:
+        self.messages.append({"role": "user", "content": [{"text": "hello"}]})
+        if self.fails:
+            raise RuntimeError("Live provider error")
+
+
+def test_a_failed_live_run_continues_on_a_fresh_agent_with_the_conversation(monkeypatch) -> None:
+    built: list[tuple[FakeLive, dict[str, Any]]] = []
+
+    def create(*args: Any, **kwargs: Any) -> tuple[FakeLive, str]:
+        agent = FakeLive(kwargs.get("messages"), fails=not built)
+        built.append((agent, kwargs))
+        return agent, "browser"
+
+    async def nothing(*args: Any) -> str:
+        return ""
+
+    monkeypatch.setattr(bidi, "create_live_agent", create)
+    monkeypatch.setattr(bidi, "local_origin", lambda websocket: True)
+    monkeypatch.setattr(bidi, "index_block", nothing)
+    monkeypatch.setattr(bidi, "close_live_music", nothing)
+    monkeypatch.setattr(bidi, "live_id_of", lambda agent: "live-1")
+    monkeypatch.setattr(bidi, "live_model", lambda model, voice: None)
+    app = FastAPI()
+    app.include_router(bidi.router)
+    with TestClient(app).websocket_connect("/bidi") as socket:
+        socket.send_json({"type": "context", "context": {}})
+        assert socket.receive_json()["type"] == "ready"
+    assert len(built) == 2
+    # No thread, so nothing was saved: the fresh agent gets the failed one's conversation as messages.
+    assert built[1][1]["messages"] == [{"role": "user", "content": [{"text": "hello"}]}]
+    assert built[1][0].messages[-1] == {"role": "user", "content": [{"text": "hello"}]}

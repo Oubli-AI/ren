@@ -143,10 +143,36 @@ async def bidi(
                 "code": "browser_tools_unavailable",
                 "message": f"The Electron MCP server ({prefix}) connected but published no tools.",
             })
-        await agent.run(
-            inputs=[LiveSocketInput(websocket, pending)],
-            outputs=[WebSocketOutput(websocket)],
-        )
+        recoveries, kept = 0, len(agent.messages)
+        while True:
+            try:
+                await agent.run(
+                    inputs=[LiveSocketInput(websocket, pending)],
+                    outputs=[WebSocketOutput(websocket)],
+                )
+                break
+            except WebSocketDisconnect:
+                raise
+            except Exception as error:
+                # BidiAgent already replaces its connection on a timeout or the provider's limit, keeping the
+                # history (bidi docs, Connection restarts); any other failure gets a fresh agent: a thread's
+                # restores from its session manager, an unsaved conversation is handed over as messages.
+                if len(agent.messages) > kept:
+                    recoveries = 0
+                if recoveries == config.PANEL_RUN_MAX_RECOVERIES:
+                    raise
+                recoveries += 1
+                logger.warning("session=<%s>, recovery=<%d/%d>, error=<%s> | respawning the Live agent",
+                               thread_id, recoveries, config.PANEL_RUN_MAX_RECOVERIES, error)
+                messages = None if thread_id else agent.messages
+                await close_live_music(agent)
+                agent.tool_registry.cleanup()
+                agent, prefix = create_live_agent(
+                    live_model(model, voice), user_id or "default", agent_scope or "panel", browser,
+                    emit=_music_emitter(websocket), session_id=thread_id or None, messages=messages,
+                    context="\n\n".join(part for part in (context, await index_block(user_id or "default")) if part),
+                )
+                pending, kept = [], len(agent.messages)
     except WebSocketDisconnect:
         end_reason = "the app disconnected"
     except Exception as error:
