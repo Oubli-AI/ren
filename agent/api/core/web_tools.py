@@ -40,8 +40,27 @@ APIFY_TOOL_NAMES: tuple[str, ...] = ("places_search",)
 OLOSTEP_PREFIX = "olostep"
 APIFY_PREFIX = "apify"
 
+#: The Apify tools every agent carries: Apify's own Actor workflow (``call-actor``'s description: search-actors to find
+#: an Actor, fetch-actor-details for its input schema, call-actor to run it, get-actor-run and get-dataset-items for
+#: the results, send-server-actor-request for a Server Actor). call-actor runs any Actor, so the URL's Actors stay
+#: usable. The server's full list (61 tools, ~522,000 characters of schemas, ~130,000 tokens) went with every model
+#: call of every agent (measured 2026-12-05); its other tools are the catalog server ``apify`` (``APIFY_SERVER``).
+APIFY_CORE_TOOLS: tuple[str, ...] = (
+    "search-actors", "fetch-actor-details", "call-actor", "get-actor-run", "get-dataset-items",
+    "send-server-actor-request",
+)
+#: The tool catalog's name for the rest of Apify's tools, staged with ``tool_catalog(action="load", name="apify")``.
+APIFY_SERVER = "apify"
+#: Told to an agent that can stage it (the panel composition).
+APIFY_PROMPT = f"""
+
+## Apify
+apify_search-actors finds an Actor, apify_fetch-actor-details gives its input schema and apify_call-actor runs any Actor
+(results: apify_get-actor-run, apify_get-dataset-items). Apify's other tools (each listed Actor's own tool, runs,
+storage, tasks, schedules, builds, versions, the Apify API) load once with tool_catalog(action="load", name="{APIFY_SERVER}")."""
+
 _olostep = HostedMCP(OLOSTEP_PREFIX)
-_apify = HostedMCP(APIFY_PREFIX)
+_apify = HostedMCP(APIFY_PREFIX, tool_filters={"allowed": list(APIFY_CORE_TOOLS)})
 FIRECRAWL_PREFIX = "firecrawl"
 
 _olostep = HostedMCP(OLOSTEP_PREFIX)
@@ -236,6 +255,29 @@ def web_tools() -> list[AgentTool]:
         tools.append(bright_data.bright_data)
     tools.extend(hosted_web_tools())
     return tools
+
+
+def apify_server_config() -> dict[str, dict[str, object]]:
+    """The tool catalog's entry for the rest of Apify's tools, or nothing without ``APIFY_TOKEN`` and ``APIFY_MCP_URL``."""
+    if not (app_config.APIFY_TOKEN and app_config.APIFY_MCP_URL):
+        return {}
+    return {APIFY_SERVER: {"url": app_config.APIFY_MCP_URL,
+                           "headers": {"Authorization": f"Bearer {app_config.APIFY_TOKEN}"}}}
+
+
+def apify_client_factory() -> Any:
+    """Factory for an unstarted ``MCPClient`` on Apify's server: its tools under ``apify_``, minus the core ones every
+    agent already has (``APIFY_CORE_TOOLS``), so staging it adds only the others."""
+    from strands.tools.mcp import MCPClient
+    from strands.tools.mcp.mcp_tasks import DEFAULT_TASK_CONFIG
+
+    def factory() -> MCPClient:
+        config = apify_server_config()[APIFY_SERVER]
+        return MCPClient(url=str(config["url"]), headers=dict(config["headers"]),  # type: ignore[arg-type]
+                         prefix=APIFY_PREFIX, tool_filters={"rejected": list(APIFY_CORE_TOOLS)},
+                         tasks_config=DEFAULT_TASK_CONFIG)
+
+    return factory
 
 
 def hosted_web_tools() -> list[AgentTool]:

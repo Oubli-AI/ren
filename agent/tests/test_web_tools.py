@@ -69,3 +69,93 @@ def test_olostep_api_calls_only_documented_endpoints(keys: pytest.MonkeyPatch) -
     assert refused["status"] == "error" and "not a documented Olostep endpoint" in refused["content"][0]["text"]
     assert asyncio.run(web.olostep_api("PATCH", "/v1/scrapes/x"))["status"] == "error"
     assert web.is_web_tool("olostep_api")
+
+
+@pytest.fixture
+def apify_like_server():
+    """A real Streamable HTTP MCP server named like Apify's: its generic Actor tools, a management tool and an Actor's tool."""
+    import socket
+    import threading
+    import time
+
+    import uvicorn
+    from fastmcp import FastMCP
+
+    server = FastMCP("apify-like")
+    seen: dict[str, str] = {}
+    def echo(query: str = "") -> str:
+        return query
+
+    for name in (*web.APIFY_CORE_TOOLS, "create-schedule", "apify--website-content-crawler"):
+        server.tool(echo, name=name)
+
+    app = server.http_app(path="/")
+
+    async def remember(scope, receive, send):
+        if scope["type"] == "http":
+            seen["authorization"] = dict(scope["headers"]).get(b"authorization", b"").decode()
+        await app(scope, receive, send)
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    uv = uvicorn.Server(uvicorn.Config(remember, host="127.0.0.1", port=port, log_level="warning", lifespan="on"))
+    thread = threading.Thread(target=uv.run, daemon=True)
+    thread.start()
+    while not uv.started:
+        time.sleep(0.02)
+    try:
+        yield f"http://127.0.0.1:{port}/", seen
+    finally:
+        uv.should_exit = True
+        thread.join(5)
+
+
+def test_apify_lists_only_its_actor_workflow_on_every_agent(keys: pytest.MonkeyPatch, apify_like_server) -> None:
+    url, seen = apify_like_server
+    keys.setattr(app_config, "APIFY_TOKEN", "apify-token")
+    keys.setattr(app_config, "APIFY_MCP_URL", url)
+    keys.setattr(web, "_apify", web.HostedMCP(web.APIFY_PREFIX, tool_filters={"allowed": list(web.APIFY_CORE_TOOLS)}))
+    try:
+        names = [t.tool_name for t in web.web_tools()]
+    finally:
+        web._apify._client.stop(None, None, None)  # pyright: ignore[reportPrivateUsage, reportOptionalMemberAccess]
+    assert names == ["places_search", *(f"apify_{name}" for name in web.APIFY_CORE_TOOLS)]
+    assert seen["authorization"] == "Bearer apify-token"
+
+
+def test_apify_catalog_server_stages_the_rest(keys: pytest.MonkeyPatch, apify_like_server) -> None:
+    url, _ = apify_like_server
+    assert web.apify_server_config() == {}
+    keys.setattr(app_config, "APIFY_TOKEN", "apify-token")
+    keys.setattr(app_config, "APIFY_MCP_URL", url)
+    assert web.apify_server_config() == {
+        "apify": {"url": url, "headers": {"Authorization": "Bearer apify-token"}}}
+    client = web.apify_client_factory()()
+    with client:
+        names = sorted(t.tool_name for t in client.list_tools_sync())
+    assert names == ["apify_apify--website-content-crawler", "apify_create-schedule"]
+    assert 'tool_catalog(action="load", name="apify")' in web.APIFY_PROMPT
+
+
+def test_compression_starts_at_the_token_budget_on_large_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    from strands.models.openai import OpenAIModel
+    from strands.models.routing import ModelRouter, RoutingCandidate
+
+    from agent.api.core import panel_agent
+
+    def model(window: int | None) -> OpenAIModel:
+        built = OpenAIModel(client_args={"api_key": "unused"}, model_id="m")
+        if window is not None:
+            built.update_config(context_window_limit=window)
+        return built
+
+    monkeypatch.setattr(panel_agent, "PANEL_CONTEXT_COMPRESSION_THRESHOLD", 0.87)
+    monkeypatch.setattr(panel_agent, "PANEL_CONTEXT_BUDGET_TOKENS", 128_000)
+    assert panel_agent.compression_threshold(model(1_048_576)) == 128_000 / 1_048_576
+    assert panel_agent.compression_threshold(model(128_000)) == 0.87
+    assert panel_agent.compression_threshold(model(None)) == 0.87
+    router = ModelRouter([RoutingCandidate(model(1_048_576)), RoutingCandidate(model(1_048_576))])
+    assert panel_agent.compression_threshold(router) == 128_000 / 1_048_576
+    monkeypatch.setattr(panel_agent, "PANEL_CONTEXT_BUDGET_TOKENS", 0)
+    assert panel_agent.compression_threshold(model(1_048_576)) == 0.87
