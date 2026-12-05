@@ -36,6 +36,7 @@ import {
 } from '../src/lib/tab-split'
 import { ContextSurface, contextSurfaceEntry, type ContextSurfaceSnapshot } from './context-surface'
 import { RepairSurface, surfaceEntry, type RepairSurfaceState } from './repair-surface'
+import { ScreenAccessSurface } from './screen-access-surface'
 import { SplitDropSurface } from './split-drop-surface'
 import { applyWindowMaterial } from './window-material'
 
@@ -1022,6 +1023,9 @@ const repairSurface = new RepairSurface({
   preload: join(__dirname, 'repair-surface-preload.js'),
 })
 
+// Floats beside System Settings while macOS keeps Ren from recording the screen (electron/screen-access-surface.ts).
+const screenAccessSurface = new ScreenAccessSurface(join(__dirname, 'screen-access-preload.js'))
+
 const contextSurface = new ContextSurface({
   window: () => mainWindow,
   contentBounds: () => calculateWebContentsViewBounds(),
@@ -1461,8 +1465,10 @@ ipcMain.on('screen-share:chosen', (event, requestId: unknown, sourceId: unknown)
 
 async function pickScreenShareSource(win: BrowserWindow): Promise<Electron.DesktopCapturerSource | null> {
   if (process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') === 'denied') {
-    // macOS lists no screen or window to an app it hasn't let record the screen; the switch is in this pane.
+    // macOS lists no screen or window to an app it hasn't let record the screen; the switch is in this pane, and
+    // the helper beside it holds Ren's icon to drag into the list.
     await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture')
+    await screenAccessSurface.show()
     return null
   }
   const listed = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 480, height: 300 }, fetchWindowIcons: true })
