@@ -23,6 +23,11 @@ const electronAPI = {
   setTheme: (theme: 'light' | 'dark' | 'glass' | 'system') =>
     ipcRenderer.invoke('set-theme', theme),
 
+  defaultBrowser: {
+    get: (): Promise<boolean> => ipcRenderer.invoke('default-browser:get'),
+    set: (): Promise<boolean> => ipcRenderer.invoke('default-browser:set'),
+  },
+
   onDeepLink: (callback: (url: string) => void) => {
     const handler = (_: unknown, url: string) => callback(url)
     ipcRenderer.on('deep-link', handler)

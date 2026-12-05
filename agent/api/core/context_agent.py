@@ -231,7 +231,9 @@ def context_agent_prompt(user_id: str) -> str:
         )
     if app_config.COMPUTER_MCP_URL and app_config.COMPUTER_MCP_TOKEN:
         prompt += OPENCODE_PROMPT.replace("{user_id}", user_id)
-    return prompt
+    from agent.api.core.ren_mcp import local_prompt_section
+
+    return prompt + local_prompt_section()
 
 
 class Interest(BaseModel):

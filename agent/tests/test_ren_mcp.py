@@ -2,6 +2,8 @@
 
 import asyncio
 import socket
+import threading
+import time
 
 import pytest
 import uvicorn
@@ -125,4 +127,58 @@ def test_the_phone_is_in_the_catalog_and_the_prompt_only_when_a_hub_is_set(monke
     client = ren_mcp.hub_client_factory()()
     # The phone's tools carry its prefix; the hub's copy of this desktop's own tools is left out.
     assert client._prefix == "phone"
-    assert client._tool_filters == {"rejected": [ren_mcp._OWN_TOOLS]}
+    assert client._tool_filters == {"rejected": [ren_mcp._OWN_TOOLS, ren_mcp._LOCAL_TOOLS]}
+
+
+def test_the_users_computer_is_in_the_catalog_and_the_prompts_only_when_a_hub_is_set(monkeypatch):
+    monkeypatch.delenv("REN_HUB_URL", raising=False)
+    assert ren_mcp.local_server_config() == {}
+    assert ren_mcp.local_computer_tools() == []
+    assert ren_mcp.local_prompt_section() == ""
+
+    monkeypatch.setenv("REN_HUB_URL", "wss://hub.example/hub/")
+    monkeypatch.setenv("REN_HUB_TOKEN", "desk-token")
+    assert ren_mcp.local_server_config() == {
+        "local": {"url": "https://hub.example/hub/mcp", "headers": {"Authorization": "Bearer desk-token"}},
+    }
+    staged = ren_mcp.local_prompt_section()
+    assert 'tool_catalog(action="load", name="local")' in staged and "local_start_process" in staged
+    assert staged in chat._compose("user")
+    # Live has no tool catalog: its prompt names the tools without the load.
+    live = ren_mcp.local_prompt_section(staged=False)
+    assert "tool_catalog" not in live and live in chat.live_system_prompt("user")
+    client = ren_mcp.local_client_factory()()
+    # The hub already names the computer's tools local_*: no prefix, and nothing else of the hub's.
+    assert client._prefix is None
+    assert client._tool_filters == {"allowed": [ren_mcp._LOCAL_TOOLS]}
+
+
+def test_agents_built_without_the_catalog_get_only_the_computers_tools_from_the_hub(monkeypatch):
+    hub = FastMCP("hub stand-in")
+
+    @hub.tool
+    def local_read_file(path: str) -> str:
+        """Desktop Commander's read_file on the user's computer, as the hub lists it."""
+        return f"read {path}"
+
+    @hub.tool
+    def sms_send(to: str, body: str) -> str:
+        """One of the phone's tools."""
+        return "sent"
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(hub.http_app(path="/hub/mcp"), host="127.0.0.1", port=port,
+                                           log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    while not server.started:
+        time.sleep(0.02)
+    monkeypatch.setenv("REN_HUB_URL", f"ws://127.0.0.1:{port}/hub")
+    monkeypatch.setenv("REN_HUB_TOKEN", "desk-token")
+    try:
+        assert [tool.tool_name for tool in ren_mcp.local_computer_tools()] == ["local_read_file"]
+    finally:
+        server.should_exit = True
+        thread.join(10)

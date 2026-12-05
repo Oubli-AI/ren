@@ -1,6 +1,8 @@
+import { useCallback, useEffect, useState } from 'react'
 import { Menu, MenuButton, MenuItem, MenuItems } from '@headlessui/react'
 import {
   ChevronDown,
+  Globe,
   Settings,
   LogOut,
   UserCircle,
@@ -14,6 +16,17 @@ import { cn } from '@/utils/cn'
 export function UserMenu() {
   const { user, isAuthenticated, logout } = useAuthStore()
   const { toggleTheme, theme } = useUserPreferencesStore()
+  // Whether Ren opens the system's web links. Read again when the window regains focus, since macOS asks the user to
+  // confirm a new default browser in a dialog of its own.
+  const [defaultBrowser, setDefaultBrowser] = useState(false)
+  const refreshDefaultBrowser = useCallback(() => {
+    void window.electron?.defaultBrowser?.get().then(setDefaultBrowser)
+  }, [])
+  useEffect(() => {
+    refreshDefaultBrowser()
+    window.addEventListener('focus', refreshDefaultBrowser)
+    return () => window.removeEventListener('focus', refreshDefaultBrowser)
+  }, [refreshDefaultBrowser])
 
   // Guests: a single entry point to the existing SignInPage (App.tsx renders it on `#signin`).
   if (!isAuthenticated) {
@@ -96,6 +109,16 @@ export function UserMenu() {
           <button onClick={toggleTheme} className={itemClass}>
             <Palette className={iconClass} />
             {getThemeLabel()}
+          </button>
+        </MenuItem>
+
+        <MenuItem disabled={defaultBrowser}>
+          <button
+            onClick={() => void window.electron?.defaultBrowser?.set().then(refreshDefaultBrowser)}
+            className={cn(itemClass, 'data-[disabled]:cursor-default')}
+          >
+            <Globe className={iconClass} />
+            {defaultBrowser ? 'Ren is your default browser' : 'Make Ren your default browser'}
           </button>
         </MenuItem>
 
