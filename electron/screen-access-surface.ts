@@ -62,6 +62,8 @@ function appBundle(): string | null {
 }
 
 export class ScreenAccessSurface {
+  /** True while the helper's window is being made, so main's stray-window adoption leaves it alone. */
+  static creating = false
   private win: BrowserWindow | null = null
   private watch: NodeJS.Timeout | null = null
   private icon: NativeImage | null = null
@@ -90,31 +92,37 @@ export class ScreenAccessSurface {
     const surfaceSession = session.fromPartition(PARTITION)
     surfaceSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
     surfaceSession.setPermissionCheckHandler(() => false)
-    const win = new BrowserWindow({
-      width: WIDTH,
-      height: HEIGHT,
-      x: area.x + area.width - WIDTH - MARGIN,
-      y: area.y + MARGIN,
-      frame: false,
-      transparent: true,
-      hasShadow: false,
-      resizable: false,
-      minimizable: false,
-      maximizable: false,
-      fullscreenable: false,
-      skipTaskbar: true,
-      alwaysOnTop: true,
-      acceptFirstMouse: true,
-      show: false,
-      webPreferences: {
-        session: surfaceSession,
-        preload: this.preload,
-        sandbox: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-        webSecurity: true,
-      },
-    })
+    ScreenAccessSurface.creating = true
+    let win: BrowserWindow
+    try {
+      win = new BrowserWindow({
+        width: WIDTH,
+        height: HEIGHT,
+        x: area.x + area.width - WIDTH - MARGIN,
+        y: area.y + MARGIN,
+        frame: false,
+        transparent: true,
+        hasShadow: false,
+        resizable: false,
+        minimizable: false,
+        maximizable: false,
+        fullscreenable: false,
+        skipTaskbar: true,
+        alwaysOnTop: true,
+        acceptFirstMouse: true,
+        show: false,
+        webPreferences: {
+          session: surfaceSession,
+          preload: this.preload,
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+          webSecurity: true,
+        },
+      })
+    } finally {
+      ScreenAccessSurface.creating = false
+    }
     win.setAlwaysOnTop(true, 'floating')
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))

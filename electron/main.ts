@@ -1209,7 +1209,7 @@ setTabController({
 let creatingMainWindow = false
 
 app.on('browser-window-created', (_event, win) => {
-  if (creatingMainWindow || !mainWindow || win === mainWindow) return
+  if (creatingMainWindow || ScreenAccessSurface.creating || !mainWindow || win === mainWindow) return
   const wc = win.webContents
   if ((wc.getType() as string) === 'devtools') return
 
