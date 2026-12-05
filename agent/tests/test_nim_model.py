@@ -453,7 +453,7 @@ class _StalledOrErroredNIMHandler(BaseHTTPRequestHandler):
         del format, args
 
 
-def test_stalled_or_504_nim_endpoint_fails_once_without_retry_loops(monkeypatch, tmp_path):
+def test_stalled_or_504_nim_endpoint_gets_fresh_agents_then_one_clear_error(monkeypatch, tmp_path):
     from strands import ModelRetryStrategy
     from strands.storage import InMemoryStorage
 
@@ -500,8 +500,9 @@ def test_stalled_or_504_nim_endpoint_fails_once_without_retry_loops(monkeypatch,
             max_recoveries=2,
         )
         try:
-            # 1. Stalled socket (0 bytes): exactly ONE HTTP call, native ModelRetryStrategy (not TimeoutRetryStrategy),
-            #    zero retry events, zero runtime respawns, and a clear error naming the model + timeout.
+            # 1. Stalled socket (0 bytes): one HTTP call per agent, native ModelRetryStrategy (not TimeoutRetryStrategy),
+            #    zero retry events, two fresh agents on the same session (the recovery budget), then one clear error
+            #    naming the model + timeout.
             session = await manager.start(
                 "u1",
                 "s-stalled",
@@ -511,17 +512,18 @@ def test_stalled_or_504_nim_endpoint_fails_once_without_retry_loops(monkeypatch,
             await session.wait()
             events = [event async for event in session.events(0, run_id=session.run_id)]
             assert session.status == "failed"
-            assert _StalledOrErroredNIMHandler.calls == ["deepseek-ai/deepseek-v4.1-flash"]
-            assert len(constructed) == 1
+            assert _StalledOrErroredNIMHandler.calls == ["deepseek-ai/deepseek-v4.1-flash"] * 3
+            assert len(constructed) == 3
             assert type(constructed[0][1]) is ModelRetryStrategy
-            assert [e for e in events if e.get("type") == "retry"] == []
+            # Only the respawns' silent retries (the renderer drops the failed attempt), never a visible retry loop.
+            assert [e for e in events if e.get("type") == "retry" and not e.get("silent")] == []
             error_events = [e for e in events if e.get("type") == "error"]
             assert len(error_events) == 1
             err_msg = json.dumps(error_events[0]["error"])
             assert "deepseek-ai/deepseek-v4.1-flash" in err_msg
             assert "sent 0 bytes" in err_msg
 
-            # 2. Empty-body NVCF 504: surfaces nvcf-status and nvcf-error-source immediately in one attempt.
+            # 2. Empty-body NVCF 504: surfaces nvcf-status and nvcf-error-source once the fresh agents fail too.
             _StalledOrErroredNIMHandler.calls.clear()
             session_504 = await manager.start(
                 "u1",
@@ -532,7 +534,7 @@ def test_stalled_or_504_nim_endpoint_fails_once_without_retry_loops(monkeypatch,
             await session_504.wait()
             events_504 = [event async for event in session_504.events(0, run_id=session_504.run_id)]
             assert session_504.status == "failed"
-            assert _StalledOrErroredNIMHandler.calls == ["z-ai/glm-5.3-flash"]
+            assert _StalledOrErroredNIMHandler.calls == ["z-ai/glm-5.3-flash"] * 3
             err_504 = json.dumps([e for e in events_504 if e.get("type") == "error"][0]["error"])
             assert "HTTP 504" in err_504
             assert "nvcf-status=errored" in err_504
