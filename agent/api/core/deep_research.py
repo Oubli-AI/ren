@@ -104,8 +104,6 @@ DEEP_RESEARCH_SKILLS_DIR: Final[Path] = (
 
 _RUNS_PREFIX: Final[str] = "deep_research/runs"
 _SAVE_INTERVAL_SECONDS: Final[float] = 5.0
-#: Fresh leads a run may start in a row after a model failure, as the panel runtime's default.
-_MAX_RECOVERIES: Final[int] = 2
 
 #: The files Ren reads from a run's workspace (``get_run``, ``report_document`` and the run page) and their formats.
 _REPORT_FILE: Final[str] = (
@@ -497,11 +495,11 @@ async def _execute(run: _Run, lead: Agent, task: str, respawn: Callable[[], Agen
             except Exception as error:
                 # Strands' retry strategy retries throttling only; any other model failure gets a fresh lead on the
                 # same session, which the SnapshotSessionManager restores on construction, and [] continues it.
-                if recoveries == _MAX_RECOVERIES:
+                if recoveries == app_config.PANEL_RUN_MAX_RECOVERIES:
                     raise
                 recoveries += 1
                 logger.warning("session_id=<%s>, recovery=<%d/%d>, error=<%s> | respawning the squad lead",
-                               run.meta["session_id"], recoveries, _MAX_RECOVERIES, error)
+                               run.meta["session_id"], recoveries, app_config.PANEL_RUN_MAX_RECOVERIES, error)
                 await asyncio.to_thread(lead.cleanup)
                 lead, prompt = respawn(), []
         _finish(run, "completed", None)
