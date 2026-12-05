@@ -5,7 +5,7 @@ import { Matrix, chevronLeft, chevronRight, digits, loader, pulse, snake, wave, 
 import { buildSearchRonUrl, looksLikeUrl } from '@/components/chrome/UrlBar'
 import { toNavigableUrl } from '@/lib/navigable-url'
 import { useSearchStore } from '@/stores/searchStore'
-import type { PanelMessage } from '@/lib/panel-stream'
+import type { PanelMessage, ToolPart } from '@/lib/panel-stream'
 import {
   approvalResult, BROWSER_TOOLS, chosenMatrix, followVoice, frequencyLevels, MATRIX_BANDS, sessionVariables, TEXT_AGENT_ID, VOICE_AGENT_ID,
   type MatrixShow,
@@ -22,6 +22,11 @@ function message(role: PanelMessage['role'], text: string): PanelMessage {
   return { id: `elevenlabs-${crypto.randomUUID()}`, role, parts: [{ kind: 'text', key: crypto.randomUUID(), path: [], text }] }
 }
 
+/** A client tool call as a tool card in the conversation, as the panel shows every other provider's tools. */
+function toolMessage(part: ToolPart): PanelMessage {
+  return { id: `elevenlabs-tool-${part.id}`, role: 'assistant', parts: [part] }
+}
+
 const words = (value: unknown) => typeof value === 'string' ? value : value === undefined ? '' : JSON.stringify(value)
 
 /** The address a browser tool opens: a URL as the address bar takes it, anything else as a search at the user's level. */
@@ -36,13 +41,15 @@ function address(parameters: Record<string, unknown>): Record<string, unknown> {
  * the text agent (a text-only session, opened by the first message), the voice view to the voice agent. The desktop
  * answers the client tools it can: the 12 `browser_*` tools on this window's tabs, `request_approval` as a card, and
  * `matrix_show` for the voice agent. The phone's tools stay unregistered, so the SDK tells the agent they aren't
- * defined here. Must be used inside a `ConversationProvider`.
+ * defined here. `tools` adds a page's own client tools for the conversation's `sessionId` (Build's project files).
+ * Must be used inside a `ConversationProvider`.
  */
-export function useElevenLabsAgents(userId: string) {
+export function useElevenLabsAgents(userId: string, tools?: (sessionId: string) => Record<string, (parameters: Record<string, unknown>) => Promise<string>>) {
+  const [sessionId, setSessionId] = useState(() => crypto.randomUUID())
   const [messages, setMessages] = useState<PanelMessage[]>([])
   const [error, setError] = useState('')
   const [approval, setApproval] = useState<Approval | null>(null)
-  const [tools, setTools] = useState<ReadonlySet<string>>(new Set())
+  const [running, setRunning] = useState<ReadonlySet<string>>(new Set())
   const [chosen, setChosen] = useState<MatrixShow | null>(null)
   const [levels, setLevels] = useState<number[]>(() => Array.from({ length: MATRIX_BANDS }, () => 0))
   const [voice, setVoice] = useState(false)
@@ -62,11 +69,11 @@ export function useElevenLabsAgents(userId: string) {
     onConnect: () => { for (const text of queued.current.splice(0)) sendRef.current(text) },
     // A typed message shows when it is sent; a spoken one when the agent hears it.
     onMessage: ({ message: text, role }) => { if (role === 'agent') add('assistant', text); else if (spoken.current) add('user', text) },
-    onAgentToolRequest: ({ tool_call_id }) => setTools((running) => new Set(running).add(tool_call_id)),
-    onAgentToolResponse: ({ tool_call_id }) => setTools((running) => { const next = new Set(running); next.delete(tool_call_id); return next }),
+    onAgentToolRequest: ({ tool_call_id }) => setRunning((current) => new Set(current).add(tool_call_id)),
+    onAgentToolResponse: ({ tool_call_id }) => setRunning((current) => { const next = new Set(current); next.delete(tool_call_id); return next }),
     onError: (text) => setError(text),
     onDisconnect: (details) => {
-      setTools(new Set())
+      setRunning(new Set())
       setChosen(null)
       decide(false)
       if (details.reason === 'error') setError(`ElevenLabs ended the conversation: ${details.message}`)
@@ -84,8 +91,22 @@ export function useElevenLabsAgents(userId: string) {
       if (!browser) throw new Error("Ren's browser isn't available here.")
       return browser.run(name, address(parameters))
     }
+    const shown = (name: string, call: (parameters: Record<string, unknown>) => Promise<string>) => async (parameters: Record<string, unknown>) => {
+      const part: ToolPart = { kind: 'tool', key: crypto.randomUUID(), id: crypto.randomUUID(), name, path: [], input: parameters, progress: [], finished: false }
+      const settle = (done: Partial<ToolPart>) => setMessages((list) => list.map((item) => item.id === toolMessage(part).id ? toolMessage({ ...part, ...done, finished: true }) : item))
+      setMessages((list) => [...list, toolMessage(part)])
+      try {
+        const output = await call(parameters)
+        settle({ status: 'success', output })
+        return output
+      } catch (failure) {
+        settle({ status: 'error', output: failure instanceof Error ? failure.message : String(failure) })
+        throw failure
+      }
+    }
     const clientTools: ClientTools = {
-      ...Object.fromEntries(BROWSER_TOOLS.map((name) => [name, run(name)])),
+      ...Object.fromEntries(BROWSER_TOOLS.map((name) => [name, shown(name, run(name))])),
+      ...Object.fromEntries(Object.entries(tools?.(sessionId) ?? {}).map(([name, call]) => [name, shown(name, call)])),
       request_approval: (parameters) => new Promise<string>((resolve) => {
         answer.current?.(false)
         answer.current = (approved) => resolve(approvalResult(approved))
@@ -104,7 +125,7 @@ export function useElevenLabsAgents(userId: string) {
       agentId: isVoice ? VOICE_AGENT_ID : TEXT_AGENT_ID, textOnly: !isVoice, userId, dynamicVariables: sessionVariables(userId),
       clientTools, stripAudioTags: true,
     })
-  }, [startSession, userId])
+  }, [startSession, userId, tools, sessionId])
 
   /** Sends a typed message to the text agent, opening its session first when none is open. */
   const send = useCallback((text: string) => {
@@ -125,6 +146,7 @@ export function useElevenLabsAgents(userId: string) {
   /** A new chat: the session ends and the conversation clears. */
   const reset = useCallback(() => {
     end()
+    setSessionId(crypto.randomUUID())
     setMessages([])
     setError('')
   }, [end])
@@ -136,9 +158,9 @@ export function useElevenLabsAgents(userId: string) {
     const timer = setInterval(() => setLevels(frequencyLevels(getOutputByteFrequencyData())), LEVELS_MS)
     return () => clearInterval(timer)
   }, [speaking, getOutputByteFrequencyData])
-  const matrix = chosen ?? followVoice({ connecting: status === 'connecting', tools: tools.size, speaking, levels })
+  const matrix = chosen ?? followVoice({ connecting: status === 'connecting', tools: running.size, speaking, levels })
 
-  return { messages, status, error, voice, approval, decide, send, start, end, reset, matrix }
+  return { sessionId, messages, status, error, voice, approval, decide, send, start, end, reset, matrix, working: running.size > 0 }
 }
 
 export type ElevenLabsAgents = ReturnType<typeof useElevenLabsAgents>

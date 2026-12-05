@@ -23,8 +23,8 @@ import { useComposerAttachments, type ComposerAttachmentsState } from './useComp
 import { messageTitle, parseAttachmentBlock, withAttachmentBlocks } from '@/lib/prompt-attachments'
 import { useContextSources } from './useContextSources'
 import { mentionAt, removeMention, searchContexts, type ContextCategory } from '@/lib/chat-context'
-import { DEFAULT_AGENT_MODEL, ModelSelector, useAgentModels, type AgentModelSelection } from './ModelSelector'
-import { usePanelChat, type PanelChat } from './usePanelChat'
+import { DEFAULT_AGENT_MODEL, ELEVENLABS_SELECTION, ModelSelector, useAgentModels, withElevenLabs, type AgentModelSelection } from './ModelSelector'
+import { usePanelChat, type PanelChat, type WorkspaceChat } from './usePanelChat'
 import { useElementWidth } from '@/hooks/useElementWidth'
 import { DEFAULT_RUNTIME_OPTIONS, panelStatusText } from '@/lib/panel-chat'
 import { useAuthStore } from '@/stores/authStore'
@@ -34,7 +34,7 @@ import { ArticleAttachmentCard } from '@/components/interests/ArticleAttachmentC
 import { VoiceAgent } from './VoiceAgent'
 import { ConversationProvider } from '@elevenlabs/react'
 import { ElevenLabsApproval, ElevenLabsVoice, useElevenLabsAgents } from './ElevenLabsAgent'
-import { ELEVENLABS_MODEL, ELEVENLABS_PROVIDER } from '@/lib/elevenlabs-agents'
+import { ELEVENLABS_PROVIDER } from '@/lib/elevenlabs-agents'
 import { Checkpoint, CheckpointIcon, CheckpointTrigger } from '@/components/ai-elements/checkpoint'
 import { PANEL_COMMANDS, parsePanelCommand } from '@/lib/panel-commands'
 import { RepairPanel } from './RepairPanel'
@@ -45,6 +45,7 @@ import { ArrowUp, ArrowUpRight, Square } from 'lucide-react'
 import { agentFromSelection, projectChoices, RON_AGENT, specialistChoices, type AgentChoice } from '@/lib/panel-agents'
 import { createContextClient } from '@/lib/context-api'
 import { API_BASE_URL } from '@/lib/api-base'
+import { buildClientTools, createBuildRequest } from '@/lib/build-api'
 import { useProjectsStore } from '@/stores/projectsStore'
 
 const compactInput = 'w-full rounded-lg border border-surface-200 bg-surface-0 px-2 py-1.5 text-xs dark:border-surface-700 dark:bg-surface-850 focus:outline-none focus:ring-2 focus:ring-blurple-500/30'
@@ -78,7 +79,7 @@ export function AgentPanel() {
 /** `onChat` receives the conversation's live chat state (session, messages, status, send) on every change,
  * so a host page (the Build workbench) can render the same session's files, preview and plan beside it. */
 export function AgentWorkspace({ destination, onChat, hero, heroFooter }: {
-  destination: AgentDestination; onChat?: ((chat: PanelChat) => void) | undefined
+  destination: AgentDestination; onChat?: ((chat: WorkspaceChat) => void) | undefined
   /** Replaces the empty state; while the conversation is empty the composer sits under it, centred. */
   hero?: ((pick: (prompt: string) => void) => ReactNode) | undefined
   /** Rendered under the hero's composer (starter prompts); `pick` puts a prompt in the composer. */
@@ -89,7 +90,7 @@ export function AgentWorkspace({ destination, onChat, hero, heroFooter }: {
 }
 
 type ConversationProps = {
-  destination: AgentDestination; embedded?: boolean | undefined; onChat?: ((chat: PanelChat) => void) | undefined
+  destination: AgentDestination; embedded?: boolean | undefined; onChat?: ((chat: WorkspaceChat) => void) | undefined
   hero?: ((pick: (prompt: string) => void) => ReactNode) | undefined
   heroFooter?: ((pick: (prompt: string) => void) => ReactNode) | undefined
 }
@@ -116,11 +117,11 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
     store.setText(draftKey, typeof value === 'function' ? value(store.drafts[draftKey]?.text || '') : value)
   }, [draftKey])
   const { defaultModel, defaultProvider, refresh: refreshModels, ...modelCatalogue } = useAgentModels()
-  // The agent panel offers the owner's ElevenLabs agents, and opens on them: they are its default configuration.
-  const offersElevenLabs = destination === 'panel'
-  const [selection, setSelection] = useState<AgentModelSelection>(offersElevenLabs
-    ? { model: ELEVENLABS_MODEL, provider: ELEVENLABS_PROVIDER, effort: '' } : { model: DEFAULT_AGENT_MODEL, provider: '', effort: '' })
-  const elevenLabs = useElevenLabsAgents(user)
+  // Every agent conversation offers the owner's ElevenLabs agents, and opens on them: they are the default configuration.
+  const [selection, setSelection] = useState<AgentModelSelection>(ELEVENLABS_SELECTION)
+  // In Build they also work on the conversation's project files, which the Studio shows.
+  const buildTools = useCallback((sessionId: string) => buildClientTools(createBuildRequest(API_BASE_URL), user, sessionId), [user])
+  const elevenLabs = useElevenLabsAgents(user, destination === 'build' ? buildTools : undefined)
   // Who the panel talks to. Always Ren, unless a chat was started for a specialist or a project agent elsewhere
   // (Chat in the Context widget, Ask the project agent); the known agents below name such a chat when it reopens.
   const [agentChoice, setAgentChoice] = useState<AgentChoice>(RON_AGENT)
@@ -169,20 +170,29 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
   // gets stable ones that call the latest. Published only when what a host renders changes; a host that stores
   // `chat` in state would otherwise re-render this conversation forever ("Maximum update depth exceeded").
   const sendLatest = useCallback<PanelChat['sendMessage']>((...args) => latestChat.current.sendMessage(...args), [])
-  const newChatLatest = useCallback(() => latestChat.current.newChat(), [])
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { onChatRef.current?.({ ...chat, sendMessage: sendLatest, newChat: newChatLatest }) }, [chat.sessionId, chat.messages, chat.status, chat.connection, chat.configuration, sendLatest, newChatLatest])
   const currentAgent = chat.configuration?.agent ? agentFromSelection({ agent: chat.configuration.agent }, agentChoices ?? []) : agentChoice
   const model = chat.configuration?.model ?? selection.model
   const provider = chat.configuration?.provider ?? selection.provider
   const effort = chat.configuration?.effort ?? selection.effort
   const runtimeOptions = { ...options, ...chat.configuration?.options }
-  const eleven = offersElevenLabs && provider === ELEVENLABS_PROVIDER
+  const eleven = provider === ELEVENLABS_PROVIDER
+  useEffect(() => {
+    if (!eleven) onChatRef.current?.({ sessionId: chat.sessionId, messages: chat.messages, status: chat.status, recoveryRequired: chat.recoveryRequired, sendMessage: sendLatest })
+  }, [eleven, chat.sessionId, chat.messages, chat.status, chat.recoveryRequired, sendLatest])
+  const latestElevenLabs = useRef(elevenLabs)
+  latestElevenLabs.current = elevenLabs
+  const sendElevenLabs = useCallback<WorkspaceChat['sendMessage']>(async (text, _action, _responses, onAccepted) => {
+    latestElevenLabs.current.send(text)
+    onAccepted?.()
+    return true
+  }, [])
+  useEffect(() => {
+    if (eleven) onChatRef.current?.({ sessionId: elevenLabs.sessionId, messages: elevenLabs.messages, status: elevenLabs.working ? 'running' : 'idle', recoveryRequired: false, sendMessage: sendElevenLabs })
+  }, [eleven, elevenLabs.sessionId, elevenLabs.messages, elevenLabs.working, sendElevenLabs])
   // Another configuration picked: an ElevenLabs session still open ends.
   const endElevenLabs = elevenLabs.end
   useEffect(() => { if (!eleven) endElevenLabs() }, [eleven, endElevenLabs])
-  const pickerCatalogue = offersElevenLabs ? { ...modelCatalogue, providers: { ...modelCatalogue.providers, [ELEVENLABS_PROVIDER]: true },
-    models: [{ id: ELEVENLABS_MODEL, provider: ELEVENLABS_PROVIDER }, ...modelCatalogue.models] } : modelCatalogue
+  const pickerCatalogue = withElevenLabs(modelCatalogue)
   const configurationLocked = Boolean(chat.configurationLocked) || chat.connection === 'loading'
   const { status, sendMessage } = chat
   const messages = eleven ? elevenLabs.messages : chat.messages
@@ -862,7 +872,7 @@ export function PanelComposer({ composer, active, label, placeholder, disabled, 
 
 /** The status dot beside the conversation's name: connected (success), working (volt), waiting (signal), failed. */
 /** The header's status while the panel talks to the ElevenLabs agents. */
-function elevenLabsStatusText(status: string): string {
+export function elevenLabsStatusText(status: string): string {
   return status === 'connected' ? 'ElevenLabs · connected' : status === 'connecting' ? 'ElevenLabs · connecting…' : status === 'error' ? 'ElevenLabs · error' : 'ElevenLabs · ready'
 }
 function elevenLabsDotClass(status: string): string {
