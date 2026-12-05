@@ -8,15 +8,15 @@ import {
 const base = { userId: 'u1', agentScope: 'panel', browser: 'user' as const, voice: 'Kore' as const, effort: 'low' as const, conversationId: 'agent-abc' }
 
 test('liveQuery sends model, voice and conversation id; never an effort', () => {
-  const regular = liveQuery({ ...base, model: 'gemini-3.8-live' })
-  assert.equal(regular.get('model'), 'gemini-3.8-live')
+  const regular = liveQuery({ ...base, model: 'gemini-4-live' })
+  assert.equal(regular.get('model'), 'gemini-4-live')
   assert.equal(regular.get('voice'), 'Kore')
   assert.equal(regular.get('conversation_id'), 'agent-abc')
   assert.equal(regular.get('agent_scope'), 'panel')
   assert.equal(regular.get('browser'), 'user')
   assert.equal(regular.has('effort'), false)
   assert.equal(regular.has('token'), false)
-  const guestIssue = liveQuery({ ...base, userId: `guest:${'a'.repeat(64)}`, agentScope: 'issue:42', model: 'gemini-3.8-live' })
+  const guestIssue = liveQuery({ ...base, userId: `guest:${'a'.repeat(64)}`, agentScope: 'issue:42', model: 'gemini-4-live' })
   assert.equal(guestIssue.has('user_id'), false, 'issue identity is resolved only from the auth frame')
   assert.equal(guestIssue.toString().includes('a'.repeat(64)), false, 'guest capability never enters the URL')
 })
@@ -63,10 +63,10 @@ const run = (events: unknown[], start: LiveState = EMPTY_LIVE_STATE) => events.r
 }, { state: start, effects: [] })
 
 test('ready records the negotiated selection and flips to listening', () => {
-  const { state } = run([{ type: 'ready', model: 'gemini-3.8-live', voice: 'Puck', effort: 'low', conversation_id: 'agent-1' }])
+  const { state } = run([{ type: 'ready', model: 'gemini-4-live', voice: 'Puck', effort: 'low', conversation_id: 'agent-1' }])
   assert.equal(state.status, 'ready')
   assert.equal(state.activity, 'listening')
-  assert.equal(state.model, 'gemini-3.8-live')
+  assert.equal(state.model, 'gemini-4-live')
   assert.equal(state.voice, 'Puck')
   assert.equal(state.conversationId, 'agent-1')
 })
@@ -205,7 +205,7 @@ test('decodePcm16 handles mono/stereo little-endian frames and rejects non-pcm',
 
 test('ready.music and music_* frames fold into LiveState.music; decodeMusicPcm16 defaults to 48 kHz stereo', async () => {
   const { EMPTY_MUSIC_STATE, decodeMusicPcm16, reduceMusicEvent } = await import('./voice-events.ts')
-  let state = reduceLiveEvent(EMPTY_LIVE_STATE, { type: 'ready', model: 'gemini-3.8-live', voice: 'Kore', tools: ['music_status'], music: true }).state
+  let state = reduceLiveEvent(EMPTY_LIVE_STATE, { type: 'ready', model: 'gemini-4-live', voice: 'Kore', tools: ['music_status'], music: true }).state
   assert.equal(state.musicAvailable, true)
   assert.deepEqual({ ...state.music, take: { seconds: state.music.take.seconds, segments: state.music.take.segments } }, EMPTY_MUSIC_STATE)
   state = reduceLiveEvent(state, { type: 'music_ready', model: 'models/lyria-realtime-exp' }).state

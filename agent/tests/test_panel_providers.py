@@ -381,7 +381,7 @@ def test_gemini_4_hydrogen_is_gemini_default_text_model_and_live_stays_3_8_live(
     monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "mistral-test")
     assert panel_agent.provider_default_model("gemini") == "gemini-4-hydrogen"
     assert panel_agent.default_selection() == ("mistral", app_config.MISTRAL_DEFAULT_MODEL)
-    assert bidi.DEFAULT_MODEL == "gemini-3.8-live"
+    assert bidi.DEFAULT_MODEL == "gemini-4-live"
 
     model = panel_agent.build_model("gemini", "gemini-4-hydrogen", "high")
     assert type(model) is RonGeminiModel

@@ -582,8 +582,8 @@ acceptance.
 `core/live_io.py`) runs one documented `strands.bidi.BidiAgent` per socket on
 `GoogleGeminiLiveModel(model_id, voice, client_args)` from the pinned, **unpatched** SDK
 (owner 2026-11-20: Strands only; https://strandsagents.com/docs/user-guide/sdk/bidi/models/google/).
-Settings are query parameters and every one is validated: `model` (`gemini-3.8-live` only:
-Extended Thinking needs `NON_BLOCKING` declarations, which Strands never sets), `voice`
+Settings are query parameters and every one is validated: `model` (`gemini-4-live` only,
+at thinking level High through the model's `params`), `voice`
 (prebuilt Gemini voices), `agent_scope` (`panel|search|build|issue:<uuid>`), `browser`
 (`user|cloud`), `conversation_id`/`session_id`, `user_id`. `GET /bidi/settings` advertises them.
 

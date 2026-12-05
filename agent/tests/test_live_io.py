@@ -54,7 +54,7 @@ async def test_shared_screen_reaches_gemini_as_image_turns_and_audio_as_realtime
     """Starlette -> BidiAgent -> Google: the first frame after sharing starts is an image turn, later
     frames ride with the next typed message, audio is realtime input (strands.bidi.models.google)."""
     session = AsyncMock()
-    model = GoogleGeminiLiveModel(model_id="gemini-3.8-live", client_args={"api_key": "test"})
+    model = GoogleGeminiLiveModel(model_id="gemini-4-live", client_args={"api_key": "test"})
     model._connection_id = "test"
     model._live_session = session
     monkeypatch.setattr(model, "start", AsyncMock())
