@@ -12,6 +12,8 @@ from fastapi.testclient import TestClient
 from strands import Agent
 from strands.models.model import Model
 from strands.storage import InMemoryStorage
+from strands.tools.mcp import MCPClient
+from strands.tools.mcp.mcp_agent_tool import MCPAgentTool
 
 from agent.api.core import context_agent as ctx
 from agent.api.core import memory as mem
@@ -137,9 +139,13 @@ def test_opencode_and_the_computer_join_only_when_the_computer_is_configured(mon
     monkeypatch.setattr(ctx.app_config, "COMPUTER_MCP_TOKEN", "token")
     assert "REN_USER_ID=u1 opencode run --standalone --auto" in ctx.context_agent_prompt("u1")
     assert 'Collaborating with OpenCode on "[review]"' in ctx.context_agent_prompt("u1")
-    # Desktop Commander's tools come from the computer's MCP server; stand one in so no network is needed.
-    monkeypatch.setattr(ctx, "computer_tools", lambda: [ctx.update_interest_graph])
-    names = [t.tool_name for t in ctx.context_agent_tools("default")]
+    # Desktop Commander joins as its own unstarted MCPClient, which the panel agent's catalog owns and starts; the panel
+    # refuses tools of a client it doesn't own, which failed every Context Agent turn with 422 once the computer was set.
+    tools = ctx.context_agent_tools("default")
+    clients = [value for value in tools if isinstance(value, MCPClient)]
+    assert len(clients) == 1 and clients[0]._prefix == "computer"
+    assert not any(isinstance(value, MCPAgentTool) for value in tools)
+    names = [t.tool_name for t in tools if not isinstance(t, MCPClient)]
     assert "register_application" in names and "recommend_app" in names
     assert "[approve_app <id>]" in ctx.context_agent_prompt("u1")
 

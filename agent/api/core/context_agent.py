@@ -47,6 +47,8 @@ from typing import Any, Final, Literal
 from pydantic import BaseModel, ConfigDict, Field
 from strands import tool
 from strands.storage import Storage
+from strands.tools.mcp import MCPClient
+from strands.tools.mcp.mcp_tasks import DEFAULT_TASK_CONFIG
 from strands.types.tools import AgentTool
 from strands.vended_memory_stores.file_memory_store import FileMemoryStore
 
@@ -498,10 +500,23 @@ def computer_tools() -> list[AgentTool]:
     return _computer.tools(app_config.COMPUTER_MCP_URL, app_config.COMPUTER_MCP_TOKEN)
 
 
-def context_agent_tools(user_id: str) -> list[AgentTool]:
-    tools = [update_interest_graph, recommend_agent, recommend_project, draft_reply, schedule_agent_tool(user_id)]
-    computer = computer_tools()
-    return [*tools, recommend_app, *computer, register_application_tool(user_id)] if computer else tools
+def computer_client() -> MCPClient | None:
+    """Desktop Commander on Ren's workspace computer as an unstarted ``MCPClient`` (tools ``computer_*``) for an agent
+    whose tool catalog owns its connection, as the panel agent's does; a computer that can't be reached leaves its tools
+    out of that turn. None unless both RON_COMPUTER_MCP_* are set."""
+    if not (app_config.COMPUTER_MCP_URL and app_config.COMPUTER_MCP_TOKEN):
+        return None
+    return MCPClient(url=app_config.COMPUTER_MCP_URL, headers={"Authorization": f"Bearer {app_config.COMPUTER_MCP_TOKEN}"},
+                     prefix="computer", tasks_config=DEFAULT_TASK_CONFIG, continue_on_error=True)
+
+
+def context_agent_tools(user_id: str) -> list[AgentTool | MCPClient]:
+    """The Context Agent's tools for ``create_panel_agent``'s ``extra_tools``, which takes an MCP server as its owning
+    client: the computer joins as one, never as the tools of a client the agent doesn't own."""
+    tools: list[AgentTool | MCPClient] = [
+        update_interest_graph, recommend_agent, recommend_project, draft_reply, schedule_agent_tool(user_id)]
+    computer = computer_client()
+    return [*tools, recommend_app, computer, register_application_tool(user_id)] if computer else tools
 
 
 # --------------------------------------------------------------------------- context items
