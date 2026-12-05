@@ -862,7 +862,7 @@ def _provider_model(
         kwargs: dict[str, Any] = {
             "client_args": client_args,
             "model_id": model_id,
-            "max_tokens": _env_integer("ANTHROPIC_MAX_TOKENS", 8192, minimum=1),
+            "max_tokens": _env_integer("ANTHROPIC_MAX_TOKENS", 128000, minimum=1),
         }
         hosted = anthropic_hosted_tools() if hosted_tools else []
         if hosted:
