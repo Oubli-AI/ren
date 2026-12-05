@@ -13,6 +13,7 @@ agent/api/core/harness-sdk/
 
 # build and caches
 dist/
+release/
 *.tsbuildinfo
 __pycache__/
 *.py[cod]

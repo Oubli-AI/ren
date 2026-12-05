@@ -15,6 +15,11 @@ It is mounted at ``/mcp`` (loopback, like the rest of the API). A desktop can't 
 server named ``phone`` in the panel agent's tool catalog: the phone's tools (texts, calls, calendar, its browser), which
 the agent stages with ``tool_catalog(action="load", name="phone")`` the way it stages the browser.
 
+The user's own computer is the hub's side ``local``: Desktop Commander on it (``deploy/local/computer.py`` in ren
+mobile's repository), its tools named ``local_*``. ``local_server_config`` and ``local_client_factory`` put it in the
+panel agent's catalog as ``local``; ``local_computer_tools`` gives the same tools to agents built without the catalog
+(Squad, specialists, Live).
+
 Environment: ``REN_HUB_URL`` (the hub's WebSocket base, e.g. ``wss://rivet.ron-ai.dev/hub``), ``REN_HUB_TOKEN`` (its
 bearer token), ``REN_MCP_USER_ID`` (whose threads ``ask_ren`` works in; ``default`` is the guest).
 """
@@ -43,6 +48,9 @@ from starlette.types import ASGIApp
 from websockets.asyncio.client import connect as ws_connect
 from websockets.typing import Subprotocol
 
+from strands.types.tools import AgentTool
+
+from agent.api.core.hosted_mcp import HostedMCP
 from agent.api.core.panel_browser import browser_server_config, default_browser
 
 logger = logging.getLogger(__name__)
@@ -52,8 +60,11 @@ PHONE_SERVER: Final[str] = "phone"
 #: The hub's WebSocket path a desktop attaches on, and its MCP path.
 ATTACH_PATH: Final[str] = "/attach/desktop"
 MCP_PATH: Final[str] = "/mcp"
+#: The catalog name of the user's own computer (Desktop Commander there); the hub already names its tools ``local_*``.
+LOCAL_SERVER: Final[str] = "local"
 #: The hub lists the desktop's own tools under this prefix; the panel agent has those already.
 _OWN_TOOLS: Final[re.Pattern[str]] = re.compile(r"^desktop_")
+_LOCAL_TOOLS: Final[re.Pattern[str]] = re.compile(r"^local_")
 _FIRST_RETRY_SECONDS: Final[float] = 2.0
 _LAST_RETRY_SECONDS: Final[float] = 60.0
 
@@ -265,10 +276,64 @@ def hub_client_factory() -> Callable[[], Any]:
         config = hub_server_config()[PHONE_SERVER]
         return MCPClient(
             lambda: streamablehttp_client(str(config["url"]), headers=dict(config["headers"])),  # type: ignore[call-overload]
-            prefix=PHONE_SERVER, tool_filters={"rejected": [_OWN_TOOLS]},
+            prefix=PHONE_SERVER, tool_filters={"rejected": [_OWN_TOOLS, _LOCAL_TOOLS]},
         )
 
     return factory
+
+
+# --- the user's own computer, for Ren's own agents -----------------------------------------------
+
+
+def local_server_config() -> dict[str, dict[str, object]]:
+    """The tool catalog's entry for the user's computer, or nothing when this backend isn't joined to a hub."""
+    phone = hub_server_config()
+    return {LOCAL_SERVER: phone[PHONE_SERVER]} if phone else {}
+
+
+def local_client_factory() -> Callable[[], Any]:
+    """Factory for an unstarted ``MCPClient`` on the hub with only the user's computer (``local_*``)."""
+    from mcp.client.streamable_http import streamablehttp_client
+    from strands.tools.mcp import MCPClient
+
+    def factory() -> MCPClient:
+        config = local_server_config()[LOCAL_SERVER]
+        return MCPClient(
+            lambda: streamablehttp_client(str(config["url"]), headers=dict(config["headers"])),  # type: ignore[call-overload]
+            tool_filters={"allowed": [_LOCAL_TOOLS]},
+        )
+
+    return factory
+
+
+_local = HostedMCP(None, tool_filters={"allowed": [_LOCAL_TOOLS]})
+
+
+def local_computer_tools() -> list[AgentTool]:
+    """Desktop Commander on the user's computer through the hub, for agents built without the tool catalog; none
+    when this backend isn't joined to a hub or the computer isn't attached."""
+    url = hub_url()
+    return _local.tools(hub_http_url(url), hub_token()) if url else []
+
+
+def local_prompt_section(*, staged: bool = True) -> str:
+    """``## The user's computer`` for an agent's instructions when this backend is joined to the hub; empty otherwise.
+    ``staged`` agents load the tools from the catalog first."""
+    if hub_url() is None:
+        return ""
+    load = f"""Load it when a task needs it:
+
+tool_catalog(action="load", name="{LOCAL_SERVER}")
+
+""" if staged else ""
+    return f"""
+
+## The user's computer
+Desktop Commander on the user's own computer (their files, terminal and apps) is reachable as one MCP server. {load}Its
+tools are `local_*`: files (`local_read_file`, `local_write_file`, `local_edit_block`, `local_list_directory`,
+`local_start_search`), the terminal (`local_start_process`, `local_interact_with_process`,
+`local_read_process_output`) and processes. Work there for anything on the user's computer; ask before deleting or
+overwriting the user's own files. When none of these tools are listed, the computer isn't connected: say so."""
 
 
 def phone_prompt_section() -> str:

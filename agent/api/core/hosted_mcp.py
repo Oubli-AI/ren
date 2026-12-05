@@ -20,13 +20,13 @@ logger = logging.getLogger(__name__)
 
 
 class HostedMCP:
-    """The tools of the MCP server at ``url``, prefixed ``<prefix>_``.
+    """The tools of the MCP server at ``url``, prefixed ``<prefix>_`` (unprefixed when ``prefix`` is None).
 
     ``tool_filters`` is the native ``MCPClient`` filter (matched against the server's own tool names): a server whose
     full tool list is too large to send on every model call lists only the tools it names.
     """
 
-    def __init__(self, prefix: str, *, tool_filters: ToolFilters | None = None) -> None:
+    def __init__(self, prefix: str | None, *, tool_filters: ToolFilters | None = None) -> None:
         self.prefix = prefix
         self._tool_filters = tool_filters
         self._lock = threading.Lock()
@@ -35,7 +35,8 @@ class HostedMCP:
 
     def tools(self, url: str, token: str | None = None, auth: httpx.Auth | None = None) -> list[AgentTool]:
         with self._lock:
-            if self._client is not None and not self._client._is_session_active():
+            # A server that listed no tools is asked again: a hub lists a side's tools only while it is attached.
+            if self._client is not None and (not self._client._is_session_active() or not self._tools):
                 self._client.stop(None, None, None)
                 self._client = None
                 self._tools = []
@@ -60,7 +61,7 @@ class HostedMCP:
                             item.timeout = DEFAULT_TASK_REQUEST_TIMEOUT
                     self._tools = loaded
                 except Exception:
-                    logger.exception("The %s MCP server didn't start; its tools are left out", self.prefix)
+                    logger.exception("The %s MCP server didn't start; its tools are left out", self.prefix or url)
                     client.stop(None, None, None)
                     return []
                 self._client = client
