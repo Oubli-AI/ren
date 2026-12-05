@@ -42,6 +42,6 @@
     }
   },
   "include": ["src", "electron"],
-  "exclude": ["src/components/ai-elements/theapp"],
-  "references": [{ "path": "./tsconfig.node.json" }]
+  "exclude": ["src/components/ai-elements/theapp", "src/elevenlabs"],
+  "references": [{ "path": "./tsconfig.node.json" }, { "path": "./tsconfig.elevenlabs.json" }]
 }
