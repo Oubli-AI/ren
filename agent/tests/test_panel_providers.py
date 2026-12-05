@@ -164,6 +164,12 @@ def test_anthropic_required_fields_and_preserved_function_tools(monkeypatch):
     assert {t.get("type") for t in request["tools"]} >= {"web_search_20250305", "web_fetch_20250910"}
 
 
+def test_anthropic_writes_its_full_output_by_default(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.delenv("ANTHROPIC_MAX_TOKENS", raising=False)
+    assert panel_agent.build_model("anthropic", "claude-opus-5-5").config["max_tokens"] == 128000
+
+
 def test_anthropic_rejects_unwired_effort_and_honours_hosted_override(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     with pytest.raises(ValueError, match="reasoning_effort is not configured"):
