@@ -27,7 +27,7 @@ from strands.vended_plugins.goal import GoalLoop
 
 from agent.api.core.panel_agent import TimeoutRetryStrategy
 from agent.api.core.panel_runtime import (
-    STEERING_STATE_KEY, PanelRuntimeManager, ReplayOverflow, RuntimeConflict, _wire, is_model_timeout,
+    REQUEST_CONTEXT_INJECTOR, STEERING_STATE_KEY, PanelRuntimeManager, ReplayOverflow, RuntimeConflict, _wire, is_model_timeout,
 )
 
 
@@ -429,8 +429,14 @@ def test_context_overflow_respawns_seamlessly_on_the_same_session():
         assert "[recovery]" in injected and "context window" in injected
         assert "[reference context shortened to fit]" in injected
         assert len(injected) < len(reference) // 2
-        # Neither is stored in the conversation.
-        assert "[recovery]" not in json.dumps(agents[1].messages)
+        # Neither is conversation text: the SDK keeps them only as this injector's ``injected`` block,
+        # one per message, and the failed attempt's full-size block is gone.
+        texts = [block.get("text", "") for message in agents[1].messages for block in message["content"]]
+        assert not [text for text in texts if "[recovery]" in text or "page text" in text]
+        blocks = [block["injected"] for message in agents[1].messages for block in message["content"]
+                  if "injected" in block]
+        assert [block["source"] for block in blocks] == [REQUEST_CONTEXT_INJECTOR]
+        assert "[recovery]" in blocks[0]["text"] and len(blocks[0]["text"]) < len(reference) // 2
         await manager.shutdown()
 
     asyncio.run(scenario())
