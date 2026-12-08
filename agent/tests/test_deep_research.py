@@ -663,7 +663,7 @@ async def test_transient_timeout_retries_and_the_chosen_model_is_the_only_model(
 
     # 2. The research model is the chosen model alone (NIM with RON_DEEP_RESEARCH_NIM_READ_TIMEOUT), even with other
     #    providers configured, and a persistent failure fails the run with its own error.
-    dead_nim = FlakyTimeoutModel(fail_times=10_000)
+    dead_nim = FailingModel()
     built: list[tuple[str, str, float | None]] = []
 
     def fake_build_model(
@@ -680,10 +680,12 @@ async def test_transient_timeout_retries_and_the_chosen_model_is_the_only_model(
     assert deep_research.build_research_model("nim", "minimaxai/minimax-m3.1-flash") is dead_nim
     assert built == [("nim", "minimaxai/minimax-m3.1-flash", app_config.RON_DEEP_RESEARCH_NIM_READ_TIMEOUT)]
 
+    # No respawn here: this checks that no other model is used, not the lead's recovery.
+    monkeypatch.setattr(app_config, "PANEL_RUN_MAX_RECOVERIES", 0)
     meta_failed = await deep_research.start_run(user_id="u1", query="No fallback test")
     run_failed = await _wait_until_done("u1", meta_failed["session_id"])
     assert run_failed["status"] == "failed"
-    assert "NVIDIA NIM stream went silent" in str(run_failed["error"])
+    assert "NIM container stalled" in str(run_failed["error"])
     assert {provider for provider, _model, _timeout in built} == {"nim"}
 
 

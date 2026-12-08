@@ -1,7 +1,7 @@
 """The second brain, the memory tool, the journal and the dream (``agent/api/core/dreaming.py``) on the real Strands
 stack.
 
-Real ``Agent``, ``MemoryManager``, ``ModelRouter``, extraction and ``FileMemoryStore`` over the panel
+Real ``Agent``, ``MemoryManager``, extraction and ``FileMemoryStore`` over the panel
 storage. Only the models are scripted and the embeddings are counted words, so nothing is billed.
 """
 
@@ -313,28 +313,23 @@ def test_a_topic_is_rewritten_only_after_it_was_read() -> None:
     asyncio.run(run())
 
 
-def test_dream_models_fall_back_in_the_owners_order(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_dream_runs_on_one_model_with_no_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     from agent.api.core import panel_agent
 
     built: list[tuple[str, str]] = []
-    models = [Scripted(RuntimeError("down")), Scripted(RuntimeError("down")),
-              Scripted([("add_memory", {"entries": ["# Seat\nPrefers an aisle seat."], "stores": ["brain/shared"]})])]
 
     def build_model(provider: str, model_id: str) -> Scripted:
         built.append((provider, model_id))
-        return models[len(built) - 1]
+        return Scripted(RuntimeError("down"))
 
     monkeypatch.setattr(panel_agent, "build_model", build_model)
-    monkeypatch.setattr(panel_agent, "provider_api_key", lambda provider: "key")
 
     async def run() -> None:
         await dreaming.agent_memory("u1", "panel")[1].add("Prefers an aisle seat")
-        assert await dreaming.dream("u1") is not None
+        await dreaming.dream("u1")
 
     asyncio.run(run())
-    assert built == [("nim", "minimaxai/minimax-m3.1-flash"), ("mistral", "zai-glm-5-3-flash"),
-                     ("mistral", "mistral-medium-latest")]
-    assert [model.calls for model in models] == [1, 1, 2]
+    assert built == [("nim", "minimaxai/minimax-m3.1-flash")]
 
 
 def test_a_failed_dream_keeps_that_agents_journal_and_still_files_the_others(monkeypatch: pytest.MonkeyPatch) -> None:
