@@ -25,9 +25,8 @@ Sources, per provider (never guessed; anything not covered is "unknown" = text-o
   (``https://aistudio.google.com/docs/models/<id>``, read 2026-11-07) are tabled below by exact id. Aliases
   (``gemini-flash-latest`` …) have no page and stay unknown. Tool-result images: "For Gemini 3 series models,
   you can include multimodal content in the function response parts"
-  (https://aistudio.google.com/docs/function-calling?generate-content=true#multimodal); the vended formatter
-  serializes images into the JSON ``response`` instead (``strands/models/gemini.py:189-206``), so
-  ``RonGeminiModel`` puts them in ``FunctionResponse.parts`` for ``gemini-3*`` models only.
+  (https://aistudio.google.com/docs/function-calling?generate-content=true#multimodal); the SDK's
+  ``GeminiModel._format_tool_result`` sends every tool-result image as ``FunctionResponse.parts``.
 - **anthropic**: the installed SDK's ``ModelInfo`` has no capability field (``id, created_at, display_name, type``),
   so the ``supportedModels`` list of https://platform.claude.com/docs/en/build-with-claude/vision is used by exact
   id. Tool-result images are native (``strands/models/anthropic.py:253-266``; the doc counts "images nested inside

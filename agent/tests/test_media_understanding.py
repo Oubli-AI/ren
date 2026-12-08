@@ -237,7 +237,7 @@ def test_an_xai_lead_gets_tool_result_images_as_the_next_user_message(png):
 
 
 @needs_ffmpeg
-def test_a_gemini_3_lead_gets_function_response_parts_and_gemini_2_5_keeps_the_vended_form(png):
+def test_every_gemini_lead_gets_the_sdks_function_response_parts(png):
     from agent.api.core.gemini_model import RonGeminiModel
 
     messages = [
@@ -245,13 +245,11 @@ def test_a_gemini_3_lead_gets_function_response_parts_and_gemini_2_5_keeps_the_v
         {"role": "user", "content": [{"toolResult": {"toolUseId": "call-1", "status": "success", "content": [
             {"text": "header"}, {"image": {"format": "png", "source": {"bytes": png}}}]}}]},
     ]
-    native = RonGeminiModel(client_args={"api_key": "offline"}, model_id="gemini-3.5-flash")._format_request_content(messages)
-    response = native[1].parts[0].function_response
-    assert response.name == "view_media" and response.response == {"output": [{"text": "header"}]}
-    assert response.parts[0].inline_data.mime_type == "image/png" and response.parts[0].inline_data.data == png
-
-    vended = RonGeminiModel(client_args={"api_key": "offline"}, model_id="gemini-2.5-flash")._format_request_content(messages)
-    assert vended[1].parts[0].function_response.response == {"output": [{"text": "header"}, {"$ref": "image.png"}]}
+    for model_id in ("gemini-3.5-flash", "gemini-2.5-flash"):
+        formatted = RonGeminiModel(client_args={"api_key": "offline"}, model_id=model_id)._format_request_content(messages)
+        response = formatted[1].parts[0].function_response
+        assert response.name == "view_media" and response.response == {"output": [{"text": "header"}, {"$ref": "image.png"}]}
+        assert response.parts[0].inline_data.mime_type == "image/png" and response.parts[0].inline_data.data == png
 
 
 # --- a blind lead gets GLM 5.3 Flash's description ----------------------------------------------------

@@ -244,7 +244,7 @@ NATIVE_PROVIDER_CAPABILITIES = {
         },
     },
     "gemini": {
-        "adapter": "agent.api.core.gemini_model.RonGeminiModel (strands GeminiModel + tool-result images as FunctionResponse.parts on Gemini 3)",
+        "adapter": "agent.api.core.gemini_model.RonGeminiModel (strands GeminiModel; signs model steps that carry no thought signature)",
         "hosted_tools_configurable": GEMINI_HOSTED_TOOLS,
         "hosted_tools_default": GEMINI_HOSTED_TOOLS_DEFAULT,
         "env": "GEMINI_HOSTED_TOOLS",
