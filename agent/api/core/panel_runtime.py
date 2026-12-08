@@ -102,8 +102,13 @@ _DURABLE_EVENTS = {"run_started", "steering_accepted", "steering_applied", "stee
                    "tool_repair_proposed", "tool_repair_investigating", "tool_repair_approval", "tool_repair_ready"}
 _LOGGER = logging.getLogger(__name__)
 
-#: Ephemeral note the ContextInjector adds to every model call after an in-run respawn. It is
-#: never stored, so the thread shows nothing.
+#: Name of the runtime's ContextInjector. The SDK stores the block it writes in the latest user
+#: message (``injected`` with this ``source``) and never writes that message again, also after a
+#: session restore (strands.vended_plugins.context_injector.plugin.ContextInjector).
+REQUEST_CONTEXT_INJECTOR = "ron:request-context"
+
+#: Note the ContextInjector adds to the model input after an in-run respawn. It is an ``injected``
+#: block, not conversation text, so the thread shows nothing.
 RECOVERY_NOTE = (
     "[recovery] {what} A fresh agent instance took over this same conversation (recovery {attempt} "
     "of {limit}); your messages, agent state and todo list were restored. Continue the user's request "
@@ -117,6 +122,7 @@ RECOVERY_TOOL_NOTE = (
 RECOVERY_REASONS = {
     "stall": "{detail}; the previous attempt was stopped.",
     "timeout": "The previous model call timed out ({detail}).",
+    "error": "The previous model call failed ({detail}).",
     "restart": "{detail}",
     "overflow": "The previous model call exceeded the model's context window; the reference context "
                 "attached to this request was shortened to fit.",
@@ -282,7 +288,7 @@ class SessionRun:
             "session_manager": self.session_manager,
             # Native ephemeral per-call context (browser context and the recovery note), on every
             # model call of the tool loop, like strands_harness's Todos injector.
-            "plugins": [ContextInjector(self._render_context, trigger="everyTurn", name="ron:request-context")],
+            "plugins": [ContextInjector(self._render_context, trigger="everyTurn", name=REQUEST_CONTEXT_INJECTOR)],
             "interventions": [self._user_steering],
             "hooks": [self],
             "callback_handler": self._callback,
@@ -422,7 +428,25 @@ class SessionRun:
         self._recovery_note = RECOVERY_NOTE.format(
             what=RECOVERY_REASONS[kind].format(detail=error), attempt=self.recoveries, limit=self._max_recoveries,
             tools=tools_cut)
+        self._drop_injected_request_context(self.agent)
         self._last_event_at = time.monotonic()
+
+    @staticmethod
+    def _drop_injected_request_context(agent: Agent) -> None:
+        """Let the ContextInjector render again for the fresh instance's first model call.
+
+        The restored conversation's unanswered latest user message still holds the block the failed
+        attempt's injector wrote, and the SDK never writes a message that already has one, so the
+        fresh call would resend the same context (the whole window again after an overflow) without
+        the recovery note. Only this injector's block is removed, only from that last message.
+        """
+        if not agent.messages or agent.messages[-1]["role"] != "user":
+            return
+        latest = agent.messages[-1]
+        content = [block for block in latest["content"]
+                   if not ("injected" in block and block["injected"].get("source") == REQUEST_CONTEXT_INJECTOR)]
+        if len(content) != len(latest["content"]):
+            agent.messages[-1] = {**latest, "content": content}
 
     @staticmethod
     async def _dispose(agent: Agent) -> None:
@@ -870,11 +894,10 @@ class SessionRun:
                         raise
                     recovery = ("overflow", overflow)
                 except Exception as failure:
-                    # Timeouts reach here after the native retry strategy's attempts.
-                    # NIM timeouts indicate a stalled NVCF container and must surface immediately without respawning.
-                    if not is_model_timeout(failure) or self.selection.get("provider") == "nim" or not self._can_recover():
+                    # Any model or provider failure, after the native retry strategy's attempts, gets a fresh agent.
+                    if not self._can_recover():
                         raise
-                    recovery = ("timeout", failure)
+                    recovery = ("timeout" if is_model_timeout(failure) else "error", failure)
             async with self._lock:
                 self.status = "finishing"
             await self._announce_repair_proposal()

@@ -1,0 +1,4 @@
+ElevenLabs UI (https://github.com/elevenlabs/ui, MIT) at 3a28ebab197f8cfa599934f52db12ad1396e54f4: the registry item matrix,
+unmodified, as `npx shadcn add https://ui.elevenlabs.io/r/matrix.json` installs it to components/ui/ (ren mobile has the
+same file). Its import of "@/lib/utils" is ren's. tsconfig.elevenlabs.json checks it.
+f074f26d5d9060b53c794893993c2ab8b7c13d6de0c1a4135cad069d0ecf0141  components/ui/matrix.tsx

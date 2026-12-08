@@ -15,7 +15,7 @@ from agent.api.core import config
 @pytest.mark.skipif(os.getenv("RON_TEST_LIVE_BIDI") != "1", reason="Set RON_TEST_LIVE_BIDI=1 for provider acceptance")
 @pytest.mark.asyncio
 async def test_live_audio_with_native_delayed_function():
-    model_id = "gemini-3.8-live"
+    model_id = "gemini-4-live"
     started = asyncio.Event()
     finished = asyncio.Event()
     result_received = asyncio.Event()

@@ -71,6 +71,7 @@ from agent.api.core.config import (
     NVIDIA_NIM_BASE_URL,
     TELNYX_DEFAULT_MODEL,
     TELNYX_INFERENCE_BASE_URL,
+    PANEL_CONTEXT_BUDGET_TOKENS,
     PANEL_CONTEXT_COMPRESSION_THRESHOLD,
     PANEL_INTERVENTIONS,
     PANEL_TODOS,
@@ -387,23 +388,6 @@ MISTRAL_REASONING_EFFORTS_EXCLUDED: tuple[str, ...] = (
     "glm-5-2",
 )
 
-#: Each Mistral model's largest ``max_tokens`` on ``POST /v1/chat/completions``, where Mistral states one; any other
-#: model takes its context window (``build_model``), the most a reply can hold. Longest prefix wins.
-#: - ``mistral-large-4`` (``mistral-large-4-0``, ``mistral-large-latest``): live 2026-11-17, a larger value is refused
-#:   with 400 "This model supports at most 262144 completion tokens" (code 3058).
-#: - Z.ai GLM 5.2, 5.3, 5.3 Flash and DeepSeek V4.1 Flash 1017: "Max output 128k" on their pages
-#:   (https://docs.mistral.ai/models/zai-glm-5-3, ``zai-glm-5-2``, ``zai-glm-5-3-flash``, ``deepseek-v4-flash-1017``).
-#:   Mistral's labels are binary: the "256k" and "1M" windows are 262144 and 1048576 in ``GET /v1/models``.
-#: Every other chat model Mistral listed on 2026-11-17 states no output limit and accepts any value live.
-MISTRAL_MAX_OUTPUT_TOKENS_BY_MODEL: dict[str, int] = {
-    "mistral-large-4": 262144,
-    "mistral-large-latest": 262144,
-    "zai-glm-5": 131072,
-    "zai-glm-latest": 131072,
-    "glm-5-2": 131072,
-    "deepseek-v4-1-flash": 131072,
-}
-
 #: Per-model Gemini ``thinking_config.thinking_level`` values on ``generateContent``.
 #: Source: the "Controlling thinking" table at
 #: https://ai.google.dev/gemini-api/docs/thinking plus the per-model pages for
@@ -599,15 +583,6 @@ def mistral_reasoning_efforts(model_id: str) -> tuple[str, ...]:
     return _efforts_by_family(MISTRAL_REASONING_EFFORTS_BY_MODEL, lowered)
 
 
-def mistral_max_output_tokens(model_id: str) -> int | None:
-    """The output limit Mistral states for a model id (``MISTRAL_MAX_OUTPUT_TOKENS_BY_MODEL``); ``None`` if none."""
-    lowered = model_id.lower()
-    for family in sorted(MISTRAL_MAX_OUTPUT_TOKENS_BY_MODEL, key=len, reverse=True):
-        if lowered == family or lowered.startswith((family + "-", family + ".")):
-            return MISTRAL_MAX_OUTPUT_TOKENS_BY_MODEL[family]
-    return None
-
-
 def gemini_thinking_levels(model_id: str) -> tuple[str, ...]:
     """Documented ``thinking_level`` values for a Gemini model id; empty if the model has no thinking control."""
     lowered = model_id.lower().removeprefix("models/")
@@ -743,8 +718,6 @@ def build_model(
     Server-side tools stay on the model object, not on ``Agent.tools``. ``context_window_limit``
     is the model's real window from its provider's own metadata (``context_windows``) when the
     provider publishes one; otherwise the SDK's own resolution applies.
-    A Mistral model's ``max_tokens`` is the largest it takes: its stated output limit
-    (``mistral_max_output_tokens``), else its context window.
 
     ``read_timeout`` (NIM and Mistral only) bounds every read of the HTTP exchange, the wait for the
     first byte included: a provider that goes silent that long fails the call with its client's
@@ -757,10 +730,6 @@ def build_model(
     window = provider_context_window(provider, model_id)
     if window:
         model.update_config(context_window_limit=window)
-    if provider == "mistral":
-        max_tokens = mistral_max_output_tokens(model_id) or window
-        if max_tokens:
-            model.update_config(max_tokens=max_tokens)
     return model
 
 
@@ -862,7 +831,7 @@ def _provider_model(
         kwargs: dict[str, Any] = {
             "client_args": client_args,
             "model_id": model_id,
-            "max_tokens": _env_integer("ANTHROPIC_MAX_TOKENS", 8192, minimum=1),
+            "max_tokens": _env_integer("ANTHROPIC_MAX_TOKENS", 128000, minimum=1),
         }
         hosted = anthropic_hosted_tools() if hosted_tools else []
         if hosted:
@@ -1231,6 +1200,21 @@ def build_document_model_router(provider: ProviderName, model_id: str, reasoning
     return ModelRouter(candidates, strategy=routing_strategy()) if len(candidates) > 1 else candidates[0].model
 
 
+def compression_threshold(model: Any) -> float:
+    """The native ``compression_threshold`` for ``model``: ``PANEL_CONTEXT_COMPRESSION_THRESHOLD`` of its window, at most
+    ``PANEL_CONTEXT_BUDGET_TOKENS`` input tokens.
+
+    The SDK compresses when ``projected_input_tokens / context_window_limit`` reaches the threshold
+    (``ConversationManager._on_before_model_call_threshold``), so a token budget is that budget over the model's real
+    window. A ``ModelRouter`` is judged by its ``default_model`` (the Build Agent's candidates share one window). A model
+    without a known window keeps the share.
+    """
+    window = getattr(getattr(model, "default_model", model), "context_window_limit", None)
+    if not PANEL_CONTEXT_BUDGET_TOKENS or not isinstance(window, int) or window <= 0:
+        return PANEL_CONTEXT_COMPRESSION_THRESHOLD
+    return min(PANEL_CONTEXT_COMPRESSION_THRESHOLD, PANEL_CONTEXT_BUDGET_TOKENS / window)
+
+
 def create_panel_agent(
     *,
     provider: ProviderName,
@@ -1309,13 +1293,23 @@ def create_panel_agent(
 
     # The phone (ren mobile) is one more server the agent can stage, when this desktop is joined to Ren's hub.
     phone_server = {} if is_document else hub_server_config()
+    # Apify's tools beyond the core ones every agent has (web_tools.APIFY_CORE_TOOLS), staged on demand like the
+    # browser and the phone: their schemas are ~130,000 tokens, too many to send with every model call.
+    from agent.api.core.web_tools import APIFY_SERVER, apify_client_factory, apify_server_config
+
+    apify_server = {} if is_document else apify_server_config()
+    if apify_server:
+        from agent.api.core.web_tools import APIFY_PROMPT
+
+        system_prompt += APIFY_PROMPT
     catalog = _OwnedPanelCatalog(
         tools=local_tools, managed_mcp=[ManagedMCP(client) for client in clients],
-        mcp_servers={} if is_document else {**browser_server_config(selected_browser), **phone_server},
+        mcp_servers={} if is_document else {**browser_server_config(selected_browser), **phone_server, **apify_server},
         # This user's browser MCP server runs their active `server` repair (PYTHONPATH), if any.
         mcp_client_factories={} if is_document else {browser_server: browser_client_factory(
             selected_browser, extra_env=(lambda: browser_server_env(user_id)) if repair_config.enabled else None),
-            **({PHONE_SERVER: hub_client_factory()} if phone_server else {})},
+            **({PHONE_SERVER: hub_client_factory()} if phone_server else {}),
+            **({APIFY_SERVER: apify_client_factory()} if apify_server else {})},
     )
     from agent.api.core.threads import ThreadProjection
     hooks = [*hooks, *([] if is_document else [BrowserAvailabilityHook(selected_browser)]), ToolObservation()]
@@ -1548,7 +1542,8 @@ def create_panel_agent(
             # (summarizing_conversation_manager.py). No session manager here — the SDK swaps this
             # agent's messages for the summary call, and a shared session would persist that swap.
             # The summary is written back onto the panel agent, which keeps this thread's session.
-            # proactive_compression's native compression_threshold: compress at 87% of the model's window.
+            # proactive_compression's native compression_threshold: compress at 87% of the model's window, and at
+            # PANEL_CONTEXT_BUDGET_TOKENS at most (compression_threshold above).
             # https://strandsagents.com/docs/user-guide/sdk/agents/conversation-management/index.md
             summarizer = Agent(
                 model=panel_model,
@@ -1562,7 +1557,7 @@ def create_panel_agent(
             kwargs["conversation_manager"] = SummarizingConversationManager(
                 summarization_agent=summarizer,
                 preserve_recent_messages=4,
-                proactive_compression={"compression_threshold": PANEL_CONTEXT_COMPRESSION_THRESHOLD},
+                proactive_compression={"compression_threshold": compression_threshold(panel_model)},
             )
         kwargs.update(runtime)
         kwargs["plugins"] = [*plugins, *runtime.get("plugins", [])]

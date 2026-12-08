@@ -34,6 +34,7 @@ import {
   type SplitLayoutPreset,
   type SplitState,
 } from '../src/lib/tab-split'
+import { runAgentBrowserTool, type AgentBrowserTabs } from './agent-browser'
 import { ContextSurface, contextSurfaceEntry, type ContextSurfaceSnapshot } from './context-surface'
 import { RepairSurface, surfaceEntry, type RepairSurfaceState } from './repair-surface'
 import { ScreenAccessSurface } from './screen-access-surface'
@@ -902,6 +903,12 @@ class TabsManager {
    *  automation supplier so MCP navigation always targets tab content, never
    *  the app shell. The view stays detached until a real URL loads; the
    *  did-navigate handler in ensureView attaches it under the chrome. */
+  /** The tab's web page as it is; none for one of Ren's own pages. */
+  view(id: string): WebContentsView | undefined {
+    const tab = this.tabs.get(id)
+    return tab?.isExternal ? tab.view : undefined
+  }
+
   materializeView(id: string): WebContentsView | undefined {
     const tab = this.tabs.get(id)
     if (!tab) return undefined
@@ -1649,6 +1656,29 @@ ipcMain.handle('set-theme', (event, theme: 'light' | 'dark' | 'glass' | 'system'
 ipcMain.handle('browser:navigate', (event, url: string) => {
   if (!validateIpcSender(event.senderFrame)) return
   return tabsManager.navigateActive(url)
+})
+
+// The ElevenLabs agents' browser_* client tools, answered on this window's tabs.
+const agentBrowserTabs: AgentBrowserTabs = {
+  list: () => tabsManager.list(),
+  open: (url) => {
+    const record = tabsManager.create(undefined, url)
+    tabsManager.switch(record.id)
+    return record.id
+  },
+  select: (id) => tabsManager.switch(id),
+  close: (id) => tabsManager.close(id),
+  navigate: (id, url) => { tabsManager.navigateTab(id, url, true) },
+  back: () => tabsManager.goBackActive(),
+  forward: () => tabsManager.goForwardActive(),
+  reload: () => tabsManager.reloadActive(),
+  view: (id) => tabsManager.view(id),
+  displayed: (id) => tabsManager.isTabDisplayed(id),
+}
+
+ipcMain.handle('agent-browser:run', (event, name: string, parameters: unknown) => {
+  if (!validateIpcSender(event.senderFrame)) throw new Error('Not allowed.')
+  return runAgentBrowserTool(agentBrowserTabs, name, parameters)
 })
 
 ipcMain.handle('browser:search', (event, query: string, level?: string) => {

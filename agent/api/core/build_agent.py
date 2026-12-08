@@ -44,6 +44,7 @@ from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
 from agent.api.core.panel_agent import (
     NIM_REASONING_EFFORTS_BY_MODEL,
     build_model,
+    compression_threshold,
     configured_providers,
     mistral_reasoning_efforts,
 )
@@ -161,7 +162,7 @@ def build_side_model(provider: str, model_id: str, effort: str | None) -> Any:
     return build_model(provider, model_id, level, hosted_tools=False, read_timeout=_read_timeout(provider))
 
 
-def _context_kwargs(context: str, side_model_factory: Any) -> dict[str, Any]:
+def _context_kwargs(context: str, side_model_factory: Any, model: Any = None) -> dict[str, Any]:
     """The panel composition's context modes (``panel_agent.create_panel_agent``), unchanged.
 
     A Build thread's snapshot stores its conversation manager's state under the manager's class name, and the SDK
@@ -184,7 +185,7 @@ def _context_kwargs(context: str, side_model_factory: Any) -> dict[str, Any]:
     return {"context_manager": False, "conversation_manager": SummarizingConversationManager(
         summarization_agent=summarizer,
         preserve_recent_messages=4,
-        proactive_compression={"compression_threshold": app_config.PANEL_CONTEXT_COMPRESSION_THRESHOLD},
+        proactive_compression={"compression_threshold": compression_threshold(model)},
     )}
 
 
@@ -238,7 +239,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
     (Path.cwd() / "tools").mkdir(exist_ok=True)
     storage = get_user_session_storage(user_id)
     consumer_plugins: list[Any] = [*plugins, BuildWorkspaceGuard(workspace)]
-    context_kwargs = _context_kwargs(context, side_model_factory)
+    context_kwargs = _context_kwargs(context, side_model_factory, model)
     if context != "agentic":
         consumer_plugins.append(ContextOffloader(storage=storage))
     goal = options.get("goal") or ""

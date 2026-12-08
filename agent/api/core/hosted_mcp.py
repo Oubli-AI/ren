@@ -11,7 +11,7 @@ import threading
 
 import httpx
 
-from strands.tools.mcp import MCPClient
+from strands.tools.mcp import MCPClient, ToolFilters
 from strands.tools.mcp.mcp_agent_tool import MCPAgentTool
 from strands.tools.mcp.mcp_tasks import DEFAULT_TASK_CONFIG, DEFAULT_TASK_REQUEST_TIMEOUT
 from strands.types.tools import AgentTool
@@ -20,10 +20,15 @@ logger = logging.getLogger(__name__)
 
 
 class HostedMCP:
-    """The tools of the MCP server at ``url``, prefixed ``<prefix>_``."""
+    """The tools of the MCP server at ``url``, prefixed ``<prefix>_``.
 
-    def __init__(self, prefix: str) -> None:
+    ``tool_filters`` is the native ``MCPClient`` filter (matched against the server's own tool names): a server whose
+    full tool list is too large to send on every model call lists only the tools it names.
+    """
+
+    def __init__(self, prefix: str, *, tool_filters: ToolFilters | None = None) -> None:
         self.prefix = prefix
+        self._tool_filters = tool_filters
         self._lock = threading.Lock()
         self._client: MCPClient | None = None
         self._tools: list[AgentTool] = []
@@ -40,6 +45,7 @@ class HostedMCP:
                     headers={"Authorization": f"Bearer {token}"} if token else None,
                     auth_provider=auth,
                     prefix=self.prefix,
+                    tool_filters=self._tool_filters,
                     tasks_config=DEFAULT_TASK_CONFIG,
                 )
                 try:

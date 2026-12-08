@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-MODELS = ("gemini-3.8-live",)
+MODELS = ("gemini-4-live",)
 DEFAULT_MODEL = MODELS[0]
 VOICES = ("Puck", "Charon", "Kore", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr")
 
@@ -37,8 +37,15 @@ async def live_settings() -> dict:
     return {"models": list(MODELS), "voices": list(VOICES), "efforts": []}
 
 
+# Gemini 4 Live thinks at its highest level; its tools default to NON_BLOCKING, which thinking requires
+# (https://aistudio.google.com/docs/live-api/tools).
+THINKING = {"thinking_config": {"thinking_level": "HIGH"}}
+
+
 def live_model(model: str, voice: str) -> GoogleGeminiLiveModel:
-    return GoogleGeminiLiveModel(model_id=model, voice=voice, client_args={"api_key": config.GEMINI_API_KEY})
+    return GoogleGeminiLiveModel(
+        model_id=model, voice=voice, client_args={"api_key": config.GEMINI_API_KEY}, params=THINKING
+    )
 
 
 async def _read_frame(websocket: WebSocket) -> Any:
@@ -136,10 +143,36 @@ async def bidi(
                 "code": "browser_tools_unavailable",
                 "message": f"The Electron MCP server ({prefix}) connected but published no tools.",
             })
-        await agent.run(
-            inputs=[LiveSocketInput(websocket, pending)],
-            outputs=[WebSocketOutput(websocket)],
-        )
+        recoveries, kept = 0, len(agent.messages)
+        while True:
+            try:
+                await agent.run(
+                    inputs=[LiveSocketInput(websocket, pending)],
+                    outputs=[WebSocketOutput(websocket)],
+                )
+                break
+            except WebSocketDisconnect:
+                raise
+            except Exception as error:
+                # BidiAgent already replaces its connection on a timeout or the provider's limit, keeping the
+                # history (bidi docs, Connection restarts); any other failure gets a fresh agent: a thread's
+                # restores from its session manager, an unsaved conversation is handed over as messages.
+                if len(agent.messages) > kept:
+                    recoveries = 0
+                if recoveries == config.PANEL_RUN_MAX_RECOVERIES:
+                    raise
+                recoveries += 1
+                logger.warning("session=<%s>, recovery=<%d/%d>, error=<%s> | respawning the Live agent",
+                               thread_id, recoveries, config.PANEL_RUN_MAX_RECOVERIES, error)
+                messages = None if thread_id else agent.messages
+                await close_live_music(agent)
+                agent.tool_registry.cleanup()
+                agent, prefix = create_live_agent(
+                    live_model(model, voice), user_id or "default", agent_scope or "panel", browser,
+                    emit=_music_emitter(websocket), session_id=thread_id or None, messages=messages,
+                    context="\n\n".join(part for part in (context, await index_block(user_id or "default")) if part),
+                )
+                pending, kept = [], len(agent.messages)
     except WebSocketDisconnect:
         end_reason = "the app disconnected"
     except Exception as error:

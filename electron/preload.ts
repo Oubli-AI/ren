@@ -43,6 +43,11 @@ const electronAPI = {
     choose: (requestId: string, sourceId: string | null) => ipcRenderer.send('screen-share:chosen', requestId, sourceId),
   },
 
+  // The ElevenLabs agents' browser_* client tools, run on this window's tabs.
+  agentBrowser: {
+    run: (name: string, parameters: unknown): Promise<string> => ipcRenderer.invoke('agent-browser:run', name, parameters),
+  },
+
   media: {
     ensureAccess: (kind: 'microphone' | 'camera'): Promise<{ status: string; granted: boolean }> =>
       ipcRenderer.invoke('media:ensure-access', kind),

@@ -171,6 +171,10 @@ PANEL_RUN_MAX_RECOVERIES = int(os.getenv("PANEL_RUN_MAX_RECOVERIES", "2"))
 #: Share of the model's real context window at which the native SummarizingConversationManager
 #: compresses the conversation before a model call (its ``compression_threshold``; SDK default 0.7).
 PANEL_CONTEXT_COMPRESSION_THRESHOLD = float(os.getenv("PANEL_CONTEXT_COMPRESSION_THRESHOLD", "0.87"))
+#: Input tokens at which that compression starts on any model, however large its window: the share above is capped at
+#: this many tokens of the model's real window (``context_window_limit``), so a 1,048,576-token model compresses at
+#: ~128,000 tokens instead of ~912,000 (each call sent the whole conversation up to there). 0 = no cap.
+PANEL_CONTEXT_BUDGET_TOKENS = int(os.getenv("PANEL_CONTEXT_BUDGET_TOKENS", "128000"))
 # --- Harness builtin plugins on the panel agent (`core/panel_agent.py`) ---
 #: Todos: native todo_write task list kept in agent.state — session-snapshotted, re-injected
 #: before every model call, and restored into the respawned instance after a stall recovery.
