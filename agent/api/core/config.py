@@ -24,9 +24,6 @@ NVIDIA_NIM_BASE_URL = os.getenv("NVIDIA_NIM_BASE_URL") or "https://integrate.api
 #: MiniMax M3.1 Flash (owner, 2026-11-17): on 2026-11-17 NIM answered it in under a second, GLM 5.3 Flash sent
 #: nothing for 60 s, and DeepSeek v4.1 Flash answered 410 (end of life 2026-11-16).
 NIM_DEFAULT_MODEL = os.getenv("NIM_MODEL") or "minimaxai/minimax-m3.1-flash"
-#: Seconds any NIM chat-completions call may go without sending a byte (first byte included) before raising
-#: APITimeoutError (`max_retries=0` on AsyncOpenAI). 0 = unbounded.
-NIM_READ_TIMEOUT = float(os.getenv("NIM_READ_TIMEOUT", "20"))
 TELNYX_API_KEY = os.getenv("TELNYX_API_KEY")
 # Telnyx Inference, OpenAI-compatible (models, responses, chat/completions):
 # https://developers.telnyx.com/api-reference/openai-chat/create-an-openai-compatible-response
@@ -354,7 +351,6 @@ RON_DEEP_RESEARCH_NODE_TIMEOUT: float | None = (
     float(_RAW_DEEP_RESEARCH_NODE_TIMEOUT) if _RAW_DEEP_RESEARCH_NODE_TIMEOUT else None
 )
 #: Seconds a NIM chat-completions stream in Deep Research may go silent before failing over (`0` = unbounded).
-RON_DEEP_RESEARCH_NIM_READ_TIMEOUT: float = float(os.getenv("RON_DEEP_RESEARCH_NIM_READ_TIMEOUT", "0"))
 #: Per-run Deep Research artifacts directory (`report.pdf`, `slides.md`, `slides/index.html`, `slides.pdf`).
 RON_DEEP_RESEARCH_ARTIFACTS_DIR: Path = Path(
     os.getenv("RON_DEEP_RESEARCH_ARTIFACTS_DIR", "").strip()

@@ -263,15 +263,10 @@ def test_perplexity_keeps_argument_recovery_adapter(monkeypatch):
     }
 
 
-@pytest.mark.parametrize("configured, expected", [(None, None), ("0", None), ("180", 180)])
-def test_perplexity_read_timeout_is_opt_in(monkeypatch, configured, expected):
+def test_perplexity_keeps_the_clients_default_timeouts(monkeypatch):
     monkeypatch.setattr(app_config, "PERPLEXITY_API_KEY", "test-key")
-    monkeypatch.delenv("PERPLEXITY_READ_TIMEOUT", raising=False)
-    if configured is not None:
-        monkeypatch.setenv("PERPLEXITY_READ_TIMEOUT", configured)
     model = panel_agent.build_model("perplexity", "openai/gpt-5")
-    assert model.client_args["timeout"].read == expected
-    assert model.client_args["timeout"].connect == 10
+    assert "timeout" not in model.client_args
 
 
 def test_perplexity_default_hosted_tools_include_image_search(monkeypatch):
@@ -356,7 +351,6 @@ def test_mistral_is_the_default_provider_and_nim_builds_the_sdk_openai_model(mon
 
     monkeypatch.setattr(app_config, "NVIDIA_NIM_API_KEY", "nvapi-test")
     monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "mistral-test")
-    monkeypatch.delenv("NIM_READ_TIMEOUT", raising=False)
     assert panel_agent.default_selection() == ("mistral", app_config.MISTRAL_DEFAULT_MODEL)
     monkeypatch.setattr(app_config, "MISTRAL_API_KEY", None)
     assert panel_agent.default_selection() == ("nim", "z-ai/glm-5.3-flash")
@@ -367,7 +361,6 @@ def test_mistral_is_the_default_provider_and_nim_builds_the_sdk_openai_model(mon
         "api_key": "nvapi-test",
         "base_url": "https://integrate.api.nvidia.com/v1",
         "max_retries": 0,
-        "timeout": httpx.Timeout(app_config.NIM_READ_TIMEOUT, connect=10.0),
     }
     config = model.get_config()
     assert config["model_id"] == "z-ai/glm-5.3-flash" and config["params"] == {"reasoning_effort": "max"}

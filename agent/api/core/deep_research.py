@@ -224,13 +224,9 @@ def artifacts_dir(session_id: str) -> Path:
     return app_config.RON_DEEP_RESEARCH_ARTIFACTS_DIR / session_id
 
 
-def _read_timeout(provider: ProviderName) -> float | None:
-    return app_config.RON_DEEP_RESEARCH_NIM_READ_TIMEOUT if provider == "nim" else None
-
-
 def build_research_model(provider: ProviderName, model_id: str, reasoning_effort: str | None = None) -> Model:
     """The chosen model, as the panel builds it."""
-    return build_model(provider, model_id, reasoning_effort, hosted_tools=False, read_timeout=_read_timeout(provider))
+    return build_model(provider, model_id, reasoning_effort, hosted_tools=False)
 
 
 def research_mcp_servers() -> dict[str, MCPServerConfig]:

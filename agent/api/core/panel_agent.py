@@ -12,7 +12,6 @@ Composition configuration (read at construction):
   panel model; the summary is written back into this thread's session).
   ``agentic`` is the native context-manager tools. ``sliding`` trims with
   ``SlidingWindowConversationManager`` and still offloads oversized tool results.
-* PANEL_RETRY_MAX_ATTEMPTS/INITIAL_DELAY/MAX_DELAY override native 6/4/240.
 * PANEL_SKILLS_DIR(S) enables AgentSkills; PANEL_SKILL_TOOLS is a JSON object
   mapping skill names to explicit tool-name arrays (including [] for no tools).
 * PANEL_FORMATIONS_FILE is a JSON array of recursive specs. Each spec has name
@@ -48,7 +47,6 @@ import json
 import logging
 import os
 
-import httpx
 from pathlib import Path
 from collections.abc import Sequence
 from typing import Any, Literal
@@ -708,22 +706,16 @@ def build_model(
     model_id: str,
     reasoning_effort: str | None = None,
     *, hosted_tools: bool = True,
-    read_timeout: float | None = None,
 ) -> Any:
     """Construct the SDK (or community) model instance for ``provider``.
 
     Server-side tools stay on the model object, not on ``Agent.tools``. ``context_window_limit``
     is the model's real window from its provider's own metadata (``context_windows``) when the
     provider publishes one; otherwise the SDK's own resolution applies.
-
-    ``read_timeout`` (NIM and Mistral only) bounds every read of the HTTP exchange, the wait for the
-    first byte included: a provider that goes silent that long fails the call with its client's
-    timeout error instead of holding the stream open, and the client does not retry it. Unset, each
-    client keeps its own default.
     """
     from agent.api.core.context_windows import provider_context_window
 
-    model = _provider_model(provider, model_id, reasoning_effort, hosted_tools=hosted_tools, read_timeout=read_timeout)
+    model = _provider_model(provider, model_id, reasoning_effort, hosted_tools=hosted_tools)
     window = provider_context_window(provider, model_id)
     if window:
         model.update_config(context_window_limit=window)
@@ -735,7 +727,6 @@ def _provider_model(
     model_id: str,
     reasoning_effort: str | None,
     *, hosted_tools: bool,
-    read_timeout: float | None = None,
 ) -> Any:
     if provider == "nim":
         if not provider_api_key("nim"):
@@ -747,20 +738,11 @@ def _provider_model(
         if reasoning_effort and reasoning_effort not in supported:
             raise ValueError(f"{model_id} does not accept reasoning_effort={reasoning_effort!r}; "
                              + (f"supported: {', '.join(supported)}" if supported else "no efforts are documented"))
-        raw_timeout = os.getenv("NIM_READ_TIMEOUT")
-        effective_timeout = (
-            read_timeout
-            if read_timeout is not None
-            else (float(raw_timeout) if raw_timeout is not None else app_config.NIM_READ_TIMEOUT)
-        )
         client_args: dict[str, Any] = {
             "api_key": provider_api_key("nim"),
             "base_url": NVIDIA_NIM_BASE_URL,
             "max_retries": 0,  # retries belong to the Strands retry strategy, not the HTTP client
         }
-        if effective_timeout > 0:
-            # openai.AsyncOpenAI takes an httpx.Timeout; its own retries (2 by default) would repeat a silent call.
-            client_args["timeout"] = httpx.Timeout(effective_timeout, connect=min(10.0, effective_timeout))
         nim_config: OpenAIModel.OpenAIConfig = {"model_id": model_id}
         if reasoning_effort:
             nim_config["params"] = {"reasoning_effort": reasoning_effort}
@@ -789,12 +771,6 @@ def _provider_model(
 
     if provider == "telnyx":
         client_args = {**_native_client_args(provider), "base_url": TELNYX_INFERENCE_BASE_URL}
-        if read_timeout is not None and read_timeout > 0:
-            client_args = {
-                **client_args,
-                "max_retries": 0,
-                "timeout": httpx.Timeout(read_timeout, connect=min(10.0, read_timeout)),
-            }
         from agent.api.core.telnyx_model import (
             TELNYX_CHAT_COMPLETIONS_MODELS,
             RonTelnyxChatModel,
@@ -856,14 +832,6 @@ def _provider_model(
             client_args={
                 "api_key": provider_api_key("perplexity"),
                 "base_url": PERPLEXITY_API_BASE_URL,
-                # Reasoning/server-side tools can legitimately emit no bytes for
-                # minutes. Do not abort them after 30s. An explicit positive env
-                # override retains the retryable stall watchdog; 0 disables it.
-                "timeout": httpx.Timeout(
-                    _env_integer("PERPLEXITY_TIMEOUT", 120, minimum=1),
-                    connect=10.0,
-                    read=_env_integer("PERPLEXITY_READ_TIMEOUT", 0) or None,
-                ),
                 "max_retries": 0,  # retries belong to the Strands retry strategy, not the HTTP client
             },
             model_id=model_id,
@@ -887,9 +855,6 @@ def _provider_model(
             api_key=provider_api_key("mistral"),
             model_id=model_id,
             reasoning_effort=reasoning_effort or None,
-            # mistralai's per-operation ``timeout_ms`` is the httpx timeout of every phase, streaming reads
-            # included; the SDK retries nothing unless ``retry_config`` is set.
-            **({"client_args": {"timeout_ms": int(read_timeout * 1000)}} if read_timeout else {}),
         )
 
     if provider == "xai":
@@ -1204,15 +1169,8 @@ def create_panel_agent(
     goal = options.get("goal", "")
     if not isinstance(goal, str) and not callable(goal):
         raise ValueError("goal must be text or an application validator")
-    # Perplexity stream stalls are surfaced as throttles by the adapter; a short
-    # first backoff keeps the visible pause brief. NIM uses native ModelRetryStrategy
-    # (throttles only, never timeouts) so stalled NVCF endpoints fail once instead of looping.
-    retry_cls = ModelRetryStrategy if provider == "nim" else TimeoutRetryStrategy
-    retry = retry_cls(
-        max_attempts=_env_integer("PANEL_RETRY_MAX_ATTEMPTS", 6, minimum=1),
-        initial_delay=_env_integer("PANEL_RETRY_INITIAL_DELAY", 1 if provider == "perplexity" else 4),
-        max_delay=_env_integer("PANEL_RETRY_MAX_DELAY", 240),
-    )
+    # Every provider: the SDK's backoff defaults, timeouts retried as the retry-strategies doc shows.
+    retry = TimeoutRetryStrategy()
     clients = [value for value in extra_tools if isinstance(value, MCPClient)]
     if any(isinstance(value, MCPAgentTool) for value in extra_tools):
         raise ValueError("Pass the owning MCPClient in extra_tools, not unowned MCP tool references")

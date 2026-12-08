@@ -251,11 +251,7 @@ content rather than fail at the provider's context window. Host files are not
 reset between turns. In-memory session storage is still lost on backend restart;
 this is distinct from host-file persistence.
 
-Perplexity has no read-idle timeout by default, allowing long reasoning and
-server-side tool execution. `PERPLEXITY_READ_TIMEOUT=0` also disables it; a
-positive number opts into a retryable read-idle watchdog in seconds. Connection
-and write timeouts and finite transient-error retries remain. A genuinely hung
-stream now requires user cancellation unless the watchdog is explicitly set.
+Every provider's HTTP client keeps its own default timeouts; no timeout is set by Ron.
 Provider context/output caps and provider-managed tool/sandbox lifecycles are
 not controlled by these settings. Unbounded work can incur ongoing API costs.
 
