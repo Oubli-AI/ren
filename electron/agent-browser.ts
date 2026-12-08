@@ -104,7 +104,8 @@ function markdown(page: Record<string, unknown>): string {
 function part(id: string, saved: string, offset: number) {
   if (offset === 0 && saved.length <= WHOLE) return { tab: id, page: saved }
   const end = Math.min(saved.length, offset + PART)
-  return { tab: id, page: saved.slice(offset, end), next: end < saved.length ? end : null, length: saved.length }
+  const next = end < saved.length ? end : null
+  return { tab: id, page: saved.slice(offset, end), next, length: saved.length, ...next === null ? {} : { note: `Call browser_read with offset ${next} for the rest.` } }
 }
 
 function integer(input: Record<string, unknown>, key: string): number {
