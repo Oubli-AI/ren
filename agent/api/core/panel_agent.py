@@ -626,6 +626,17 @@ def telnyx_reasoning_efforts(model_id: str) -> tuple[str, ...] | None:
     return _efforts_by_family(TELNYX_REASONING_EFFORTS_BY_MODEL, model_id)
 
 
+def telnyx_max_completion_tokens(model_id: str) -> int | None:
+    """A Telnyx model's catalogue ``max_completion_tokens`` (its completion ceiling), or ``None`` when it declares
+    none or the catalogue cannot be read now."""
+    try:
+        declared = (telnyx_catalogue().get(model_id) or {}).get("max_completion_tokens")
+    except Exception as error:  # a listing failure leaves the limit to Telnyx
+        logger.warning("model=<%s>, error=<%s> | telnyx model listing failed: output ceiling unknown", model_id, error)
+        return None
+    return declared if isinstance(declared, int) and not isinstance(declared, bool) and declared > 0 else None
+
+
 def _env_integer(name: str, default: int, *, minimum: int = 0) -> int:
     try:
         value = int(os.getenv(name, str(default)))
@@ -811,15 +822,28 @@ def _provider_model(
             if supported is not None and reasoning_effort not in supported:
                 raise ValueError(f"{model_id} does not accept reasoning_effort={reasoning_effort!r}; "
                                  + (f"supported: {', '.join(supported)}" if supported else "no efforts are documented"))
+        # Telnyx caps an omitted output limit at 8,192 tokens, reasoning included, so a model that declares its own
+        # ceiling gets it (https://developers.telnyx.com/docs/inference/llm-token-gateway/inference-api).
+        ceiling = telnyx_max_completion_tokens(model_id)
         if model_id in TELNYX_CHAT_COMPLETIONS_MODELS:
-            chat_config: OpenAIModel.OpenAIConfig = {"model_id": model_id}
+            chat_params: dict[str, Any] = {}
             if reasoning_effort:
-                chat_config["params"] = {"reasoning_effort": reasoning_effort}
+                chat_params["reasoning_effort"] = reasoning_effort
+            if ceiling is not None:
+                chat_params["max_completion_tokens"] = ceiling
+            chat_config: OpenAIModel.OpenAIConfig = {"model_id": model_id}
+            if chat_params:
+                chat_config["params"] = chat_params
             return RonTelnyxChatModel(client_args=client_args, **chat_config)
         # Telnyx keeps no response ids ("Response id parameter is not supported"): stateless, full history per call.
-        responses_config: OpenAIResponsesModel.OpenAIResponsesConfig = {"model_id": model_id, "stateful": False}
+        responses_params: dict[str, Any] = {}
         if reasoning_effort:
-            responses_config["params"] = {"reasoning": {"effort": reasoning_effort}}
+            responses_params["reasoning"] = {"effort": reasoning_effort}
+        if ceiling is not None:
+            responses_params["max_output_tokens"] = ceiling
+        responses_config: OpenAIResponsesModel.OpenAIResponsesConfig = {"model_id": model_id, "stateful": False}
+        if responses_params:
+            responses_config["params"] = responses_params
         return RonTelnyxModel(client_args=client_args, **responses_config)
 
     if provider == "anthropic":
