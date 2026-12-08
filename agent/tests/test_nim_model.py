@@ -14,7 +14,7 @@ import pytest
 from strands import Agent, tool
 from strands.models.openai import OpenAIModel
 from strands.vended_plugins.context_injector import ContextInjector, InjectionContext
-from strands_harness.plugins import Todos
+from strands.vended_plugins.todos import Todos
 
 from agent.api.core import config as app_config
 from agent.api.core import media_capabilities, panel_agent

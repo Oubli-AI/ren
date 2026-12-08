@@ -1415,7 +1415,7 @@ def create_panel_agent(
             # mid-task with its plan. Never EnvironmentContext: it reads `pwd` and AGENTS.md from os.getcwd()
             # (strands/sandbox/not_a_sandbox_local_environment.py), which is Ren's own repository, and would hand the
             # user's agent Ren's path and developer instructions.
-            from strands_harness.plugins import Todos
+            from strands.vended_plugins.todos import Todos
             if PANEL_TODOS:
                 plugins.append(Todos())
         if repair_config.enabled and not is_document:
