@@ -874,11 +874,11 @@ test('native background tasks stay running on dispatch, stream nested child even
       content: [{ text: 'Background task dispatched.\n\nTask ID: task-sub-1\nTool: subagent\nStatus: working' }],
     }),
     // 2) Hung scrape dispatched in background, explicitly polled & cancelled via strands_manage_background_task.
-    event(4, 'tool_input', { id: 'scr-1', name: 'olostep_scrape_website', input: { url_to_scrape: 'https://slow.example', _background_execution: true } }),
+    event(4, 'tool_input', { id: 'scr-1', name: 'firecrawl_scrape', input: { url_to_scrape: 'https://slow.example', _background_execution: true } }),
     event(5, 'tool_result', {
       id: 'scr-1',
       status: 'success',
-      content: [{ text: 'Background task dispatched.\n\nTask ID: task-scr-1\nTool: olostep_scrape_website\nStatus: working' }],
+      content: [{ text: 'Background task dispatched.\n\nTask ID: task-scr-1\nTool: firecrawl_scrape\nStatus: working' }],
     }),
     // Live subagent child tool + text via background_event
     event(6, 'background_event', {
@@ -934,7 +934,7 @@ test('native background tasks stay running on dispatch, stream nested child even
       id: 'explicit-cancel',
       name: 'strands_manage_background_task',
       status: 'success',
-      content: [{ json: { task_id: 'task-scr-1', tool_use_id: 'scr-1', tool_name: 'olostep_scrape_website', status: 'cancelled' } }],
+      content: [{ json: { task_id: 'task-scr-1', tool_use_id: 'scr-1', tool_name: 'firecrawl_scrape', status: 'cancelled' } }],
     }),
     // Synthetic continuation settlements (id === task_id) must update original tools without creating duplicate cards.
     event(11, 'tool_input', { id: 'task-sub-1', name: 'strands_manage_background_task', input: { mode: 'get', task_id: 'task-sub-1' } }),
@@ -951,7 +951,7 @@ test('native background tasks stay running on dispatch, stream nested child even
       id: 'task-scr-1',
       status: 'success',
       content: [
-        { json: { task_id: 'task-scr-1', tool_use_id: 'scr-1', tool_name: 'olostep_scrape_website', status: 'cancelled', error: { type: 'cancelled', message: 'Cancelled by agent' } } },
+        { json: { task_id: 'task-scr-1', tool_use_id: 'scr-1', tool_name: 'firecrawl_scrape', status: 'cancelled', error: { type: 'cancelled', message: 'Cancelled by agent' } } },
       ],
     }),
     event(15, 'text_delta', { data: 'Persisted using verified link.' }),
@@ -978,14 +978,14 @@ test('native background tasks stay running on dispatch, stream nested child even
         role: 'assistant',
         content: [
           { toolUse: { toolUseId: 'sub-1', name: 'subagent', input: { task: 'Audit links' } } },
-          { toolUse: { toolUseId: 'scr-1', name: 'olostep_scrape_website', input: { url_to_scrape: 'https://slow.example', _background_execution: true } } },
+          { toolUse: { toolUseId: 'scr-1', name: 'firecrawl_scrape', input: { url_to_scrape: 'https://slow.example', _background_execution: true } } },
         ],
       },
       {
         role: 'user',
         content: [
           { toolResult: { toolUseId: 'sub-1', status: 'success', content: [{ text: 'Background task dispatched.\n\nTask ID: task-sub-1\nTool: subagent\nStatus: working' }] } },
-          { toolResult: { toolUseId: 'scr-1', status: 'success', content: [{ text: 'Background task dispatched.\n\nTask ID: task-scr-1\nTool: olostep_scrape_website\nStatus: working' }] } },
+          { toolResult: { toolUseId: 'scr-1', status: 'success', content: [{ text: 'Background task dispatched.\n\nTask ID: task-scr-1\nTool: firecrawl_scrape\nStatus: working' }] } },
         ],
       },
       {

@@ -371,14 +371,14 @@ test('backgrounded subagent and tool calls stay running on dispatch, stream live
         content: [{ toolResult: { toolUseId: 'sub-1', status: 'success', content: [{ text: 'Background task dispatched.\n\nTask ID: bg-sub-1\nTool: subagent\nStatus: working' }] } }],
       },
     },
-    // Inside sub-1, child dispatches a background olostep_scrape_website, which stays running on dispatch ack, then is cancelled
+    // Inside sub-1, child dispatches a background firecrawl_scrape, which stays running on dispatch ack, then is cancelled
     {
       tool_stream_event: {
         tool_use: { toolUseId: 'sub-1', name: 'subagent', input: { task: 'Fetch benchmark numbers' } },
         data: {
           message: {
             role: 'assistant',
-            content: [{ toolUse: { toolUseId: 'scr-1', name: 'olostep_scrape_website', input: { url_to_scrape: 'https://hung.example', _background_execution: true } } }],
+            content: [{ toolUse: { toolUseId: 'scr-1', name: 'firecrawl_scrape', input: { url_to_scrape: 'https://hung.example', _background_execution: true } } }],
           },
         },
       },
@@ -389,7 +389,7 @@ test('backgrounded subagent and tool calls stay running on dispatch, stream live
         data: {
           message: {
             role: 'user',
-            content: [{ toolResult: { toolUseId: 'scr-1', status: 'success', content: [{ text: 'Background task dispatched.\n\nTask ID: bg-scr-1\nTool: olostep_scrape_website\nStatus: working' }] } }],
+            content: [{ toolResult: { toolUseId: 'scr-1', status: 'success', content: [{ text: 'Background task dispatched.\n\nTask ID: bg-scr-1\nTool: firecrawl_scrape\nStatus: working' }] } }],
           },
         },
       },

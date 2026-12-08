@@ -60,7 +60,7 @@ BRAVE_ANSWERS_TIMEOUT = float(os.getenv("BRAVE_ANSWERS_TIMEOUT", "120"))
 
 def brave_tools_enabled() -> bool:
     """Brave on Ren's agents (``brave_tools()``), the Search page's sections and answer and Discover's feed; off
-    unless RON_BRAVE_TOOLS is set to '1', when Tavily, Exa and Apify (``core/web_search.py``) serve the pages.
+    unless RON_BRAVE_TOOLS is set to '1'; while it is off, Exa and Apify (``core/web_search.py``) serve the pages.
 
     Suggest, spellcheck and Discover's instant answers call Brave either way.
     """
@@ -68,19 +68,14 @@ def brave_tools_enabled() -> bool:
 
 
 # Web search and reading tools for every agent (``core/web_tools.py``), each on when its key is set. strands_tools'
-# Tavily, Exa and Bright Data tools read their keys themselves (Bright Data also ``BRIGHTDATA_ZONE``, default
-# ``web_unlocker1``); Olostep is its hosted MCP server (github.com/olostep/olostep-mcp-server) and its REST API, the key as the bearer.
-TAVILY_API_KEY = os.getenv("TAVILY_API_KEY")
+# Exa and Bright Data tools read their keys themselves (Bright Data also ``BRIGHTDATA_ZONE``, default ``web_unlocker1``).
 EXA_API_KEY = os.getenv("EXA_API_KEY")
 BRIGHTDATA_API_KEY = os.getenv("BRIGHTDATA_API_KEY")
-OLOSTEP_API_KEY = os.getenv("OLOSTEP_API_KEY")
-OLOSTEP_MCP_URL = "https://mcp.olostep.com/mcp"
 # Firecrawl's hosted MCP server with OAuth sign-in (docs.firecrawl.dev/mcp-server), on when RON_FIRECRAWL_MCP=1. Its
 # tokens are kept in RON_FIRECRAWL_OAUTH_DIR; sign in once with ``web_tools.firecrawl_sign_in()``.
 FIRECRAWL_MCP = os.getenv("RON_FIRECRAWL_MCP", "0") == "1"
 FIRECRAWL_MCP_URL = "https://mcp.firecrawl.dev/v2/mcp-oauth"
 FIRECRAWL_OAUTH_DIR = Path(os.getenv("RON_FIRECRAWL_OAUTH_DIR", "~/.ron/firecrawl-oauth")).expanduser()
-OLOSTEP_API_URL = "https://api.olostep.com"
 # The user's own Vercel, Netlify, GitHub, GitLab, Supabase and Bitbucket accounts (``core/connections.py``): their tokens
 # in RON_CONNECTIONS_DIR, and RON_PUBLIC_URL, this server's public https address, where the providers' OAuth returns.
 CONNECTIONS_DIR = Path(os.getenv("RON_CONNECTIONS_DIR", "~/.ron/connections")).expanduser()

@@ -160,7 +160,7 @@ async def prepare_document_screen_input(
     """Return ``(image_blocks, ephemeral_context_note)`` for a shared Document screen frame."""
     image_bytes, fmt = await decode_screen_frame(screen_frame)
     capability = await load_capability(provider, model_id)
-    if capability is not None and capability.image:
+    if capability.image:
         return (
             [{"image": {"format": fmt, "source": {"bytes": image_bytes}}}],
             "Live document workspace screen-share: a current screenshot of the open document screen is attached as an image block on this message.",

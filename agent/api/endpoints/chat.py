@@ -547,6 +547,10 @@ async def _create_issue_agent(*, user_id, session_id, selection, options, runtim
     from agent.api.core.issue_agents import create_issue_chat_agent
 
     provider, model_id, effort = selection["provider"], selection["model_id"], selection.get("reasoning_effort")
+
+    def side_model(_name: str) -> Any:
+        return build_side_model(provider, model_id, effort)
+
     runtime = dict(runtime_options)
     hooks = runtime.pop("hooks", [])
     plugins = runtime.pop("plugins", [])
@@ -555,7 +559,7 @@ async def _create_issue_agent(*, user_id, session_id, selection, options, runtim
         create_issue_chat_agent,
         user_id=user_id, session_id=session_id, issue_id=selection["issue_id"], project_id=selection["project_id"],
         owner_id=selection["owner_id"], provider=provider, model_id=model_id, model=model,
-        side_model_factory=lambda _name: build_side_model(provider, model_id, effort),
+        side_model_factory=side_model,
         options=options, plugins=plugins, **runtime,
     )
     for hook in hooks:
@@ -570,6 +574,10 @@ async def _create_build_agent(*, user_id, session_id, selection, options, runtim
     ``callback_handler`` go to ``Agent`` and the runtime hooks are added after construction.
     """
     provider, model_id, effort = selection["provider"], selection["model_id"], selection.get("reasoning_effort")
+
+    def side_model(_name: str) -> Any:
+        return build_side_model(provider, model_id, effort)
+
     runtime = dict(runtime_options)
     hooks = runtime.pop("hooks", [])
     plugins = runtime.pop("plugins", [])
@@ -578,7 +586,7 @@ async def _create_build_agent(*, user_id, session_id, selection, options, runtim
     return await asyncio.to_thread(
         create_build_agent,
         user_id=user_id, session_id=session_id, model=model, browser=browser,
-        side_model_factory=lambda _name: build_side_model(provider, model_id, effort),
+        side_model_factory=side_model,
         options=options, plugins=plugins, hooks=hooks, **runtime,
     )
 

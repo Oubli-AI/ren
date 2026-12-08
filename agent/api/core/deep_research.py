@@ -60,12 +60,10 @@ from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
 from agent.api.core.grid import GRID_JSON, GRID_MARKDOWN, grid_block_html, grid_from_json
 from agent.api.core.media_understanding import EMBED_TABS_MARKDOWN, markdown_to_html
 from agent.api.core.panel_agent import (
-    DEFAULT_PROVIDER,
     PROVIDERS,
     ProviderName,
     TimeoutRetryStrategy,
     build_model,
-    configured_providers,
     default_selection,
     infer_provider,
     provider_default_model,
@@ -235,14 +233,9 @@ def build_research_model(provider: ProviderName, model_id: str, reasoning_effort
 
 
 def research_mcp_servers() -> dict[str, MCPServerConfig]:
-    """Tavily's, Exa's and Bright Data's hosted MCP servers, each where its key is set: the documented replacements
-    for strands_tools' deprecated ``tavily``, ``exa`` and ``bright_data`` (Migrating from strands-agents-tools)."""
+    """Exa's and Bright Data's hosted MCP servers, each where its key is set: the documented replacements for
+    strands_tools' deprecated ``exa`` and ``bright_data`` (Migrating from strands-agents-tools)."""
     servers: dict[str, MCPServerConfig] = {}
-    if app_config.TAVILY_API_KEY:
-        servers["tavily"] = {
-            "url": "https://mcp.tavily.com/mcp/",
-            "headers": {"Authorization": f"Bearer {app_config.TAVILY_API_KEY}"},
-        }
     if app_config.EXA_API_KEY:
         servers["exa"] = {"url": "https://mcp.exa.ai/mcp", "headers": {"x-api-key": app_config.EXA_API_KEY}}
     if app_config.BRIGHTDATA_API_KEY:

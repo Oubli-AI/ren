@@ -385,7 +385,7 @@ test('agentTranscript orders the work, resolves the subagent tool calls and spli
     subagent({
       message: {
         role: 'assistant',
-        content: [{ toolUse: { toolUseId: 'tu-1', name: 'tavily_search', input: { query: 'qLDPC' } } }],
+        content: [{ toolUse: { toolUseId: 'tu-1', name: 'brave_web_search', input: { query: 'qLDPC' } } }],
       },
     }),
   ])
@@ -417,7 +417,7 @@ test('agentTranscript orders the work, resolves the subagent tool calls and spli
   assert.ok(skill && skill.kind === 'skill' && !skill.active)
   assert.deepEqual(skill.steps.map((step) => step.kind), ['reasoning', 'tool', 'text'])
   const skillTool = skill.steps[1]
-  assert.ok(skillTool && skillTool.kind === 'tool' && skillTool.tool.output === 'eight hits' && skillTool.tool.tool_name === 'tavily_search')
+  assert.ok(skillTool && skillTool.kind === 'tool' && skillTool.tool.output === 'eight hits' && skillTool.tool.tool_name === 'brave_web_search')
 
   const finished = run(
     [at(swarm, { type: 'multiagent_node_stop', node_id: 'researcher', node_result: { status: 'completed', execution_time: 1200 } })],

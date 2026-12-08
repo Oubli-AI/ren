@@ -194,14 +194,12 @@ def test_a_build_outcome_has_opencode_build_it(
 
 
 def test_the_web_tools_are_the_documented_mcp_servers(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("TAVILY_API_KEY", "EXA_API_KEY", "BRIGHTDATA_API_KEY"):
+    for name in ("EXA_API_KEY", "BRIGHTDATA_API_KEY"):
         monkeypatch.setattr(app_config, name, "")
     assert deep_research.research_mcp_servers() == {}
-    monkeypatch.setattr(app_config, "TAVILY_API_KEY", "tv")
     monkeypatch.setattr(app_config, "EXA_API_KEY", "ex")
     monkeypatch.setattr(app_config, "BRIGHTDATA_API_KEY", "bd")
     assert deep_research.research_mcp_servers() == {
-        "tavily": {"url": "https://mcp.tavily.com/mcp/", "headers": {"Authorization": "Bearer tv"}},
         "exa": {"url": "https://mcp.exa.ai/mcp", "headers": {"x-api-key": "ex"}},
         "brightdata": {"url": "https://mcp.brightdata.com/mcp?token=bd"},
     }
@@ -612,7 +610,6 @@ class FailingModel(ScriptedModel):
 @pytest.mark.asyncio
 async def test_a_failing_model_fails_the_run_with_its_error(isolated: None, monkeypatch: pytest.MonkeyPatch) -> None:
     model = FailingModel()
-    monkeypatch.setattr(deep_research, "configured_providers", lambda: ["nim"])
     monkeypatch.setattr(deep_research, "build_model", lambda *args, **kwargs: model)
     monkeypatch.setattr(deep_research, "resolve_selection", lambda *args: ("nim", "minimaxai/minimax-m3.1-flash"))
     meta = await deep_research.start_run(user_id="u1", query="Coachella Valley population health")
@@ -653,7 +650,6 @@ async def test_transient_timeout_retries_and_the_chosen_model_is_the_only_model(
 
     # 1. A transient timeout recovers in place via TimeoutRetryStrategy.
     flaky = FlakyTimeoutModel(fail_times=1)
-    monkeypatch.setattr(deep_research, "configured_providers", lambda: ["nim"])
     monkeypatch.setattr(deep_research, "build_model", lambda *args, **kwargs: flaky)
     monkeypatch.setattr(deep_research, "resolve_selection", lambda *args: ("nim", "minimaxai/minimax-m3.1-flash"))
     meta_retry = await deep_research.start_run(user_id="u1", query="Retry test")
@@ -674,7 +670,6 @@ async def test_transient_timeout_retries_and_the_chosen_model_is_the_only_model(
         built.append((provider, model_id, read_timeout))
         return dead_nim
 
-    monkeypatch.setattr(deep_research, "configured_providers", lambda: ["nim", "perplexity", "mistral"])
     monkeypatch.setattr(deep_research, "build_model", fake_build_model)
 
     assert deep_research.build_research_model("nim", "minimaxai/minimax-m3.1-flash") is dead_nim
@@ -747,19 +742,19 @@ def test_hosted_mcp_sets_native_tasks_config_and_request_timeout_and_recovers_de
             return list(self._tools)
 
     monkeypatch.setattr(hosted_mcp, "MCPClient", OfflineMCPClient)
-    provider = hosted_mcp.HostedMCP("olostep")
+    provider = hosted_mcp.HostedMCP("firecrawl")
 
-    tools_first = provider.tools("https://mcp.olostep.com/mcp", "tok")
+    tools_first = provider.tools("https://mcp.firecrawl.dev/v2/mcp-oauth", "tok")
     assert len(constructed_clients) == 1
     assert constructed_clients[0]._tasks_config == DEFAULT_TASK_CONFIG
     by_name = {t.tool_name: t for t in tools_first}
     # Non-task tool gets bounded native request timeout instead of None; task-capable tool uses TasksConfig polling.
-    assert by_name["olostep_scrape_website"].timeout == DEFAULT_TASK_REQUEST_TIMEOUT
-    assert by_name["olostep_create_crawl"].timeout is None
+    assert by_name["firecrawl_scrape_website"].timeout == DEFAULT_TASK_REQUEST_TIMEOUT
+    assert by_name["firecrawl_create_crawl"].timeout is None
 
     # Simulate remote session drop; next tools() stops the dead client and starts a fresh one.
     constructed_clients[0].active = False
-    tools_second = provider.tools("https://mcp.olostep.com/mcp", "tok")
+    tools_second = provider.tools("https://mcp.firecrawl.dev/v2/mcp-oauth", "tok")
     assert len(constructed_clients) == 2
     assert constructed_clients[0].stopped == 1
     assert constructed_clients[1].started == 1

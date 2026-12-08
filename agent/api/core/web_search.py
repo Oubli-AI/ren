@@ -3,17 +3,14 @@
 While ``config.brave_tools_enabled()`` is off (the default; ``RON_BRAVE_TOOLS=1`` turns Brave back on), sections come
 from here instead of ``BraveClient``, in the same ``FeedSection`` / ``DiscoverItem`` shapes:
 
-- ``web``: Tavily ``POST /search`` (up to 20 results, with favicons);
-- ``news``: Tavily ``POST /search`` with ``topic: "news"`` (published dates);
-- ``images``: Tavily's query images with their descriptions (``include_images``, ``include_image_descriptions``);
 - ``videos``: Exa ``POST /search`` on YouTube and Vimeo (``includeDomains``);
 - ``places``: Apify's Google Maps Scraper (``compass~crawler-google-places``) through
   ``run-sync-get-dataset-items``, without reviews, images or detail pages, its cost capped by ``maxTotalChargeUsd``;
 - the answer: Exa ``POST /answer`` with ``stream: true``, its text deltas and then its citations.
 
-A provider is used only where its key is set (``TAVILY_API_KEY``, ``EXA_API_KEY``, ``APIFY_TOKEN``); a section whose
-provider has no key reports ``not_configured``, as Brave's do without ``BRAVE_SEARCH_API_KEY``. Brave's ``rich``
-vertical has no counterpart here.
+A provider is used only where its key is set (``EXA_API_KEY``, ``APIFY_TOKEN``); a section whose provider has no key
+reports ``not_configured``, as Brave's do without ``BRAVE_SEARCH_API_KEY``. ``web``, ``news`` and ``images`` come from
+Brave alone and report ``not_configured`` here; Brave's ``rich`` vertical has no counterpart here.
 """
 from __future__ import annotations
 
@@ -29,7 +26,6 @@ from agent.api.core import config as app_config
 from agent.api.core.brave_search import (
     BraveClient,
     DiscoverItem,
-    ItemKind,
     FeedLocation,
     FeedRequest,
     FeedSection,
@@ -38,12 +34,10 @@ from agent.api.core.brave_search import (
     run_section,
 )
 
-TAVILY_SEARCH_URL = "https://api.tavily.com/search"
 EXA_SEARCH_URL = "https://api.exa.ai/search"
 EXA_ANSWER_URL = "https://api.exa.ai/answer"
 APIFY_RUN_SYNC_URL = "https://api.apify.com/v2/acts/{actor}/run-sync-get-dataset-items"
-#: Tavily's ``max_results`` range is 0-20; Exa's ``numResults`` is 1-100.
-TAVILY_MAX_RESULTS = 20
+#: Exa's ``numResults`` is 1-100.
 EXA_MAX_RESULTS = 100
 VIDEO_DOMAINS = ("youtube.com", "vimeo.com")
 #: Apify's run timeout (seconds) and the most one Places run may cost (USD).
@@ -66,17 +60,17 @@ class WebSearchError(Exception):
 
 
 def section_provider(kind: str) -> tuple[str, str | None]:
-    """The provider of a section kind and its key."""
+    """The provider of a section kind and its key; ``web``, ``news`` and ``images`` are Brave's alone."""
     if kind == "videos":
         return "Exa", app_config.EXA_API_KEY
     if kind == "places":
         return "Apify", app_config.APIFY_TOKEN
-    return "Tavily", app_config.TAVILY_API_KEY
+    return "Brave", None
 
 
 def configured() -> bool:
     """Any of the providers is set."""
-    return bool(app_config.TAVILY_API_KEY or app_config.EXA_API_KEY or app_config.APIFY_TOKEN)
+    return bool(app_config.EXA_API_KEY or app_config.APIFY_TOKEN)
 
 
 async def _post(url: str, headers: dict[str, str], body: dict[str, Any], params: dict[str, str] | None = None) -> Any:
@@ -90,46 +84,6 @@ async def _post(url: str, headers: dict[str, str], body: dict[str, Any], params:
         raise WebSearchError(code, f"{hostname(url)} answered {response.status_code}: {response.text[:300]}",
                              status=response.status_code)
     return response.json()
-
-
-async def _tavily(q: str, **options: Any) -> dict[str, Any]:
-    body = {"query": q, "max_results": TAVILY_MAX_RESULTS, "include_favicon": True, **options}
-    return await _post(TAVILY_SEARCH_URL, {"Authorization": f"Bearer {app_config.TAVILY_API_KEY}"}, body)
-
-
-def _tavily_item(kind: ItemKind, prefix: str, raw: dict[str, Any]) -> DiscoverItem:
-    url = str(raw.get("url") or "")
-    return DiscoverItem(
-        kind=kind, id=f"{prefix}:{url}", title=str(raw.get("title") or url), url=url, source=hostname(url),
-        description=str(raw.get("content") or ""), favicon=raw.get("favicon") or None,
-        published=raw.get("published_date") or None,
-    )
-
-
-async def tavily_web(q: str, count: int) -> list[DiscoverItem]:
-    data = await _tavily(q, max_results=min(count, TAVILY_MAX_RESULTS))
-    return [_tavily_item("web", "web", r) for r in data.get("results") or [] if isinstance(r, dict)]
-
-
-async def tavily_news(q: str, count: int) -> list[DiscoverItem]:
-    data = await _tavily(q, topic="news", max_results=min(count, TAVILY_MAX_RESULTS))
-    return [_tavily_item("article", "news", r) for r in data.get("results") or [] if isinstance(r, dict)]
-
-
-async def tavily_images(q: str, count: int) -> list[DiscoverItem]:
-    data = await _tavily(q, include_images=True, include_image_descriptions=True)
-    items: list[DiscoverItem] = []
-    for raw in data.get("images") or []:
-        image = raw if isinstance(raw, dict) else {"url": raw}
-        url = str(image.get("url") or "")
-        if not url:
-            continue
-        items.append(DiscoverItem(
-            kind="image", id=f"image:{url}", title=str(image.get("description") or q), url=url,
-            source=hostname(url), description=str(image.get("description") or ""), thumbnail=url,
-            original_thumbnail=url, image={"url": url},
-        ))
-    return items[:count]
 
 
 async def exa_videos(q: str, count: int, country: str) -> list[DiscoverItem]:
@@ -205,7 +159,7 @@ async def apify_places(q: str, count: int, location: FeedLocation | None) -> lis
 
 
 async def run_web_section(section: SectionRequest, location: FeedLocation | None, country: str) -> FeedSection:
-    """One section from Tavily, Exa or Apify; a failure is that section's error, never the page's."""
+    """One section from Exa or Apify; a failure is that section's error, never the page's."""
     try:
         if section.kind == "rich":
             raise WebSearchError("unsupported", "Instant answers come from Brave, which is off", status=501)
@@ -214,13 +168,7 @@ async def run_web_section(section: SectionRequest, location: FeedLocation | None
         name, key = section_provider(section.kind)
         if not key:
             raise WebSearchError("not_configured", f"{name} is not set up for {section.kind}", status=503)
-        if section.kind == "web":
-            items = await tavily_web(section.q, section.count)
-        elif section.kind == "news":
-            items = await tavily_news(section.q, section.count)
-        elif section.kind == "images":
-            items = await tavily_images(section.q, section.count)
-        elif section.kind == "videos":
+        if section.kind == "videos":
             items = await exa_videos(section.q, section.count, country)
         else:
             items = await apify_places(section.q, section.count, location)
@@ -233,7 +181,7 @@ async def run_web_section(section: SectionRequest, location: FeedLocation | None
 
 async def run_feed_section(client: BraveClient, section: SectionRequest, location: FeedLocation | None,
                            country: str) -> FeedSection:
-    """Brave while ``RON_BRAVE_TOOLS=1``; Tavily, Exa and Apify otherwise."""
+    """Brave while ``RON_BRAVE_TOOLS=1``; Exa and Apify otherwise."""
     if app_config.brave_tools_enabled():
         return await run_section(client, section, location, country)
     return await run_web_section(section, location, country)
