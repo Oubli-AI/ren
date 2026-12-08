@@ -67,7 +67,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 #: surfaces served by the running Electron app. Browser targets, their server
 #: configs and the availability policy are owned by panel_browser; the prompt
 #: loads the selected server through tool_catalog(action="load", name=<server>).
-from agent.api.core.ren_mcp import phone_prompt_section  # noqa: E402
+from agent.api.core.ren_mcp import local_prompt_section, phone_prompt_section  # noqa: E402
 from agent.api.core.panel_browser import (  # noqa: E402
     ELECTRON_MCP_COMMAND,
     default_browser,
@@ -204,7 +204,7 @@ provides `HF_TOKEN` and `HF_BUCKET_ID`, so never ask for or print the token:
 Write the ledger there at meaningful checkpoints and read it back when resuming."""
 
 
-def _compose(browser: str) -> str:
+def _compose(browser: str, *, staged: bool = True) -> str:
     base = (
         AGENT_SYSTEM_PROMPT_BASE
         if app_config.perplexity_search_enabled()
@@ -212,7 +212,8 @@ def _compose(browser: str) -> str:
             "\n- perplexity_search: search the live web via Perplexity Search.", ""
         )
     )
-    return base + browser_prompt_section(browser) + phone_prompt_section() + WORKSPACE_ADDENDUM
+    return (base + browser_prompt_section(browser) + phone_prompt_section() + local_prompt_section(staged=staged)
+            + WORKSPACE_ADDENDUM)
 
 
 #: Live (BidiAgent) deltas from the text agent: the browser server is pre-loaded and declared, and the
@@ -244,7 +245,7 @@ def live_system_prompt(browser: str) -> str:
     from agent.api.core.panel_agent import SKILLS_AND_SPECIALISTS_DIRECTIVE
 
     return (
-        _compose(browser)
+        _compose(browser, staged=False)
         + SKILLS_AND_SPECIALISTS_DIRECTIVE
         + MEMORY_DIRECTIVE
         + LIVE_ADDENDUM.format(server=server_name(browser))

@@ -1,9 +1,10 @@
 import { app, BrowserWindow, clipboard, desktopCapturer, ipcMain, Menu, NativeImage, nativeImage, nativeTheme, powerSaveBlocker, session, shell, systemPreferences, WebContentsView } from 'electron'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { createReadStream, existsSync, openSync, readFileSync, statSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { extname, join, normalize, sep } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   registerElectronPlaywrightMcp,
   setActiveWebContentsSupplier,
@@ -1544,6 +1545,115 @@ function openMainWindow(): Promise<void> {
   return openingMainWindow
 }
 
+// --- Ren.app (electron-builder.config.js) ----------------------------------------------------------------------
+// Ren.app keeps the profile `npm run electron:dev` uses (cookies, tabs, sign-in) and is one app with it.
+app.setPath('userData', join(app.getPath('appData'), 'ronbrowser-rebuilt'))
+
+// Ren.app serves its built pages on the origin `npm run electron:dev` loads them from (Vite's localhost:5173), so the
+// pages keep their localStorage and ren's backend, which answers only localhost origins, answers them. Every check of
+// ELECTRON_RENDERER_URL then treats them as it does in development.
+const RENDERER_PORT = 5173
+const RENDERER_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
+  '.json': 'application/json', '.map': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png',
+  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.ico': 'image/x-icon',
+  '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.wasm': 'application/wasm',
+  '.mp3': 'audio/mpeg', '.mp4': 'video/mp4', '.webm': 'video/webm', '.txt': 'text/plain; charset=utf-8',
+}
+
+function serveRenderer(): Promise<string> {
+  const root = normalize(join(__dirname, '../renderer'))
+  const server = createServer((request, response) => {
+    const path = decodeURIComponent(new URL(request.url ?? '/', 'http://localhost').pathname)
+    const file = normalize(join(root, path === '/' ? 'index.html' : path))
+    if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) {
+      response.writeHead(404).end()
+      return
+    }
+    response.writeHead(200, { 'Content-Type': RENDERER_TYPES[extname(file)] ?? 'application/octet-stream' })
+    createReadStream(file).pipe(response)
+  })
+  return new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(RENDERER_PORT, 'localhost', () => resolve(`http://localhost:${RENDERER_PORT}`))
+  })
+}
+
+// Ren.app starts ren's backend from the checkout it was built from (`renRepo`, electron-builder's extraMetadata) when
+// nothing answers on its port, as `npm run electron:dev` does; a backend Ren.app started stops with it.
+const BACKEND_PORT = 8765
+let backend: ChildProcess | null = null
+
+function builtFrom(): string | null {
+  const meta: unknown = JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8'))
+  return typeof meta === 'object' && meta !== null && 'renRepo' in meta && typeof meta.renRepo === 'string'
+    ? meta.renRepo : null
+}
+
+async function startBackend(): Promise<void> {
+  const answering = await fetch(`http://127.0.0.1:${BACKEND_PORT}/health`, { signal: AbortSignal.timeout(1500) })
+    .then((response) => response.ok, () => false)
+  const repo = builtFrom()
+  if (answering || !repo) return
+  const log = openSync(join(app.getPath('logs'), 'backend.log'), 'a')
+  backend = spawn('/bin/bash', ['deploy/local/dev-backend.sh'], {
+    cwd: repo,
+    env: { ...process.env, API_HOST: '127.0.0.1', API_PORT: String(BACKEND_PORT) },
+    stdio: ['ignore', log, log],
+  })
+  backend.once('exit', () => { backend = null })
+}
+
+app.on('will-quit', () => { backend?.kill() })
+
+// Ren as the system's web browser. A link another app opens arrives as `open-url` (macOS, for the schemes Ren.app's
+// Info.plist declares), `open-file` (an HTML file) or a second instance's arguments (Windows, Linux), and opens in a
+// new tab. Electron's docs: listen for `open-url` and `open-file` before `ready`, or the link that launched Ren is lost.
+const WEB_SCHEMES = ['http', 'https'] as const
+const pendingLinks: string[] = []
+
+function linksIn(argv: string[]): string[] {
+  return argv.flatMap((arg) => /^https?:\/\//i.test(arg) ? [arg]
+    : /\.x?html?$/i.test(arg) && existsSync(arg) ? [pathToFileURL(arg).href] : [])
+}
+
+function flushLinks(): void {
+  if (!mainWindow || mainWindow.isDestroyed() || pendingLinks.length === 0) return
+  for (const url of pendingLinks.splice(0)) tabsManager.switch(tabsManager.create(undefined, url).id)
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.focus()
+}
+
+function openLink(url: string): void {
+  pendingLinks.push(url)
+  if (!app.isReady()) return
+  if (mainWindow && !mainWindow.isDestroyed() && !openingMainWindow) flushLinks()
+  else void openMainWindow().then(flushLinks)
+}
+
+const singleInstance = app.requestSingleInstanceLock()
+if (!singleInstance) app.quit()
+app.on('second-instance', (_event, argv) => { for (const url of linksIn(argv)) openLink(url) })
+app.on('open-url', (event, url) => {
+  event.preventDefault()
+  openLink(url)
+})
+app.on('open-file', (event, path) => {
+  event.preventDefault()
+  openLink(pathToFileURL(path).href)
+})
+pendingLinks.push(...linksIn(process.argv.slice(1)))
+
+ipcMain.handle('default-browser:get', (event) => {
+  if (!validateIpcSender(event.senderFrame)) return false
+  return WEB_SCHEMES.every((scheme) => app.isDefaultProtocolClient(scheme))
+})
+
+ipcMain.handle('default-browser:set', (event) => {
+  if (!validateIpcSender(event.senderFrame)) return false
+  return WEB_SCHEMES.map((scheme) => app.setAsDefaultProtocolClient(scheme)).every(Boolean)
+})
+
 /** Ren's app icon: dev and `npm run start` run the stock Electron bundle, whose icon is Electron's. */
 function renAppIconFile(): string | undefined {
   return [join(app.getAppPath(), 'public', 'ren-app-icon.png'), join(__dirname, '../renderer/ren-app-icon.png')]
@@ -1557,9 +1667,15 @@ function setDockIcon() {
   if (file) app.dock.setIcon(nativeImage.createFromPath(file))
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  if (!singleInstance) return
+  if (app.isPackaged) {
+    process.env['ELECTRON_RENDERER_URL'] = await serveRenderer()
+    await startBackend()
+  }
   setDockIcon()
-  return openMainWindow()
+  await openMainWindow()
+  flushLinks()
 })
 
 app.on('window-all-closed', () => {

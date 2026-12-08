@@ -1226,10 +1226,14 @@ def create_panel_agent(
     # Exactly ONE browser MCP server is configured; it is staged on demand through
     # tool_catalog(action="load", name=<server>) with a prefixed, elicitation-accepting client.
     browser_server = server_name(selected_browser)
-    from agent.api.core.ren_mcp import PHONE_SERVER, hub_client_factory, hub_server_config
+    from agent.api.core.ren_mcp import (
+        LOCAL_SERVER, PHONE_SERVER, hub_client_factory, hub_server_config, local_client_factory, local_server_config,
+    )
 
-    # The phone (ren mobile) is one more server the agent can stage, when this desktop is joined to Ren's hub.
+    # The phone (ren mobile) and the user's own computer (Desktop Commander there) are two more servers the agent can
+    # stage, when this backend is joined to Ren's hub.
     phone_server = {} if is_document else hub_server_config()
+    local_server = {} if is_document else local_server_config()
     # Apify's tools beyond the core ones every agent has (web_tools.APIFY_CORE_TOOLS), staged on demand like the
     # browser and the phone: their schemas are ~130,000 tokens, too many to send with every model call.
     from agent.api.core.web_tools import APIFY_SERVER, apify_client_factory, apify_server_config
@@ -1241,11 +1245,12 @@ def create_panel_agent(
         system_prompt += APIFY_PROMPT
     catalog = _OwnedPanelCatalog(
         tools=local_tools, managed_mcp=[ManagedMCP(client) for client in clients],
-        mcp_servers={} if is_document else {**browser_server_config(selected_browser), **phone_server, **apify_server},
+        mcp_servers={} if is_document else {**browser_server_config(selected_browser), **phone_server, **local_server, **apify_server},
         # This user's browser MCP server runs their active `server` repair (PYTHONPATH), if any.
         mcp_client_factories={} if is_document else {browser_server: browser_client_factory(
             selected_browser, extra_env=(lambda: browser_server_env(user_id)) if repair_config.enabled else None),
             **({PHONE_SERVER: hub_client_factory()} if phone_server else {}),
+            **({LOCAL_SERVER: local_client_factory()} if local_server else {}),
             **({APIFY_SERVER: apify_client_factory()} if apify_server else {})},
     )
     from agent.api.core.threads import ThreadProjection

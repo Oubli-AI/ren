@@ -120,7 +120,7 @@ These boundaries are load-bearing; do not casually cross them. `docs/panel-runti
 
 Every boundary is described in full in `docs/agents-reference.md` (this section there, word for word), which is not
 loaded into every session, to keep these instructions short. Before you change a part of the runtime, read its entry
-there. It covers 56 parts, among them the panel runtime, sessions and respawn, memory and the second brain,
+there. It covers 57 parts, among them the panel runtime, sessions and respawn, memory and the second brain,
 tools, Squad, spreadsheets, Build, voice, providers and the browser.
 
 ## Testing

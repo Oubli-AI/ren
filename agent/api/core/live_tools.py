@@ -166,6 +166,7 @@ def build_live_tools(
     from agent.api.core.harness_agents import create_harness_tools
     from agent.api.core.music_generation import music_generation_tools
     from agent.api.core.connections import connection_tools
+    from agent.api.core.ren_mcp import local_computer_tools
 
     tools = [
         *host,
@@ -176,6 +177,7 @@ def build_live_tools(
         *music_generation_tools(user_id),
         *deep_research_tools(user_id=user_id),
         *connection_tools(user_id),
+        *local_computer_tools(),
     ]
     return [value for value in tools if gemini_live_declarable(value)]
 

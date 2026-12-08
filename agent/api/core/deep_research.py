@@ -71,6 +71,7 @@ from agent.api.core.panel_agent import (
 from agent.api.core.panel_storage import get_user_session_storage
 from agent.api.core.panel_tools import installed_http_request
 from agent.api.core.render_ui_tool import render_workflow, workflow_block_html, workflow_graph
+from agent.api.core.ren_mcp import local_computer_tools, local_prompt_section
 from agent.api.core.threads import owner_uuid
 from agent.api.core.user_steering import ROOT, SUBAGENT, Steer, UserSteering, node_changes
 from agent.api.core.web_tools import hosted_web_tools
@@ -275,7 +276,8 @@ def build_squad_agent(
         repetitive_handoff_detection_window=8,
         repetitive_handoff_min_unique_agents=3,
     )
-    tools = [graph, swarm, *brave_tools(), *hosted_web_tools(), installed_http_request(), *connection_tools(user_id)]
+    tools = [graph, swarm, *brave_tools(), *hosted_web_tools(), installed_http_request(), *connection_tools(user_id),
+             *local_computer_tools()]
     if outcome in REPORT_OUTCOMES:
         tools.append(render_workflow)
     if outcome in BUILD_OUTCOMES:
@@ -293,6 +295,7 @@ def build_squad_agent(
             "## Workspace\n"
             f"Every file of this run is in {workspace}. Save the run's files there under absolute paths.\n"
             f"- Python: {sys.executable}"
+            + local_prompt_section(staged=False)
             + MEMORY_PROTOCOL
         ),
         tools=tools,
