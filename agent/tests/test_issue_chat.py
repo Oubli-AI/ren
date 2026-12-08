@@ -64,8 +64,11 @@ class IssueModel(Model):
         result = results[-1]
         first_block = result["content"][0]
         text = first_block.get("text", "")
+        delivered = first_block.get("json")
         if result["status"] != "success":
             answer = f"Blocked: {text}"
+        elif isinstance(delivered, dict) and delivered.get("status") == "failed":
+            answer = f"Blocked: {delivered['error']['message']}"
         elif text.startswith("Background task dispatched."):
             answer = "Reading issue..."
         elif len(result["content"]) >= 2 and "text" in result["content"][1]:
