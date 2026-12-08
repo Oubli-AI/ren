@@ -78,6 +78,7 @@ from agent.api.core.config import (
     PERPLEXITY_API_BASE_URL,
     PERPLEXITY_DEFAULT_MODEL,
     PERPLEXITY_MAX_OUTPUT_TOKENS,
+    TELNYX_MAX_OUTPUT_TOKENS,
     XAI_COLLECTION_IDS,
     XAI_DEFAULT_MODEL,
     XAI_NATIVE_TOOLS_ENABLED,
@@ -812,14 +813,17 @@ def _provider_model(
                 raise ValueError(f"{model_id} does not accept reasoning_effort={reasoning_effort!r}; "
                                  + (f"supported: {', '.join(supported)}" if supported else "no efforts are documented"))
         if model_id in TELNYX_CHAT_COMPLETIONS_MODELS:
-            chat_config: OpenAIModel.OpenAIConfig = {"model_id": model_id}
+            chat_params: dict[str, Any] = {"max_completion_tokens": TELNYX_MAX_OUTPUT_TOKENS}
             if reasoning_effort:
-                chat_config["params"] = {"reasoning_effort": reasoning_effort}
+                chat_params["reasoning_effort"] = reasoning_effort
+            chat_config: OpenAIModel.OpenAIConfig = {"model_id": model_id, "params": chat_params}
             return RonTelnyxChatModel(client_args=client_args, **chat_config)
         # Telnyx keeps no response ids ("Response id parameter is not supported"): stateless, full history per call.
-        responses_config: OpenAIResponsesModel.OpenAIResponsesConfig = {"model_id": model_id, "stateful": False}
+        responses_params: dict[str, Any] = {"max_output_tokens": TELNYX_MAX_OUTPUT_TOKENS}
         if reasoning_effort:
-            responses_config["params"] = {"reasoning": {"effort": reasoning_effort}}
+            responses_params["reasoning"] = {"effort": reasoning_effort}
+        responses_config: OpenAIResponsesModel.OpenAIResponsesConfig = {
+            "model_id": model_id, "stateful": False, "params": responses_params}
         return RonTelnyxModel(client_args=client_args, **responses_config)
 
     if provider == "anthropic":

@@ -102,7 +102,8 @@ test('contextResults reads the graph, recommendations and saved agents from tool
   const messages = [{ id: 'm1', role: 'assistant', parts: [
     tool('update_interest_graph', [{ json: { interests: [{ label: 'Old', weight: 0.4, category: 'news', reason: '' }] } }]),
     tool('update_interest_graph', [{ json: { interests: [{ label: ' Formula 1 ', weight: 1.4, category: 'sport', reason: 'five pages' }, { label: '', weight: 0.5 }] } }]),
-    tool('recommend_agent', [{ json: { agent_recommendation: { id: 'rec-a', name: 'Briefer', tools: ['brave_news_search', 3] } } }]),
+    tool('recommend_agent', [{ json: { agent_recommendation: { id: 'rec-a', name: 'Briefer', tools: ['brave_news_search', 3],
+      cadence: { every: 'day', hours: 24, time: '07:30', weekday: 0, timezone: 'America/Los_Angeles' } } } }]),
     tool('recommend_agent', [{ text: 'failed' }], 'error'),
     tool('recommend_app', [{ json: { agent_recommendation: { id: 'rec-b', kind: 'android', name: 'Tide Log' } } }]),
     tool('create_harness', [{ text: JSON.stringify({ id: 'u-1', name: 'Briefer' }) }]),
@@ -110,6 +111,7 @@ test('contextResults reads the graph, recommendations and saved agents from tool
   const results = contextResults(messages)
   assert.deepEqual(results.interests, [{ label: 'Formula 1', weight: 1, category: 'other', reason: 'five pages' }])
   assert.deepEqual(results.recommendations.map((r) => [r.id, r.kind, r.tools]), [['rec-a', 'agent', ['brave_news_search']], ['rec-b', 'android', []]])
+  assert.deepEqual(results.recommendations.map((r) => r.cadence?.time ?? null), ['07:30', null])
   assert.deepEqual(results.created, ['Briefer'])
   assert.equal(interestsFromOutput([{ text: 'x' }]), null)
   assert.equal(recommendationFromOutput([{ json: { agent_recommendation: { name: 'no id' } } }]), null)
