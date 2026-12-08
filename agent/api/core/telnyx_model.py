@@ -17,7 +17,6 @@ from collections.abc import AsyncGenerator
 import logging
 from typing import Any
 
-import openai
 from strands.agent.agent_metadata import AgentMetadata
 from strands.models.openai_responses import OpenAIResponsesModel
 from strands.types.content import ContentBlock, Message, Messages, SystemContentBlock
@@ -101,23 +100,15 @@ class RonTelnyxChatModel(RonNIMModel):
         model_id = str(self.config.get("model_id", ""))
         if has_tool_result_images(messages):
             await load_capability("telnyx", model_id)
-        try:
-            async for chunk in super(RonNIMModel, self).stream(
-                messages,
-                tool_specs,
-                system_prompt,
-                tool_choice=tool_choice,
-                agent_metadata=agent_metadata,
-                **kwargs,
-            ):
-                yield chunk
-        except openai.APITimeoutError as error:
-            timeout = self.client_args.get("timeout")
-            read_s = getattr(timeout, "read", None)
-            bound = f" after {read_s:g}s" if isinstance(read_s, (int, float)) else ""
-            raise RuntimeError(
-                f"Telnyx Inference endpoint timed out{bound} waiting for {model_id!r}."
-            ) from error
+        async for chunk in super(RonNIMModel, self).stream(
+            messages,
+            tool_specs,
+            system_prompt,
+            tool_choice=tool_choice,
+            agent_metadata=agent_metadata,
+            **kwargs,
+        ):
+            yield chunk
 
 
 class RonTelnyxModel(OpenAIResponsesModel):
@@ -134,35 +125,13 @@ class RonTelnyxModel(OpenAIResponsesModel):
         **kwargs: Any,
     ) -> AsyncGenerator[StreamEvent, None]:
         model_id = str(self.config["model_id"])
-        raw_messages = messages
         if has_tool_result_images(messages):
             capability = await load_capability("telnyx", model_id)
             if not capability.tool_result_images:
                 logger.debug("model=<%s> | model reads no images: tool-result images replaced by a note", model_id)
                 messages = without_tool_result_images(messages)
-        emitted = False
-        try:
-            async for event in super().stream(messages, tool_specs, system_prompt, tool_choice=tool_choice, **kwargs):
-                emitted = True
-                yield event
-        except openai.UnprocessableEntityError as error:
-            if emitted or "404" not in str(error):
-                raise
-            logger.info("model=<%s> | Telnyx /responses returned 422/404; falling back to /chat/completions", model_id)
-            raw_params = self.config.get("params")
-            params: dict[str, Any] = dict(raw_params) if isinstance(raw_params, dict) else {}
-            reasoning = params.pop("reasoning", None)
-            if isinstance(reasoning, dict) and reasoning.get("effort"):
-                params["reasoning_effort"] = reasoning["effort"]
-            fallback = RonTelnyxChatModel(
-                client_args=dict(self.client_args),
-                model_id=model_id,
-                params=params or None,
-            )
-            async for event in fallback.stream(
-                raw_messages, tool_specs, system_prompt, tool_choice=tool_choice, **kwargs
-            ):
-                yield event
+        async for event in super().stream(messages, tool_specs, system_prompt, tool_choice=tool_choice, **kwargs):
+            yield event
 
 
 __all__ = ["RonTelnyxChatModel", "RonTelnyxModel", "TELNYX_CHAT_COMPLETIONS_MODELS", "without_tool_result_images"]
