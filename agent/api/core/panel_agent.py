@@ -194,8 +194,8 @@ PERPLEXITY_BUILTIN_SKILLS: tuple[str, ...] = ("office", "office/pdf", "office/do
 # (appended alongside function tools, L505-509), handles server_tool_use /
 # web_search_tool_result / web_fetch_tool_result blocks and pause_turn (L40-60, L979).
 ANTHROPIC_HOSTED_TOOLS = {
-    "web_search": {"type": "web_search_20250305", "name": "web_search", "max_uses": 5},
-    "web_fetch": {"type": "web_fetch_20250910", "name": "web_fetch", "max_uses": 5},
+    "web_search": {"type": "web_search_20250305", "name": "web_search"},
+    "web_fetch": {"type": "web_fetch_20250910", "name": "web_fetch"},
 }
 ANTHROPIC_HOSTED_TOOLS_DEFAULT = ("web_search", "web_fetch")
 
