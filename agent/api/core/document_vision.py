@@ -26,8 +26,6 @@ logger = logging.getLogger(__name__)
 DOCUMENT_VISION_PROVIDER = "nim"
 DOCUMENT_VISION_MODEL = "minimaxai/minimax-m3.1-flash"
 DOCUMENT_VISION_EFFORT: str | None = None
-DOCUMENT_VISION_MAX_TOKENS = 1536
-DOCUMENT_VISION_READ_TIMEOUT = 25.0
 MAX_SCREEN_BYTES = 5 * 1024 * 1024
 
 _DATA_URL_RE = re.compile(r"^data:(image/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=\s]+)$", re.IGNORECASE)
@@ -133,9 +131,7 @@ async def describe_document_screen_with_minimax(
                 DOCUMENT_VISION_MODEL,
                 DOCUMENT_VISION_EFFORT,
                 hosted_tools=False,
-                read_timeout=DOCUMENT_VISION_READ_TIMEOUT,
             )
-            model.update_config(params={"max_tokens": DOCUMENT_VISION_MAX_TOKENS})
             text = await _stream_vision_model(model, image_bytes, fmt, prompt)
             if text:
                 return text

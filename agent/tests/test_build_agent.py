@@ -124,7 +124,6 @@ def nim_server(monkeypatch):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setattr(panel_agent, "NVIDIA_NIM_BASE_URL", f"http://127.0.0.1:{server.server_port}/v1")
     monkeypatch.setenv("RON_CHAT_PROVIDERS", "nim")
-    monkeypatch.setenv("NIM_READ_TIMEOUT", "0.5")
     try:
         yield _ChatCompletions
     finally:

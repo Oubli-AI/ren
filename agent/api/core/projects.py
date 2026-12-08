@@ -66,6 +66,9 @@ class ProjectService:
             import asyncio
             from agent.api.core.guest_projects import request
             return await asyncio.to_thread(request, self.identity, method, resource, params or {}, body)
+        if not self.identity.token:
+            raise PermissionError(
+                "Project access has not been verified for this conversation. Ask the user to send the message again from the issue's Ren tab.")
         try:
             async with httpx.AsyncClient(timeout=30) as client:
                 response = await client.request(method, f"{self.identity.url}/rest/v1/{resource}",

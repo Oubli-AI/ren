@@ -165,8 +165,7 @@ def apify_client_factory() -> Any:
     from strands.tools.mcp.mcp_tasks import DEFAULT_TASK_CONFIG
 
     def factory() -> MCPClient:
-        config = apify_server_config()[APIFY_SERVER]
-        return MCPClient(url=str(config["url"]), headers=dict(config["headers"]),  # type: ignore[arg-type]
+        return MCPClient(url=str(app_config.APIFY_MCP_URL), headers={"Authorization": f"Bearer {app_config.APIFY_TOKEN}"},
                          prefix=APIFY_PREFIX, tool_filters={"rejected": list(APIFY_CORE_TOOLS)},
                          tasks_config=DEFAULT_TASK_CONFIG)
 

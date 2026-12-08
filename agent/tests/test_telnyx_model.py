@@ -2,7 +2,7 @@
 
 A local server answers ``GET /models`` with entries captured from ``https://api.telnyx.com/v2/ai/openai/models``
 (2026-11-13, trimmed) and ``POST /responses`` with the OpenAI Responses SSE stream; the OpenAI SDK, the Strands
-``Agent`` and ``RonTelnyxModel`` run unchanged against it.
+``Agent`` and the SDK's ``OpenAIResponsesModel`` run unchanged against it.
 """
 from __future__ import annotations
 
@@ -19,8 +19,7 @@ from strands.models.openai_responses import OpenAIResponsesModel
 
 from agent.api.core import config as app_config
 from agent.api.core import context_windows, media_capabilities, panel_agent
-from agent.api.core.nim_model import OMITTED_TOOL_IMAGE_NOTE
-from agent.api.core.telnyx_model import RonTelnyxChatModel, RonTelnyxModel
+from agent.api.core.nim_model import RonNIMModel
 
 TINY_PNG = bytes.fromhex(
     "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
@@ -175,7 +174,7 @@ def test_reasoning_efforts_are_the_catalogues_else_the_documented_table(telnyx):
 
 def test_build_model_is_the_sdk_responses_adapter_on_telnyx(telnyx):
     model = panel_agent.build_model("telnyx", "openai/gpt-oss-120b", "high")
-    assert isinstance(model, RonTelnyxModel) and isinstance(model, OpenAIResponsesModel)
+    assert type(model) is OpenAIResponsesModel
     assert model.client_args == {"api_key": "telnyx-offline-test", "base_url": panel_agent.TELNYX_INFERENCE_BASE_URL}
     assert model.get_config().get("stateful") is False
     assert model.get_config().get("params") == {"max_output_tokens": 64000, "reasoning": {"effort": "high"}}
@@ -213,7 +212,7 @@ def test_a_vision_model_reads_tool_result_images_on_the_wire(telnyx):
 
 def test_a_model_without_vision_gets_a_note_instead_of_the_image(telnyx):
     agent, output = _second_turn_output(telnyx, "openai/gpt-oss-120b")
-    assert output == '{"title": "Flights"}\n' + OMITTED_TOOL_IMAGE_NOTE
+    assert output == '{"title": "Flights"}\n[image omitted: this model can\'t read image/png]'
     # The thread keeps the screenshot; only the request to this model goes without it.
     tool_result = next(block["toolResult"] for message in agent.messages for block in message["content"]
                        if "toolResult" in block)
@@ -230,7 +229,7 @@ def test_kimi_k3_1_pro_is_the_primary_default_and_uses_chat_completions(telnyx, 
     assert panel_agent.infer_provider("moonshotai/Kimi-K3.1-Pro") == "telnyx"
 
     model = panel_agent.build_model("telnyx", "moonshotai/Kimi-K3.1-Pro")
-    assert isinstance(model, RonTelnyxChatModel) and isinstance(model, OpenAIModel)
+    assert type(model) is RonNIMModel and isinstance(model, OpenAIModel)
     assert model.get_config().get("context_window_limit") == 1_000_000
 
     agent = Agent(model=model, system_prompt="You are a browser assistant.",

@@ -190,7 +190,7 @@ async def test_live_thread_restores_natively_into_a_chat_agent_with_the_same_ses
 
 
 @pytest.mark.asyncio
-async def test_unattended_guard_cancels_ask_user_and_fixer_contact_but_nothing_else() -> None:
+async def test_unattended_guard_cancels_fixer_contact_and_leaves_ask_user_to_the_sdk() -> None:
     from strands.hooks.events import BeforeToolCallEvent
 
     from agent.api.core.live_takeover import UnattendedRunGuard
@@ -221,7 +221,7 @@ async def test_unattended_guard_cancels_ask_user_and_fixer_contact_but_nothing_e
                                     tool_use={"toolUseId": "t", "name": name, "input": inputs}, invocation_state={})
         guard.before_tool_call(event)
         cancelled[f"{name}:{inputs.get('target_agent_url', '')}"] = event.cancel_tool
-    assert "unattended" in str(cancelled["ask_user:"])
+    assert cancelled["ask_user:"] is False, "ask_user interrupts natively"
     assert "fixer" in str(cancelled["a2a_send_message:http://127.0.0.1:8765/a2a/fixer/x"])
     assert cancelled["a2a_send_message:http://127.0.0.1:8765/a2a/agents/spec"] is False, "specialists over A2A stay allowed"
     assert cancelled["plain:"] is False

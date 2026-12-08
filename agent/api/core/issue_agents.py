@@ -245,7 +245,7 @@ def issue_tools(service: ProjectService, issue: dict) -> list:
 # The agent is built once per loaded session and never rebuilt for a new token. A credential-free
 # ``GET /sessions/{id}`` (hydration after an API restart) also builds it, so construction needs no credential:
 # ``issue_id``/``project_id``/``owner_id`` come from the pinned session selection and the service starts on
-# ``UNVERIFIED`` until the next ``/chat`` binds a real identity; ``IssueAccessGuard`` cancels tool calls until then.
+# ``UNVERIFIED`` until the next ``/chat`` binds a real identity; ``ProjectService.request`` refuses until then.
 # ---------------------------------------------------------------------------------------------------------------
 
 #: Placeholder identity before ``/chat`` binds a verified one (see above). Never used for a request.
@@ -272,25 +272,6 @@ def issue_chat_service(user_id: str, session_id: str) -> ProjectService:
 def bind_issue_chat_identity(user_id: str, session_id: str, identity: ProjectIdentity) -> None:
     """Called by ``/chat`` with the identity verified for this request; the newest token wins."""
     issue_chat_service(user_id, session_id).identity = identity
-
-
-class IssueAccessGuard(HookProvider):
-    """Native ``BeforeToolCallEvent`` cancel while the conversation has no verified project credential.
-
-    Every run ``/chat`` starts binds the caller's identity first, so this only stops a run that started without one
-    (idle steering on a session restored after a restart). The SDK writes ``cancel_tool`` into the tool result.
-    """
-
-    def __init__(self, service: ProjectService):
-        self.service = service
-
-    def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
-        registry.add_callback(BeforeToolCallEvent, self.before_tool_call)
-
-    def before_tool_call(self, event: BeforeToolCallEvent) -> None:
-        if self.service.identity is UNVERIFIED:
-            event.cancel_tool = ("Project access has not been verified for this conversation. Ask the user to send "
-                                 "the message again from the issue's Ren tab.")
 
 
 def _issue_chat_background(options: dict[str, Any]) -> bool | BackgroundTasksConfig:
@@ -387,8 +368,7 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
     from agent.api.core.deep_research_tools import deep_research_tools
     from agent.api.core.connections import connection_tools
 
-    issue_hooks = [
-        IssueAccessGuard(service),
+    issue_hooks: list[HookProvider] = [
         ToolObservation(),
         *([XAIStatePruner()] if provider == "xai" else []),
         *(agent_kwargs.pop("hooks", None) or []),

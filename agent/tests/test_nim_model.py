@@ -17,8 +17,8 @@ from strands.vended_plugins.context_injector import ContextInjector, InjectionCo
 from strands.vended_plugins.todos import Todos
 
 from agent.api.core import config as app_config
-from agent.api.core import media_capabilities, panel_agent
-from agent.api.core.nim_model import OMITTED_TOOL_IMAGE_NOTE, RonNIMModel
+from agent.api.core import panel_agent
+from agent.api.core.nim_model import RonNIMModel
 
 TINY_PNG = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
@@ -27,9 +27,8 @@ TINY_PNG = (
 )
 
 
-def test_nim_model_subclasses_sdk_openai_model_and_bounds_reads(monkeypatch):
+def test_nim_model_subclasses_sdk_openai_model_with_client_default_timeouts(monkeypatch):
     monkeypatch.setattr(app_config, "NVIDIA_NIM_API_KEY", "nvapi-offline-test")
-    monkeypatch.delenv("NIM_READ_TIMEOUT", raising=False)
 
     model = panel_agent.build_model("nim", "minimaxai/minimax-m3.1-flash")
     assert type(model) is RonNIMModel
@@ -38,132 +37,14 @@ def test_nim_model_subclasses_sdk_openai_model_and_bounds_reads(monkeypatch):
         "api_key": "nvapi-offline-test",
         "base_url": app_config.NVIDIA_NIM_BASE_URL,
         "max_retries": 0,
-        "timeout": httpx.Timeout(app_config.NIM_READ_TIMEOUT, connect=10.0),
     }
 
-    monkeypatch.setenv("NIM_READ_TIMEOUT", "15")
-    short = panel_agent.build_model("nim", "minimaxai/minimax-m3.1-flash")
-    assert short.client_args["timeout"] == httpx.Timeout(15.0, connect=10.0)
-    assert short.client_args["max_retries"] == 0
 
-    # Explicit read_timeout (e.g. Squad's RON_DEEP_RESEARCH_NIM_READ_TIMEOUT) takes precedence.
-    explicit = panel_agent.build_model("nim", "z-ai/glm-5.3-flash", "max", read_timeout=20.0)
-    assert explicit.client_args["timeout"] == httpx.Timeout(20.0, connect=10.0)
-    assert explicit.client_args["max_retries"] == 0
-
-    # 0 disables the read timeout while keeping HTTP client retries off.
-    monkeypatch.setenv("NIM_READ_TIMEOUT", "0")
-    unbounded = panel_agent.build_model("nim", "minimaxai/minimax-m3.1-flash")
-    assert "timeout" not in unbounded.client_args
-    assert unbounded.client_args["max_retries"] == 0
-
-
-def test_tool_result_images_are_dropped_for_nim_and_heal_saved_screenshot_threads(monkeypatch):
+def test_pictures_go_through_strands_model_info(monkeypatch):
+    """A model NIM lists no inputs for takes none (Strands then sends each picture as a note, the loop test below)."""
     monkeypatch.setattr(app_config, "NVIDIA_NIM_API_KEY", "nvapi-offline-test")
     model = panel_agent.build_model("nim", "minimaxai/minimax-m3.1-flash")
-
-    messages: list[dict[str, Any]] = [
-        {"role": "user", "content": [{"text": "Take a screenshot of Google Flights"}]},
-        {
-            "role": "assistant",
-            "content": [
-                {"reasoningContent": {"reasoningText": {"text": "Capturing page"}}},
-                {
-                    "toolUse": {
-                        "toolUseId": "call_shot_1",
-                        "name": "user_browser_playwright_browser_take_screenshot",
-                        "input": {},
-                    }
-                },
-            ],
-        },
-        {
-            "role": "user",
-            "content": [
-                {
-                    "toolResult": {
-                        "toolUseId": "call_shot_1",
-                        "status": "success",
-                        "content": [
-                            {"json": {"url": "https://www.google.com/travel/flights", "title": "Flights"}},
-                            {"image": {"format": "png", "source": {"bytes": TINY_PNG}}},
-                        ],
-                    }
-                }
-            ],
-        },
-    ]
-    original = copy.deepcopy(messages)
-    request = model.format_request(messages, system_prompt="Be concise")
-    formatted = request["messages"]
-
-    assert [m["role"] for m in formatted] == ["system", "user", "assistant", "tool"]
-    assert formatted[3] == {
-        "role": "tool",
-        "tool_call_id": "call_shot_1",
-        "content": '{"url": "https://www.google.com/travel/flights", "title": "Flights"}',
-    }
-    assert "image_url" not in json.dumps(formatted)
-    assert messages == original
-
-    # Image-only toolResult keeps a non-empty note so strict schemas never see content="".
-    image_only = [
-        {"role": "user", "content": [{"text": "Show image"}]},
-        {"role": "assistant", "content": [{"toolUse": {"toolUseId": "call_img", "name": "shot", "input": {}}}]},
-        {
-            "role": "user",
-            "content": [
-                {
-                    "toolResult": {
-                        "toolUseId": "call_img",
-                        "status": "success",
-                        "content": [{"image": {"format": "png", "source": {"bytes": TINY_PNG}}}],
-                    }
-                }
-            ],
-        },
-    ]
-    only_formatted = model.format_request(image_only)["messages"]
-    assert only_formatted[-1] == {
-        "role": "tool",
-        "tool_call_id": "call_img",
-        "content": OMITTED_TOOL_IMAGE_NOTE,
-    }
-
-
-def test_vision_capable_nim_model_splits_standard_image_url_without_nonstandard_format_key(monkeypatch):
-    monkeypatch.setattr(app_config, "NVIDIA_NIM_API_KEY", "nvapi-offline-test")
-    monkeypatch.setattr(media_capabilities, "cached_tool_result_images", lambda provider, model_id: True)
-    from agent.api.core import nim_model
-
-    monkeypatch.setattr(nim_model, "cached_tool_result_images", lambda provider, model_id: True)
-    model = panel_agent.build_model("nim", "future-vision-model")
-    messages: list[dict[str, Any]] = [
-        {"role": "user", "content": [{"text": "Inspect"}]},
-        {"role": "assistant", "content": [{"toolUse": {"toolUseId": "c1", "name": "shot", "input": {}}}]},
-        {
-            "role": "user",
-            "content": [
-                {
-                    "toolResult": {
-                        "toolUseId": "c1",
-                        "status": "success",
-                        "content": [
-                            {"text": "captured"},
-                            {"image": {"format": "png", "source": {"bytes": TINY_PNG}}},
-                        ],
-                    }
-                },
-                {"text": "<system-reminder>Context</system-reminder>"},
-            ],
-        },
-    ]
-    formatted = model.format_request(messages)["messages"]
-    assert [m["role"] for m in formatted] == ["user", "assistant", "tool", "user"]
-    image_part = formatted[3]["content"][0]
-    assert image_part["type"] == "image_url"
-    assert set(image_part["image_url"].keys()) == {"detail", "url"}
-    assert formatted[3]["content"][1] == {"type": "text", "text": "<system-reminder>Context</system-reminder>"}
+    assert model.model_info.capabilities.accepted_mime_types == ()
 
 
 @pytest.mark.parametrize("tool_count", [1, 2])
@@ -453,7 +334,7 @@ class _StalledOrErroredNIMHandler(BaseHTTPRequestHandler):
         del format, args
 
 
-def test_stalled_or_504_nim_endpoint_gets_fresh_agents_then_one_clear_error(monkeypatch, tmp_path):
+def test_504_nim_endpoint_gets_fresh_agents_then_the_clients_error(monkeypatch, tmp_path):
     from strands import ModelRetryStrategy
     from strands.storage import InMemoryStorage
 
@@ -467,7 +348,6 @@ def test_stalled_or_504_nim_endpoint_gets_fresh_agents_then_one_clear_error(monk
 
     monkeypatch.setattr(app_config, "NVIDIA_NIM_API_KEY", "nvapi-offline-test")
     monkeypatch.setattr(panel_agent, "NVIDIA_NIM_BASE_URL", f"http://127.0.0.1:{server.server_port}/v1")
-    monkeypatch.setenv("NIM_READ_TIMEOUT", "0.3")
     monkeypatch.setenv("PANEL_STORAGE", "file")
     monkeypatch.setattr(app_config, "SESSION_STORAGE_DIR", tmp_path / "sessions")
 
@@ -500,30 +380,7 @@ def test_stalled_or_504_nim_endpoint_gets_fresh_agents_then_one_clear_error(monk
             max_recoveries=2,
         )
         try:
-            # 1. Stalled socket (0 bytes): one HTTP call per agent, native ModelRetryStrategy (not TimeoutRetryStrategy),
-            #    zero retry events, two fresh agents on the same session (the recovery budget), then the client's own
-            #    timeout error.
-            session = await manager.start(
-                "u1",
-                "s-stalled",
-                "Hello are you there?",
-                selection={"provider": "nim", "model_id": "deepseek-ai/deepseek-v4.1-flash", "browser": "user"},
-            )
-            await session.wait()
-            events = [event async for event in session.events(0, run_id=session.run_id)]
-            assert session.status == "failed"
-            assert _StalledOrErroredNIMHandler.calls == ["deepseek-ai/deepseek-v4.1-flash"] * 3
-            assert len(constructed) == 3
-            assert type(constructed[0][1]) is ModelRetryStrategy
-            # Only the respawns' silent retries (the renderer drops the failed attempt), never a visible retry loop.
-            assert [e for e in events if e.get("type") == "retry" and not e.get("silent")] == []
-            error_events = [e for e in events if e.get("type") == "error"]
-            assert len(error_events) == 1
-            err_msg = json.dumps(error_events[0]["error"])
-            assert "timed out" in err_msg.lower()
-
-            # 2. Empty-body NVCF 504: the client's own APIStatusError once the fresh agents fail too.
-            _StalledOrErroredNIMHandler.calls.clear()
+            # Empty-body NVCF 504: the client's own APIStatusError once the fresh agents fail too.
             session_504 = await manager.start(
                 "u1",
                 "s-504",
@@ -541,34 +398,6 @@ def test_stalled_or_504_nim_endpoint_gets_fresh_agents_then_one_clear_error(monk
 
     try:
         asyncio.run(scenario())
-    finally:
-        _StalledOrErroredNIMHandler.release.set()
-        server.shutdown()
-        server.server_close()
-
-
-def test_nim_stream_that_goes_silent_mid_reply_raises_the_transport_timeout(monkeypatch):
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _StalledOrErroredNIMHandler)
-    server.daemon_threads = True
-    _StalledOrErroredNIMHandler.calls = []
-    _StalledOrErroredNIMHandler.release.clear()
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-
-    monkeypatch.setattr(app_config, "NVIDIA_NIM_API_KEY", "nvapi-offline-test")
-    monkeypatch.setattr(panel_agent, "NVIDIA_NIM_BASE_URL", f"http://127.0.0.1:{server.server_port}/v1")
-    monkeypatch.setenv("NIM_READ_TIMEOUT", "0.3")
-    model = panel_agent.build_model("nim", "minimaxai/minimax-m3.1-flash")
-
-    async def scenario() -> list[Any]:
-        events: list[Any] = []
-        async for event in model.stream([{"role": "user", "content": [{"text": "Frame this question."}]}]):
-            events.append(event)
-        return events
-
-    try:
-        with pytest.raises(httpx.TimeoutException):
-            asyncio.run(scenario())
-        assert _StalledOrErroredNIMHandler.calls == ["minimaxai/minimax-m3.1-flash"]
     finally:
         _StalledOrErroredNIMHandler.release.set()
         server.shutdown()

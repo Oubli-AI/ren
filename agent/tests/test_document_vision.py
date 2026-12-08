@@ -67,11 +67,10 @@ def test_text_only_lead_model_relays_goal_to_minimax_m3_1_flash_eyes(monkeypatch
             captured["system_prompt"] = system_prompt
             yield {"contentBlockDelta": {"delta": {"text": "Title: Q4 Architecture Notes. Sections: Overview, Risks. Append battery benchmarks after Overview."}}}
 
-    def fake_build_model(provider, model_id, effort=None, *, hosted_tools=True, read_timeout=None):
+    def fake_build_model(provider, model_id, effort=None, *, hosted_tools=True):
         captured["provider"] = provider
         captured["model_id"] = model_id
         captured["effort"] = effort
-        captured["read_timeout"] = read_timeout
         return FakeMiniMaxModel()
 
     monkeypatch.setattr("agent.api.core.panel_agent.provider_api_key", lambda p: "test-key" if p == "nim" else "")

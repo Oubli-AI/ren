@@ -222,14 +222,12 @@ def test_timeout_retry_strategy_recovers_from_one_stall(monkeypatch):
     assert "partial" not in str(agent.messages)
 
 
-def test_build_model_bounds_perplexity_stream_reads(monkeypatch):
+def test_build_model_keeps_perplexity_client_default_timeouts(monkeypatch):
     from agent.api.core import config as app_config
 
     monkeypatch.setattr(app_config, "PERPLEXITY_API_KEY", "test-key")
-    monkeypatch.setenv("PERPLEXITY_READ_TIMEOUT", "7")
     model = panel_agent.build_model("perplexity", "xai/grok-4.5")
-    timeout = model.client_args["timeout"]
-    assert isinstance(timeout, httpx.Timeout) and timeout.read == 7.0
+    assert "timeout" not in model.client_args
     assert model.client_args["max_retries"] == 0  # retries are owned by ModelRetryStrategy
 
 

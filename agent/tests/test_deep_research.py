@@ -657,23 +657,22 @@ async def test_transient_timeout_retries_and_the_chosen_model_is_the_only_model(
     assert run_retry["status"] == "completed", run_retry["error"]
     assert flaky.nodes == ["researcher", "writer"]
 
-    # 2. The research model is the chosen model alone (NIM with RON_DEEP_RESEARCH_NIM_READ_TIMEOUT), even with other
+    # 2. The research model is the chosen model alone, even with other
     #    providers configured, and a persistent failure fails the run with its own error.
     dead_nim = FailingModel()
-    built: list[tuple[str, str, float | None]] = []
+    built: list[tuple[str, str]] = []
 
     def fake_build_model(
         provider: str, model_id: str, reasoning_effort: str | None = None, *, hosted_tools: bool = True,
-        read_timeout: float | None = None,
     ) -> Model:
         assert hosted_tools is False
-        built.append((provider, model_id, read_timeout))
+        built.append((provider, model_id))
         return dead_nim
 
     monkeypatch.setattr(deep_research, "build_model", fake_build_model)
 
     assert deep_research.build_research_model("nim", "minimaxai/minimax-m3.1-flash") is dead_nim
-    assert built == [("nim", "minimaxai/minimax-m3.1-flash", app_config.RON_DEEP_RESEARCH_NIM_READ_TIMEOUT)]
+    assert built == [("nim", "minimaxai/minimax-m3.1-flash")]
 
     # No respawn here: this checks that no other model is used, not the lead's recovery.
     monkeypatch.setattr(app_config, "PANEL_RUN_MAX_RECOVERIES", 0)
@@ -681,7 +680,7 @@ async def test_transient_timeout_retries_and_the_chosen_model_is_the_only_model(
     run_failed = await _wait_until_done("u1", meta_failed["session_id"])
     assert run_failed["status"] == "failed"
     assert "NIM container stalled" in str(run_failed["error"])
-    assert {provider for provider, _model, _timeout in built} == {"nim"}
+    assert {provider for provider, _model in built} == {"nim"}
 
 
 def test_hosted_mcp_sets_native_tasks_config_and_request_timeout_and_recovers_dead_session(
@@ -762,8 +761,7 @@ def test_hosted_mcp_sets_native_tasks_config_and_request_timeout_and_recovers_de
 
 
 def test_squad_defaults_have_no_timeouts(isolated: None, scripted: ScriptedModel) -> None:
-    """The graph and swarm the lead runs, NIM's reads and programmatic_tool_caller impose no timeouts."""
+    """The graph and swarm the lead runs and programmatic_tool_caller impose no timeouts."""
     assert math.isinf(app_config.RON_DEEP_RESEARCH_EXECUTION_TIMEOUT)
     assert app_config.RON_DEEP_RESEARCH_NODE_TIMEOUT is None
-    assert app_config.RON_DEEP_RESEARCH_NIM_READ_TIMEOUT == 0.0
     assert {"graph", "swarm"} <= set(_lead().tool_names)
