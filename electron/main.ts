@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, desktopCapturer, ipcMain, Menu, NativeImage, nativeImage, nativeTheme, session, shell, systemPreferences, WebContentsView } from 'electron'
+import { app, BrowserWindow, clipboard, desktopCapturer, ipcMain, Menu, NativeImage, nativeImage, nativeTheme, powerSaveBlocker, session, shell, systemPreferences, WebContentsView } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
@@ -1663,6 +1663,21 @@ const agentBrowserTabs: AgentBrowserTabs = {
 ipcMain.handle('agent-browser:run', (event, name: string, parameters: unknown) => {
   if (!validateIpcSender(event.senderFrame)) throw new Error('Not allowed.')
   return runAgentBrowserTool(agentBrowserTabs, name, parameters)
+})
+
+// While a voice conversation is on, the computer stays awake and the screen may still turn off: Electron's
+// powerSaveBlocker 'prevent-app-suspension' ("Keeps system active but allows screen to be turned off").
+const voiceConversations = new Set<number>()
+let voiceBlocker: number | null = null
+ipcMain.on('voice:awake', (event, on: boolean) => {
+  if (!validateIpcSender(event.senderFrame)) return
+  if (on) voiceConversations.add(event.sender.id)
+  else voiceConversations.delete(event.sender.id)
+  if (voiceConversations.size > 0 && voiceBlocker === null) voiceBlocker = powerSaveBlocker.start('prevent-app-suspension')
+  if (voiceConversations.size === 0 && voiceBlocker !== null) {
+    powerSaveBlocker.stop(voiceBlocker)
+    voiceBlocker = null
+  }
 })
 
 ipcMain.handle('browser:search', (event, query: string, level?: string) => {

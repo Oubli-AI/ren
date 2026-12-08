@@ -48,6 +48,9 @@ const electronAPI = {
     run: (name: string, parameters: unknown): Promise<string> => ipcRenderer.invoke('agent-browser:run', name, parameters),
   },
 
+  // Keeps the computer from sleeping while a voice conversation is on.
+  voiceAwake: (on: boolean): void => ipcRenderer.send('voice:awake', on),
+
   media: {
     ensureAccess: (kind: 'microphone' | 'camera'): Promise<{ status: string; granted: boolean }> =>
       ipcRenderer.invoke('media:ensure-access', kind),
