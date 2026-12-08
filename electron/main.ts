@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, desktopCapturer, ipcMain, Menu, NativeImage, nativeImage, nativeTheme, session, shell, systemPreferences, WebContentsView } from 'electron'
+import { app, BrowserWindow, clipboard, desktopCapturer, ipcMain, Menu, NativeImage, nativeImage, nativeTheme, powerSaveBlocker, session, shell, systemPreferences, WebContentsView } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
@@ -37,6 +37,7 @@ import {
 import { runAgentBrowserTool, type AgentBrowserTabs } from './agent-browser'
 import { ContextSurface, contextSurfaceEntry, type ContextSurfaceSnapshot } from './context-surface'
 import { RepairSurface, surfaceEntry, type RepairSurfaceState } from './repair-surface'
+import { ScreenAccessSurface } from './screen-access-surface'
 import { SplitDropSurface } from './split-drop-surface'
 import { applyWindowMaterial } from './window-material'
 
@@ -1029,6 +1030,9 @@ const repairSurface = new RepairSurface({
   preload: join(__dirname, 'repair-surface-preload.js'),
 })
 
+// Floats beside System Settings while macOS keeps Ren from recording the screen (electron/screen-access-surface.ts).
+const screenAccessSurface = new ScreenAccessSurface(join(__dirname, 'screen-access-preload.js'), () => renAppIconFile())
+
 const contextSurface = new ContextSurface({
   window: () => mainWindow,
   contentBounds: () => calculateWebContentsViewBounds(),
@@ -1212,7 +1216,7 @@ setTabController({
 let creatingMainWindow = false
 
 app.on('browser-window-created', (_event, win) => {
-  if (creatingMainWindow || !mainWindow || win === mainWindow) return
+  if (creatingMainWindow || ScreenAccessSurface.creating || !mainWindow || win === mainWindow) return
   const wc = win.webContents
   if ((wc.getType() as string) === 'devtools') return
 
@@ -1467,6 +1471,13 @@ ipcMain.on('screen-share:chosen', (event, requestId: unknown, sourceId: unknown)
 })
 
 async function pickScreenShareSource(win: BrowserWindow): Promise<Electron.DesktopCapturerSource | null> {
+  if (process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') === 'denied') {
+    // macOS lists no screen or window to an app it hasn't let record the screen; the switch is in this pane, and
+    // the helper beside it holds Ren's icon to drag into the list.
+    await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture')
+    await screenAccessSurface.show()
+    return null
+  }
   const listed = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 480, height: 300 }, fetchWindowIcons: true })
   if (!listed.length || win.isDestroyed()) return null
   const sources: ScreenShareSource[] = listed.map((source) => ({
@@ -1533,11 +1544,16 @@ function openMainWindow(): Promise<void> {
   return openingMainWindow
 }
 
-/** The Ren mark in the macOS Dock: dev and `npm run start` run the stock Electron bundle, whose icon is Electron's. */
+/** Ren's app icon: dev and `npm run start` run the stock Electron bundle, whose icon is Electron's. */
+function renAppIconFile(): string | undefined {
+  return [join(app.getAppPath(), 'public', 'ren-app-icon.png'), join(__dirname, '../renderer/ren-app-icon.png')]
+    .find((candidate) => existsSync(candidate))
+}
+
+/** The Ren mark in the macOS Dock. */
 function setDockIcon() {
   if (process.platform !== 'darwin' || !app.dock) return
-  const file = [join(app.getAppPath(), 'public', 'ren-app-icon.png'), join(__dirname, '../renderer/ren-app-icon.png')]
-    .find((candidate) => existsSync(candidate))
+  const file = renAppIconFile()
   if (file) app.dock.setIcon(nativeImage.createFromPath(file))
 }
 
@@ -1663,6 +1679,21 @@ const agentBrowserTabs: AgentBrowserTabs = {
 ipcMain.handle('agent-browser:run', (event, name: string, parameters: unknown) => {
   if (!validateIpcSender(event.senderFrame)) throw new Error('Not allowed.')
   return runAgentBrowserTool(agentBrowserTabs, name, parameters)
+})
+
+// While a voice conversation is on, the computer stays awake and the screen may still turn off: Electron's
+// powerSaveBlocker 'prevent-app-suspension' ("Keeps system active but allows screen to be turned off").
+const voiceConversations = new Set<number>()
+let voiceBlocker: number | null = null
+ipcMain.on('voice:awake', (event, on: boolean) => {
+  if (!validateIpcSender(event.senderFrame)) return
+  if (on) voiceConversations.add(event.sender.id)
+  else voiceConversations.delete(event.sender.id)
+  if (voiceConversations.size > 0 && voiceBlocker === null) voiceBlocker = powerSaveBlocker.start('prevent-app-suspension')
+  if (voiceConversations.size === 0 && voiceBlocker !== null) {
+    powerSaveBlocker.stop(voiceBlocker)
+    voiceBlocker = null
+  }
 })
 
 ipcMain.handle('browser:search', (event, query: string, level?: string) => {

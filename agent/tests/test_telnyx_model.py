@@ -41,7 +41,8 @@ CATALOGUE = {"object": "list", "data": [
           supported_reasoning_efforts=["low", "medium", "high"]),
     _card("deepseek-ai/DeepSeek-V4.1-Flash", organization="deepseek-ai", is_vision_supported=True),
     _card("moonshotai/Kimi-K3", organization="moonshotai", is_vision_supported=True),
-    _card("moonshotai/Kimi-K3.1-Pro", organization="Telnyx", context_length=1000000, beta=True, is_vision_supported=True),
+    _card("moonshotai/Kimi-K3.1-Pro", organization="Telnyx", context_length=1000000, beta=True, is_vision_supported=True,
+          max_completion_tokens=64000),
     _card("google/gemma-4-31B-it", organization="google", service_tiers=["priority"]),
     _card("nvidia/NVIDIA-NemotronLabs-VoiceChat-11B", task="speech-to-speech"),
     _card("openai/gpt-5.4-mini", owned_by="openai", task="text generation", service_tiers=None),
@@ -182,6 +183,13 @@ def test_build_model_is_the_sdk_responses_adapter_on_telnyx(telnyx):
     assert "params" not in panel_agent.build_model("telnyx", "zai-org/GLM-5.3-Flash").get_config()
 
 
+def test_a_declared_completion_ceiling_is_the_output_limit(telnyx, monkeypatch):
+    monkeypatch.setattr(panel_agent, "_TELNYX_CARDS", {
+        "openai/gpt-oss-120b": {"id": "openai/gpt-oss-120b", "max_completion_tokens": 32768}})
+    model = panel_agent.build_model("telnyx", "openai/gpt-oss-120b")
+    assert model.get_config().get("params") == {"max_output_tokens": 32768}
+
+
 @tool
 def take_screenshot() -> dict[str, Any]:
     """Return DOM JSON and a PNG screenshot like Playwright MCP browser_take_screenshot."""
@@ -240,6 +248,8 @@ def test_kimi_k3_1_pro_is_the_primary_default_and_uses_chat_completions(telnyx, 
         "/v2/ai/openai/chat/completions",
         "/v2/ai/openai/chat/completions",
     ]
+    # Telnyx caps an omitted limit at 8,192; Kimi gets the ceiling its catalogue entry declares.
+    assert [req["max_completion_tokens"] for req in telnyx.requests] == [64000, 64000]
     second_messages = telnyx.requests[1]["messages"]
     assert any(msg.get("role") == "tool" for msg in second_messages)
     image_msgs = [
