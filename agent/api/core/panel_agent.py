@@ -78,6 +78,7 @@ from agent.api.core.config import (
     PERPLEXITY_API_BASE_URL,
     PERPLEXITY_DEFAULT_MODEL,
     PERPLEXITY_MAX_OUTPUT_TOKENS,
+    TELNYX_MAX_OUTPUT_TOKENS,
     XAI_COLLECTION_IDS,
     XAI_DEFAULT_MODEL,
     XAI_NATIVE_TOOLS_ENABLED,
@@ -148,10 +149,6 @@ SKILLS_AND_SPECIALISTS_DIRECTIVE = (
     "\nFor a recurring specialised job, build a specialist agent with create_harness (its tools, "
     "skills and MCP servers), recall saved specialists with list_harness_agents, and delegate to "
     "one with a2a_send_message at its a2a_url."
-    "\nTo make a finished song, use lyria_generate_song (Lyria 3.5: full song with vocals and lyrics, "
-    "or lyria-3-clip-preview for a 30 s clip; one shot, 1-3 minutes) or elevenlabs_compose_song "
-    "(ElevenLabs Music v2.5; draft and agree a structure first with elevenlabs_composition_plan). "
-    "Both save to the user's music library when they are signed in; tell them the title and length."
 ) + render_ui_directive() + DEEP_RESEARCH_DIRECTIVE
 
 
@@ -194,8 +191,8 @@ PERPLEXITY_BUILTIN_SKILLS: tuple[str, ...] = ("office", "office/pdf", "office/do
 # (appended alongside function tools, L505-509), handles server_tool_use /
 # web_search_tool_result / web_fetch_tool_result blocks and pause_turn (L40-60, L979).
 ANTHROPIC_HOSTED_TOOLS = {
-    "web_search": {"type": "web_search_20250305", "name": "web_search", "max_uses": 5},
-    "web_fetch": {"type": "web_fetch_20250910", "name": "web_fetch", "max_uses": 5},
+    "web_search": {"type": "web_search_20250305", "name": "web_search"},
+    "web_fetch": {"type": "web_fetch_20250910", "name": "web_fetch"},
 }
 ANTHROPIC_HOSTED_TOOLS_DEFAULT = ("web_search", "web_fetch")
 
@@ -812,14 +809,17 @@ def _provider_model(
                 raise ValueError(f"{model_id} does not accept reasoning_effort={reasoning_effort!r}; "
                                  + (f"supported: {', '.join(supported)}" if supported else "no efforts are documented"))
         if model_id in TELNYX_CHAT_COMPLETIONS_MODELS:
-            chat_config: OpenAIModel.OpenAIConfig = {"model_id": model_id}
+            chat_params: dict[str, Any] = {"max_completion_tokens": TELNYX_MAX_OUTPUT_TOKENS}
             if reasoning_effort:
-                chat_config["params"] = {"reasoning_effort": reasoning_effort}
+                chat_params["reasoning_effort"] = reasoning_effort
+            chat_config: OpenAIModel.OpenAIConfig = {"model_id": model_id, "params": chat_params}
             return RonTelnyxChatModel(client_args=client_args, **chat_config)
         # Telnyx keeps no response ids ("Response id parameter is not supported"): stateless, full history per call.
-        responses_config: OpenAIResponsesModel.OpenAIResponsesConfig = {"model_id": model_id, "stateful": False}
+        responses_params: dict[str, Any] = {"max_output_tokens": TELNYX_MAX_OUTPUT_TOKENS}
         if reasoning_effort:
-            responses_config["params"] = {"reasoning": {"effort": reasoning_effort}}
+            responses_params["reasoning"] = {"effort": reasoning_effort}
+        responses_config: OpenAIResponsesModel.OpenAIResponsesConfig = {
+            "model_id": model_id, "stateful": False, "params": responses_params}
         return RonTelnyxModel(client_args=client_args, **responses_config)
 
     if provider == "anthropic":
@@ -1137,69 +1137,6 @@ class TimeoutRetryStrategy(ModelRetryStrategy):
         return super().is_retryable(exception) or is_model_timeout(exception)
 
 
-DOCUMENT_ROUTED_MODELS: frozenset[str] = frozenset({
-    TELNYX_DEFAULT_MODEL,
-    NIM_DEFAULT_MODEL,
-    MISTRAL_DEFAULT_MODEL,
-    "moonshotai/Kimi-K3.1-Pro",
-    "zai-glm-5-3-flash",
-    "z-ai/glm-5.3-flash",
-    "zai-glm-5-3",
-})
-DOCUMENT_DEFAULT_EFFORT = "low"
-
-
-def document_uses_glm_router(provider: str, model_id: str) -> bool:
-    """True when Document Agent routes ``(provider, model_id)`` over fast 1M-window candidates."""
-    if provider not in ("telnyx", "nim", "mistral") or model_id not in DOCUMENT_ROUTED_MODELS:
-        return False
-    return bool(set(configured_providers()) & {"telnyx", "mistral", "nim"})
-
-
-def build_document_model_router(provider: ProviderName, model_id: str, reasoning_effort: str | None) -> Any:
-    """1M-window ModelRouter for Document Agent (Telnyx Kimi K3.1 Pro / GLM 5.3 Flash with automatic failover)."""
-    if not document_uses_glm_router(provider, model_id):
-        return build_model(provider, model_id, reasoning_effort)
-    from strands.models.routing import ModelRouter, RoutingCandidate
-    from agent.api.core.build_agent import _efforts, _read_timeout, routing_strategy
-
-    offered = set(configured_providers())
-    pool: list[tuple[ProviderName, str]] = []
-    explicit_lead = (provider, model_id) in {
-        ("telnyx", TELNYX_DEFAULT_MODEL),
-        ("telnyx", "moonshotai/Kimi-K3.1-Pro"),
-        ("mistral", "zai-glm-5-3-flash"),
-        ("nim", "z-ai/glm-5.3-flash"),
-        ("mistral", "zai-glm-5-3"),
-    }
-    if explicit_lead and provider in offered:
-        pool.append((provider, model_id))
-    for cand_provider, cand_model in (
-        ("mistral", "zai-glm-5-3-flash"),
-        ("nim", "z-ai/glm-5.3-flash"),
-        ("mistral", "zai-glm-5-3"),
-    ):
-        if cand_provider in offered and (cand_provider, cand_model) not in pool:
-            pool.append((cand_provider, cand_model))
-
-    candidates = []
-    for cand_provider, cand_model in pool:
-        supported = _efforts(cand_provider, cand_model) or ()
-        chosen = (
-            reasoning_effort
-            if (reasoning_effort and reasoning_effort in supported)
-            else (DOCUMENT_DEFAULT_EFFORT if DOCUMENT_DEFAULT_EFFORT in supported else None)
-        )
-        timeout = _read_timeout(cand_provider) or (25.0 if cand_provider == "telnyx" else None)
-        model = (
-            build_model(cand_provider, cand_model, chosen, read_timeout=timeout)
-            if timeout
-            else build_model(cand_provider, cand_model, chosen)
-        )
-        candidates.append(RoutingCandidate(model, name=f"{cand_provider}:{cand_model}"))
-    return ModelRouter(candidates, strategy=routing_strategy()) if len(candidates) > 1 else candidates[0].model
-
-
 def compression_threshold(model: Any) -> float:
     """The native ``compression_threshold`` for ``model``: ``PANEL_CONTEXT_COMPRESSION_THRESHOLD`` of its window, at most
     ``PANEL_CONTEXT_BUDGET_TOKENS`` input tokens.
@@ -1342,8 +1279,6 @@ def create_panel_agent(
     summarizer: Agent | None = None
     try:
         def model_factory(_name: str) -> Any:
-            if is_document:
-                return build_document_model_router(provider, model_id, reasoning_effort)
             return build_model(provider, model_id, reasoning_effort)
 
         @tool(context=True)
@@ -1485,7 +1420,7 @@ def create_panel_agent(
             # mid-task with its plan. Never EnvironmentContext: it reads `pwd` and AGENTS.md from os.getcwd()
             # (strands/sandbox/not_a_sandbox_local_environment.py), which is Ren's own repository, and would hand the
             # user's agent Ren's path and developer instructions.
-            from strands_harness.plugins import Todos
+            from strands.vended_plugins.todos import Todos
             if PANEL_TODOS:
                 plugins.append(Todos())
         if repair_config.enabled and not is_document:

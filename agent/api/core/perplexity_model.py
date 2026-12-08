@@ -94,39 +94,6 @@ NATIVE_OUTPUT_ITEM_TYPES: frozenset[str] = frozenset({
 #: must travel in ``extra_body``.
 _OPENAI_FIELDS: frozenset[str] = frozenset(inspect.signature(AsyncResponses.create).parameters) - {"self"}
 
-#: Errors no retry can fix. HTTP client statuses, plus the symbolic codes the Agent API
-#: puts on a `response.failed` / SSE `error` event after a 200 (it does not set a status
-#: there). Everything else the stream raises is treated as transient and retried by the
-#: native ModelRetryStrategy -- the policy the working reference adapter uses.
-PERMANENT_HTTP_STATUSES: frozenset[int] = frozenset({400, 401, 403, 404, 422, 424})
-PERMANENT_API_ERROR_TYPES: frozenset[str] = frozenset({
-    "invalid_request", "invalid_request_error", "external_connector_error", "invalid_api_key",
-    "authentication_error", "permission_error", "not_found_error", "insufficient_quota",
-})
-
-
-def is_permanent_error(error: BaseException) -> bool:
-    """Whether a stream/API error is a client error that retrying cannot fix."""
-    status = getattr(error, "status_code", None)
-    if isinstance(status, int) and status in PERMANENT_HTTP_STATUSES:
-        return True
-    for attr in ("code", "type"):
-        value = getattr(error, attr, None)
-        if isinstance(value, str) and value.lower() in PERMANENT_API_ERROR_TYPES:
-            return True
-        if isinstance(value, int) and value in PERMANENT_HTTP_STATUSES:
-            return True
-        if isinstance(value, str) and value.isdigit() and int(value) in PERMANENT_HTTP_STATUSES:
-            return True
-    body = getattr(error, "body", None)
-    if isinstance(body, dict):
-        for key in ("code", "type"):
-            value = body.get(key)
-            if isinstance(value, str) and value.lower() in PERMANENT_API_ERROR_TYPES:
-                return True
-    return False
-
-
 @dataclass
 class _Invocation:
     """Per-turn tap state: queued native events for the in-flight ``stream()`` call."""
@@ -431,39 +398,23 @@ class PerplexityResponsesModel(OpenAIResponsesModel):
                             break
                 if not terminated:
                     # Observed live: the SSE body ends after deltas with no terminal event.
-                    # Same class as a stall -- retry rather than commit a half-turn.
+                    # Fail the call rather than commit a half-turn.
                     raise httpx.RemoteProtocolError("Perplexity Agent API stream ended without a terminal event")
             except (openai.APIError, _OpenAIResponsesStreamError, httpx.TimeoutException, httpx.RemoteProtocolError) as error:
                 error_kind = classify_openai_error(error)
-                # A pre-response timeout arrives as openai.APITimeoutError and a transient
-                # connect failure as openai.APIConnectionError ("Connection error."); a
-                # stall while iterating the SSE body arrives as a raw httpx.ReadTimeout,
-                # and an upstream close mid-body as httpx.RemoteProtocolError ("peer
-                # closed connection without sending complete message body"). The OpenAI
-                # client does not wrap transport errors mid-stream.
-                if isinstance(error, (openai.APITimeoutError, openai.APIConnectionError,
-                                      httpx.TimeoutException, httpx.RemoteProtocolError)):
-                    # Transient upstream behaviour, not a caller error. Surface it as
-                    # throttling so the native ModelRetryStrategy re-issues the call
-                    # instead of failing the turn.
-                    logger.warning("Perplexity Agent API stream stalled, closed early or failed to connect; retrying via ModelRetryStrategy")
-                    raise ModelThrottledException(f"Perplexity Agent API stream stalled or closed early: {error}") from error
                 # The Agent API reports upstream provider saturation as a `response.failed`
                 # event ("upstream model is overloaded, please try again later") with no
-                # HTTP 429, so the generic classifier sees a plain error. Retry it.
+                # HTTP 429, so the generic classifier sees a plain error. Map it as a 429.
                 if error_kind == "throttling" or "overloaded" in str(error).lower():
                     logger.warning(_RATE_LIMIT_MSG)
                     raise ModelThrottledException(str(error)) from error
                 if error_kind == "context_overflow":
                     logger.warning(_CONTEXT_WINDOW_OVERFLOW_MSG)
                     raise ContextWindowOverflowException(str(error)) from error
-                if is_permanent_error(error):
-                    raise
-                # Any other stream-level failure (SSE `error` event -> APIError("Stream error
-                # from backend"), unclassified response.failed, ...) is transient upstream
-                # behaviour: retry it rather than failing the turn.
-                logger.warning("Perplexity Agent API stream error treated as transient; retrying via ModelRetryStrategy: %s", error)
-                raise ModelThrottledException(str(error)) from error
+                # Everything else propagates as itself (Retry Strategies: "Other exceptions
+                # propagate immediately"); a timeout is retried by the agent's
+                # TimeoutRetryStrategy, which reads the cause chain.
+                raise
 
             for native in self._drain():
                 yield native

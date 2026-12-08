@@ -109,38 +109,6 @@ def test_chat_request_validates_screen_frame_on_message_only():
         asyncio.run(document_vision.decode_screen_frame("javascript:alert(1)"))
 
 
-def test_force_eyes_uses_minimax_relay_even_when_nominal_selection_has_vision(monkeypatch):
-    data_url = _sample_png_data_url()
-    monkeypatch.setattr(shutil, "which", lambda _cmd: None)
-    monkeypatch.setattr(
-        document_vision,
-        "load_capability",
-        lambda _p, _m: asyncio.sleep(0, result=MediaCapability(frozenset({"image"}), True)),
-    )
-
-    class FakeMiniMaxModel:
-        def update_config(self, **_kwargs):
-            return None
-
-        async def stream(self, *_args, **_kwargs):
-            yield {"contentBlockDelta": {"delta": {"text": "Title: Existing Spec\nVisible section: ## Overview"}}}
-
-    monkeypatch.setattr("agent.api.core.panel_agent.provider_api_key", lambda p: "test-key" if p == "nim" else "")
-    monkeypatch.setattr("agent.api.core.panel_agent.build_model", lambda *_a, **_kw: FakeMiniMaxModel())
-
-    image_blocks, note = asyncio.run(
-        document_vision.prepare_document_screen_input(
-            screen_frame=data_url,
-            provider="nim",
-            model_id="minimaxai/minimax-m3.1-flash",
-            user_goal="Append a rollout section.",
-            force_eyes=True,
-        )
-    )
-    assert image_blocks == []
-    assert note and "Existing Spec" in note
-
-
 def test_document_agent_scope_excludes_host_shell_editor_and_repo_environment(monkeypatch, tmp_path):
     from strands.models.model import Model
     from strands.storage import InMemoryStorage
@@ -192,10 +160,7 @@ def test_document_agent_scope_excludes_host_shell_editor_and_repo_environment(mo
         assert "render_ui" not in registered
         assert {"http_request", "render_workflow"} <= registered
         assert not {name for name in registered if name.startswith("brave_")}
-        assert built_candidates == [
-            ("mistral", "zai-glm-5-3-flash", "low"),
-            ("nim", "z-ai/glm-5.3-flash", "low"),
-            ("mistral", "zai-glm-5-3", "low"),
-        ]
+        # The chosen model alone, at the chosen (here: no) reasoning level.
+        assert built_candidates == [("nim", "minimaxai/minimax-m3.1-flash", None)]
     finally:
         agent.cleanup()

@@ -150,8 +150,8 @@ def test_anthropic_required_fields_and_preserved_function_tools(monkeypatch):
     assert model.config == {
         "model_id": "claude-sonnet-4-5", "max_tokens": 4096,
         "anthropic_tools": [
-            {"type": "web_search_20250305", "name": "web_search", "max_uses": 5},
-            {"type": "web_fetch_20250910", "name": "web_fetch", "max_uses": 5},
+            {"type": "web_search_20250305", "name": "web_search"},
+            {"type": "web_fetch_20250910", "name": "web_fetch"},
         ],
     }
     request = model.format_request(

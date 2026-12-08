@@ -133,9 +133,8 @@ def test_native_strands_harness_configs_and_progressive_efforts(monkeypatch, tmp
 
     monkeypatch.setattr(sa.app_config, "MISTRAL_API_KEY", "mistral-test-key")
     monkeypatch.setenv("RON_BRAVE_TOOLS", "0")
-    for key in ("TAVILY_API_KEY", "EXA_API_KEY", "APIFY_TOKEN"):
+    for key in ("EXA_API_KEY", "APIFY_TOKEN"):
         monkeypatch.setattr(sa.app_config, key, "set")
-    monkeypatch.setattr(sa.app_config, "OLOSTEP_API_KEY", None)
 
     # level -> config effort; mistral-large-latest takes no reasoning_effort, so none is sent.
     expected_efforts = {"fast": "low", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh"}
@@ -157,7 +156,7 @@ def test_native_strands_harness_configs_and_progressive_efforts(monkeypatch, tmp
         assert agent.model.reasoning_effort is None
         assert not any(name.startswith("x_") or name == "web_search" for name in agent.tool_names)
         assert {"subagent", "manage_background_task"} <= set(agent.tool_names)
-        assert {"tavily_search", "exa_search", "places_search", "http_request", "web_fetch"} <= set(agent.tool_names)
+        assert {"exa_search", "places_search", "http_request", "web_fetch"} <= set(agent.tool_names)
         assert not any(name.startswith("brave_") for name in agent.tool_names)
         assert "brave_" not in cfg["instructions"]
         assert agent._session_manager is not None
@@ -171,7 +170,7 @@ def test_native_strands_harness_configs_and_progressive_efforts(monkeypatch, tmp
     assert type(shop_agent.model) is RonMistralModel
     assert shop_agent.model.config["model_id"] == "mistral-large-latest"
     assert shop_agent.model.reasoning_effort is None
-    assert {"tavily_search", "places_search"} <= set(shop_agent.tool_names)
+    assert {"exa_search", "places_search"} <= set(shop_agent.tool_names)
     assert "Seattle, WA" in (shop_agent.system_prompt or "")
 
 

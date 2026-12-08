@@ -10,8 +10,8 @@ Built exclusively on the native ``strands_harness`` configuration system:
   (``BraveAnswersClient.stream``) while ``RON_BRAVE_TOOLS=1``, forwarded as ``agent.*`` events with its
   citations; no model of Ron's is involved.
 - The Search Agent (follow-up conversation) and the Shopping agent default to GLM-5.3-Flash on
-  NVIDIA NIM (``nim/z-ai/glm-5.3-flash``) with the web tools (``web_tools()``: Tavily, Exa, Bright Data,
-  Apify's ``places_search``, Olostep) and ``http_request`` (Brave's while ``RON_BRAVE_TOOLS=1``), and progressive reasoning effort
+  NVIDIA NIM (``nim/z-ai/glm-5.3-flash``) with the web tools (``web_tools()``: Exa, Bright Data,
+  Apify's ``places_search``) and ``http_request`` (Brave's while ``RON_BRAVE_TOOLS=1``), and progressive reasoning effort
   per research level mapped onto the efforts the model accepts (``resolve_search_effort``).
 - The Search Agent delegates shopping and store discovery to its native ``subagent`` tool
   (``strands.vended_tools.subagent.make_subagent`` with the ``"shopping"`` ``Preset``), whose

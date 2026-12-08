@@ -832,7 +832,8 @@ def test_xai_agents_get_the_state_pruner_hook(offline, monkeypatch):
 
 
 def test_harness_builtin_plugins_and_todo_tool(offline):
-    from strands_harness.plugins import EnvironmentContext, Todos
+    from strands_harness.plugins import EnvironmentContext
+    from strands.vended_plugins.todos import Todos
     build, models, catalogs, constructed, storage = offline
     agent = build()
     kwargs = constructed[-1][1]
@@ -843,7 +844,8 @@ def test_harness_builtin_plugins_and_todo_tool(offline):
 
 
 def test_harness_plugins_gated_and_interventions_resolved(offline, monkeypatch):
-    from strands_harness.plugins import EnvironmentContext, Todos
+    from strands_harness.plugins import EnvironmentContext
+    from strands.vended_plugins.todos import Todos
     build, models, catalogs, constructed, storage = offline
     monkeypatch.setattr(composition, "PANEL_TODOS", False)
     monkeypatch.setattr(composition, "PANEL_INTERVENTIONS", "ask")

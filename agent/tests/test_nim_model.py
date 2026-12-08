@@ -14,7 +14,7 @@ import pytest
 from strands import Agent, tool
 from strands.models.openai import OpenAIModel
 from strands.vended_plugins.context_injector import ContextInjector, InjectionContext
-from strands_harness.plugins import Todos
+from strands.vended_plugins.todos import Todos
 
 from agent.api.core import config as app_config
 from agent.api.core import media_capabilities, panel_agent
@@ -46,7 +46,7 @@ def test_nim_model_subclasses_sdk_openai_model_and_bounds_reads(monkeypatch):
     assert short.client_args["timeout"] == httpx.Timeout(15.0, connect=10.0)
     assert short.client_args["max_retries"] == 0
 
-    # Explicit read_timeout (e.g. Build Agent's RON_BUILD_NIM_READ_TIMEOUT) takes precedence.
+    # Explicit read_timeout (e.g. Squad's RON_DEEP_RESEARCH_NIM_READ_TIMEOUT) takes precedence.
     explicit = panel_agent.build_model("nim", "z-ai/glm-5.3-flash", "max", read_timeout=20.0)
     assert explicit.client_args["timeout"] == httpx.Timeout(20.0, connect=10.0)
     assert explicit.client_args["max_retries"] == 0
@@ -501,8 +501,8 @@ def test_stalled_or_504_nim_endpoint_gets_fresh_agents_then_one_clear_error(monk
         )
         try:
             # 1. Stalled socket (0 bytes): one HTTP call per agent, native ModelRetryStrategy (not TimeoutRetryStrategy),
-            #    zero retry events, two fresh agents on the same session (the recovery budget), then one clear error
-            #    naming the model + timeout.
+            #    zero retry events, two fresh agents on the same session (the recovery budget), then the client's own
+            #    timeout error.
             session = await manager.start(
                 "u1",
                 "s-stalled",
@@ -520,10 +520,9 @@ def test_stalled_or_504_nim_endpoint_gets_fresh_agents_then_one_clear_error(monk
             error_events = [e for e in events if e.get("type") == "error"]
             assert len(error_events) == 1
             err_msg = json.dumps(error_events[0]["error"])
-            assert "deepseek-ai/deepseek-v4.1-flash" in err_msg
-            assert "sent 0 bytes" in err_msg
+            assert "timed out" in err_msg.lower()
 
-            # 2. Empty-body NVCF 504: surfaces nvcf-status and nvcf-error-source once the fresh agents fail too.
+            # 2. Empty-body NVCF 504: the client's own APIStatusError once the fresh agents fail too.
             _StalledOrErroredNIMHandler.calls.clear()
             session_504 = await manager.start(
                 "u1",
@@ -536,9 +535,7 @@ def test_stalled_or_504_nim_endpoint_gets_fresh_agents_then_one_clear_error(monk
             assert session_504.status == "failed"
             assert _StalledOrErroredNIMHandler.calls == ["z-ai/glm-5.3-flash"] * 3
             err_504 = json.dumps([e for e in events_504 if e.get("type") == "error"][0]["error"])
-            assert "HTTP 504" in err_504
-            assert "nvcf-status=errored" in err_504
-            assert "nvcf-error-source=upstream_status" in err_504
+            assert "504" in err_504
         finally:
             await manager.shutdown()
 
@@ -550,7 +547,7 @@ def test_stalled_or_504_nim_endpoint_gets_fresh_agents_then_one_clear_error(monk
         server.server_close()
 
 
-def test_nim_stream_that_goes_silent_mid_reply_names_the_model_and_the_stall(monkeypatch):
+def test_nim_stream_that_goes_silent_mid_reply_raises_the_transport_timeout(monkeypatch):
     server = ThreadingHTTPServer(("127.0.0.1", 0), _StalledOrErroredNIMHandler)
     server.daemon_threads = True
     _StalledOrErroredNIMHandler.calls = []
@@ -569,11 +566,8 @@ def test_nim_stream_that_goes_silent_mid_reply_names_the_model_and_the_stall(mon
         return events
 
     try:
-        with pytest.raises(RuntimeError) as raised:
+        with pytest.raises(httpx.TimeoutException):
             asyncio.run(scenario())
-        assert isinstance(raised.value.__cause__, httpx.TimeoutException)
-        message = str(raised.value)
-        assert "'minimaxai/minimax-m3.1-flash' went silent after 0.3s partway through its reply" in message
         assert _StalledOrErroredNIMHandler.calls == ["minimaxai/minimax-m3.1-flash"]
     finally:
         _StalledOrErroredNIMHandler.release.set()

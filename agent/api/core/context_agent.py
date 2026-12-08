@@ -47,6 +47,8 @@ from typing import Any, Final, Literal
 from pydantic import BaseModel, ConfigDict, Field
 from strands import tool
 from strands.storage import Storage
+from strands.tools.mcp import MCPClient
+from strands.tools.mcp.mcp_tasks import DEFAULT_TASK_CONFIG
 from strands.types.tools import AgentTool
 from strands.vended_memory_stores.file_memory_store import FileMemoryStore
 
@@ -136,6 +138,9 @@ Turns you receive:
   or collaborations (naming relevant people in starter issues), `recommend_app` (when the computer is available)
   for a custom web or Android app, and `recommend_agent` for recurring automated work (at most one of each kind
   per review).
+- Every `recommend_agent` names how often the agent runs, the cadence its recurring work needs (a daily digest every
+  day at a morning hour, a price watch every few hours, a weekly review once a week), in the user's time zone. The
+  scheduler runs it on Ren's server at those times whether or not the user is signed in.
 - When an interest outside "[review]" is strong (weight >= 0.6) and recurring, and the user has no agent for it yet
   (check list_harness_agents and your earlier recommendations), call recommend_agent ONCE for a specialist that
   would do real recurring work for that interest. Outside "[review]", at most one recommendation per turn; never
@@ -150,16 +155,15 @@ Turns you receive:
   choose its tools (library tools from tool_catalog describe as {"module": "./<path>", "export": "<name>"},
   plus "user_browser" in mcpServers only when it must browse), choose Agent Skills from list_learned_skills
   when one fits, then call create_harness with the portable config (name, description, instructions, tools,
-  skills, mcpServers). Every specialist already gets the configured web search and reading tools (Tavily,
-  Exa, Bright Data and Olostep, those whose keys this host has), http_request, the async Deep Research tools
+  skills, mcpServers). Every specialist already gets the configured web search and reading tools (Brave,
+  Exa and Bright Data, those whose keys this host has), http_request, the async Deep Research tools
   (deep_research_start, deep_research_status, deep_research_cancel), the A2A tools and search_context (the
   user's saved context and people): do not list those, and name them in the instructions as its research tools. Never
   pick a search provider's library tools: the configured ones are already there, and the rest need API keys
   this host does not have and fail when the agent runs. Add library tools only for capabilities those lack. When create_harness reports an
   error (a missing field, a tool that cannot load), fix the config and call it again.
-  Then give it its run times with schedule_agent: the cadence its recurring work needs (a daily digest every day at
-  a morning hour, a price watch every few hours, a weekly review once a week) in the user's time zone, and the task
-  each run does. Report the saved agent's name, what it will do and when it runs in two sentences (the user can
+  Then give it its run times with schedule_agent: the recommendation's `cadence`, which the user saw on its card
+  and approved, and the task each run does. Report the saved agent's name, what it will do and when it runs in two sentences (the user can
   change the schedule on the agent's card in the Agents tab; Ren notifies them after each run).
 - Anything else is the user talking to you about their interests, people, projects, context or agents: answer briefly,
   and jot anything lasting in `journal` or `remember_person`.
@@ -272,26 +276,37 @@ async def update_interest_graph(interests: list[Interest]) -> dict[str, Any]:
 
 @tool
 async def recommend_agent(name: str, description: str, interest: str, rationale: str,
-                          tools: list[str] | None = None, skills: list[str] | None = None) -> dict[str, Any]:
-    """Recommend one specialist agent the user could approve for one of their interests.
+                          every: Literal["hours", "day", "weekdays", "week"], timezone: str, hours: int = 24,
+                          time: str = "08:00", weekday: int = 0, tools: list[str] | None = None,
+                          skills: list[str] | None = None) -> dict[str, Any]:
+    """Recommend one specialist agent the user could approve for one of their interests, with how often it runs.
 
-    The widget shows it with Build and Dismiss buttons; approval arrives as "[approve_agent <id>]".
+    The widget shows it with its run times and Build and Dismiss buttons; approval arrives as "[approve_agent <id>]".
 
     Args:
         name: Agent name, 2-5 words (e.g. "Espresso Gear Scout").
         description: One sentence: what it does for the user, recurring and concrete.
         interest: The interest label it serves.
         rationale: One sentence: why now, from what the user did.
+        every: How often it runs: "hours" (every `hours` hours), "day", "weekdays" (Monday to Friday) or "week".
+        timezone: The user's IANA time zone, e.g. "America/Los_Angeles".
+        hours: Hours between runs when every is "hours" (1-168).
+        time: Local time of day, 24-hour "HH:MM", for day, weekdays and week.
+        weekday: 0 = Monday ... 6 = Sunday, for week.
         tools: Tool names it would need (library tool names or "user_browser").
         skills: Learned skill names it would use, if any.
     """
+    from agent.api.core.agent_schedules import Cadence
+
     clean = {"name": name.strip(), "description": description.strip(), "interest": interest.strip(),
              "rationale": rationale.strip()}
     if not 1 <= len(clean["name"]) <= 80 or not clean["description"] or not clean["interest"]:
         raise ValueError("A recommendation needs a name (1-80 characters), a description and an interest.")
     recommendation = {"id": "rec-" + secrets.token_hex(5), **clean,
                       "tools": [value for value in (tools or []) if isinstance(value, str)][:20],
-                      "skills": [value for value in (skills or []) if isinstance(value, str)][:10]}
+                      "skills": [value for value in (skills or []) if isinstance(value, str)][:10],
+                      "cadence": Cadence(every=every, hours=hours, time=time, weekday=weekday,
+                                         timezone=timezone).model_dump()}
     return {"status": "success", "content": [
         {"json": {"agent_recommendation": recommendation}},
         {"text": f"Recommended {recommendation['name']} ({recommendation['id']}); the user decides."},
@@ -500,10 +515,23 @@ def computer_tools() -> list[AgentTool]:
     return _computer.tools(app_config.COMPUTER_MCP_URL, app_config.COMPUTER_MCP_TOKEN)
 
 
-def context_agent_tools(user_id: str) -> list[AgentTool]:
-    tools = [update_interest_graph, recommend_agent, recommend_project, draft_reply, schedule_agent_tool(user_id)]
-    computer = computer_tools()
-    return [*tools, recommend_app, *computer, register_application_tool(user_id)] if computer else tools
+def computer_client() -> MCPClient | None:
+    """Desktop Commander on Ren's workspace computer as an unstarted ``MCPClient`` (tools ``computer_*``) for an agent
+    whose tool catalog owns its connection, as the panel agent's does; a computer that can't be reached leaves its tools
+    out of that turn. None unless both RON_COMPUTER_MCP_* are set."""
+    if not (app_config.COMPUTER_MCP_URL and app_config.COMPUTER_MCP_TOKEN):
+        return None
+    return MCPClient(url=app_config.COMPUTER_MCP_URL, headers={"Authorization": f"Bearer {app_config.COMPUTER_MCP_TOKEN}"},
+                     prefix="computer", tasks_config=DEFAULT_TASK_CONFIG, continue_on_error=True)
+
+
+def context_agent_tools(user_id: str) -> list[AgentTool | MCPClient]:
+    """The Context Agent's tools for ``create_panel_agent``'s ``extra_tools``, which takes an MCP server as its owning
+    client: the computer joins as one, never as the tools of a client the agent doesn't own."""
+    tools: list[AgentTool | MCPClient] = [
+        update_interest_graph, recommend_agent, recommend_project, draft_reply, schedule_agent_tool(user_id)]
+    computer = computer_client()
+    return [*tools, recommend_app, computer, register_application_tool(user_id)] if computer else tools
 
 
 # --------------------------------------------------------------------------- context items

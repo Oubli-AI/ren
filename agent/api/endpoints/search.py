@@ -3,7 +3,7 @@
 One ``POST /search/stream`` runs one query and merges every source onto a single SSE response:
 
 - ``web``/``news``/``videos``/``images``/``places`` at per-provider maximum counts, each isolated (one
-  failing source never blanks the page — same rule as Discover): Tavily, Exa and Apify
+  failing source never blanks the page — same rule as Discover): Exa and Apify
   (``core/web_search.py``), or Brave while ``RON_BRAVE_TOOLS=1``;
 - the answer: Exa's streamed answer (``web_search.exa_answer``), or Brave Answers while
   ``RON_BRAVE_TOOLS=1``, forwarded as ``agent.*`` events with its citations;
@@ -69,8 +69,8 @@ from agent.api.endpoints.discover import get_client as get_brave_client
 
 router = APIRouter()
 
-#: Per-kind counts: Brave's web and Tavily cap at 20 per page; news/images/videos at 50 (the
-#: SectionRequest ceiling, which Tavily's 20 caps again); Brave's place_search and Apify's places at 20.
+#: Per-kind counts: Brave's web caps at 20 per page; news/images/videos at 50 (the SectionRequest
+#: ceiling); Brave's place_search and Apify's places at 20.
 SECTION_COUNTS: dict[str, int] = {"web": 20, "news": 50, "videos": 50, "images": 50, "places": 20}
 
 
@@ -171,7 +171,7 @@ async def search_stream(body: SearchRequest, request: Request) -> StreamingRespo
             503,
             {
                 "code": "not_configured",
-                "message": "No search provider key (Tavily, Exa, Apify, or Brave while RON_BRAVE_TOOLS=1) and no "
+                "message": "No search provider key (Exa, Apify, or Brave while RON_BRAVE_TOOLS=1) and no "
                            "search model provider key is set",
             },
         )

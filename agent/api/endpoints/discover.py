@@ -1,4 +1,4 @@
-"""Discover homepage HTTP surface: its feed from Tavily, Exa and Apify (``core/web_search.py``), or from Brave
+"""Discover homepage HTTP surface: its feed from Exa and Apify (``core/web_search.py``), or from Brave
 Search (``core/brave_search.py``) while ``RON_BRAVE_TOOLS=1``; instant answers, POIs, suggest and spellcheck from Brave.
 
 The providers' keys stay server-side; the renderer only ever
@@ -84,7 +84,7 @@ async def discover_feed(body: FeedRequest, request: Request):
         raise HTTPException(503, {"code": "not_configured", "message": "BRAVE_SEARCH_API_KEY is not set"})
     if not brave_tools_enabled() and not web_search.configured():
         raise HTTPException(503, {"code": "not_configured",
-                                  "message": "None of TAVILY_API_KEY, EXA_API_KEY and APIFY_TOKEN is set"})
+                                  "message": "Neither EXA_API_KEY nor APIFY_TOKEN is set"})
     sections = await web_search.build_feed(client, body)
     return {"sections": [s.model_dump() for s in sections]}
 

@@ -121,7 +121,7 @@ def live_host_tools(tools_dir: Path) -> list[AgentTool]:
         root = tools_dir.expanduser().resolve()
         search = import_vendored_module(root, root / "research" / "perplexity_search_api.py").perplexity_search_api
         tools.append(tool(name="perplexity_search")(search.__wrapped__))
-    # Brave (while RON_BRAVE_TOOLS turns it on), Tavily, Exa, Bright Data and Olostep, as the text agent carries them.
+    # Brave (while RON_BRAVE_TOOLS turns it on), Exa and Bright Data, as the text agent carries them.
     from agent.api.core.brave_tools import brave_tools
     from agent.api.core.web_tools import web_tools
 

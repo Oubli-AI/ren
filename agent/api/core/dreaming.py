@@ -60,7 +60,7 @@ from strands.memory.types import (
     Metadata,
     SearchOptions,
 )
-from strands.models.routing import ModelRouter, RoutingCandidate
+from strands.models import Model
 from strands.storage import Storage
 from strands.storage.storage import _NAMESPACED, StorageSearchResult
 from strands.types.content import Message
@@ -73,13 +73,8 @@ from agent.api.core.panel_storage import _ScopedStorage, get_panel_storage, get_
 
 logger = logging.getLogger(__name__)
 
-#: The dream's models, tried in this order (owner, 2026-11-15; NIM's DeepSeek v4.1 Flash reached its end of life on
-#: 2026-11-16 and answers 410).
-DREAM_MODELS: Final[tuple[tuple[Literal["nim", "mistral"], str], ...]] = (
-    ("nim", "minimaxai/minimax-m3.1-flash"),
-    ("mistral", "zai-glm-5-3-flash"),
-    ("mistral", "mistral-medium-latest"),
-)
+#: The dream's model: the first of the owner's list (2026-11-15), with no fallback.
+DREAM_MODEL: Final[tuple[Literal["nim"], str]] = ("nim", "minimaxai/minimax-m3.1-flash")
 EMBEDDING_MODEL: Final = "mistral-embed"
 #: Bytes of a text that are embedded. A token is at least one byte, so this many bytes is at most this many tokens.
 EMBEDDING_BYTES: Final = 8000
@@ -576,12 +571,11 @@ class Proposal(FileMemoryStore):
         return key
 
 
-def dream_model() -> ModelRouter:
-    """The dream's models, built as the panel builds its own."""
-    from agent.api.core.panel_agent import build_model, provider_api_key  # panel_agent imports core.memory
+def dream_model() -> Model:
+    """The dream's model, built as the panel builds its own."""
+    from agent.api.core.panel_agent import build_model  # panel_agent imports core.memory
 
-    return ModelRouter([RoutingCandidate(build_model(provider, model), name=f"{provider}:{model}")
-                        for provider, model in DREAM_MODELS if provider_api_key(provider)])
+    return build_model(*DREAM_MODEL)
 
 
 async def _file(user_id: str, agent: str, journal: str, stores: list[Proposal]) -> None:

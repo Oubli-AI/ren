@@ -1,11 +1,12 @@
-"""PerplexityResponsesModel: stalled-stream handling and retry integration.
+"""PerplexityResponsesModel: stream errors and retry integration.
 
 Observed live (Sept 2026): a meaningful fraction of Perplexity Agent API
 streams that involve function tools stop emitting after the first output_text
-deltas and never close. With the OpenAI client's 600s default read timeout that
-presented as an indefinite hang. The adapter now bounds stream reads and maps
-the resulting timeout to ModelThrottledException so the native
-ModelRetryStrategy re-issues the model call and the turn completes.
+deltas and never close. The adapter bounds stream reads; the read timeout
+propagates as itself and the agent's TimeoutRetryStrategy re-issues the call.
+Only 429-class throttling ("overloaded") becomes ModelThrottledException and only
+context overflow becomes ContextWindowOverflowException; every other error
+propagates (Retry Strategies: "Other exceptions propagate immediately").
 """
 
 from __future__ import annotations
@@ -16,10 +17,11 @@ from types import SimpleNamespace
 import httpx
 import openai
 import pytest
-from strands import Agent, ModelRetryStrategy
+from strands import Agent
 from strands.types.exceptions import ModelThrottledException
 
 from agent.api.core import panel_agent
+from agent.api.core.panel_runtime import is_model_timeout
 from agent.api.core.perplexity_model import PerplexityResponsesModel
 
 
@@ -90,24 +92,32 @@ def _completed_stream(text="done"):
     return gen()
 
 
-@pytest.mark.parametrize("error", [
-    httpx.ReadTimeout("stalled"),
-    openai.APITimeoutError(request=httpx.Request("POST", "https://api.perplexity.ai/v1/responses")),
-    # Observed live 2026-09-22: a transient connect failure on the first request of a turn
-    # ("Connection error."); the next request one second later succeeded. Retry, don't fail.
-    openai.APIConnectionError(request=httpx.Request("POST", "https://api.perplexity.ai/v1/responses")),
-    # Observed live 2026-09-21: the Agent API closes the SSE body mid-stream
-    # ("peer closed connection without sending complete message body (incomplete
-    # chunked read)"). Same transient class as a stall: retry, don't fail the turn.
-    httpx.RemoteProtocolError("peer closed connection without sending complete message body (incomplete chunked read)"),
+def _sdk_timeout() -> openai.APITimeoutError:
+    """``APITimeoutError`` as the OpenAI client raises it: ``raise APITimeoutError(request=...) from err`` on an httpx
+    timeout (openai/_base_client.py)."""
+    error = openai.APITimeoutError(request=httpx.Request("POST", "https://api.perplexity.ai/v1/responses"))
+    error.__cause__ = httpx.ReadTimeout("timed out")
+    return error
+
+
+@pytest.mark.parametrize(("error", "timeout"), [
+    (httpx.ReadTimeout("stalled"), True),
+    (_sdk_timeout(), True),
+    # Observed live 2026-09-22: a transient connect failure on the first request of a turn ("Connection error.").
+    (openai.APIConnectionError(request=httpx.Request("POST", "https://api.perplexity.ai/v1/responses")), False),
+    # Observed live 2026-09-21: the Agent API closes the SSE body mid-stream.
+    (httpx.RemoteProtocolError("peer closed connection without sending complete message body (incomplete chunked read)"), False),
 ])
-def test_stalled_stream_is_surfaced_as_retryable_throttle(monkeypatch, error):
+def test_transport_errors_propagate_as_themselves(monkeypatch, error, timeout):
+    """No relabel: a timeout reaches TimeoutRetryStrategy (``is_model_timeout``), anything else the caller's recovery."""
     model, _ = _model(monkeypatch, [_StallingStream(error)])
 
     async def run():
-        with pytest.raises(ModelThrottledException, match="stalled|closed|Connection"):
+        with pytest.raises(type(error)) as raised:
             async for _ in model.stream([{"role": "user", "content": [{"text": "hi"}]}]):
                 pass
+        assert not isinstance(raised.value, ModelThrottledException)
+        assert is_model_timeout(raised.value) is timeout
 
     asyncio.run(run())
 
@@ -135,10 +145,9 @@ def test_upstream_overloaded_stream_failure_is_retryable(monkeypatch):
     asyncio.run(run())
 
 
-def test_generic_stream_error_event_is_retryable(monkeypatch):
+def test_generic_stream_error_event_propagates(monkeypatch):
     """Observed live 2026-09-22: SSE `event: error` -> openai.APIError("Stream error from backend")
-    with no status/code. Like the reference adapter, only an explicit permanent set fails the turn;
-    every other stream-level error is transient and retried."""
+    with no status/code. It is not a throttle, so it propagates as itself."""
     class _ErrorEventStream(_StallingStream):
         async def __anext__(self):
             self.sent += 1
@@ -150,16 +159,17 @@ def test_generic_stream_error_event_is_retryable(monkeypatch):
     model, _ = _model(monkeypatch, [_ErrorEventStream(None)])
 
     async def run():
-        with pytest.raises(ModelThrottledException, match="Stream error from backend"):
+        with pytest.raises(openai.APIError, match="Stream error from backend") as raised:
             async for _ in model.stream([{"role": "user", "content": [{"text": "hi"}]}]):
                 pass
+        assert not isinstance(raised.value, ModelThrottledException)
 
     asyncio.run(run())
 
 
 @pytest.mark.parametrize("code", ["invalid_request", "invalid_request_error", "external_connector_error"])
-def test_permanent_api_error_codes_are_not_retried(monkeypatch, code):
-    """A client-side/permanent error must surface as-is so the turn fails fast instead of retrying six times."""
+def test_client_api_error_codes_are_not_retried(monkeypatch, code):
+    """A client-side error surfaces as-is so the turn fails fast instead of retrying six times."""
     class _PermanentStream(_StallingStream):
         async def __anext__(self):
             self.sent += 1
@@ -178,9 +188,9 @@ def test_permanent_api_error_codes_are_not_retried(monkeypatch, code):
     asyncio.run(run())
 
 
-def test_stream_ending_without_terminal_event_is_retryable(monkeypatch):
+def test_stream_ending_without_terminal_event_fails_the_call(monkeypatch):
     """Observed live 2026-09-21: the SSE body ends after text deltas with no response.completed /
-    response.incomplete / response.failed. Treat like a stall so the turn is retried, not left half-done."""
+    response.incomplete / response.failed. The call fails rather than committing a half-turn."""
     class _TruncatedStream(_StallingStream):
         async def __anext__(self):
             self.sent += 1
@@ -193,17 +203,17 @@ def test_stream_ending_without_terminal_event_is_retryable(monkeypatch):
     model, _ = _model(monkeypatch, [_TruncatedStream(None)])
 
     async def run():
-        with pytest.raises(ModelThrottledException, match="terminal event"):
+        with pytest.raises(httpx.RemoteProtocolError, match="terminal event"):
             async for _ in model.stream([{"role": "user", "content": [{"text": "hi"}]}]):
                 pass
 
     asyncio.run(run())
 
 
-def test_native_retry_strategy_recovers_from_one_stall(monkeypatch):
+def test_timeout_retry_strategy_recovers_from_one_stall(monkeypatch):
     model, responses = _model(monkeypatch, [_StallingStream(httpx.ReadTimeout("stalled")), _completed_stream("recovered")])
     agent = Agent(model=model, callback_handler=None,
-                  retry_strategy=ModelRetryStrategy(max_attempts=3, initial_delay=0, max_delay=0))
+                  retry_strategy=panel_agent.TimeoutRetryStrategy(max_attempts=3, initial_delay=0, max_delay=0))
     result = asyncio.run(agent.invoke_async("hi"))
     assert result.stop_reason == "end_turn"
     assert responses.calls == 2
