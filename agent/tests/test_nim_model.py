@@ -17,8 +17,8 @@ from strands.vended_plugins.context_injector import ContextInjector, InjectionCo
 from strands.vended_plugins.todos import Todos
 
 from agent.api.core import config as app_config
-from agent.api.core import media_capabilities, panel_agent
-from agent.api.core.nim_model import OMITTED_TOOL_IMAGE_NOTE, RonNIMModel
+from agent.api.core import panel_agent
+from agent.api.core.nim_model import RonNIMModel
 
 TINY_PNG = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
@@ -40,112 +40,11 @@ def test_nim_model_subclasses_sdk_openai_model_with_client_default_timeouts(monk
     }
 
 
-def test_tool_result_images_are_dropped_for_nim_and_heal_saved_screenshot_threads(monkeypatch):
+def test_pictures_go_through_strands_model_info(monkeypatch):
+    """A model NIM lists no inputs for takes none (Strands then sends each picture as a note, the loop test below)."""
     monkeypatch.setattr(app_config, "NVIDIA_NIM_API_KEY", "nvapi-offline-test")
     model = panel_agent.build_model("nim", "minimaxai/minimax-m3.1-flash")
-
-    messages: list[dict[str, Any]] = [
-        {"role": "user", "content": [{"text": "Take a screenshot of Google Flights"}]},
-        {
-            "role": "assistant",
-            "content": [
-                {"reasoningContent": {"reasoningText": {"text": "Capturing page"}}},
-                {
-                    "toolUse": {
-                        "toolUseId": "call_shot_1",
-                        "name": "user_browser_playwright_browser_take_screenshot",
-                        "input": {},
-                    }
-                },
-            ],
-        },
-        {
-            "role": "user",
-            "content": [
-                {
-                    "toolResult": {
-                        "toolUseId": "call_shot_1",
-                        "status": "success",
-                        "content": [
-                            {"json": {"url": "https://www.google.com/travel/flights", "title": "Flights"}},
-                            {"image": {"format": "png", "source": {"bytes": TINY_PNG}}},
-                        ],
-                    }
-                }
-            ],
-        },
-    ]
-    original = copy.deepcopy(messages)
-    request = model.format_request(messages, system_prompt="Be concise")
-    formatted = request["messages"]
-
-    assert [m["role"] for m in formatted] == ["system", "user", "assistant", "tool"]
-    assert formatted[3] == {
-        "role": "tool",
-        "tool_call_id": "call_shot_1",
-        "content": '{"url": "https://www.google.com/travel/flights", "title": "Flights"}',
-    }
-    assert "image_url" not in json.dumps(formatted)
-    assert messages == original
-
-    # Image-only toolResult keeps a non-empty note so strict schemas never see content="".
-    image_only = [
-        {"role": "user", "content": [{"text": "Show image"}]},
-        {"role": "assistant", "content": [{"toolUse": {"toolUseId": "call_img", "name": "shot", "input": {}}}]},
-        {
-            "role": "user",
-            "content": [
-                {
-                    "toolResult": {
-                        "toolUseId": "call_img",
-                        "status": "success",
-                        "content": [{"image": {"format": "png", "source": {"bytes": TINY_PNG}}}],
-                    }
-                }
-            ],
-        },
-    ]
-    only_formatted = model.format_request(image_only)["messages"]
-    assert only_formatted[-1] == {
-        "role": "tool",
-        "tool_call_id": "call_img",
-        "content": OMITTED_TOOL_IMAGE_NOTE,
-    }
-
-
-def test_vision_capable_nim_model_splits_standard_image_url_without_nonstandard_format_key(monkeypatch):
-    monkeypatch.setattr(app_config, "NVIDIA_NIM_API_KEY", "nvapi-offline-test")
-    monkeypatch.setattr(media_capabilities, "cached_tool_result_images", lambda provider, model_id: True)
-    from agent.api.core import nim_model
-
-    monkeypatch.setattr(nim_model, "cached_tool_result_images", lambda provider, model_id: True)
-    model = panel_agent.build_model("nim", "future-vision-model")
-    messages: list[dict[str, Any]] = [
-        {"role": "user", "content": [{"text": "Inspect"}]},
-        {"role": "assistant", "content": [{"toolUse": {"toolUseId": "c1", "name": "shot", "input": {}}}]},
-        {
-            "role": "user",
-            "content": [
-                {
-                    "toolResult": {
-                        "toolUseId": "c1",
-                        "status": "success",
-                        "content": [
-                            {"text": "captured"},
-                            {"image": {"format": "png", "source": {"bytes": TINY_PNG}}},
-                        ],
-                    }
-                },
-                {"text": "<system-reminder>Context</system-reminder>"},
-            ],
-        },
-    ]
-    formatted = model.format_request(messages)["messages"]
-    assert [m["role"] for m in formatted] == ["user", "assistant", "tool", "user"]
-    image_part = formatted[3]["content"][0]
-    assert image_part["type"] == "image_url"
-    assert set(image_part["image_url"].keys()) == {"detail", "url"}
-    assert formatted[3]["content"][1] == {"type": "text", "text": "<system-reminder>Context</system-reminder>"}
+    assert model.model_info.capabilities.accepted_mime_types == ()
 
 
 @pytest.mark.parametrize("tool_count", [1, 2])
