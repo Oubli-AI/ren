@@ -22,6 +22,8 @@ const PROMPT = 'Ask me anything. I dare you.'
 const EXPO_OUT = [0.19, 1, 0.22, 1] as const
 const EXPO_IN = [0.7, 0, 0.84, 0] as const
 const VOLT = '#8D98FE'
+/* ren-display's cut, written out: the opening keeps its own sizes where a page restyles ren-display. */
+const DISPLAY = 'font-display font-extrabold tracking-[-0.045em] [font-stretch:86%] [font-optical-sizing:auto]'
 
 export function OpeningSequence({ onDone }: { onDone: () => void }) {
   const reduce = useReducedMotion() ?? false
@@ -97,7 +99,7 @@ export function OpeningSequence({ onDone }: { onDone: () => void }) {
                 <OpeningAmbient />
                 <current.Scene />
               </svg>
-              <div aria-live="polite" className="ren-display mt-6 overflow-hidden text-center text-[clamp(52px,9vw,104px)] leading-[1.05]">
+              <div aria-live="polite" className={`${DISPLAY} mt-6 overflow-hidden text-center text-[clamp(52px,9vw,104px)] leading-[1.05]`}>
                 <motion.span className="block" initial={{ y: '105%' }} animate={{ y: '0%' }} transition={{ delay: 0.12, duration: 0.45, ease: EXPO_OUT }}>
                   {current.word}<span className="text-[#8D98FE]">.</span>
                 </motion.span>
@@ -121,11 +123,11 @@ export function OpeningSequence({ onDone }: { onDone: () => void }) {
                 <Search className="h-[18px] w-[18px] shrink-0 text-[#8D98FE]" strokeWidth={2.5} aria-hidden />
                 <Typed text={PROMPT} delay={reduce ? 0 : 1.5} />
               </motion.div>
-              <motion.h1 className="ren-display mt-10 text-center text-[clamp(30px,6vw,72px)] leading-[1.02]"
+              <motion.h1 className={`${DISPLAY} mt-10 whitespace-nowrap text-center text-[clamp(28px,7.6vw,72px)] leading-[1.02]`}
                 initial={reduce ? false : { opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 2.6, duration: 0.6, ease: EXPO_OUT }}>
                 More life<span className="text-[#8D98FE]">.</span><br /><span className="text-white/55">Less everything else.</span>
               </motion.h1>
-              <motion.button type="button" autoFocus onClick={go}
+              <motion.button type="button" onClick={go}
                 initial={reduce ? false : { opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 3.2, duration: 0.5, ease: EXPO_OUT }}
                 className="group mt-10 inline-flex h-12 items-center gap-2.5 rounded-full bg-white pl-6 pr-5 text-[15px] font-semibold text-[#0B0C17] shadow-[0_18px_48px_-18px_rgb(141_152_254/0.9)] transition-[transform,background-color] duration-200 hover:bg-[#E9EBFF] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#8D98FE]/60">
                 Let’s go
