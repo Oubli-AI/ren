@@ -110,6 +110,9 @@ PERPLEXITY_API_BASE_URL = f"{PERPLEXITY_BASE_URL}/v1"
 PERPLEXITY_RESPONSES_URL = f"{PERPLEXITY_BASE_URL}/v1/responses"
 
 PERPLEXITY_MAX_OUTPUT_TOKENS = int(os.getenv("PERPLEXITY_MAX_OUTPUT_TOKENS", "128000"))
+#: Every Telnyx model's output limit (Tim, 2026-12-08: "make them all 64k"). Telnyx caps an omitted limit at 8,192
+#: tokens, reasoning included (https://developers.telnyx.com/docs/inference/llm-token-gateway/inference-api).
+TELNYX_MAX_OUTPUT_TOKENS = 64000
 
 # Default catalogue model for the Agent Panel picker. Must be a full
 # provider/model id from GET /v1/models.
