@@ -1,24 +1,7 @@
 """Ren's Build Agent: one strands_harness ``create_harness`` agent per build session (contract: docs/build-agent.md).
 
-**Model.** A native ``ModelRouter`` (strands ``models/routing``) over, in order: the session's chosen model; GLM 5.3
-Flash on every other offered chat provider, in ``RON_CHAT_PROVIDERS`` order (NIM ``z-ai/glm-5.3-flash``, Mistral
-``zai-glm-5-3-flash``); and, last, GLM 5.3 on Mistral (``zai-glm-5-3``) for when GLM 5.3 Flash has no capacity
-anywhere. All three report the same 1,048,576-token window (``context_windows.py``), as the router requires of its
-candidates. NIM and Mistral candidates are built with a read bound (``RON_BUILD_NIM_READ_TIMEOUT``,
-``RON_BUILD_MISTRAL_READ_TIMEOUT``): a provider that accepts the request and then sends nothing fails that call with
-its client's timeout error. The native ``ModelRetryStrategy`` retries only throttling (two short retries), so the
-router sees the failure and continues the same call on the next candidate. Without the bound, NIM's hosted endpoint
-holding a request open sent the run silent until the runtime's stall watchdog (``PANEL_RUN_STALL_SECONDS``) cancelled
-it, twice, before failing (2026-11-11).
-
-**Routing strategy.** ``RecentFailureStrategy`` wraps the native ``FallbackStrategy``: a failed call fails over
-exactly as ``FallbackStrategy`` decides, and a candidate that failed within ``RON_BUILD_MODEL_COOLDOWN`` seconds is not
-the one a new invocation opens on. NOT NATIVE: the SDK's ``RoutingStrategy`` protocol is the extension point, and its
-strategies see only the current invocation's attempts, so without this every turn and every runtime respawn paid a
-dead provider's full read bound again.
-
-**Effort.** GLM 5.3 Flash runs at ``max`` reasoning unless the user picked a level; a fallback candidate keeps the
-picked level when it offers it.
+**Model.** The session's chosen model at the chosen reasoning level (``panel_agent.build_model``), with no
+fallback: a failed call reaches the runtime's respawn, as on every other destination.
 
 **Agent.** ``create_harness`` with the choices ``create_issue_chat_agent`` documents for a multi-tenant host:
 ``builtin_tools=[]`` (the harness ``shell``/``read``/``write``/``edit`` run in ``agent.sandbox``, whose local
@@ -35,116 +18,12 @@ tools are the installed ``strands_tools`` ``shell`` and ``editor`` (the names th
 from __future__ import annotations
 
 import logging
-import time
 from typing import Any
 
-
-from agent.api.core import config as app_config
 from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
-from agent.api.core.panel_agent import (
-    NIM_REASONING_EFFORTS_BY_MODEL,
-    build_model,
-    compression_threshold,
-    configured_providers,
-    mistral_reasoning_efforts,
-)
+from agent.api.core.panel_agent import build_model, compression_threshold
 
 logger = logging.getLogger(__name__)
-
-#: GLM 5.3 Flash on each chat provider that serves it.
-BUILD_MODELS: dict[str, str] = {"nim": "z-ai/glm-5.3-flash", "mistral": "zai-glm-5-3-flash"}
-#: The last candidate: GLM 5.3 on Mistral, for when GLM 5.3 Flash has no capacity on any provider.
-BUILD_LAST_RESORT: tuple[str, str] = ("mistral", "zai-glm-5-3")
-#: The reasoning level GLM 5.3 Flash runs at when the user picked none.
-BUILD_EFFORT = "max"
-
-
-def _efforts(provider: str, model_id: str) -> tuple[str, ...] | None:
-    """The documented reasoning levels of a NIM or Mistral model; ``None`` for other providers."""
-    if provider == "nim":
-        return NIM_REASONING_EFFORTS_BY_MODEL.get(model_id, ())
-    if provider == "mistral":
-        return mistral_reasoning_efforts(model_id)
-    return None
-
-
-def _read_timeout(provider: str) -> float | None:
-    """Seconds a NIM or Mistral call may send nothing; ``None`` (unbounded) for other providers or when set to 0."""
-    seconds = {"nim": app_config.RON_BUILD_NIM_READ_TIMEOUT,
-               "mistral": app_config.RON_BUILD_MISTRAL_READ_TIMEOUT}.get(provider)
-    return seconds or None
-
-
-def build_candidates(provider: str, model_id: str, effort: str | None) -> list[tuple[str, str, str | None]]:
-    """``(provider, model_id, effort)`` in routing order: the chosen model, GLM 5.3 Flash elsewhere, GLM 5.3."""
-    levels = _efforts(provider, model_id)
-    chosen = effort or (BUILD_EFFORT if levels and BUILD_EFFORT in levels else None)
-    candidates = [(provider, model_id, chosen)]
-    offered_providers = configured_providers()
-    fallbacks = [(name, BUILD_MODELS[name]) for name in offered_providers if name in BUILD_MODELS]
-    if BUILD_LAST_RESORT[0] in offered_providers:
-        fallbacks.append(BUILD_LAST_RESORT)
-    for name, fallback in fallbacks:
-        if (name, fallback) == (provider, model_id):
-            continue
-        offered = _efforts(name, fallback) or ()
-        candidates.append((name, fallback, chosen if chosen in offered else BUILD_EFFORT))
-    return candidates
-
-
-class RecentFailureStrategy:
-    """NOT NATIVE: a strands ``RoutingStrategy`` (``models/routing/strategy.py``) wrapping ``FallbackStrategy``.
-
-    After a failed call it is ``FallbackStrategy`` unchanged. On an invocation's opening ask it returns the first
-    declared candidate that has not failed within ``cooldown`` seconds (when all have, the one whose failure is
-    oldest), so a provider that is down costs one read bound per cooldown rather than one per turn. Failures are
-    keyed by candidate name and kept in this process (one instance is shared by every Build router); a candidate
-    that succeeds after failing is cleared.
-    """
-
-    def __init__(self, cooldown: float) -> None:
-        from strands.models.routing import FallbackStrategy
-
-        self.cooldown = cooldown
-        self._fallback = FallbackStrategy()
-        self._failed_at: dict[str, float] = {}
-
-    async def select(self, context: Any, **kwargs: Any) -> Any:
-        """The opening candidate by recent failures; after a failure, ``FallbackStrategy``'s choice."""
-        if context.attempts:
-            for attempt in context.attempts[:-1]:
-                if attempt.exception is None:
-                    self._failed_at.pop(attempt.candidate.name, None)
-            self._failed_at[context.attempts[-1].candidate.name] = time.monotonic()
-            return await self._fallback.select(context, **kwargs)
-        now = time.monotonic()
-        recent = {name: at for name, at in self._failed_at.items() if now - at < self.cooldown}
-        healthy = [candidate for candidate in context.candidates if candidate.name not in recent]
-        if healthy:
-            return healthy[0]
-        return min(context.candidates, key=lambda candidate: recent[candidate.name])
-
-
-_strategy: RecentFailureStrategy | None = None
-
-
-def routing_strategy() -> RecentFailureStrategy:
-    """The process's one ``RecentFailureStrategy`` (built on first use from ``RON_BUILD_MODEL_COOLDOWN``)."""
-    global _strategy
-    if _strategy is None:
-        _strategy = RecentFailureStrategy(app_config.RON_BUILD_MODEL_COOLDOWN)
-    return _strategy
-
-
-def build_model_router(provider: str, model_id: str, effort: str | None) -> Any:
-    """The Build Agent's native ``ModelRouter`` over ``build_candidates``, routed by ``routing_strategy()``."""
-    from strands.models.routing import ModelRouter, RoutingCandidate
-
-    candidates = [
-        RoutingCandidate(build_model(name, model, level, read_timeout=_read_timeout(name)), name=f"{name}:{model}")
-        for name, model, level in build_candidates(provider, model_id, effort)
-    ]
-    return ModelRouter(candidates, strategy=routing_strategy())
 
 
 def _installed_tool(module: Any, name: str) -> Any:
@@ -157,9 +36,8 @@ def _installed_tool(module: Any, name: str) -> Any:
 
 
 def build_side_model(provider: str, model_id: str, effort: str | None) -> Any:
-    """The chosen model alone (no routing), read-bounded like its candidate: for the goal judge."""
-    provider, model_id, level = build_candidates(provider, model_id, effort)[0]
-    return build_model(provider, model_id, level, hosted_tools=False, read_timeout=_read_timeout(provider))
+    """The chosen model, for the goal judge and the summarizer."""
+    return build_model(provider, model_id, effort, hosted_tools=False)
 
 
 def _context_kwargs(context: str, side_model_factory: Any, model: Any = None) -> dict[str, Any]:
@@ -207,13 +85,12 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
                        hooks: list[Any] | tuple[Any, ...] = (), **agent_kwargs: Any) -> Any:
     """The Build Agent for one session; callers offload this synchronous constructor.
 
-    ``model`` is ``build_model_router(...)``; ``side_model_factory(name)`` builds the ``"summarizer"``'s model (an
-    ``Agent``'s, so a fresh router) and the ``"goal-judge"``'s (``build_side_model``). ``plugins`` are the runtime's consumer plugins (its ``ContextInjector``), ``hooks`` the runtime's hooks
+    ``model`` is ``build_model(...)``; ``side_model_factory(name)`` builds the ``"summarizer"``'s and the
+    ``"goal-judge"``'s model (``build_side_model``). ``plugins`` are the runtime's consumer plugins (its ``ContextInjector``), ``hooks`` the runtime's hooks
     (registered after construction, as the harness forwards constructor hooks to ``subagent`` children) and
     ``agent_kwargs`` go to ``Agent`` (``agent_id``, ``session_manager``, ``callback_handler``).
     """
     from pathlib import Path
-    from strands import ModelRetryStrategy
     from strands.tools.executors import ConcurrentToolExecutor, SequentialToolExecutor
     from strands.vended_plugins.context_offloader import ContextOffloader
     from strands.vended_plugins.goal import GoalLoop, JudgeConfig
@@ -277,8 +154,6 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
         name="Ren Build Agent",
         description="Ren's Build Agent: builds software in the session's private workspace",
         storage=storage,
-        # Throttling only, briefly: after two short retries the router continues on the next candidate.
-        retry_strategy=ModelRetryStrategy(max_attempts=3, initial_delay=2, max_delay=8),
         tool_executor=SequentialToolExecutor() if options.get("tool_execution") == "sequential" else ConcurrentToolExecutor(),
         checkpointing=bool(options.get("checkpointing", False)),
         trace_attributes=trace_attributes(session_id=session_id, user_id=user_id),
@@ -291,6 +166,5 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
                                   browser=browser),
                  *hooks):
         agent.hooks.add_hook(hook)
-    logger.info("user=<%s>, session=<%s>, candidates=<%s> | build agent built", user_id, session_id,
-                [candidate.name for candidate in model.candidates] if hasattr(model, "candidates") else type(model).__name__)
+    logger.info("user=<%s>, session=<%s>, model=<%s> | build agent built", user_id, session_id, type(model).__name__)
     return agent

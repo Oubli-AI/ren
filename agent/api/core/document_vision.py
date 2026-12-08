@@ -156,11 +156,10 @@ async def prepare_document_screen_input(
     model_id: str,
     user_goal: str,
     context_summary: str = "",
-    force_eyes: bool = False,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """Return ``(image_blocks, ephemeral_context_note)`` for a shared Document screen frame."""
     image_bytes, fmt = await decode_screen_frame(screen_frame)
-    capability = None if force_eyes else await load_capability(provider, model_id)
+    capability = await load_capability(provider, model_id)
     if capability is not None and capability.image:
         return (
             [{"image": {"format": fmt, "source": {"bytes": image_bytes}}}],

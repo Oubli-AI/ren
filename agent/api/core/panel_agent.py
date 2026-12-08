@@ -1137,69 +1137,6 @@ class TimeoutRetryStrategy(ModelRetryStrategy):
         return super().is_retryable(exception) or is_model_timeout(exception)
 
 
-DOCUMENT_ROUTED_MODELS: frozenset[str] = frozenset({
-    TELNYX_DEFAULT_MODEL,
-    NIM_DEFAULT_MODEL,
-    MISTRAL_DEFAULT_MODEL,
-    "moonshotai/Kimi-K3.1-Pro",
-    "zai-glm-5-3-flash",
-    "z-ai/glm-5.3-flash",
-    "zai-glm-5-3",
-})
-DOCUMENT_DEFAULT_EFFORT = "low"
-
-
-def document_uses_glm_router(provider: str, model_id: str) -> bool:
-    """True when Document Agent routes ``(provider, model_id)`` over fast 1M-window candidates."""
-    if provider not in ("telnyx", "nim", "mistral") or model_id not in DOCUMENT_ROUTED_MODELS:
-        return False
-    return bool(set(configured_providers()) & {"telnyx", "mistral", "nim"})
-
-
-def build_document_model_router(provider: ProviderName, model_id: str, reasoning_effort: str | None) -> Any:
-    """1M-window ModelRouter for Document Agent (Telnyx Kimi K3.1 Pro / GLM 5.3 Flash with automatic failover)."""
-    if not document_uses_glm_router(provider, model_id):
-        return build_model(provider, model_id, reasoning_effort)
-    from strands.models.routing import ModelRouter, RoutingCandidate
-    from agent.api.core.build_agent import _efforts, _read_timeout, routing_strategy
-
-    offered = set(configured_providers())
-    pool: list[tuple[ProviderName, str]] = []
-    explicit_lead = (provider, model_id) in {
-        ("telnyx", TELNYX_DEFAULT_MODEL),
-        ("telnyx", "moonshotai/Kimi-K3.1-Pro"),
-        ("mistral", "zai-glm-5-3-flash"),
-        ("nim", "z-ai/glm-5.3-flash"),
-        ("mistral", "zai-glm-5-3"),
-    }
-    if explicit_lead and provider in offered:
-        pool.append((provider, model_id))
-    for cand_provider, cand_model in (
-        ("mistral", "zai-glm-5-3-flash"),
-        ("nim", "z-ai/glm-5.3-flash"),
-        ("mistral", "zai-glm-5-3"),
-    ):
-        if cand_provider in offered and (cand_provider, cand_model) not in pool:
-            pool.append((cand_provider, cand_model))
-
-    candidates = []
-    for cand_provider, cand_model in pool:
-        supported = _efforts(cand_provider, cand_model) or ()
-        chosen = (
-            reasoning_effort
-            if (reasoning_effort and reasoning_effort in supported)
-            else (DOCUMENT_DEFAULT_EFFORT if DOCUMENT_DEFAULT_EFFORT in supported else None)
-        )
-        timeout = _read_timeout(cand_provider) or (25.0 if cand_provider == "telnyx" else None)
-        model = (
-            build_model(cand_provider, cand_model, chosen, read_timeout=timeout)
-            if timeout
-            else build_model(cand_provider, cand_model, chosen)
-        )
-        candidates.append(RoutingCandidate(model, name=f"{cand_provider}:{cand_model}"))
-    return ModelRouter(candidates, strategy=routing_strategy()) if len(candidates) > 1 else candidates[0].model
-
-
 def compression_threshold(model: Any) -> float:
     """The native ``compression_threshold`` for ``model``: ``PANEL_CONTEXT_COMPRESSION_THRESHOLD`` of its window, at most
     ``PANEL_CONTEXT_BUDGET_TOKENS`` input tokens.
@@ -1337,8 +1274,6 @@ def create_panel_agent(
     summarizer: Agent | None = None
     try:
         def model_factory(_name: str) -> Any:
-            if is_document:
-                return build_document_model_router(provider, model_id, reasoning_effort)
             return build_model(provider, model_id, reasoning_effort)
 
         @tool(context=True)

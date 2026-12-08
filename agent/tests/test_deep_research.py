@@ -641,7 +641,7 @@ class FlakyTimeoutModel(ScriptedModel):
 
 
 @pytest.mark.asyncio
-async def test_transient_timeout_retries_and_model_router_fails_over_across_the_lead_and_its_graph(
+async def test_transient_timeout_retries_and_the_chosen_model_is_the_only_model(
     isolated: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     real_sleep = asyncio.sleep
@@ -651,7 +651,7 @@ async def test_transient_timeout_retries_and_model_router_fails_over_across_the_
 
     monkeypatch.setattr("strands.event_loop._retry.asyncio.sleep", fast_sleep)
 
-    # 1. Single-provider transient timeout recovers in place via TimeoutRetryStrategy.
+    # 1. A transient timeout recovers in place via TimeoutRetryStrategy.
     flaky = FlakyTimeoutModel(fail_times=1)
     monkeypatch.setattr(deep_research, "configured_providers", lambda: ["nim"])
     monkeypatch.setattr(deep_research, "build_model", lambda *args, **kwargs: flaky)
@@ -661,35 +661,30 @@ async def test_transient_timeout_retries_and_model_router_fails_over_across_the_
     assert run_retry["status"] == "completed", run_retry["error"]
     assert flaky.nodes == ["researcher", "writer"]
 
-    # 2. Persistent NIM failure fails over to Mistral for the lead and the agents its graph starts, and NIM
-    #    receives RON_DEEP_RESEARCH_NIM_READ_TIMEOUT while Mistral keeps its default (None).
+    # 2. The research model is the chosen model alone (NIM with RON_DEEP_RESEARCH_NIM_READ_TIMEOUT), even with other
+    #    providers configured, and a persistent failure fails the run with its own error.
     dead_nim = FlakyTimeoutModel(fail_times=10_000)
-    healthy_mistral = ScriptedModel()
-    timeouts: dict[str, float | None] = {}
+    built: list[tuple[str, str, float | None]] = []
 
     def fake_build_model(
         provider: str, model_id: str, reasoning_effort: str | None = None, *, hosted_tools: bool = True,
         read_timeout: float | None = None,
     ) -> Model:
         assert hosted_tools is False
-        timeouts[provider] = read_timeout
-        return dead_nim if provider == "nim" else healthy_mistral
+        built.append((provider, model_id, read_timeout))
+        return dead_nim
 
     monkeypatch.setattr(deep_research, "configured_providers", lambda: ["nim", "perplexity", "mistral"])
     monkeypatch.setattr(deep_research, "build_model", fake_build_model)
 
-    router = deep_research.build_research_model("nim", "minimaxai/minimax-m3.1-flash")
-    assert [candidate.name for candidate in router.candidates] == [
-        "nim:minimaxai/minimax-m3.1-flash",
-        "mistral:mistral-large-latest",
-    ]
-    assert timeouts == {"nim": app_config.RON_DEEP_RESEARCH_NIM_READ_TIMEOUT, "mistral": None}
+    assert deep_research.build_research_model("nim", "minimaxai/minimax-m3.1-flash") is dead_nim
+    assert built == [("nim", "minimaxai/minimax-m3.1-flash", app_config.RON_DEEP_RESEARCH_NIM_READ_TIMEOUT)]
 
-    meta_failover = await deep_research.start_run(user_id="u1", query="Failover test")
-    run_failover = await _wait_until_done("u1", meta_failover["session_id"])
-    assert run_failover["status"] == "completed", run_failover["error"]
-    assert healthy_mistral.nodes == ["researcher", "writer"]
-    assert dead_nim.attempts >= 2
+    meta_failed = await deep_research.start_run(user_id="u1", query="No fallback test")
+    run_failed = await _wait_until_done("u1", meta_failed["session_id"])
+    assert run_failed["status"] == "failed"
+    assert "NVIDIA NIM stream went silent" in str(run_failed["error"])
+    assert {provider for provider, _model, _timeout in built} == {"nim"}
 
 
 def test_hosted_mcp_sets_native_tasks_config_and_request_timeout_and_recovers_dead_session(
