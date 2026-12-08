@@ -1,18 +1,23 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { WebContentsView } from 'electron'
 
 /**
  * Ren's browser tools as the ElevenLabs agents define them (client tools named `browser_*`, the same ones ren mobile
  * answers in `mcp/BrowserTools.kt`), answered on this window's own tabs. A page is read as the phone reads one: its
- * title and address, up to TEXT_LIMIT characters of text and up to ELEMENT_LIMIT interactive elements, each with a
- * `ref` that `browser_click` and `browser_type` take. Refs belong to the page as it was last read. Every answer is
- * JSON text, the way a client tool answers; a failure throws, and the SDK hands its message to the agent.
+ * title, address, text and interactive elements, each with a `ref` that `browser_click` and `browser_type` take. Refs
+ * belong to the page as it was last read. Every answer is JSON text, the way a client tool answers; a failure throws,
+ * and the SDK hands its message to the agent.
+ *
+ * A page read is saved as a markdown file and handed over the way Strands' "auto" context mode hands over a tool result
+ * (docs: user-guide/sdk/context-management/built-in-modes, "threshold: 1,500 tokens, preview: 750 tokens", at its
+ * "characters / 4" estimate): whole when it is short, otherwise in parts the agent asks for by `offset`. A page that is
+ * as it was last read answers `unchanged`; `offset: 0` sends it again.
  */
-
-const TEXT_LIMIT = 8000
-const ELEMENT_LIMIT = 60
-const STEP_MS = 100
-const START_WAIT_MS = 300
-const LOAD_WAIT_MS = 12_000
+const WHOLE = 1_500 * 4
+const PART = 750 * 4
+const PAGES = join(tmpdir(), 'ren-pages')
 
 /** What the tools need of the window's tabs (`TabsManager`). */
 export interface AgentBrowserTabs {
@@ -39,15 +44,12 @@ const PAGE_SCRIPT = `
 window.ren = window.ren || {
   refs: [],
   seen(e) { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; },
-  label(e) { return (e.innerText || (e.type === 'password' ? '' : e.value) || e.placeholder || e.getAttribute('aria-label') || e.title || '').trim().replace(/\\s+/g, ' ').slice(0, 80); },
-  read(offset, textLimit, limit) {
-    const all = [...document.querySelectorAll('a[href],button,input:not([type=hidden]),textarea,select,[role=button],[role=link],[contenteditable=true]')].filter(this.seen);
-    this.refs = all.slice(offset, offset + limit);
-    const text = (document.body ? document.body.innerText : '');
+  label(e) { return (e.innerText || (e.type === 'password' ? '' : e.value) || e.placeholder || e.getAttribute('aria-label') || e.title || '').trim().replace(/\\s+/g, ' '); },
+  read() {
+    this.refs = [...document.querySelectorAll('a[href],button,input:not([type=hidden]),textarea,select,[role=button],[role=link],[contenteditable=true]')].filter(this.seen);
     return JSON.stringify({
-      url: location.href, title: document.title, text: text.slice(0, textLimit), truncated: text.length > textLimit,
+      url: location.href, title: document.title, text: document.body ? document.body.innerText : '',
       elements: this.refs.map((e, i) => ({ ref: i + 1, tag: e.tagName.toLowerCase(), type: e.getAttribute('type'), label: this.label(e), href: e.href || null })),
-      nextOffset: all.length > offset + limit ? offset + limit : null,
     });
   },
   target(ref) { const e = this.refs[ref - 1]; return e && e.isConnected && this.seen(e) ? e : null; },
@@ -78,10 +80,8 @@ window.ren = window.ren || {
     if (submit) { if (e.form) e.form.requestSubmit(); else e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true })); }
     return JSON.stringify({ ok: true });
   },
-  scroll(direction) { window.scrollBy({ top: direction * window.innerHeight * 0.85, behavior: 'instant' }); return JSON.stringify({ ok: true }); },
+  scroll(direction) { window.scrollBy({ top: direction * window.innerHeight, behavior: 'instant' }); return JSON.stringify({ ok: true }); },
 };`
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -91,6 +91,20 @@ function text(input: Record<string, unknown>, key: string): string {
   const value = input[key]
   if (typeof value !== 'string' || !value.trim()) throw new Error(`${key} is required.`)
   return value
+}
+
+/** A page as `ren.read` answers it, as markdown: title, address, text, then one line per element ref. */
+function markdown(page: Record<string, unknown>): string {
+  const elements = Array.isArray(page['elements']) ? page['elements'].map(record) : []
+  const lines = elements.map((e) => `- [${String(e['ref'])}] ${String(e['tag'])}${typeof e['type'] === 'string' ? ` (${e['type']})` : ''} ${String(e['label'])}${typeof e['href'] === 'string' ? ` <${e['href']}>` : ''}`)
+  return `# ${String(page['title'])}\n${String(page['url'])}\n\n${String(page['text'])}\n\n## Elements\n${lines.join('\n')}\n`
+}
+
+/** The part of a saved page from `offset`: all of a short page, else one part and where the next starts. */
+function part(id: string, saved: string, offset: number) {
+  if (offset === 0 && saved.length <= WHOLE) return { tab: id, page: saved }
+  const end = Math.min(saved.length, offset + PART)
+  return { tab: id, page: saved.slice(offset, end), next: end < saved.length ? end : null, length: saved.length }
 }
 
 function integer(input: Record<string, unknown>, key: string): number {
@@ -116,14 +130,15 @@ export async function runAgentBrowserTool(tabs: AgentBrowserTabs, name: string, 
     if (!all.some((entry) => entry.id === named)) throw new Error(`No tab ${named}. Call browser_tabs for the open tabs.`)
     return named
   }
-  /** Waits for the tab's page to finish loading, then says where it is. */
+  /** Once a loading page has finished (Electron's `did-stop-loading`), where the tab is. */
   const settled = async (id: string) => {
-    await sleep(START_WAIT_MS)
     const contents = tabs.view(id)?.webContents
-    for (let waited = 0; contents && !contents.isDestroyed() && contents.isLoading() && waited < LOAD_WAIT_MS; waited += STEP_MS) await sleep(STEP_MS)
+    if (contents && !contents.isDestroyed() && contents.isLoading()) {
+      await new Promise<void>((done) => { contents.once('did-stop-loading', () => done()); contents.once('destroyed', () => done()) })
+    }
     const current = tabs.list().find((entry) => entry.id === id)
     if (!current) throw new Error(`Tab ${id} closed.`)
-    return { tab: id, url: current.url, title: current.title, loading: Boolean(contents && !contents.isDestroyed() && contents.isLoading()) }
+    return { tab: id, url: current.url, title: current.title }
   }
   /** Runs `call` (a `ren.*` call) in the tab's page and returns what it answered. */
   const inPage = async (id: string, call: string): Promise<Record<string, unknown>> => {
@@ -179,12 +194,22 @@ export async function runAgentBrowserTool(tabs: AgentBrowserTabs, name: string, 
     }
     case 'browser_read': {
       const id = tab()
-      const offset = input['offset'] === undefined ? 0 : integer(input, 'offset')
+      const file = join(PAGES, `${id}.md`)
+      if (input['offset'] !== undefined && integer(input, 'offset') > 0) {
+        return JSON.stringify(part(id, await readFile(file, 'utf8').catch(() => { throw new Error('Read the page first.') }), integer(input, 'offset')))
+      }
       if (!tabs.view(id)) {
         const current = tabs.list().find((entry) => entry.id === id)
         return JSON.stringify({ tab: id, url: current?.url, title: current?.title, text: "One of Ren's own pages. Use browser_navigate to go to a website." })
       }
-      return JSON.stringify({ ...await inPage(id, `ren.read(${Math.max(0, offset)}, ${TEXT_LIMIT}, ${ELEMENT_LIMIT})`), tab: id })
+      await settled(id)
+      const page = markdown(await inPage(id, 'ren.read()'))
+      if (input['offset'] === undefined && await readFile(file, 'utf8').catch(() => null) === page) {
+        return JSON.stringify({ tab: id, unchanged: true, note: 'The page is as you last read it. Call browser_read with offset 0 to get it again.' })
+      }
+      await mkdir(PAGES, { recursive: true })
+      await writeFile(file, page)
+      return JSON.stringify(part(id, page, 0))
     }
     case 'browser_click': return JSON.stringify(await click(tab(), integer(input, 'ref')))
     case 'browser_type': {
