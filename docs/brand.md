@@ -96,17 +96,21 @@ add effects to it, and never set the name in another typeface as a logo.
 ## Opening
 
 A first-time user's first screen is the opening sequence (`src/components/brand/OpeningSequence.tsx`),
-about five seconds on an ink stage whatever the theme:
+about sixteen seconds on an ink stage whatever the theme:
 
-1. The `ren` outlines draw themselves in volt, then fill white.
-2. The dot drops in, squashes as it lands, throws a shockwave and paint flecks, and drips.
-3. *Browse.* *Build.* *Automate.* tick through one slot, then *Let Ren cook.* lands with the marker
-   underline, the tagline and a "hello, builder" sticker.
-4. **Let's go** (or Enter) floods the screen volt from the dot and dissolves into the app.
+1. Each word of the sidebar after Home (Discover, Squad, Execute, Documents, Calendar, Vibe, Build) is acted
+   out by its own SVG scene for 1.7 s (`OpeningScenes.tsx`): a compass and constellation, a team forming
+   around its lead, a card crossing the board, a page writing itself, this month with today lit, a voice orb
+   and its sound, and an app built from code. The word cuts in under its scene.
+2. Home lands: the `ren` outlines draw and fill, the dot drops in, the search box opens and types "Ask me
+   anything. I dare you.", and the line *More life. Less everything else.* says what having all of ren
+   brings a person.
+3. **Let's go** (or Enter) floods the screen volt from the dot and dissolves into the app, which opens on
+   the sign-in page in Create account mode.
 
-Skip or Esc leaves at once; Enter during the animation jumps to the last frame. It plays once, on a fresh
+Skip or Esc leaves at once; Enter during the scenes jumps to Home. It plays once, on a fresh
 install (no `ron-first-run-v1`), and is marked seen (`ron-intro-seen-v1`) when it ends; the `#intro`
-hash replays it (`src/lib/intro.ts`). Reduced motion shows the last frame still. The app behind it is
+hash replays it (`src/lib/intro.ts`). Reduced motion shows Home still. The app behind it is
 `inert` while it plays.
 
 ## Themes
