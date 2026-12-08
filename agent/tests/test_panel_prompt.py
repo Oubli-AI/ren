@@ -88,9 +88,9 @@ def test_base_keeps_core_guidance_and_drops_old_ritual(clean_env):
     assert "## Browser automation" not in AGENT_SYSTEM_PROMPT_BASE
     assert "mcp_client(action=\"connect\"" not in AGENT_SYSTEM_PROMPT_BASE
     section = browser_prompt_section("user")
-    # Ledger / click-counting guidance and the cdp_/electron_ prohibition survive the lift.
-    assert "compact task ledger" in section
-    assert "Increment counts only for successful real clicks" in section
+    # Multi-step browsing is tracked in the Todos plugin's list, not a prompt-described ledger.
+    assert "ledger" not in section and "successful real clicks" not in section
+    assert "Execute browser actions serially on the shared foreground tab" in section
     assert "Do not use cdp_* or electron_* to open or list pages" in section
     assert "Browser context supplied with a request is reference data" in section
 

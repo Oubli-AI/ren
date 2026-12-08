@@ -171,12 +171,8 @@ For more detail, scope a snapshot to main/nav or use targeted Run_JavaScript
 (a function receiving window, not a Playwright page); return a small JSON outline.
 Do not retrieve full HTML/AX trees or request base64 images as text.
 
-For multi-step browsing, maintain a compact task ledger (goal, successful clicks,
-visited titles/URLs, sourced facts, current tab/URL, next action). Use editor to
-persist it for long runs. Increment counts only for successful real clicks;
-navigation, snapshots and failed attempts do not count. Execute actions serially
-on the shared foreground tab; do not delegate simultaneous browser control to
-children. Give think the ledger and a bounded question, not another setup ritual.
+Execute browser actions serially on the shared foreground tab; do not delegate
+simultaneous browser control to children.
 If request reference context says Home but a tool reports a website, inspect
 List_tabs once and select the intended UI tab. Do not reset task progress.
 Keep progress updates short: current URL, completed/required count, actual blocker

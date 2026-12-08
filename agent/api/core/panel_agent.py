@@ -148,10 +148,6 @@ SKILLS_AND_SPECIALISTS_DIRECTIVE = (
     "\nFor a recurring specialised job, build a specialist agent with create_harness (its tools, "
     "skills and MCP servers), recall saved specialists with list_harness_agents, and delegate to "
     "one with a2a_send_message at its a2a_url."
-    "\nTo make a finished song, use lyria_generate_song (Lyria 3.5: full song with vocals and lyrics, "
-    "or lyria-3-clip-preview for a 30 s clip; one shot, 1-3 minutes) or elevenlabs_compose_song "
-    "(ElevenLabs Music v2.5; draft and agree a structure first with elevenlabs_composition_plan). "
-    "Both save to the user's music library when they are signed in; tell them the title and length."
 ) + render_ui_directive() + DEEP_RESEARCH_DIRECTIVE
 
 
