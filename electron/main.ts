@@ -1785,6 +1785,10 @@ const agentBrowserTabs: AgentBrowserTabs = {
   select: (id) => tabsManager.switch(id),
   close: (id) => tabsManager.close(id),
   navigate: (id, url) => { tabsManager.navigateTab(id, url, true) },
+  keep: async (name, markdown) => {
+    const answer = await fetch(`http://127.0.0.1:${BACKEND_PORT}/pages/${name}`, markdown === null ? { method: 'DELETE' } : { method: 'PUT', body: markdown })
+    if (!answer.ok) throw new Error(`The server didn't take the page (HTTP ${answer.status}).`)
+  },
   back: () => tabsManager.goBackActive(),
   forward: () => tabsManager.goForwardActive(),
   reload: () => tabsManager.reloadActive(),

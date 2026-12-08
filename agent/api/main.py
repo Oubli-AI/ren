@@ -26,6 +26,7 @@ from agent.api.endpoints import bidi
 from agent.api.endpoints import memory
 from agent.api.endpoints import teaching, teaching_observe
 from agent.api.endpoints import tool_repairs
+from agent.api.endpoints import pages as page_endpoints
 from agent.api.endpoints import music
 from agent.api.endpoints import context as context_endpoints
 from agent.api.endpoints import build as build_endpoints
@@ -192,6 +193,8 @@ app.include_router(memory.router, tags=["memory"])
 app.include_router(teaching.router, tags=["teaching"])
 app.include_router(teaching_observe.router, tags=["teaching"])
 app.include_router(tool_repairs.router, tags=["tool-repairs"])
+# Long pages the browser tools read, kept on Ren's hub for the agents; loopback-only.
+app.include_router(page_endpoints.router, tags=["pages"])
 app.include_router(music.router, tags=["music"])
 app.include_router(context_endpoints.router, tags=["context"])
 # Build Agent workbench (files, git, preview of the Build destination's workspace); loopback-only.

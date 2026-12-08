@@ -1,6 +1,3 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import type { WebContentsView } from 'electron'
 
 /**
@@ -10,14 +7,17 @@ import type { WebContentsView } from 'electron'
  * belong to the page as it was last read. Every answer is JSON text, the way a client tool answers; a failure throws,
  * and the SDK hands its message to the agent.
  *
- * A page read is saved as a markdown file and handed over the way Strands' "auto" context mode hands over a tool result
- * (docs: user-guide/sdk/context-management/built-in-modes, "threshold: 1,500 tokens, preview: 750 tokens", at its
- * "characters / 4" estimate): whole when it is short, otherwise in parts the agent asks for by `offset`. A page that is
- * as it was last read answers `unchanged`; `offset: 0` sends it again.
+ * A page read is handed over the way Strands' "auto" context mode hands over a tool result (docs:
+ * user-guide/sdk/context-management/built-in-modes, "threshold: 1,500 tokens, preview: 750 tokens", at its
+ * "characters / 4" estimate), since the ElevenLabs agents have no context management of their own: a short page whole,
+ * a long one as a preview with the whole page kept on the server as a markdown file (`keep`) in the conversation's
+ * folder (`conversation`, ElevenLabs' `system__conversation_id`), for their file tools there. `done` deletes the file,
+ * and the server deletes the folder when the conversation ends; a page that is as it was last kept isn't sent again.
  */
 const WHOLE = 1_500 * 4
-const PART = 750 * 4
-const PAGES = join(tmpdir(), 'ren-pages')
+const PREVIEW = 750 * 4
+/** The hub's folder for kept pages, as the agents' file tools on the server see it. */
+const PAGES = '/config/ren-pages'
 
 /** What the tools need of the window's tabs (`TabsManager`). */
 export interface AgentBrowserTabs {
@@ -33,7 +33,12 @@ export interface AgentBrowserTabs {
   /** The tab's web page; none for one of Ren's own pages (`ron://`), which the window draws itself. */
   view(id: string): WebContentsView | undefined
   displayed(id: string): boolean
+  /** Keeps a long page on Ren's hub as `name`, or deletes it there (`markdown` null). */
+  keep(name: string, markdown: string | null): Promise<void>
 }
+
+/** What each tab's long page last kept on the server was. */
+const kept = new Map<string, string>()
 
 /**
  * What the tools run in the page (ren mobile's `PAGE_SCRIPT`, without the vault, which is on the phone): `ren.read`
@@ -98,14 +103,6 @@ function markdown(page: Record<string, unknown>): string {
   const elements = Array.isArray(page['elements']) ? page['elements'].map(record) : []
   const lines = elements.map((e) => `- [${String(e['ref'])}] ${String(e['tag'])}${typeof e['type'] === 'string' ? ` (${e['type']})` : ''} ${String(e['label'])}${typeof e['href'] === 'string' ? ` <${e['href']}>` : ''}`)
   return `# ${String(page['title'])}\n${String(page['url'])}\n\n${String(page['text'])}\n\n## Elements\n${lines.join('\n')}\n`
-}
-
-/** The part of a saved page from `offset`: all of a short page, else one part and where the next starts. */
-function part(id: string, saved: string, offset: number) {
-  if (offset === 0 && saved.length <= WHOLE) return { tab: id, page: saved }
-  const end = Math.min(saved.length, offset + PART)
-  const next = end < saved.length ? end : null
-  return { tab: id, page: saved.slice(offset, end), next, length: saved.length, ...next === null ? {} : { note: `Call browser_read with offset ${next} for the rest.` } }
 }
 
 function integer(input: Record<string, unknown>, key: string): number {
@@ -195,9 +192,12 @@ export async function runAgentBrowserTool(tabs: AgentBrowserTabs, name: string, 
     }
     case 'browser_read': {
       const id = tab()
-      const file = join(PAGES, `${id}.md`)
-      if (input['offset'] !== undefined && integer(input, 'offset') > 0) {
-        return JSON.stringify(part(id, await readFile(file, 'utf8').catch(() => { throw new Error('Read the page first.') }), integer(input, 'offset')))
+      const conversation = typeof input['conversation'] === 'string' && /^[A-Za-z0-9_-]+$/.test(input['conversation']) ? input['conversation'] : null
+      const name = `${conversation}/desktop-${id.replace(/[^A-Za-z0-9_-]/g, '-')}`
+      if (input['done'] === true && conversation) {
+        await tabs.keep(name, null)
+        kept.delete(name)
+        return JSON.stringify({ tab: id, deleted: `${PAGES}/${name}.md` })
       }
       if (!tabs.view(id)) {
         const current = tabs.list().find((entry) => entry.id === id)
@@ -205,12 +205,15 @@ export async function runAgentBrowserTool(tabs: AgentBrowserTabs, name: string, 
       }
       await settled(id)
       const page = markdown(await inPage(id, 'ren.read()'))
-      if (input['offset'] === undefined && await readFile(file, 'utf8').catch(() => null) === page) {
-        return JSON.stringify({ tab: id, unchanged: true, note: 'The page is as you last read it. Call browser_read with offset 0 to get it again.' })
+      if (!conversation || page.length <= WHOLE) return JSON.stringify({ tab: id, page })
+      if (kept.get(name) !== page) {
+        await tabs.keep(name, page)
+        kept.set(name, page)
       }
-      await mkdir(PAGES, { recursive: true })
-      await writeFile(file, page)
-      return JSON.stringify(part(id, page, 0))
+      return JSON.stringify({
+        tab: id, file: `${PAGES}/${name}.md`, characters: page.length, lines: page.split('\n').length, preview: page.slice(0, PREVIEW),
+        note: "The whole page is in that file on the server: read it with your file tools. Call browser_read with done true when you're finished with it.",
+      })
     }
     case 'browser_click': return JSON.stringify(await click(tab(), integer(input, 'ref')))
     case 'browser_type': {
