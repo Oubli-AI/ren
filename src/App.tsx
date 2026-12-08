@@ -45,7 +45,8 @@ export function App() {
   useAccountProfileSync()
   const profileReady = useAccountProfileReady()
   const [hasHydrated, setHasHydrated] = useState(false)
-  // A fresh install (nothing in localStorage yet) launches on the sign-in page.
+  // A fresh install (nothing in localStorage yet) launches on the sign-in page, opened on Create account.
+  const [firstRun] = useState(() => isFirstRun())
   const [showSignIn, setShowSignIn] = useState(() => {
     if (isFirstRun()) openSignIn()
     return window.location.hash === SIGN_IN_HASH
@@ -238,7 +239,7 @@ export function App() {
     return (
       <RouteShell>
         <AuthPageLayout>
-          <SignInPage onContinueAsGuest={() => { markLaunched(); closeSignIn(); setShowSignIn(false) }} />
+          <SignInPage startOnSignUp={firstRun} onContinueAsGuest={() => { markLaunched(); closeSignIn(); setShowSignIn(false) }} />
         </AuthPageLayout>
       </RouteShell>
     )
