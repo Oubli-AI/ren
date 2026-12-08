@@ -31,7 +31,7 @@ from agent.api.core.articles import ArticleAttachment, article_message
 from agent.api.core.prompt_attachments import (
     ATTACHMENTS_MAX, ATTACHMENTS_TOTAL_MAX, PromptAttachment, message_content as attachment_message_content,
 )
-from agent.api.core.build_agent import build_model_router, build_side_model, create_build_agent
+from agent.api.core.build_agent import build_side_model, create_build_agent
 from agent.api.core.context_agent import context_agent_prompt, context_agent_tools
 from agent.api.core.config import (
     PERPLEXITY_MODELS_URL,
@@ -46,7 +46,6 @@ from agent.api.core.panel_agent import (
     configured_providers,
     create_panel_agent,
     default_selection,
-    document_uses_glm_router,
     gemini_thinking_levels,
     infer_provider,
     list_provider_models,
@@ -172,12 +171,8 @@ For more detail, scope a snapshot to main/nav or use targeted Run_JavaScript
 (a function receiving window, not a Playwright page); return a small JSON outline.
 Do not retrieve full HTML/AX trees or request base64 images as text.
 
-For multi-step browsing, maintain a compact task ledger (goal, successful clicks,
-visited titles/URLs, sourced facts, current tab/URL, next action). Use editor to
-persist it for long runs. Increment counts only for successful real clicks;
-navigation, snapshots and failed attempts do not count. Execute actions serially
-on the shared foreground tab; do not delegate simultaneous browser control to
-children. Give think the ledger and a bounded question, not another setup ritual.
+Execute browser actions serially on the shared foreground tab; do not delegate
+simultaneous browser control to children.
 If request reference context says Home but a tool reports a website, inspect
 List_tabs once and select the intended UI tab. Do not reset task progress.
 Keep progress updates short: current URL, completed/required count, actual blocker
@@ -548,6 +543,10 @@ async def _create_issue_agent(*, user_id, session_id, selection, options, runtim
     from agent.api.core.issue_agents import create_issue_chat_agent
 
     provider, model_id, effort = selection["provider"], selection["model_id"], selection.get("reasoning_effort")
+
+    def side_model(_name: str) -> Any:
+        return build_side_model(provider, model_id, effort)
+
     runtime = dict(runtime_options)
     hooks = runtime.pop("hooks", [])
     plugins = runtime.pop("plugins", [])
@@ -556,10 +555,7 @@ async def _create_issue_agent(*, user_id, session_id, selection, options, runtim
         create_issue_chat_agent,
         user_id=user_id, session_id=session_id, issue_id=selection["issue_id"], project_id=selection["project_id"],
         owner_id=selection["owner_id"], provider=provider, model_id=model_id, model=model,
-        # The summarizer is an Agent, so it routes and fails over like the Build Agent (its own router: a router
-        # is a plugin of one agent); the goal judge takes the chosen model alone, read-bounded the same way.
-        side_model_factory=lambda name: (build_model_router(provider, model_id, effort) if name == "summarizer"
-                                         else build_side_model(provider, model_id, effort)),
+        side_model_factory=side_model,
         options=options, plugins=plugins, **runtime,
     )
     for hook in hooks:
@@ -568,24 +564,25 @@ async def _create_issue_agent(*, user_id, session_id, selection, options, runtim
 
 
 async def _create_build_agent(*, user_id, session_id, selection, options, runtime_options, browser):
-    """The Build Agent: a create_harness agent on a NIM/Mistral GLM 5.3 Flash ModelRouter (``core/build_agent.py``).
+    """The Build Agent: a create_harness agent on the chosen model (``core/build_agent.py``).
 
     As for the issue agent, the runtime's ContextInjector is a consumer plugin, ``agent_id``/``session_manager``/
     ``callback_handler`` go to ``Agent`` and the runtime hooks are added after construction.
     """
     provider, model_id, effort = selection["provider"], selection["model_id"], selection.get("reasoning_effort")
+
+    def side_model(_name: str) -> Any:
+        return build_side_model(provider, model_id, effort)
+
     runtime = dict(runtime_options)
     hooks = runtime.pop("hooks", [])
     plugins = runtime.pop("plugins", [])
     # Provider metadata (context windows) is network I/O: built off the event loop like the agent.
-    model = await asyncio.to_thread(build_model_router, provider, model_id, effort)
+    model = await asyncio.to_thread(build_model, provider, model_id, effort)
     return await asyncio.to_thread(
         create_build_agent,
         user_id=user_id, session_id=session_id, model=model, browser=browser,
-        # The summarizer is an Agent, so it routes and fails over like the Build Agent (its own router: a router
-        # is a plugin of one agent); the goal judge takes the chosen model alone, read-bounded the same way.
-        side_model_factory=lambda name: (build_model_router(provider, model_id, effort) if name == "summarizer"
-                                         else build_side_model(provider, model_id, effort)),
+        side_model_factory=side_model,
         options=options, plugins=plugins, hooks=hooks, **runtime,
     )
 
@@ -845,10 +842,6 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
                 model_id=selection["model_id"],
                 user_goal=request.message,
                 context_summary="\n".join(context_titles),
-                force_eyes=(
-                    request.destination == "document"
-                    and document_uses_glm_router(selection["provider"], selection["model_id"])
-                ),
             )
             if image_blocks:
                 message = [{"text": message}, *image_blocks] if isinstance(message, str) else [*message, *image_blocks]

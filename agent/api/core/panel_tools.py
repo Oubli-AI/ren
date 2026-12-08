@@ -77,7 +77,7 @@ DOCUMENT_TOOL_NAMES = (
     "http_request", "perplexity_search",
     "brave_answer", "brave_web_search", "brave_news_search",
     "brave_image_search", "brave_video_search", "brave_local_search", "brave_rich_answer",
-    "tavily_search", "tavily_extract", "tavily_crawl", "tavily_map", "exa_search", "exa_get_contents", "bright_data",
+    "exa_search", "exa_get_contents", "bright_data",
     "render_workflow",
 )
 
@@ -948,7 +948,7 @@ def build_core_tools(project_tools_dir: Path, *, names: Sequence[str] | None = N
     from agent.api.core.brave_tools import brave_tools
 
     tools.extend(t for t in brave_tools() if allowed is None or t.tool_name in allowed)
-    # Tavily, Exa, Bright Data and Olostep, each where its key is set; a tool set that names any of them gets them all.
+    # Exa, Bright Data, Apify and Firecrawl, each where its key is set; a tool set that names any of them gets them all.
     from agent.api.core.web_tools import is_web_tool, web_tools
 
     if allowed is None or any(is_web_tool(name) for name in allowed):
@@ -1122,7 +1122,7 @@ THINK_EXCLUDED_TOOLS = frozenset({
 RESEARCH_TOOL_NAMES = frozenset({
     "http_request", "perplexity_search", "brave_answer", "brave_web_search", "brave_news_search",
     "brave_image_search", "brave_video_search", "brave_local_search", "brave_rich_answer",
-    "tavily_search", "tavily_extract", "tavily_crawl", "tavily_map", "exa_search", "exa_get_contents", "bright_data",
+    "exa_search", "exa_get_contents", "bright_data",
     "fetch_url", "web_search", "retrieve_context", "retrieve_offloaded_content",
 })
 

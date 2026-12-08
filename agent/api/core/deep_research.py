@@ -39,8 +39,7 @@ import uuid
 
 from PIL import Image
 from strands import Agent
-from strands.models import ModelRouter
-from strands.models.routing import FallbackStrategy, RoutingCandidate
+from strands.models import Model
 from strands.multiagent import Fixed
 from strands.multiagent.base import MultiAgentResult, NodeResult
 from strands.session import SnapshotSessionManager
@@ -61,12 +60,10 @@ from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
 from agent.api.core.grid import GRID_JSON, GRID_MARKDOWN, grid_block_html, grid_from_json
 from agent.api.core.media_understanding import EMBED_TABS_MARKDOWN, markdown_to_html
 from agent.api.core.panel_agent import (
-    DEFAULT_PROVIDER,
     PROVIDERS,
     ProviderName,
     TimeoutRetryStrategy,
     build_model,
-    configured_providers,
     default_selection,
     infer_provider,
     provider_default_model,
@@ -230,40 +227,15 @@ def _read_timeout(provider: ProviderName) -> float | None:
     return app_config.RON_DEEP_RESEARCH_NIM_READ_TIMEOUT if provider == "nim" else None
 
 
-def build_research_model(
-    provider: ProviderName, model_id: str, reasoning_effort: str | None = None
-) -> ModelRouter:
-    """Native ``ModelRouter(FallbackStrategy)``: the chosen model first, then configured native chat defaults."""
-    primary = build_model(
-        provider, model_id, reasoning_effort, hosted_tools=False, read_timeout=_read_timeout(provider)
-    )
-    candidates = [RoutingCandidate(primary, name=f"{provider}:{model_id}")]
-    seen_ids = {id(primary)}
-    ready: tuple[ProviderName, ...] = tuple(name for name in configured_providers() if name != "perplexity")
-    for other in sorted(ready, key=lambda name: name != DEFAULT_PROVIDER):
-        other_model = provider_default_model(other)
-        if (other, other_model) == (provider, model_id):
-            continue
-        try:
-            fallback = build_model(other, other_model, None, hosted_tools=False, read_timeout=_read_timeout(other))
-        except Exception:
-            continue
-        if id(fallback) in seen_ids:
-            continue
-        seen_ids.add(id(fallback))
-        candidates.append(RoutingCandidate(fallback, name=f"{other}:{other_model}"))
-    return ModelRouter(candidates, strategy=FallbackStrategy())
+def build_research_model(provider: ProviderName, model_id: str, reasoning_effort: str | None = None) -> Model:
+    """The chosen model, as the panel builds it."""
+    return build_model(provider, model_id, reasoning_effort, hosted_tools=False, read_timeout=_read_timeout(provider))
 
 
 def research_mcp_servers() -> dict[str, MCPServerConfig]:
-    """Tavily's, Exa's and Bright Data's hosted MCP servers, each where its key is set: the documented replacements
-    for strands_tools' deprecated ``tavily``, ``exa`` and ``bright_data`` (Migrating from strands-agents-tools)."""
+    """Exa's and Bright Data's hosted MCP servers, each where its key is set: the documented replacements for
+    strands_tools' deprecated ``exa`` and ``bright_data`` (Migrating from strands-agents-tools)."""
     servers: dict[str, MCPServerConfig] = {}
-    if app_config.TAVILY_API_KEY:
-        servers["tavily"] = {
-            "url": "https://mcp.tavily.com/mcp/",
-            "headers": {"Authorization": f"Bearer {app_config.TAVILY_API_KEY}"},
-        }
     if app_config.EXA_API_KEY:
         servers["exa"] = {"url": "https://mcp.exa.ai/mcp", "headers": {"x-api-key": app_config.EXA_API_KEY}}
     if app_config.BRIGHTDATA_API_KEY:
@@ -275,7 +247,7 @@ def build_squad_agent(
     *,
     session_id: str,
     user_id: str,
-    model: ModelRouter,
+    model: Model,
     depth: ResearchDepth,
     outcome: Outcome = DEFAULT_OUTCOME,
     on_application: Callable[[Application], None] | None = None,
@@ -290,8 +262,7 @@ def build_squad_agent(
     workspace = artifacts_dir(session_id).resolve()
     workspace.mkdir(parents=True, exist_ok=True)
     (Path.cwd() / "tools").mkdir(exist_ok=True)
-    # The default builder hands a child ``parent.model``, a router's first candidate, and no plugins
-    # (``_default_builder``); ``Fixed`` pins the router itself, which ``Preset.model`` and ``Agent(model=)`` take.
+    # ``Fixed`` hands every child the lead's own model (``Preset.model`` and ``Agent(model=)`` take it).
     graph = make_graph(
         model=Fixed(model),
         execution_timeout=app_config.RON_DEEP_RESEARCH_EXECUTION_TIMEOUT,
@@ -351,7 +322,7 @@ def build_squad_agent(
         **_context_kwargs("auto", lambda _role: model),
         load_tools_from_directory=True,
         callback_handler=None,
-        retry_strategy=TimeoutRetryStrategy(max_attempts=2, initial_delay=2),
+        retry_strategy=TimeoutRetryStrategy(),
     )
 
 

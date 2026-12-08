@@ -46,7 +46,7 @@ def test_nim_model_subclasses_sdk_openai_model_and_bounds_reads(monkeypatch):
     assert short.client_args["timeout"] == httpx.Timeout(15.0, connect=10.0)
     assert short.client_args["max_retries"] == 0
 
-    # Explicit read_timeout (e.g. Build Agent's RON_BUILD_NIM_READ_TIMEOUT) takes precedence.
+    # Explicit read_timeout (e.g. Squad's RON_DEEP_RESEARCH_NIM_READ_TIMEOUT) takes precedence.
     explicit = panel_agent.build_model("nim", "z-ai/glm-5.3-flash", "max", read_timeout=20.0)
     assert explicit.client_args["timeout"] == httpx.Timeout(20.0, connect=10.0)
     assert explicit.client_args["max_retries"] == 0

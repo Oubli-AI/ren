@@ -155,8 +155,8 @@ Turns you receive:
   choose its tools (library tools from tool_catalog describe as {"module": "./<path>", "export": "<name>"},
   plus "user_browser" in mcpServers only when it must browse), choose Agent Skills from list_learned_skills
   when one fits, then call create_harness with the portable config (name, description, instructions, tools,
-  skills, mcpServers). Every specialist already gets the configured web search and reading tools (Tavily,
-  Exa, Bright Data and Olostep, those whose keys this host has), http_request, the async Deep Research tools
+  skills, mcpServers). Every specialist already gets the configured web search and reading tools (Brave,
+  Exa and Bright Data, those whose keys this host has), http_request, the async Deep Research tools
   (deep_research_start, deep_research_status, deep_research_cancel), the A2A tools and search_context (the
   user's saved context and people): do not list those, and name them in the instructions as its research tools. Never
   pick a search provider's library tools: the configured ones are already there, and the rest need API keys

@@ -83,7 +83,7 @@ def test_article_reaches_native_model_and_restored_history(monkeypatch, destinat
                 # The Build Agent is its own create_harness agent (core/build_agent.py), built for real on this model.
                 from agent.api.core import panel_storage
                 monkeypatch.setattr(panel_storage, '_storage', InMemoryStorage())
-                monkeypatch.setattr(chat, 'build_model_router', lambda *_: model)
+                monkeypatch.setattr(chat, 'build_model', lambda *_, **__: model)
             response = await client.post('/chat', json={'session_id': f'article-{destination}',
                 **({'provider': 'openai', 'model': 'offline'} if explicit_selection else {}),
                 'message': 'Compare this evidence.', 'destination': destination, 'attachments': [article]})

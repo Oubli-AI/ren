@@ -70,26 +70,11 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-#: Perplexity Agent API models tried after Gemini when it fails (e.g. 503 "high demand").
-DEFAULT_TEACHING_FALLBACK_MODELS = ("openai/gpt-6.1-sol", "google/gemini-3.5-flash-lite")
-
-
 def teaching_model() -> Any:
-    """Native ``ModelRouter(FallbackStrategy)``: Gemini first, then ``RON_TEACHING_FALLBACK_MODELS``.
-
-    The Perplexity candidates are added only when ``PERPLEXITY_API_KEY`` is configured; with a single
-    candidate the router still reports the failure instead of hiding it.
-    """
-    from strands.models.routing import FallbackStrategy, ModelRouter
-
+    """Gemini, the teaching model."""
     from agent.api.core.panel_agent import build_model
 
-    candidates = [build_model("gemini", config.GEMINI_DEFAULT_MODEL, hosted_tools=False)]
-    if config.PERPLEXITY_API_KEY and config.perplexity_agent_api_enabled():
-        raw = os.getenv("RON_TEACHING_FALLBACK_MODELS", "")
-        names = [name.strip() for name in raw.split(",") if name.strip()] or list(DEFAULT_TEACHING_FALLBACK_MODELS)
-        candidates += [build_model("perplexity", name, None, hosted_tools=False) for name in names]
-    return ModelRouter(candidates, strategy=FallbackStrategy())
+    return build_model("gemini", config.GEMINI_DEFAULT_MODEL, hosted_tools=False)
 
 
 def _scope(user_id: str, agent_id: str) -> str:
@@ -492,7 +477,7 @@ class TeachingService:
                                    *self.discovery_tools(session["user_id"], session["agent_id"])])
                 learning_sop = await asyncio.to_thread(learning_sop_injector)
                 logger.info("lesson=<%s>, phase=<review>, sop=<learning-a-new-skill> | preparing process review", session["id"])
-                reviewer = Agent(model=teaching_model(), retry_strategy=None,
+                reviewer = Agent(model=teaching_model(),
                     plugins=[learning_sop],
                     memory_manager=brain_memory(session["user_id"], "teaching-reviewer"),
                     tools=[catalog], callback_handler=None, system_prompt="""Turn the actual teaching brief and timestamped journal into a process document for human approval.
@@ -775,7 +760,7 @@ verify it with list_harness_agents, and assign a2a_send_message to the steps tha
         learning_sop = await asyncio.to_thread(learning_sop_injector)
         logger.info("lesson=<%s>, phase=<publish>, sop=<learning-a-new-skill> | compiling approved process", session["id"])
         compiler = teaching_model()
-        agent = Agent(model=compiler, retry_strategy=None,
+        agent = Agent(model=compiler,
             plugins=[learning_sop],
             memory_manager=brain_memory(session["user_id"], "teaching-compiler"),
             system_prompt=prompt + ("\nThis is an issue-scoped agent. Use only the supplied issue tools. "
