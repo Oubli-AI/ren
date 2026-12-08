@@ -114,12 +114,15 @@ def test_update_interest_graph_returns_the_graph_as_a_json_tool_result() -> None
 def test_recommend_agent_returns_a_recommendation_with_an_id() -> None:
     agent = Agent(model=ToolThenText("recommend_agent", {
         "name": "Race Weekend Briefer", "description": "Briefs you before every F1 session.",
-        "interest": "Formula 1", "rationale": "You read race previews daily.", "tools": ["brave_news_search"]}),
+        "interest": "Formula 1", "rationale": "You read race previews daily.", "tools": ["brave_news_search"],
+        "every": "week", "weekday": 4, "time": "18:00", "timezone": "America/Los_Angeles"}),
         tools=ctx.context_agent_tools("default"), callback_handler=None)
     agent("[browsing] ...")
     payload = _tool_result(agent)["content"][0]["json"]["agent_recommendation"]
     assert payload["id"].startswith("rec-") and payload["name"] == "Race Weekend Briefer"
     assert payload["tools"] == ["brave_news_search"] and payload["skills"] == []
+    assert payload["cadence"] == {"every": "week", "hours": 24, "time": "18:00", "weekday": 4,
+                                  "timezone": "America/Los_Angeles"}
 
 
 def test_prompt_names_the_agent_tools_mcp_server_only_when_configured(monkeypatch: pytest.MonkeyPatch) -> None:
