@@ -71,7 +71,7 @@ class MemoryChainModel(OfflineModel):
 @pytest.fixture
 def offline(monkeypatch, tmp_path):
     for key in ("PANEL_SKILLS_DIR", "PANEL_SKILLS_DIRS", "PANEL_SKILL_TOOLS", "PANEL_FORMATIONS_FILE",
-                "PANEL_RETRY_MAX_ATTEMPTS", "PANEL_RETRY_INITIAL_DELAY", "PANEL_RETRY_MAX_DELAY",
+
                 "RON_MEMORY_MODEL"):
         monkeypatch.delenv(key, raising=False)
     models, catalogs, constructed = [], [], []
@@ -203,7 +203,6 @@ def test_runtime_merge_context_executor_and_retry(offline, monkeypatch, mode):
     def hook(event: BeforeInvocationEvent):
         calls.append("hook")
 
-    monkeypatch.setenv("PANEL_RETRY_MAX_ATTEMPTS", "2")
     callback = Mock()
     session = SnapshotSessionManager("runtime", storage=storage)
     runtime = {"agent_id": "runtime-id", "session_manager": session, "callback_handler": callback,
@@ -214,7 +213,7 @@ def test_runtime_merge_context_executor_and_retry(offline, monkeypatch, mode):
     assert kwargs["session_manager"] is session and kwargs["callback_handler"] is callback
     assert runtime["hooks"] == [hook] and len(runtime["plugins"]) == 1
     assert isinstance(kwargs["tool_executor"], SequentialToolExecutor)
-    assert kwargs["retry_strategy"]._max_attempts == 2
+    assert kwargs["retry_strategy"]._max_attempts == 6  # the SDK default
     offloader = any(isinstance(plugin, ContextOffloader) for plugin in kwargs["plugins"])
     if mode == "sliding":
         assert kwargs["context_manager"] is False
@@ -690,34 +689,31 @@ def test_create_panel_agent_merges_application_and_runtime_hooks(offline):
     app_hook, runtime_hook = Recorder("app"), Recorder("runtime")
     build(hooks=[app_hook], runtime_options={"hooks": [runtime_hook]})
     kwargs = constructed[-1][1]
-    # Application hooks first, then the always-present BrowserAvailabilityHook, ToolObservation,
+    # Application hooks first, then the always-present ToolObservation,
     # ThreadProjection (Supabase threads read model) and ToolRepairTrigger (RON_TOOL_REPAIR default on),
     # then runtime hooks.
-    from agent.api.core.panel_browser import BrowserAvailabilityHook
     from agent.api.core.threads import ThreadProjection
     from agent.api.core.tool_observation import ToolObservation
     from agent.api.core.tool_repair import ToolRepairTrigger
 
-    always = (BrowserAvailabilityHook, ToolObservation, ThreadProjection, ToolRepairTrigger)
+    always = (ToolObservation, ThreadProjection, ToolRepairTrigger)
     assert [h for h in kwargs["hooks"] if not isinstance(h, always)] == [app_hook, runtime_hook]
-    assert isinstance(kwargs["hooks"][1], BrowserAvailabilityHook) and isinstance(kwargs["hooks"][2], ToolObservation)
-    assert isinstance(kwargs["hooks"][3], ThreadProjection) and isinstance(kwargs["hooks"][4], ToolRepairTrigger)
+    assert isinstance(kwargs["hooks"][1], ToolObservation)
+    assert isinstance(kwargs["hooks"][2], ThreadProjection) and isinstance(kwargs["hooks"][3], ToolRepairTrigger)
     assert order == ["app", "runtime"]
 
 
 def test_create_panel_agent_without_hooks_is_unchanged(offline):
     build, _models, _catalogs, constructed, _storage = offline
     build()
-    from agent.api.core.panel_browser import BrowserAvailabilityHook
-
     from agent.api.core.tool_observation import ToolObservation
 
     from agent.api.core.threads import ThreadProjection
     from agent.api.core.tool_repair import ToolRepairTrigger
 
     hooks = constructed[-1][1]["hooks"]
-    assert len(hooks) == 4 and isinstance(hooks[0], BrowserAvailabilityHook) and isinstance(hooks[1], ToolObservation)
-    assert isinstance(hooks[2], ThreadProjection) and isinstance(hooks[3], ToolRepairTrigger)
+    assert len(hooks) == 3 and isinstance(hooks[0], ToolObservation)
+    assert isinstance(hooks[1], ThreadProjection) and isinstance(hooks[2], ToolRepairTrigger)
     assert constructed[-1][1]["trace_attributes"] == {"session.id": "session", "user.id": "user"}
 
 
@@ -746,7 +742,7 @@ def test_create_panel_agent_repair_disabled_drops_trigger(offline, monkeypatch):
 
 def test_browser_kwarg_configures_only_the_selected_server(offline, monkeypatch):
     from agent.api.core import panel_browser
-    from agent.api.core.panel_browser import BrowserAvailabilityHook, browser_server_config, server_name
+    from agent.api.core.panel_browser import browser_server_config, server_name
 
     for name in ("RON_BROWSER_DEFAULT",):
         monkeypatch.delenv(name, raising=False)
@@ -757,12 +753,9 @@ def test_browser_kwarg_configures_only_the_selected_server(offline, monkeypatch)
     assert set(catalog._server_config) == {"cloud_browser"}
     assert catalog._server_config["cloud_browser"] == browser_server_config("cloud")["cloud_browser"]
     assert not any(n.startswith(("cloud_browser_", "user_browser_")) for n in agent.tool_registry.registry)
-    hooks = [h for h in constructed[-1][1]["hooks"] if isinstance(h, BrowserAvailabilityHook)]
-    assert len(hooks) == 1 and hooks[0].browser == "cloud"
 
     build(browser="user")
     assert set(catalogs[-1]._server_config) == {"user_browser"}
-    assert [h.browser for h in constructed[-1][1]["hooks"] if isinstance(h, BrowserAvailabilityHook)] == ["user"]
 
     build()  # omitted -> default_browser()
     assert set(catalogs[-1]._server_config) == {server_name(panel_browser.default_browser())}

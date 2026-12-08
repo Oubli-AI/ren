@@ -127,18 +127,13 @@ improvising with shell."""
 _BROWSER_TARGET_NOTES = {
     "user": (
         "This is your own Ren window on the user's computer, reached through their SSH tunnel. "
-        "It shares the user's tabs, cookies and logins. If the user's machine or tunnel goes "
-        "offline, a browser tool call pauses the run with a `browser_unavailable` interrupt: "
-        "the user replies 'continue' once reconnected (the same action is re-attempted) or "
-        "'cancel' (that action is dropped with an error result and you carry on). Never switch "
+        "It shares the user's tabs, cookies and logins. Never switch "
         "to another browser on your own."
     ),
     "cloud": (
         "This is the Ren instance running on the server next to you. It has its own cookies and logins "
         "(nothing is copied from the user's machine) and keeps running while the user is offline. "
-        "If it stops responding, a browser tool call pauses the run with a `browser_unavailable` "
-        "interrupt; the user replies 'continue' to retry or 'cancel' to drop that action. Never "
-        "switch to another browser on your own."
+        "Never switch to another browser on your own."
     ),
 }
 

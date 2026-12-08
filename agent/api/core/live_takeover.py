@@ -37,20 +37,16 @@ TAKEOVER_PROMPT = (
 )
 
 
-#: Tools that need a person present. On an unattended run they are cancelled natively
-#: (``BeforeToolCallEvent.cancel_tool``) with a note the model can act on.
-UNATTENDED_BLOCKED_TOOLS = frozenset({"ask_user"})
 #: Ron's own fixer endpoint. Agents never message it (the investigation starts from the tool hook);
 #: an unattended run that tries anyway is cancelled so it cannot park on an approval nobody answers.
 FIXER_PATH = "/a2a/fixer"
 
 
 class UnattendedRunGuard:
-    """Native ``BeforeToolCallEvent`` cancel for tools that would pause an unattended (takeover) run.
+    """Native ``BeforeToolCallEvent`` cancel of a message to the fixer from a takeover run (part of the fixer).
 
-    ``ask_user`` is a tool interrupt: with no client attached it would park the thread as
-    ``interrupted`` forever. The SDK writes ``cancel_tool`` into the tool result, so the agent sees
-    why and finishes with a summary instead. Registered as a hook on takeover agents only.
+    ``ask_user`` is left to the SDK: it interrupts, and the thread waits until the user answers. The SDK writes
+    ``cancel_tool`` into the tool result. Registered as a hook on takeover agents only.
     """
 
     def register_hooks(self, registry: Any, **_: Any) -> None:
@@ -59,12 +55,8 @@ class UnattendedRunGuard:
         registry.add_callback(BeforeToolCallEvent, self.before_tool_call)
 
     def before_tool_call(self, event: Any) -> None:
-        name = event.tool_use.get("name")
         inputs = event.tool_use.get("input") or {}
-        if name in UNATTENDED_BLOCKED_TOOLS:
-            event.cancel_tool = (f"{name} is unavailable: this run is unattended (the user's app disconnected). "
-                                 "Finish what you can and report the open question in your summary.")
-        elif name == "a2a_send_message" and FIXER_PATH in str(inputs.get("target_agent_url", "")):
+        if event.tool_use.get("name") == "a2a_send_message" and FIXER_PATH in str(inputs.get("target_agent_url", "")):
             event.cancel_tool = ("The tool fixer is not a conversational peer: failures are investigated automatically "
                                  "and the user decides in the panel. Do not retry the failed tool; report it in your summary.")
 

@@ -85,7 +85,6 @@ from agent.api.core.perplexity_model import PerplexityResponsesModel
 from agent.api.core.xai_model import RonXAIModel, XAIStatePruner
 from agent.api.core.panel_browser import (
     BROWSERS,
-    BrowserAvailabilityHook,
     browser_client_factory,
     browser_server_config,
     default_browser,
@@ -1212,7 +1211,7 @@ def create_panel_agent(
             **({APIFY_SERVER: apify_client_factory()} if apify_server else {})},
     )
     from agent.api.core.threads import ThreadProjection
-    hooks = [*hooks, *([] if is_document else [BrowserAvailabilityHook(selected_browser)]), ToolObservation()]
+    hooks = [*hooks, ToolObservation()]
     if agent_scope not in ("document", "context"):
         # Mirrors this thread into Supabase (threads/thread_messages) on every message change; guests skipped.
         # Document Agent conversations belong to their page (document_conversations), not the thread list;
