@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from agent.api.core import config as app_config
@@ -103,12 +105,13 @@ def test_apify_lists_only_its_actor_workflow_on_every_agent(keys: pytest.MonkeyP
     url, seen = apify_like_server
     keys.setattr(app_config, "APIFY_TOKEN", "apify-token")
     keys.setattr(app_config, "APIFY_MCP_URL", url)
-    keys.setattr(web, "_apify", web.HostedMCP(web.APIFY_PREFIX, tool_filters={"allowed": list(web.APIFY_CORE_TOOLS)}))
+    [client] = web.hosted_web_clients()
     try:
-        names = [t.tool_name for t in web.web_tools()]
+        names = [t.tool_name for t in asyncio.run(client.load_tools())]
     finally:
-        web._apify._client.stop(None, None, None)  # pyright: ignore[reportPrivateUsage, reportOptionalMemberAccess]
-    assert names == ["places_search", *(f"apify_{name}" for name in web.APIFY_CORE_TOOLS)]
+        client.stop(None, None, None)
+    assert [t.tool_name for t in web.web_tools()] == ["places_search"]
+    assert names == [f"apify_{name}" for name in web.APIFY_CORE_TOOLS]
     assert seen["authorization"] == "Bearer apify-token"
 
 

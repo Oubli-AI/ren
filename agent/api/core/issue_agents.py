@@ -28,6 +28,8 @@ from strands.session import SnapshotSessionManager
 from strands.vended_plugins.goal import GoalLoop, JudgeConfig
 from strands.hooks import HookProvider, HookRegistry
 from strands.hooks.events import BeforeToolCallEvent, AfterToolCallEvent
+from strands.tools.mcp import MCPClient
+from strands.types.tools import AgentTool
 
 from agent.api.core import config as app_config
 from agent.api.core.dreaming import INDEX_INJECTION, MEMORY_PROTOCOL, agent_memory, brain_memory
@@ -336,7 +338,7 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
     from agent.api.core.a2a_tools import a2a_tools
     from agent.api.core.brave_tools import brave_tools
     from agent.api.core.media_understanding import media_tools
-    from agent.api.core.web_tools import web_tools
+    from agent.api.core.web_tools import hosted_web_clients, web_tools
     from agent.api.core.panel_storage import get_user_session_storage
     from agent.api.core.panel_tools import installed_http_request
     from agent.api.core.render_ui_tool import render_ui_tools
@@ -383,6 +385,7 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
             *media,
             *brave_tools(),
             *web_tools(),
+            *hosted_web_clients(),
             *deep_research_tools(user_id=user_id),
             *connection_tools(user_id),
             *render_ui_tools(),
@@ -542,7 +545,7 @@ class IssueAgentRuntime:
 
                 from agent.api.core.a2a_tools import a2a_tools
                 from agent.api.core.brave_tools import brave_tools
-                from agent.api.core.web_tools import web_tools
+                from agent.api.core.web_tools import hosted_web_clients, web_tools
                 from agent.api.core.deep_research_tools import DEEP_RESEARCH_TOOL_NAMES, deep_research_tools
                 from agent.api.core.connections import connection_tools
                 from agent.api.core.media_understanding import media_tools
@@ -555,7 +558,9 @@ class IssueAgentRuntime:
 
                 def build_task_subagent_child(spec: AgentSpec) -> Agent:
                     pool = {t.tool_name: t for t in base_issue_tools if hasattr(t, "tool_name")}
-                    chosen = list(pool.values()) if spec.tools is None else [pool[n] for n in spec.tools if n in pool]
+                    chosen: list[AgentTool | MCPClient] = (
+                        [*pool.values(), *hosted_web_clients()] if spec.tools is None
+                        else [pool[n] for n in spec.tools if n in pool])
                     return Agent(
                         name=spec.name,
                         model=self.model_factory(agent_record["provider"], agent_record["model_id"], hosted_tools=False),
@@ -576,7 +581,7 @@ class IssueAgentRuntime:
                 )
                 agent = config_to_agent({"name": "Task Ren", "model": agent_record["model_id"], "prompt": prompt + MEMORY_PROTOCOL, "tools": []},
                     model=model,
-                    tools=[*base_issue_tools, task_subagent, *deep_research_tools(user_id=service.identity.user_id), *connection_tools(service.identity.user_id), *a2a_tools()],
+                    tools=[*base_issue_tools, *hosted_web_clients(), task_subagent, *deep_research_tools(user_id=service.identity.user_id), *connection_tools(service.identity.user_id), *a2a_tools()],
                     description="Private canonical issue assistant",
                     memory_manager={"stores": [get_teaching_service().get_memory_store(service.identity.user_id, agent_scope),
                                                *agent_memory(service.identity.user_id, agent_scope)],

@@ -98,7 +98,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
     from strands_tools import editor, load_tool, shell
 
     from agent.api.core.brave_tools import brave_tools
-    from agent.api.core.web_tools import web_tools
+    from agent.api.core.web_tools import hosted_web_clients, web_tools
     from agent.api.core.build_workspace import BuildWorkspaceGuard, build_agent_prompt, ensure_workspace
     from agent.api.core.deep_research_tools import deep_research_tools
     from agent.api.core.connections import connection_tools
@@ -135,6 +135,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
             installed_http_request(),
             *brave_tools(),
             *web_tools(),
+            *hosted_web_clients(),
             *deep_research_tools(user_id=user_id),
             *connection_tools(user_id),
         ],

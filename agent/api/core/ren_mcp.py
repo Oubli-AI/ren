@@ -17,7 +17,7 @@ the agent stages with ``tool_catalog(action="load", name="phone")`` the way it s
 
 The user's own computer is the hub's side ``local``: Desktop Commander on it (``deploy/local/computer.py`` in ren
 mobile's repository), its tools named ``local_*``. ``local_server_config`` and ``local_client_factory`` put it in the
-panel agent's catalog as ``local``; ``local_computer_tools`` gives the same tools to agents built without the catalog
+panel agent's catalog as ``local``; ``local_computer_clients`` gives the same tools to agents built without the catalog
 (Squad, specialists, Live).
 
 Environment: ``REN_HUB_URL`` (the hub's WebSocket base, e.g. ``wss://rivet.ron-ai.dev/hub``), ``REN_HUB_TOKEN`` (its
@@ -48,9 +48,8 @@ from starlette.types import ASGIApp
 from websockets.asyncio.client import connect as ws_connect
 from websockets.typing import Subprotocol
 
-from strands.types.tools import AgentTool
+from strands.tools.mcp import MCPClient, ToolFilters
 
-from agent.api.core.hosted_mcp import HostedMCP
 from agent.api.core.panel_browser import browser_server_config, default_browser
 
 logger = logging.getLogger(__name__)
@@ -306,14 +305,18 @@ def local_client_factory() -> Callable[[], Any]:
     return factory
 
 
-_local = HostedMCP(None, tool_filters={"allowed": [_LOCAL_TOOLS]})
-
-
-def local_computer_tools() -> list[AgentTool]:
-    """Desktop Commander on the user's computer through the hub, for agents built without the tool catalog; none
-    when this backend isn't joined to a hub or the computer isn't attached."""
+def local_computer_clients(left_out: ToolFilters | None = None) -> list[MCPClient]:
+    """Desktop Commander on the user's computer through the hub, as an unstarted ``MCPClient`` for an agent's ``tools``
+    (the agent opens and closes it; ``continue_on_error`` leaves the tools out when the hub can't be reached); none
+    when this backend isn't joined to a hub. ``left_out``'s ``rejected`` leaves out the tools it matches."""
     url = hub_url()
-    return _local.tools(hub_http_url(url), hub_token()) if url else []
+    if url is None:
+        return []
+    filters: ToolFilters = {"allowed": [_LOCAL_TOOLS]}
+    if left_out and "rejected" in left_out:
+        filters["rejected"] = left_out["rejected"]
+    return [MCPClient(url=hub_http_url(url), headers={"Authorization": f"Bearer {hub_token()}"}, continue_on_error=True,
+                      tool_filters=filters)]
 
 
 def local_prompt_section(*, staged: bool = True) -> str:

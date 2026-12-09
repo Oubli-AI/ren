@@ -85,6 +85,7 @@ async def lifespan(app: FastAPI):
         if a2a_enabled():
             from agent.api.core.panel_agent import build_model, default_selection
             from agent.api.core.panel_tools import build_core_tools
+            from agent.api.core.web_tools import hosted_web_clients
             from agent.api.core.panel_a2a import create_a2a_agent_factory, create_panel_a2a_server, mount_panel_a2a
 
             selection = default_selection()
@@ -100,6 +101,7 @@ async def lifespan(app: FastAPI):
                         # Actual contexts each own a fresh core tool set.
                         tools_factory=lambda context: [] if context == "__agent_card__" else [
                             *build_core_tools(chat.PROJECT_TOOLS_DIR),
+                            *hosted_web_clients(),
                             *deep_research_tools(user_id="default"),
                         ],
                         name="Ren", description="Ren browser agent with core tools",

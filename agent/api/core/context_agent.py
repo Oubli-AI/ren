@@ -53,7 +53,6 @@ from strands.types.tools import AgentTool
 from strands.vended_memory_stores.file_memory_store import FileMemoryStore
 
 from agent.api.core import config as app_config
-from agent.api.core.hosted_mcp import HostedMCP
 from agent.api.core.panel_storage import get_user_session_storage
 
 CONTEXT_STORE: Final = "context"
@@ -505,20 +504,10 @@ def register_application_tool(
     return register_application
 
 
-_computer = HostedMCP("computer")
-
-
-def computer_tools() -> list[AgentTool]:
-    """Desktop Commander on Ren's workspace computer, where OpenCode runs; none unless both RON_COMPUTER_MCP_* are set."""
-    if not (app_config.COMPUTER_MCP_URL and app_config.COMPUTER_MCP_TOKEN):
-        return []
-    return _computer.tools(app_config.COMPUTER_MCP_URL, app_config.COMPUTER_MCP_TOKEN)
-
-
 def computer_client() -> MCPClient | None:
-    """Desktop Commander on Ren's workspace computer as an unstarted ``MCPClient`` (tools ``computer_*``) for an agent
-    whose tool catalog owns its connection, as the panel agent's does; a computer that can't be reached leaves its tools
-    out of that turn. None unless both RON_COMPUTER_MCP_* are set."""
+    """Desktop Commander on Ren's workspace computer as an unstarted ``MCPClient`` (tools ``computer_*``) for an agent's
+    tools or its tool catalog, which open and close it; a computer that can't be reached leaves its tools out of that
+    turn. None unless both RON_COMPUTER_MCP_* are set."""
     if not (app_config.COMPUTER_MCP_URL and app_config.COMPUTER_MCP_TOKEN):
         return None
     return MCPClient(url=app_config.COMPUTER_MCP_URL, headers={"Authorization": f"Bearer {app_config.COMPUTER_MCP_TOKEN}"},

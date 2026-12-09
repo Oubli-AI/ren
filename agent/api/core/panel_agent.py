@@ -1197,7 +1197,10 @@ def create_panel_agent(
     local_server = {} if is_document else local_server_config()
     # Apify's tools beyond the core ones every agent has (web_tools.APIFY_CORE_TOOLS), staged on demand like the
     # browser and the phone: their schemas are ~130,000 tokens, too many to send with every model call.
-    from agent.api.core.web_tools import APIFY_SERVER, apify_client_factory, apify_server_config
+    from agent.api.core.web_tools import APIFY_SERVER, apify_client_factory, apify_server_config, hosted_web_clients
+
+    # Apify's core tools and Firecrawl join every panel agent as catalog-owned clients, as Exa and Bright Data join it.
+    clients = [*clients, *hosted_web_clients()]
 
     apify_server = {} if is_document else apify_server_config()
     if apify_server:

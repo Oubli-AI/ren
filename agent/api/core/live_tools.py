@@ -41,6 +41,7 @@ from strands import tool
 from strands.bidi import BidiAgent
 from strands.tools.loader import load_tools_from_module
 from strands.types.content import Messages
+from strands.tools.mcp import MCPClient, ToolFilters
 from strands.types.tools import AgentTool
 
 from agent.api.core import config
@@ -138,8 +139,9 @@ def build_live_tools(
     agent_scope: str,
     *,
     resolve_agent: Callable[[], Any] | None = None,
-) -> list[AgentTool]:
-    """Host, learned-skill and memory tools; the browser ``MCPClient`` is added by ``create_live_agent``."""
+) -> list[AgentTool | MCPClient]:
+    """Host, learned-skill and memory tools and the hosted servers' clients; the browser ``MCPClient`` is added by
+    ``create_live_agent``."""
     from agent.api.core.deep_research_tools import deep_research_tools, is_deep_research_tool
     from agent.api.core.panel_agent import user_memory_tools
     from agent.api.core.teaching import create_learned_skill_tools
@@ -166,7 +168,7 @@ def build_live_tools(
     from agent.api.core.harness_agents import create_harness_tools
     from agent.api.core.music_generation import music_generation_tools
     from agent.api.core.connections import connection_tools
-    from agent.api.core.ren_mcp import local_computer_tools
+    from agent.api.core.ren_mcp import local_computer_clients
 
     tools = [
         *host,
@@ -177,9 +179,16 @@ def build_live_tools(
         *music_generation_tools(user_id),
         *deep_research_tools(user_id=user_id),
         *connection_tools(user_id),
-        *local_computer_tools(),
     ]
-    return [value for value in tools if gemini_live_declarable(value)]
+    # The hosted servers' tools Gemini Live can't declare are left out by the client's own filter (ToolFilters).
+    from agent.api.core.web_tools import hosted_web_clients
+
+    def undeclarable(tool: AgentTool, **_: Any) -> bool:
+        return not gemini_live_declarable(tool)
+
+    left_out: ToolFilters = {"rejected": [undeclarable]}
+    return [*(value for value in tools if gemini_live_declarable(value)),
+            *hosted_web_clients(left_out), *local_computer_clients(left_out)]
 
 
 def live_music_tools(emit: Callable[[dict[str, Any]], Awaitable[None]] | None, user_id: str = "default") -> tuple[list[AgentTool], str, Any]:
