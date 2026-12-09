@@ -31,12 +31,10 @@ from strands.hooks.events import BeforeToolCallEvent, AfterToolCallEvent
 from strands.tools.mcp import MCPClient
 from strands.types.tools import AgentTool
 
-from agent.api.core import config as app_config
 from agent.api.core.dreaming import INDEX_INJECTION, MEMORY_PROTOCOL, agent_memory, brain_memory
 from agent.api.core.issue_agent_storage import IssueA2ATaskStore, IssueAgentStorage
 from agent.api.core.media_understanding import CONTEXT_READING
 from agent.api.core.panel_agent import build_model, default_selection
-from agent.api.core.panel_runtime import RECOVERY_NOTE
 from agent.api.core.projects import IssueScope, ProjectIdentity, ProjectService, ScopedIssueService
 
 logger = logging.getLogger(__name__)
@@ -46,6 +44,8 @@ logger = logging.getLogger(__name__)
 ISSUE_AGENT_NAME = "Issue agent"
 #: Comments read per request when an agent reads an issue's discussion.
 COMMENT_PAGE = 200
+#: The message a fresh task agent gets after the previous one failed; A2A cannot start a turn without one.
+CONTINUE_PROMPT = "Continue where you stopped."
 
 
 def compact_comment(row: dict) -> dict:
@@ -608,7 +608,8 @@ class IssueAgentRuntime:
             # throttling only, so any other model failure gets a fresh agent: build() makes it on the same
             # SnapshotSessionManager, which restores the snapshot the failed invocation saved on construction.
             prompt_text, message_id = run["message"], run["id"]
-            for recovery in range(app_config.PANEL_RUN_MAX_RECOVERIES + 1):
+            recovery = 0
+            while True:
                 active.server = await asyncio.to_thread(build)
                 if active.cancel_requested:
                     state = "canceled"
@@ -640,17 +641,19 @@ class IssueAgentRuntime:
                             state = "failed"
                         if state == "failed" and event.final:
                             error = "Agent execution failed or requires unsupported input. Review the issue before retrying."
-                if state != "failed" or active.cancel_requested or recovery == app_config.PANEL_RUN_MAX_RECOVERIES:
+                if state != "failed" or active.cancel_requested:
                     break
-                logger.warning("run=<%s>, recovery=<%d/%d> | respawning the task agent on the same session",
-                               run["id"], recovery + 1, app_config.PANEL_RUN_MAX_RECOVERIES)
+                recovery += 1
+                logger.warning("run=<%s>, recovery=<%d> | respawning the task agent on the same session",
+                               run["id"], recovery)
                 for spent in agents:
                     await asyncio.to_thread(spent.cleanup)
                 agents.clear()
                 active.native_id = None
-                prompt_text = RECOVERY_NOTE.format(what="The previous model call failed.", attempt=recovery + 1,
-                                                   limit=app_config.PANEL_RUN_MAX_RECOVERIES, tools="")
-                message_id = f"{run['id']}-recovery-{recovery + 1}"
+                # A native A2A request must carry content (strands.multiagent.a2a.executor: "No valid content
+                # found in request message parts"), so the fresh agent is asked to go on.
+                prompt_text = CONTINUE_PROMPT
+                message_id = f"{run['id']}-recovery-{recovery}"
             # Explicit native flush: persistence errors must not become a successful run.
             await session.save_snapshot(agents[0], is_latest=True)
             if active.cancel_requested:

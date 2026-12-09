@@ -208,6 +208,21 @@ test('active PRE-RUN snapshot replays from replay_after, preserves previous answ
   assert.equal(new Set(state.messages.map((message) => message.id)).size, 4)
 })
 
+test('blocks the app injected for the model are never drawn in the conversation', () => {
+  const injected = (text: string, source: string) => ({ injected: { text, source } })
+  const state = hydratePanelSession('session', { status: 'completed', run_id: 'run', sequence: 4, replay_after: 4, messages: [
+    { role: 'user', content: [{ text: 'build the gallery' }, injected('<system-reminder>todo list</system-reminder>', 'strands:todos:injector')] },
+    { role: 'assistant', content: [{ toolUse: { toolUseId: 't1', name: 'editor', input: {} } }] },
+    { role: 'user', content: [{ toolResult: { toolUseId: 't1', status: 'success', content: [{ text: 'ok' }] } },
+      injected('Browser context', 'ron:request-context')] },
+    { role: 'assistant', content: [{ text: 'done' }] },
+  ] })
+  const users = state.messages.filter((message) => message.role === 'user')
+  assert.equal(users.length, 1)
+  assert.deepEqual(users[0]?.parts.map((part) => part.kind === 'text' ? part.text : part.kind), ['build the gallery'])
+  assert.ok(!JSON.stringify(state.messages).includes('injected'))
+})
+
 test('native statuses, retained completed events, recovery and resume inputs hydrate correctly', () => {
   for (const status of ['starting', 'running', 'finishing']) {
     const state = hydratePanelSession('session', { status, run_id: 'run', sequence: 8, replay_after: 8 })

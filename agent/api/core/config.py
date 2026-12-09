@@ -151,18 +151,6 @@ LIVE_TAKEOVER_ENABLED = os.getenv("RON_LIVE_TAKEOVER", "1") != "0"
 AGENT_SCHEDULES_ENABLED = os.getenv("RON_AGENT_SCHEDULES", "1") != "0"
 #: Seconds between checks for due schedules (a run starts at most this long after it is due).
 AGENT_SCHEDULE_TICK_SECONDS = float(os.getenv("RON_AGENT_SCHEDULE_TICK_SECONDS", "30"))
-# --- Run stall watchdog / agent respawn (`core/panel_runtime.py`, wired in `endpoints/chat.py`) ---
-#: No-activity window (seconds) before the watchdog cancels the wedged run and respawns a fresh
-#: agent instance on the same native session (ThreadSessionManager restore + a durable
-#: "[recovery]" user turn). 0 disables the watchdog. Tools emit no events while executing, so a
-#: tool call in flight gets the longer PANEL_RUN_TOOL_STALL_SECONDS window instead.
-PANEL_RUN_STALL_SECONDS = float(os.getenv("PANEL_RUN_STALL_SECONDS", "120"))
-#: Silent-tool-execution window (seconds); must exceed the longest bounded silent tool
-#: (song generation, RON_MUSIC_GENERATION_TIMEOUT=420) so it is never a false positive.
-PANEL_RUN_TOOL_STALL_SECONDS = float(os.getenv("PANEL_RUN_TOOL_STALL_SECONDS", "480"))
-#: Consecutive automatic recoveries (no tool call completed in between) before the run fails with
-#: its error; the session stays open and the next message continues from the saved conversation.
-PANEL_RUN_MAX_RECOVERIES = int(os.getenv("PANEL_RUN_MAX_RECOVERIES", "2"))
 #: Share of the model's real context window at which the native SummarizingConversationManager
 #: compresses the conversation before a model call (its ``compression_threshold``; SDK default 0.7).
 PANEL_CONTEXT_COMPRESSION_THRESHOLD = float(os.getenv("PANEL_CONTEXT_COMPRESSION_THRESHOLD", "0.87"))
