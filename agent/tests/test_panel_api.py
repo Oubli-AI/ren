@@ -414,10 +414,9 @@ def test_opt_in_a2a_native_factory_mount_and_cleanup(monkeypatch):
                 assert card.status_code == 200
                 assert card.json()["name"] == "Ren"
                 assert (await client.get("/config")).json()["features"]["a2a"] is True
-                # Metadata construction never spawns shell. The panel card model (the fixer card,
-                # `RepairService.agent_for` at /a2a/fixer, is built with hosted_tools=False).
+                # Metadata construction never spawns shell: one panel card model. The fixer has no A2A server.
                 assert len(models) == 1 and tools == []
-                assert app.state.fixer_a2a is not None
+                assert len(integrations) == 1
                 for context_id in ("first-context", "second-context"):
                     response = await client.post("/a2a/", json={
                         "jsonrpc": "2.0", "id": context_id, "method": "message/send",

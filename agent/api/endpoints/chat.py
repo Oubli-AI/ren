@@ -423,15 +423,10 @@ def repair_emitter(manager: PanelRuntimeManager):
     return emit
 
 
-async def _create_runtime_agent(*, user_id, session_id, selection, options, runtime_options):
+async def _create_runtime_agent(*, user_id, session_id, selection, options, runtime_options: dict[str, Any]):
     # The manager calls this once per loaded session, never once per HTTP turn.
     # Core tools + tool_catalog (+ think for Perplexity) are composed inside
     # create_panel_agent; nothing is injected here.
-    if selection.get("browser") == "cloud":
-        # `cloud` is pinned only by the Live->Chat takeover (no user-facing selector): the run is
-        # unattended, so tools that wait for a person are cancelled natively instead of pausing it.
-        from agent.api.core.live_takeover import UnattendedRunGuard
-        runtime_options = {**runtime_options, "hooks": [*runtime_options.get("hooks", []), UnattendedRunGuard()]}
     browser = selection.get("browser", default_browser())
     destination = selection.get("destination", "panel")
     if destination == "issue":

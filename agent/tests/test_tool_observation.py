@@ -119,6 +119,21 @@ def test_provenance_reports_vendored_source(tmp_path):
     assert failing["exception_class"] == "KeyError"
 
 
+def test_source_of_a_deprecated_tool_is_its_own_file():
+    """A ``@deprecated`` function (as ``strands_tools.shell`` is) wraps it in Python's warnings module; the
+    recorded source is the tool's own file (``inspect.unwrap``), which is what the fixer reads."""
+    from warnings import deprecated
+
+    @tool
+    @deprecated("use something else")
+    def old_tool(x: str) -> str:
+        """Deprecated stand-in."""
+        return x
+
+    source = tool_observation.tool_source(old_tool)
+    assert source is not None and source["path"].endswith("test_tool_observation.py")
+
+
 def test_revision_import_binds_vendored_module_name(tmp_path):
     """A repaired copy anywhere on disk executes under the vendored module name, so relative
     imports resolve, and the stamp points at the copy; re-importing the library file restores it."""

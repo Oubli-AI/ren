@@ -8,15 +8,14 @@ Pipeline (each piece is a public surface that already exists in this repo):
 
 1. ``ToolRepairTrigger`` (``AfterToolCallEvent``, order 310, after ``ToolObservation``) counts
    ``(tool_name, exception class)`` failures of **every** tool in one live session. At
-   ``RON_TOOL_REPAIR_THRESHOLD`` — or at once for a side-effecting tool or a call whose parameters
-   are not visible — it captures the evidence (tool spec, exact arguments, error, the user's
+   ``RON_TOOL_REPAIR_THRESHOLD`` identical failures it captures the evidence (tool spec, exact arguments, error, the user's
    current request, the surrounding messages, browser target) and **starts one bounded
    investigation** through :class:`RepairService` without awaiting it. Active investigations are
    deduplicated per ``(user, tool)``; cancelled calls, hook retries and the fixer's own tools never
    trigger. No approval is needed to investigate; nothing is applied without approval.
 2. The fixer is one ``create_harness`` agent run in the background by ``RepairService`` (an
-   asyncio task; one per ``(user, tool)``): a ``ModelRouter(FallbackStrategy)`` over the Perplexity
-   chain, the harness built-ins ``shell``/``read``/``write``/``edit`` routed through the SDK
+   asyncio task; one per ``(user, tool)``, streamed with ``Agent.stream_async``): the first
+   ``RON_TOOL_REPAIR_MODELS`` model on Perplexity, the harness built-ins ``shell``/``read``/``write``/``edit`` routed through the SDK
    ``Agent(sandbox=)`` seam (a per-run ``DockerSandbox`` when Docker works, otherwise the SDK local
    environment with real host paths), ``todos``/``environment``, read-only memory search and the
    application tools ``record_demonstration``/``submit_repair``. Its input is the native Agent SOP
@@ -48,12 +47,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 
 from strands import Agent, tool
-from strands.multiagent.a2a._converters import convert_input_to_message
-from strands.hooks import AfterToolCallEvent, HookProvider, HookRegistry
-from strands.models.routing import FallbackStrategy, ModelRouter
+from strands.hooks import AfterToolCallEvent, BeforeToolCallEvent, HookProvider, HookRegistry
 from strands.types.tools import AgentTool
 from strands.vended_plugins.context_injector import ContextInjector, InjectionContext
 from strands_harness import create_harness
@@ -319,10 +316,10 @@ def input_validation_failure(tool: Any, tool_use: dict[str, Any], error: str | N
 
 
 class ToolRepairTrigger(HookProvider):
-    """Start one investigation when a tool keeps failing (or fails once with side effects).
+    """Start one investigation when the same failure of a tool reaches ``RON_TOOL_REPAIR_THRESHOLD``.
 
     ``start`` is the service's non-blocking entry point (``RepairService.investigate``); without it
-    the trigger only records guidance (tests, Live agents without a runtime).
+    the trigger only records the proposal on the agent's state (tests, Live agents without a runtime).
     """
 
     def __init__(self, config_: RepairConfig | None = None, *, start: StartInvestigation | None = None,
@@ -340,11 +337,8 @@ class ToolRepairTrigger(HookProvider):
             return
         outcome = tool_outcome(event)
         _record_context(event.agent, dict(event.tool_use), outcome)
-        from agent.api.core.tool_failure import observe_tool
-
         failed = outcome["status"] != "success" or outcome["exception"] is not None
         if not failed or outcome["cancelled"] or outcome["retry"]:
-            observe_tool(event, outcome, count=None)
             return
         name = outcome["tool_name"]
         if name in NON_REPAIRABLE_TOOLS:
@@ -353,9 +347,8 @@ class ToolRepairTrigger(HookProvider):
         rejected = input_validation_failure(event.selected_tool, tool_use, _error_text(event, outcome))
         if rejected is not None:
             # The body never ran: missing/malformed arguments are a call (model/stream) defect, not a
-            # tool defect. Record it for the agent and the observation span; never count it toward a
-            # repair or start a fixer (a shell fixer for ``shell(command missing)`` repairs nothing).
-            observe_tool(event, outcome, count=None, rejected=rejected)
+            # tool defect. The agent already has the validation error as the tool result; never count
+            # it toward a repair or start a fixer (a shell fixer for ``shell(command missing)`` repairs nothing).
             logger.warning("tool_name=<%s> | %s; no repair investigation", name, rejected)
             return
         kind = target_kind(event.selected_tool)
@@ -363,18 +356,14 @@ class ToolRepairTrigger(HookProvider):
         counts = dict(event.agent.state.get(REPAIR_COUNTS_STATE_KEY) or {})
         counts[key] = int(counts.get(key, 0)) + 1
         event.agent.state.set(REPAIR_COUNTS_STATE_KEY, counts)
-        visible = isinstance(tool_use.get("input"), dict) and bool(tool_use.get("input"))
-        side_effecting = is_side_effecting(name, tool_use.get("input"))
-        # One more call is only ever suggested for an idempotent tool with visible parameters below
-        # the threshold; a side-effecting tool (browser, shell, non-GET request) is never repeated
-        # on the live environment: the investigation starts at the first failure.
-        if counts[key] < self.config.threshold and visible and not side_effecting:
-            observe_tool(event, outcome, count=counts[key], escalate=False)
+        # The agent gets the error as the tool result and may adjust and retry (Strands "Agent loop": a failed
+        # tool goes back to the model "as an error result"); the same failure again starts the fixer.
+        if counts[key] < self.config.threshold:
             return
+        side_effecting = is_side_effecting(name, tool_use.get("input"))
         existing = event.agent.state.get(REPAIR_REQUEST_STATE_KEY) or {}
-        observe_tool(event, outcome, count=counts[key], escalate=True, side_effecting=side_effecting)
         if existing.get("tool_name") == name and existing.get("status") in ("investigating", "approval"):
-            return  # one investigation per tool at a time; the result updates the guidance
+            return  # one investigation per tool at a time
         from agent.api.core.panel_tools import current_request_text
 
         spec = getattr(event.selected_tool, "tool_spec", None)
@@ -611,17 +600,6 @@ def browser_server_env(user_id: str) -> dict[str, str]:
     if not dirs:
         return {}
     return {"PYTHONPATH": os.pathsep.join(str(path) for path in dirs)}
-
-
-def adapt_tool(user_id: str, tool: AgentTool) -> AgentTool:
-    """Wrap ``tool`` with this user's active adapter revision, if one exists (idempotent)."""
-    if isinstance(tool, _AdaptedTool):
-        return tool
-    found = active_adapter_file(user_id, tool.tool_name)
-    if found is None:
-        return tool
-    path, revision = found
-    return _AdaptedTool(tool, load_adapter(path), revision)
 
 
 def revision_resolver(user_id: str) -> Callable[[str, Path], Path | None]:
@@ -962,59 +940,50 @@ def load_adapter(path: Path) -> Any:
     return module
 
 
-class _AdaptedTool(AgentTool):
-    """A user's repaired call boundary around ANY registered tool (incl. MCP/browser tools).
+class RepairAdapter(HookProvider):
+    """Applies this user's approved ``adapter`` revision through Strands' tool-call hooks.
 
-    ``transform_input(input: dict) -> dict`` runs before the wrapped tool; ``transform_result``
-    ``(result: dict, input: dict) -> dict`` runs on its final tool result. Both may be sync or
-    async. The wrapped tool is untouched, so other users and the shared server are unaffected.
+    ``transform_input(input: dict) -> dict`` rewrites ``BeforeToolCallEvent.tool_use`` ("Modify tool parameters
+    before execution") and ``transform_result(result: dict, input: dict) -> dict`` rewrites
+    ``AfterToolCallEvent.result`` ("Modify the tool result"), both writable in the SDK (``hooks/events.py``) and
+    honoured on the foreground and background tool paths (``tools/executors/_executor.py``). Either may be sync or
+    async. The active revision is read at call time, so Approve and Roll back take effect on the next tool call;
+    other users and the shared tool are unaffected.
     """
 
-    def __init__(self, wrapped: AgentTool, adapter: Any, revision: str) -> None:
+    def __init__(self, user_id: str) -> None:
         super().__init__()
-        self.wrapped, self.adapter, self.revision = wrapped, adapter, revision
-        if wrapped.is_dynamic:
-            self.mark_dynamic()
+        self.user_id = user_id
+        self._loaded: dict[tuple[Path, str], Any] = {}
 
-    @property
-    def tool_name(self) -> str:
-        return self.wrapped.tool_name
+    @override
+    def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
+        registry.add_callback(BeforeToolCallEvent, self.before_tool_call)
+        registry.add_callback(AfterToolCallEvent, self.after_tool_call)
 
-    @property
-    def tool_spec(self):
-        return self.wrapped.tool_spec
+    def _active(self, tool_name: str) -> Any | None:
+        found = active_adapter_file(self.user_id, tool_name)
+        if found is None:
+            return None
+        if found not in self._loaded:
+            self._loaded[found] = load_adapter(found[0])
+        return self._loaded[found]
 
-    @property
-    def tool_type(self) -> str:
-        return self.wrapped.tool_type
+    async def before_tool_call(self, event: BeforeToolCallEvent) -> None:
+        transform = getattr(self._active(event.tool_use["name"]), "transform_input", None)
+        if transform is None:
+            return
+        value = transform(dict(event.tool_use["input"] or {}))
+        use = event.tool_use.copy()
+        use["input"] = await value if asyncio.iscoroutine(value) else value
+        event.tool_use = use
 
-    async def _call(self, name: str, *args: Any) -> Any:
-        hook = getattr(self.adapter, name, None)
-        if hook is None:
-            return args[0]
-        value = hook(*args)
-        return await value if asyncio.iscoroutine(value) else value
-
-    async def stream(self, tool_use, invocation_state, **kwargs):
-        from contextlib import aclosing
-
-        from strands.types._events import ToolResultEvent
-
-        use: Any = dict(tool_use)
-        use["input"] = await self._call("transform_input", dict(use.get("input") or {}))
-        async with aclosing(self.wrapped.stream(use, invocation_state, **kwargs)) as stream:
-            async for event in stream:
-                if not hasattr(self.adapter, "transform_result"):
-                    yield event
-                    continue
-                if isinstance(event, ToolResultEvent):
-                    original: Any = event["tool_result"]
-                    adapted = await self._call("transform_result", dict(original), use["input"])
-                    yield ToolResultEvent(adapted, exception=event.exception)
-                elif isinstance(event, dict) and "toolUseId" in event and "status" in event and "tool_result" not in event:
-                    yield await self._call("transform_result", dict(event), use["input"])
-                else:
-                    yield event
+    async def after_tool_call(self, event: AfterToolCallEvent) -> None:
+        transform = getattr(self._active(event.tool_use["name"]), "transform_result", None)
+        if transform is None:
+            return
+        value = transform(dict(event.result), event.tool_use["input"])
+        event.result = await value if asyncio.iscoroutine(value) else value
 
 
 def _with_hosted_tools(model: Any, hosted: list[dict[str, Any]]) -> Any:
@@ -1031,7 +1000,7 @@ def _with_hosted_tools(model: Any, hosted: list[dict[str, Any]]) -> Any:
     return model
 
 
-def build_fixer(run: RepairRun, *, models: Sequence[str], effort: str | None = DEFAULT_FIXER_EFFORT,
+def build_fixer(run: RepairRun, *, model_id: str, effort: str | None = DEFAULT_FIXER_EFFORT,
                 build_model: Callable[..., Any] | None = None,
                 sandbox_factory: Callable[[RepairRun], tuple[Any, str]] | None = None,
                 hosted_tools: Sequence[str] | None = None, a2a_agents: Sequence[str] | None = None,
@@ -1050,10 +1019,8 @@ def build_fixer(run: RepairRun, *, models: Sequence[str], effort: str | None = D
 
     builder = build_model or panel_agent.build_model
     # Reasoning effort is configured on the PerplexityResponsesModel instance (``reasoning.effort``);
-    # ``create_harness`` ignores ``effort`` for prebuilt Model/ModelRouter instances by design.
-    hosted = fixer_hosted_tools(hosted_tools)
-    router = ModelRouter([_with_hosted_tools(builder("perplexity", model_id, effort, hosted_tools=False), hosted)
-                          for model_id in models], strategy=FallbackStrategy())
+    # ``create_harness`` ignores ``effort`` for a prebuilt Model instance by design.
+    model = _with_hosted_tools(builder("perplexity", model_id, effort, hosted_tools=False), fixer_hosted_tools(hosted_tools))
     run.workspace.mkdir(parents=True, exist_ok=True)
     for folder in ("files", "adapter", "server", "tests"):
         (run.workspace / folder).mkdir(exist_ok=True)
@@ -1064,7 +1031,7 @@ def build_fixer(run: RepairRun, *, models: Sequence[str], effort: str | None = D
     if a2a is not None:
         tools.extend(a2a.tools)  # the provider vends plain AgentTools (not an SDK ToolProvider)
     return create_harness(
-        model=router, instructions=FIXER_PROMPT + MEMORY_PROTOCOL, tools=tools,
+        model=model, instructions=FIXER_PROMPT + MEMORY_PROTOCOL, tools=tools,
         builtin_tools={
             "*": False,
             "shell": True,
@@ -1176,14 +1143,9 @@ class Investigation:
     state: str = "investigating"          # investigating -> approval | done
     result: dict[str, Any] | None = None
     task: asyncio.Task[dict[str, Any]] | None = None
-    #: The create_harness fixer the A2A server built for this context (``agent_for``).
+    #: The create_harness fixer of this run (``build_fixer``), streamed in this process.
     fixer: Agent | None = None
     started_at: str = field(default_factory=_now)
-
-    @property
-    def context_id(self) -> str:
-        """The A2A ``context_id`` this repair's fixer is served under at ``/a2a/fixer``."""
-        return f"repair-{self.run.revision}"
 
     def summary(self) -> dict[str, Any]:
         manifest = self.run.manifest
@@ -1209,15 +1171,11 @@ class RepairService:
     applied without it.
     """
 
-    def __init__(self, config_: RepairConfig | None = None, *, fixer_url: str | None = None,
-                 reload_live_sessions: Callable[..., Any] | None = None,
-                 client_config: Any | None = None) -> None:
+    def __init__(self, config_: RepairConfig | None = None, *,
+                 reload_live_sessions: Callable[..., Any] | None = None) -> None:
         self.config = config_ or RepairConfig.from_env()
-        self._fixer_url = fixer_url
-        self._client_config = client_config  # a2a ClientConfig (tests inject an ASGI httpx client)
         self._reload_live_sessions = reload_live_sessions
         self._by_key: dict[tuple[str, str], Investigation] = {}
-        self._by_context: dict[str, Investigation] = {}
         self._results: dict[tuple[str, str], dict[str, Any]] = {}
         self._slots = asyncio.Semaphore(max(1, self.config.max_concurrent))
         self._emit: Callable[[str, str, dict[str, Any]], Any] | None = None
@@ -1229,44 +1187,6 @@ class RepairService:
     def bind_emitter(self, emit: Callable[[str, str, dict[str, Any]], Any]) -> None:
         """``emit(user_id, session_id, payload)`` delivers repair events to the originating session."""
         self._emit = emit
-
-    @property
-    def fixer_url(self) -> str:
-        if self._fixer_url:
-            return self._fixer_url
-        from agent.api.core.a2a_tools import panel_a2a_url
-
-        return f"{panel_a2a_url()}/fixer"
-
-    def agent_for(self, context_id: str) -> Agent:
-        """``A2AServer(agent_factory=)`` for ``/a2a/fixer``: the real ``create_harness`` fixer.
-
-        A registered ``repair-<rev>`` context gets that repair's fixer; the server's own
-        ``__agent_card__`` construction gets an unconfigured fixer for the card. Any other context
-        is refused, so a caller cannot open a fixer that Ron did not start.
-        """
-        investigation = self._by_context.get(context_id)
-        if investigation is None:
-            if context_id != "__agent_card__":
-                raise LookupError(f"No repair is registered for A2A context {context_id!r}")
-            from strands.sandbox.not_a_sandbox_local_environment import NotASandboxLocalEnvironment
-
-            card_run = RepairRun(user_id="__card__", session_id="__card__", tool_name="__card__", revision="card",
-                                 workspace=config.SESSION_STORAGE_DIR / "repairs" / "_card", manifest={"target_kind": "other"})
-            return build_fixer(card_run, models=self.config.models, effort=self.config.effort, build_model=self.build_model,
-                               hosted_tools=self.config.hosted_tools, a2a_agents=self.config.a2a_agents,
-                               sandbox=(NotASandboxLocalEnvironment(), "local"))
-        investigation.fixer = build_fixer(investigation.run, models=self.config.models, effort=self.config.effort,
-                                          build_model=self.build_model, sandbox_factory=self.sandbox_factory,
-                                          hosted_tools=self.config.hosted_tools, a2a_agents=self.config.a2a_agents)
-        return investigation.fixer
-
-    def client(self) -> Any:
-        """The SDK's native A2A client (``A2AAgent``) for the fixer endpoint."""
-        from agent.api.core.panel_a2a import create_panel_a2a_client
-
-        return create_panel_a2a_client(self.fixer_url, timeout=max(60, int(self.config.timeout_s)),
-                                       client_config=self._client_config)
 
     def trigger(self, *, browser: str | None = None, user_id: str | None = None, session_id: str | None = None) -> ToolRepairTrigger:
         """The hook to register on an agent (Chat agents carry ids in ``trace_attributes``; Live passes them)."""
@@ -1312,7 +1232,6 @@ class RepairService:
                             request, evidence.kind)
         investigation = Investigation(run=run, evidence=evidence)
         self._by_key[key] = investigation
-        self._by_context[investigation.context_id] = investigation
         source_agent.state.set(REPAIR_REQUEST_STATE_KEY, {
             **(source_agent.state.get(REPAIR_REQUEST_STATE_KEY) or {}), "tool_name": evidence.tool_name,
             "status": "investigating", "revision": run.revision,
@@ -1363,7 +1282,7 @@ class RepairService:
         if investigation is None or investigation.task is None or investigation.task.done():
             raise LookupError(f"No running repair of {tool_name!r} for this user")
         if investigation.fixer is not None:
-            investigation.fixer.cancel()  # native: the A2A task ends at the next safe point
+            investigation.fixer.cancel()  # native Agent.cancel(): the run stops at the next safe point
         investigation.task.cancel()
         return investigation.summary()
 
@@ -1374,17 +1293,17 @@ class RepairService:
             raise LookupError(f"No repair of {tool_name!r} is waiting for approval")
         investigation.state = "done"
         investigation.run.manifest["status"] = "declined"
-        self._guide(investigation, "declined")
+        self._record_state(investigation)
         return investigation.summary()
 
     async def applied(self, user_id: str, tool_name: str, rev: str) -> None:
-        """``/activate`` succeeded: tell the originating agent to call the tool again."""
+        """``/activate`` succeeded: the revision is live; agents learn it once from ``revision_notice``."""
         investigation = self._by_key.get((user_id, _tool_key(tool_name)))
         if investigation is None or investigation.run.revision != rev:
             return
         investigation.state = "done"
         investigation.run.manifest["status"] = "active"
-        self._guide(investigation, "confirm")
+        self._record_state(investigation)
 
     async def shutdown(self) -> None:
         tasks = [inv.task for inv in self._by_key.values() if inv.task is not None and not inv.task.done()]
@@ -1404,19 +1323,17 @@ class RepairService:
         except Exception:
             logger.exception("revision=<%s> | repair event delivery failed", investigation.run.revision)
 
-    def _guide(self, investigation: Investigation, phase: str, summary: str | None = None) -> None:
-        from agent.api.core.tool_failure import note_repair
-
+    def _record_state(self, investigation: Investigation) -> None:
+        """Keep the originating agent's repair request in step (one investigation per tool at a time)."""
         agent = investigation.evidence.agent
         if agent is None:
             return
         try:
-            note_repair(agent, investigation.run.tool_name, phase=phase, revision=investigation.run.revision, summary=summary)
             agent.state.set(REPAIR_REQUEST_STATE_KEY, {**(agent.state.get(REPAIR_REQUEST_STATE_KEY) or {}),
                                                        "tool_name": investigation.run.tool_name, "status": investigation.state,
                                                        "revision": investigation.run.revision})
         except Exception:
-            logger.exception("revision=<%s> | guidance update failed", investigation.run.revision)
+            logger.exception("revision=<%s> | repair state update failed", investigation.run.revision)
 
     def _result(self, run: RepairRun) -> dict[str, Any]:
         manifest = run.manifest
@@ -1433,7 +1350,7 @@ class RepairService:
                 await write_manifest(run.user_id, run.manifest)
                 await self._notify(investigation, {"investigating": {"kind": run.manifest.get("target_kind"), "count": evidence.count,
                                                                       "exception_class": evidence.exception_class}})
-                self._guide(investigation, "investigating")
+                self._record_state(investigation)
                 diagnosis = None
                 try:
                     from agent.api.core import panel_agent
@@ -1446,21 +1363,18 @@ class RepairService:
                 failing_use = {"toolUseId": evidence.tool_use.get("toolUseId"), "input": evidence.tool_use.get("input", {})}
                 context = select_context_examples(evidence.messages, run.tool_name, exclude_tool_use_id=evidence.failing_tool_use_id)
                 task_text = await asyncio.to_thread(sop_task, run, request, failing_use, context, diagnosis, sop_prompt=self.sop_prompt)
-                logger.warning("tool_name=<%s>, revision=<%s>, fixer=<%s> | sending repair to fixer over A2A",
-                               run.tool_name, run.revision, self.fixer_url)
-                fixer = self.client()
+                fixer = await asyncio.to_thread(
+                    build_fixer, run, model_id=self.config.models[0], effort=self.config.effort, build_model=self.build_model,
+                    sandbox_factory=self.sandbox_factory, hosted_tools=self.config.hosted_tools, a2a_agents=self.config.a2a_agents)
+                investigation.fixer = fixer
+                logger.warning("tool_name=<%s>, revision=<%s> | fixer started", run.tool_name, run.revision)
 
                 async def drive() -> None:
-                    # Native A2A: one message in this repair's context; the server's agent_factory
-                    # builds the create_harness fixer for it and streams the task back.
-                    message = convert_input_to_message(task_text)
-                    message.context_id = investigation.context_id
-                    async with fixer._get_a2a_client() as client:
-                        async for event in client.send_message(message):
-                            await self._notify(investigation, {"a2a": _a2a_event(event)})
-                            state = _a2a_state(event)
-                            if state in ("failed", "rejected"):
-                                run.manifest.setdefault("summary", "The fixer's A2A task failed.")
+                    # The documented streaming call (Strands "Async iterators"): an error from the fixer's
+                    # model is raised here and stored by name below. The final AgentResult is not forwarded.
+                    async for event in fixer.stream_async(task_text):
+                        if "result" not in event:
+                            await self._notify(investigation, {"event": event})
 
                 await asyncio.wait_for(drive(), timeout=self.config.timeout_s)
                 if not run.submitted:
@@ -1475,7 +1389,6 @@ class RepairService:
         finally:
             run.manifest.setdefault("demonstrations", run.demonstrations)
             run.manifest["sandbox"] = run.sandbox
-            self._by_context.pop(investigation.context_id, None)
             if investigation.fixer is not None:
                 investigation.fixer.cancel()
                 try:
@@ -1492,8 +1405,7 @@ class RepairService:
         self._results[(run.user_id, run.tool_name)] = result
         status = run.manifest.get("status")
         investigation.state = "approval" if status == "verified" else "done"
-        phase = {"verified": "approval", "cancelled": "failed"}.get(str(status), "failed")
-        self._guide(investigation, phase, result.get("summary"))
+        self._record_state(investigation)
         logger.warning("tool_name=<%s>, revision=<%s>, status=<%s> | repair finished", run.tool_name, run.revision, status)
         await self._notify(investigation, {"approval" if status == "verified" else "ready": result})
         return result
@@ -1534,33 +1446,6 @@ class RepairService:
 async def _maybe_await(value: Any) -> None:
     if asyncio.iscoroutine(value) or asyncio.isfuture(value):
         await value
-
-
-def _a2a_state(event: Any) -> str | None:
-    """Task state of one A2A client event (``(Task, update)`` tuple or ``Message``)."""
-    if isinstance(event, tuple) and len(event) == 2:
-        task, update = event
-        status = getattr(update, "status", None) or getattr(task, "status", None)
-        state = getattr(status, "state", None)
-        return getattr(state, "value", None) if state is not None else None
-    return None
-
-
-def _a2a_event(event: Any) -> dict[str, Any]:
-    """Compact JSON view of one A2A client event for the panel's Repair chain."""
-    def text(parts: Any) -> str:
-        return "".join(getattr(getattr(part, "root", part), "text", "") or "" for part in parts or [])
-
-    if isinstance(event, tuple) and len(event) == 2:
-        task, update = event
-        artifact = getattr(update, "artifact", None)
-        if artifact is not None:
-            return {"kind": "artifact", "task_id": task.id, "text": text(artifact.parts)}
-        status = getattr(update, "status", None) or task.status
-        message = getattr(status, "message", None)
-        return {"kind": "status", "task_id": task.id, "state": _a2a_state(event),
-                "text": text(message.parts) if message is not None else ""}
-    return {"kind": "message", "text": text(getattr(event, "parts", None))}
 
 
 # --- Activate / rollback ------------------------------------------------------------------
@@ -1693,11 +1578,11 @@ def revision_notice(user_id: str) -> ContextInjector:
 __all__ = [
     "ADAPTER_HOOKS", "DEFAULT_FIXER_EFFORT", "DEFAULT_FIXER_MODELS", "FIXER_HOSTED_NAMES", "FIX_TYPES",
     "fixer_a2a_provider", "fixer_hosted_tools", "MCP_SERVER_PACKAGE", "REPAIR_KINDS", "TARGET_KINDS", "active_adapter_file",
-    "active_server_dirs", "adapt_tool", "browser_server_env", "fixer_sources", "load_adapter", "mcp_server_package_dir",
+    "active_server_dirs", "browser_server_env", "fixer_sources", "load_adapter", "mcp_server_package_dir",
     "target_kind", "validate_adapter_source", "REPAIR_CONTEXT_STATE_KEY", "REPAIR_COUNTS_STATE_KEY", "REPAIR_HOOK_ORDER", "REPAIR_NOTICES_STATE_KEY",
     "REPAIR_REQUEST_STATE_KEY", "REVISION_STATUSES", "RepairConfig", "RepairRun", "RepairService", "RepairEvidence",
     "Investigation", "NON_REPAIRABLE_TOOLS", "approval_token", "artifact_digest", "fixer_paths", "sandbox_run_args",
-    "RevisionConflict", "SOP_NAME", "ToolRepairTrigger", "activate", "active_revision_file", "build_fixer", "sop_parameters", "sop_task",
+    "RepairAdapter", "RevisionConflict", "SOP_NAME", "ToolRepairTrigger", "activate", "active_revision_file", "build_fixer", "sop_parameters", "sop_task",
     "create_sandbox", "destroy_sandbox", "diagnose", "is_side_effecting", "list_repairs", "materialize_revision", "pending_proposal",
     "read_active", "read_manifest", "repair_storage", "restore_active_markers", "revision_notice", "revision_notice_render", "revision_resolver",
     "rollback", "route_fix", "select_context_examples", "write_manifest",

@@ -37,30 +37,6 @@ TAKEOVER_PROMPT = (
 )
 
 
-#: Ron's own fixer endpoint. Agents never message it (the investigation starts from the tool hook);
-#: an unattended run that tries anyway is cancelled so it cannot park on an approval nobody answers.
-FIXER_PATH = "/a2a/fixer"
-
-
-class UnattendedRunGuard:
-    """Native ``BeforeToolCallEvent`` cancel of a message to the fixer from a takeover run (part of the fixer).
-
-    ``ask_user`` is left to the SDK: it interrupts, and the thread waits until the user answers. The SDK writes
-    ``cancel_tool`` into the tool result. Registered as a hook on takeover agents only.
-    """
-
-    def register_hooks(self, registry: Any, **_: Any) -> None:
-        from strands.hooks.events import BeforeToolCallEvent
-
-        registry.add_callback(BeforeToolCallEvent, self.before_tool_call)
-
-    def before_tool_call(self, event: Any) -> None:
-        inputs = event.tool_use.get("input") or {}
-        if event.tool_use.get("name") == "a2a_send_message" and FIXER_PATH in str(inputs.get("target_agent_url", "")):
-            event.cancel_tool = ("The tool fixer is not a conversational peer: failures are investigated automatically "
-                                 "and the user decides in the panel. Do not retry the failed tool; report it in your summary.")
-
-
 def pending_work(messages: list[dict[str, Any]]) -> bool:
     """True when the thread's last recorded step is unfinished work.
 

@@ -57,10 +57,8 @@ async def lifespan(app: FastAPI):
     app.state.issue_agents = IssueAgentRuntime()
     app.state.panel_runtime = manager
     app.state.panel_a2a = None
-    app.state.fixer_a2a = None
-    # Per-user tool repair (CAT-50/51): a tool failure makes RepairService send the repair over native
-    # A2A to /a2a/fixer, whose A2AServer builds the create_harness fixer for that context. The live
-    # objects are handed over here, never re-imported.
+    # Per-user tool repair (CAT-50/51): a tool failure makes RepairService run the create_harness fixer in this
+    # process (Agent.stream_async). The live objects are handed over here, never re-imported.
     from agent.api.core.tool_repair import RepairService
     from agent.api.endpoints.tool_repairs import reload_live_sessions
 
@@ -92,15 +90,6 @@ async def lifespan(app: FastAPI):
             selection = default_selection()
             previous = list(app.routes)
             try:
-                # /a2a/fixer is mounted before /a2a so the longer prefix wins.
-                if repairs.config.enabled:
-                    try:
-                        fixer = await asyncio.to_thread(create_panel_a2a_server, agent_factory=repairs.agent_for,
-                                                        http_url=repairs.fixer_url)
-                        app.state.fixer_a2a = fixer
-                        mount_panel_a2a(app, fixer, enabled=True, path="/a2a/fixer")
-                    except Exception:
-                        logging.getLogger(__name__).exception("A2A: the tool fixer server could not start")
                 if selection is None:
                     logging.getLogger(__name__).warning("A2A: no provider configured; the panel A2A server is unavailable")
                 else:
@@ -156,15 +145,12 @@ async def lifespan(app: FastAPI):
             try:
                 if app.state.panel_a2a is not None:
                     await app.state.panel_a2a.aclose()
-                if app.state.fixer_a2a is not None:
-                    await app.state.fixer_a2a.aclose()
                 await harness_a2a_host.aclose()
             finally:
                 for route in mounted_routes:
                     app.routes.remove(route)
                 app.state.panel_runtime = None
                 app.state.panel_a2a = None
-                app.state.fixer_a2a = None
 
 
 app = FastAPI(title="Ron Browser API", version="4.0.0", lifespan=lifespan)
