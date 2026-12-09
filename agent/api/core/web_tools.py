@@ -3,7 +3,7 @@
 Exa (``exa_search``, ``exa_get_contents``) and Bright Data (``bright_data``) are the tools strands_tools vends, which
 read their own keys. ``places_search`` finds places on Google Maps through Apify (``core/web_search.apify_places``,
 ``APIFY_TOKEN``), for local stores and businesses. Apify's hosted MCP server (``APIFY_MCP_URL``, ``APIFY_TOKEN`` as its
-bearer) is a process-wide Strands ``MCPClient``, its tools prefixed ``apify_`` (``apify_search-actors``,
+bearer) is a Strands ``MCPClient`` each agent owns, its tools prefixed ``apify_`` (``apify_search-actors``,
 ``apify_call-actor``, one tool per Actor in the URL). Firecrawl's hosted MCP server
 (https://mcp.firecrawl.dev/v2/mcp-oauth) signs in with OAuth: FastMCP's ``OAuth`` is the client's ``auth_provider``, its
 tokens kept on disk, and its tools are prefixed ``firecrawl_``. Each provider joins only where its key (for Firecrawl,
@@ -15,11 +15,14 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from collections.abc import Callable
+
 from strands import tool
+from strands.tools.mcp import MCPClient, ToolFilters
+from strands.tools.mcp.mcp_tasks import DEFAULT_TASK_CONFIG
 from strands.types.tools import AgentTool
 
 from agent.api.core import config as app_config
-from agent.api.core.hosted_mcp import HostedMCP
 from agent.api.core.brave_search import FeedLocation
 from agent.api.core.web_search import WebSearchError, apify_places
 
@@ -48,13 +51,11 @@ apify_search-actors finds an Actor, apify_fetch-actor-details gives its input sc
 (results: apify_get-actor-run, apify_get-dataset-items). Apify's other tools (each listed Actor's own tool, runs,
 storage, tasks, schedules, builds, versions, the Apify API) load once with tool_catalog(action="load", name="{APIFY_SERVER}")."""
 
-_apify = HostedMCP(APIFY_PREFIX, tool_filters={"allowed": list(APIFY_CORE_TOOLS)})
 FIRECRAWL_PREFIX = "firecrawl"
-_firecrawl = HostedMCP(FIRECRAWL_PREFIX)
 
 
 def is_web_tool(name: str) -> bool:
-    """True for a tool ``web_tools()`` gives."""
+    """True for a tool ``web_tools()`` or ``hosted_web_clients()`` gives."""
     return (
         name in EXA_TOOL_NAMES or name in BRIGHT_DATA_TOOL_NAMES or name in APIFY_TOOL_NAMES
         or name.startswith((f"{APIFY_PREFIX}_", f"{FIRECRAWL_PREFIX}_"))
@@ -128,15 +129,8 @@ def firecrawl_sign_in() -> None:
     asyncio.run(sign_in())
 
 
-def firecrawl_tools() -> list[AgentTool]:
-    """Firecrawl's MCP tools from the process-wide client (``HostedMCP``); none unless ``RON_FIRECRAWL_MCP=1``."""
-    if not app_config.FIRECRAWL_MCP:
-        return []
-    return _firecrawl.tools(app_config.FIRECRAWL_MCP_URL, auth=_firecrawl_oauth())
-
-
 def web_tools() -> list[AgentTool]:
-    """Exa, Bright Data, Apify (``places_search`` and its MCP server) and Firecrawl, each where its key is set."""
+    """Exa, Bright Data and ``places_search``, each where its key is set (the hosted servers: ``hosted_web_clients``)."""
     tools: list[AgentTool] = []
     if app_config.EXA_API_KEY:
         from strands_tools import exa
@@ -146,8 +140,30 @@ def web_tools() -> list[AgentTool]:
         from strands_tools import bright_data
 
         tools.append(bright_data.bright_data)
-    tools.extend(hosted_web_tools())
+    if app_config.APIFY_TOKEN:
+        tools.append(places_search)
     return tools
+
+
+def hosted_web_clients(left_out: ToolFilters | None = None) -> list[MCPClient]:
+    """Apify's core tools (``APIFY_CORE_TOOLS``) and Firecrawl, each where its key is set, as unstarted ``MCPClient``s
+    for an agent's ``tools``: the agent opens and closes each one, and a server that can't be reached leaves its tools
+    out (``continue_on_error``, mcp_client.py: "a connection failure ... yields no tools instead of raising").
+    ``left_out``'s ``rejected`` leaves out the tools it matches (``ToolFilters``)."""
+    clients: list[MCPClient] = []
+    rejected: ToolFilters = {"rejected": left_out["rejected"]} if left_out and "rejected" in left_out else {}
+    if app_config.APIFY_TOKEN and app_config.APIFY_MCP_URL:
+        clients.append(MCPClient(
+            url=app_config.APIFY_MCP_URL, headers={"Authorization": f"Bearer {app_config.APIFY_TOKEN}"},
+            prefix=APIFY_PREFIX, tasks_config=DEFAULT_TASK_CONFIG, continue_on_error=True,
+            tool_filters={"allowed": list(APIFY_CORE_TOOLS), **rejected},
+        ))
+    if app_config.FIRECRAWL_MCP:
+        clients.append(MCPClient(
+            url=app_config.FIRECRAWL_MCP_URL, auth_provider=_firecrawl_oauth(), prefix=FIRECRAWL_PREFIX,
+            tasks_config=DEFAULT_TASK_CONFIG, continue_on_error=True, tool_filters=rejected,
+        ))
+    return clients
 
 
 def apify_server_config() -> dict[str, dict[str, object]]:
@@ -158,11 +174,9 @@ def apify_server_config() -> dict[str, dict[str, object]]:
                            "headers": {"Authorization": f"Bearer {app_config.APIFY_TOKEN}"}}}
 
 
-def apify_client_factory() -> Any:
+def apify_client_factory() -> Callable[[], MCPClient]:
     """Factory for an unstarted ``MCPClient`` on Apify's server: its tools under ``apify_``, minus the core ones every
     agent already has (``APIFY_CORE_TOOLS``), so staging it adds only the others."""
-    from strands.tools.mcp import MCPClient
-    from strands.tools.mcp.mcp_tasks import DEFAULT_TASK_CONFIG
 
     def factory() -> MCPClient:
         return MCPClient(url=str(app_config.APIFY_MCP_URL), headers={"Authorization": f"Bearer {app_config.APIFY_TOKEN}"},
@@ -171,13 +185,3 @@ def apify_client_factory() -> Any:
 
     return factory
 
-
-def hosted_web_tools() -> list[AgentTool]:
-    """Apify (``places_search`` and its MCP server) and Firecrawl, each where its key is set."""
-    tools: list[AgentTool] = []
-    if app_config.APIFY_TOKEN:
-        tools.append(places_search)
-        if app_config.APIFY_MCP_URL:
-            tools.extend(_apify.tools(app_config.APIFY_MCP_URL, app_config.APIFY_TOKEN))
-    tools.extend(firecrawl_tools())
-    return tools

@@ -22,7 +22,7 @@ from agent.api.core.brave_tools import (
 )
 from agent.api.core.live_tools import live_host_tools
 from agent.api.core.panel_agent import PROJECT_TOOLS_DIR
-from agent.api.core.panel_tools import CORE_TOOL_NAMES, RESEARCH_TOOL_NAMES, build_core_tools
+from agent.api.core.panel_tools import CORE_TOOL_NAMES, build_core_tools
 from agent.tests.test_discover import (
     DISCUSSION,
     IMAGE,
@@ -113,7 +113,6 @@ def test_brave_tools_exports_all_seven_tools(monkeypatch):
         "brave_rich_answer",
     )
     assert set(BRAVE_TOOL_NAMES) <= set(CORE_TOOL_NAMES)
-    assert set(BRAVE_TOOL_NAMES) <= set(RESEARCH_TOOL_NAMES)
 
 
 def test_brave_vertical_search_tools_return_normalized_results(brave_client_fixture):

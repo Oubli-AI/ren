@@ -43,8 +43,9 @@ from strands.models import Model
 from strands.multiagent import Fixed
 from strands.multiagent.base import MultiAgentResult, NodeResult
 from strands.session import SnapshotSessionManager
-from strands.tools.mcp import MCPServerConfig
+from strands.tools.mcp import MCPClient, MCPServerConfig
 from strands.types.content import ContentBlock
+from strands.types.tools import AgentTool
 from strands.types.exceptions import StorageError
 from strands.types.session import encode_bytes_values
 from strands.vended_plugins.skills import Skill
@@ -55,7 +56,7 @@ from strands_harness import create_harness
 
 from agent.api.core import config as app_config
 from agent.api.core.brave_tools import brave_tools
-from agent.api.core.context_agent import OPENCODE_BUILD, Application, computer_tools, register_application_tool
+from agent.api.core.context_agent import OPENCODE_BUILD, Application, computer_client, register_application_tool
 from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
 from agent.api.core.grid import GRID_JSON, GRID_MARKDOWN, grid_block_html, grid_from_json
 from agent.api.core.media_understanding import EMBED_TABS_MARKDOWN, markdown_to_html
@@ -71,10 +72,10 @@ from agent.api.core.panel_agent import (
 from agent.api.core.panel_storage import get_user_session_storage
 from agent.api.core.panel_tools import installed_http_request
 from agent.api.core.render_ui_tool import render_workflow, workflow_block_html, workflow_graph
-from agent.api.core.ren_mcp import local_computer_tools, local_prompt_section
+from agent.api.core.ren_mcp import local_computer_clients, local_prompt_section
 from agent.api.core.threads import owner_uuid
 from agent.api.core.user_steering import ROOT, SUBAGENT, Steer, UserSteering, node_changes
-from agent.api.core.web_tools import hosted_web_tools
+from agent.api.core.web_tools import hosted_web_clients, places_search
 
 logger = logging.getLogger(__name__)
 
@@ -272,12 +273,15 @@ def build_squad_agent(
         repetitive_handoff_detection_window=8,
         repetitive_handoff_min_unique_agents=3,
     )
-    tools = [graph, swarm, *brave_tools(), *hosted_web_tools(), installed_http_request(), *connection_tools(user_id),
-             *local_computer_tools()]
+    tools: list[AgentTool | MCPClient] = [
+        graph, swarm, *brave_tools(), *([places_search] if app_config.APIFY_TOKEN else []), *hosted_web_clients(),
+        installed_http_request(), *connection_tools(user_id), *local_computer_clients()]
     if outcome in REPORT_OUTCOMES:
         tools.append(render_workflow)
     if outcome in BUILD_OUTCOMES:
-        tools.extend(computer_tools())
+        computer = computer_client()
+        if computer is not None:
+            tools.append(computer)
         tools.append(register_application_tool(user_id, on_application))
     outcome_note = build_note(outcome, user_id) if outcome in BUILD_OUTCOMES else OUTCOME_FILES[outcome]
     # Parsed skills, so a child the graph or swarm builds can use the ``skills`` tool it inherits.

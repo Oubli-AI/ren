@@ -133,7 +133,7 @@ def test_the_phone_is_in_the_catalog_and_the_prompt_only_when_a_hub_is_set(monke
 def test_the_users_computer_is_in_the_catalog_and_the_prompts_only_when_a_hub_is_set(monkeypatch):
     monkeypatch.delenv("REN_HUB_URL", raising=False)
     assert ren_mcp.local_server_config() == {}
-    assert ren_mcp.local_computer_tools() == []
+    assert ren_mcp.local_computer_clients() == []
     assert ren_mcp.local_prompt_section() == ""
 
     monkeypatch.setenv("REN_HUB_URL", "wss://hub.example/hub/")
@@ -178,7 +178,11 @@ def test_agents_built_without_the_catalog_get_only_the_computers_tools_from_the_
     monkeypatch.setenv("REN_HUB_URL", f"ws://127.0.0.1:{port}/hub")
     monkeypatch.setenv("REN_HUB_TOKEN", "desk-token")
     try:
-        assert [tool.tool_name for tool in ren_mcp.local_computer_tools()] == ["local_read_file"]
+        [client] = ren_mcp.local_computer_clients()
+        try:
+            assert [tool.tool_name for tool in asyncio.run(client.load_tools())] == ["local_read_file"]
+        finally:
+            client.stop(None, None, None)
     finally:
         server.should_exit = True
         thread.join(10)

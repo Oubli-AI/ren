@@ -140,7 +140,7 @@ def computer_start_process(command: str) -> str:
 def computer(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(app_config, "COMPUTER_MCP_URL", "http://computer:8080/computer/mcp")
     monkeypatch.setattr(app_config, "COMPUTER_MCP_TOKEN", "token")
-    monkeypatch.setattr(deep_research, "computer_tools", lambda: [computer_start_process])
+    monkeypatch.setattr(deep_research, "computer_client", lambda: computer_start_process)
 
 
 def _lead(outcome: deep_research.Outcome = "report", session_id: str = "dr-lead") -> Agent:
@@ -216,7 +216,7 @@ async def test_a_build_outcome_needs_the_computer_a_mobile_app_an_account_and_th
     monkeypatch.setattr(app_config, "COMPUTER_MCP_TOKEN", "token")
     with pytest.raises(ValueError, match="Sign in to Ren"):
         await deep_research.start_run(user_id="u1", query="A tide-table app", outcome="mobile_app")
-    monkeypatch.setattr(deep_research, "computer_tools", lambda: [computer_start_process])
+    monkeypatch.setattr(deep_research, "computer_client", lambda: computer_start_process)
     listeners: list[Callable[[deep_research.Application], None]] = []
     build = deep_research.build_squad_agent
 
@@ -681,83 +681,6 @@ async def test_transient_timeout_retries_and_the_chosen_model_is_the_only_model(
     assert run_failed["status"] == "failed"
     assert "NIM container stalled" in str(run_failed["error"])
     assert {provider for provider, _model in built} == {"nim"}
-
-
-def test_hosted_mcp_sets_native_tasks_config_and_request_timeout_and_recovers_dead_session(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """HostedMCP configures native ``DEFAULT_TASK_CONFIG``, bounds non-task ``MCPAgentTool.timeout`` so SSE hangs
-    cannot deadlock forever, and recreates dropped remote MCP sessions."""
-    from mcp.types import TASK_OPTIONAL, Tool as MCPTool, ToolExecution
-    from strands.tools.mcp import MCPClient as RealMCPClient
-    from strands.tools.mcp.mcp_agent_tool import MCPAgentTool
-    from strands.tools.mcp.mcp_tasks import DEFAULT_TASK_CONFIG, DEFAULT_TASK_REQUEST_TIMEOUT
-    from agent.api.core import hosted_mcp
-
-    constructed_clients: list[Any] = []
-
-    class OfflineMCPClient(RealMCPClient):
-        def __init__(self, **kwargs: Any) -> None:
-            super().__init__(**kwargs)
-            self.active = True
-            self.started = 0
-            self.stopped = 0
-            self._tool_task_support_cache["create_crawl"] = TASK_OPTIONAL
-            self._tools = [
-                MCPAgentTool(
-                    MCPTool(name="scrape_website", inputSchema={"type": "object"}),
-                    self,
-                    name_override=f"{self._prefix}_scrape_website" if self._prefix else None,
-                ),
-                MCPAgentTool(
-                    MCPTool(
-                        name="create_crawl",
-                        inputSchema={"type": "object"},
-                        execution=ToolExecution(taskSupport="optional"),
-                    ),
-                    self,
-                    name_override=f"{self._prefix}_create_crawl" if self._prefix else None,
-                ),
-            ]
-            constructed_clients.append(self)
-
-        def _is_session_active(self) -> bool:
-            return self.active
-
-        def _has_server_task_support(self) -> bool:
-            return True
-
-        def start(self) -> Any:
-            self.started += 1
-            return self
-
-        def stop(self, *args: Any) -> None:
-            del args
-            self.stopped += 1
-            self.active = False
-
-        def list_tools_sync(self, *args: Any, **kwargs: Any) -> list[MCPAgentTool]:
-            del args, kwargs
-            return list(self._tools)
-
-    monkeypatch.setattr(hosted_mcp, "MCPClient", OfflineMCPClient)
-    provider = hosted_mcp.HostedMCP("firecrawl")
-
-    tools_first = provider.tools("https://mcp.firecrawl.dev/v2/mcp-oauth", "tok")
-    assert len(constructed_clients) == 1
-    assert constructed_clients[0]._tasks_config == DEFAULT_TASK_CONFIG
-    by_name = {t.tool_name: t for t in tools_first}
-    # Non-task tool gets bounded native request timeout instead of None; task-capable tool uses TasksConfig polling.
-    assert by_name["firecrawl_scrape_website"].timeout == DEFAULT_TASK_REQUEST_TIMEOUT
-    assert by_name["firecrawl_create_crawl"].timeout is None
-
-    # Simulate remote session drop; next tools() stops the dead client and starts a fresh one.
-    constructed_clients[0].active = False
-    tools_second = provider.tools("https://mcp.firecrawl.dev/v2/mcp-oauth", "tok")
-    assert len(constructed_clients) == 2
-    assert constructed_clients[0].stopped == 1
-    assert constructed_clients[1].started == 1
-    assert len(tools_second) == 2
 
 
 def test_squad_defaults_have_no_timeouts(isolated: None, scripted: ScriptedModel) -> None:
