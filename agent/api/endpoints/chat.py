@@ -173,8 +173,7 @@ List_tabs once and select the intended UI tab. Do not reset task progress.
 Keep progress updates short: current URL, completed/required count, actual blocker
 and next action. Do not repeat starting/resuming/connecting plans. Finish with the
 verified click path, facts with source URLs, and any unmet requirement or blocker.
-Do not use cdp_* or electron_* to open or list pages. Do not load the vendored
-Playwright Chromium library. Do not treat run-script as Playwright page.goto.
+Do not load the vendored Playwright Chromium library. Do not treat run-script as Playwright page.goto.
 
 {_BROWSER_TARGET_NOTES[browser]}
 If a browser tool errors after an action was sent, inspect a snapshot/screenshot

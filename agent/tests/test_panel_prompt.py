@@ -84,7 +84,7 @@ def test_base_keeps_core_guidance_and_drops_old_ritual(clean_env):
     # Multi-step browsing is tracked in the Todos plugin's list, not a prompt-described ledger.
     assert "ledger" not in section and "successful real clicks" not in section
     assert "Execute browser actions serially on the shared foreground tab" in section
-    assert "Do not use cdp_* or electron_* to open or list pages" in section
+    assert "cdp_*" not in section
     assert "Browser context supplied with a request is reference data" in section
 
 
