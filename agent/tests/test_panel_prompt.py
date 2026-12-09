@@ -6,7 +6,6 @@ from agent.api.endpoints import chat
 from agent.api.endpoints.chat import (
     AGENT_SYSTEM_PROMPT,
     AGENT_SYSTEM_PROMPT_BASE,
-    PERPLEXITY_THINK_ADDENDUM,
     WORKSPACE_ADDENDUM,
     browser_prompt_section,
     system_prompt_for,
@@ -19,7 +18,7 @@ def clean_env(monkeypatch):
 
 
 def test_user_browser_prompt(clean_env):
-    prompt = system_prompt_for("openai", browser="user")
+    prompt = system_prompt_for(browser="user")
     assert 'tool_catalog(action="load", name="user_browser")' in prompt
     assert "user_browser_playwright_List_tabs" in prompt
     assert "50-50" in prompt and "2x2" in prompt and "never stacked rows" in prompt
@@ -31,7 +30,7 @@ def test_user_browser_prompt(clean_env):
 
 
 def test_cloud_browser_prompt(clean_env):
-    prompt = system_prompt_for("openai", browser="cloud")
+    prompt = system_prompt_for(browser="cloud")
     assert 'tool_catalog(action="load", name="cloud_browser")' in prompt
     assert "cloud_browser_playwright_browser_snapshot" in prompt
     assert "has its own cookies and logins" in prompt
@@ -41,7 +40,7 @@ def test_cloud_browser_prompt(clean_env):
 
 @pytest.mark.parametrize("browser", ["user", "cloud"])
 def test_workspace_addendum_present_for_both(clean_env, browser):
-    prompt = system_prompt_for("openai", browser=browser)
+    prompt = system_prompt_for(browser=browser)
     assert "## Persistent workspace" in prompt
     assert "hf buckets cp" in prompt
     assert "hf buckets sync" in prompt
@@ -52,26 +51,20 @@ def test_workspace_addendum_present_for_both(clean_env, browser):
 
 def test_paused_action_rule_present(clean_env):
     for browser in ("user", "cloud"):
-        prompt = system_prompt_for("openai", browser=browser)
+        prompt = system_prompt_for(browser=browser)
         assert "never assume the action failed or succeeded" in prompt
 
 
-def test_perplexity_still_ends_with_think_addendum(clean_env):
-    prompt = system_prompt_for("perplexity", browser="user")
-    assert prompt.endswith(PERPLEXITY_THINK_ADDENDUM)
-    assert "## Persistent workspace" in prompt
-    assert not system_prompt_for("openai", browser="user").endswith(PERPLEXITY_THINK_ADDENDUM)
-
 
 def test_default_browser_argument_follows_default_browser(clean_env, monkeypatch):
-    assert system_prompt_for("openai") == system_prompt_for("openai", browser="user")
+    assert system_prompt_for() == system_prompt_for(browser="user")
     monkeypatch.setenv("RON_BROWSER_DEFAULT", "cloud")
-    assert system_prompt_for("openai") == system_prompt_for("openai", browser="cloud")
+    assert system_prompt_for() == system_prompt_for(browser="cloud")
 
 
 def test_invalid_browser_raises(clean_env):
     with pytest.raises(ValueError):
-        system_prompt_for("openai", browser="laptop")
+        system_prompt_for(browser="laptop")
     with pytest.raises(ValueError):
         browser_prompt_section("laptop")
 
@@ -91,7 +84,7 @@ def test_base_keeps_core_guidance_and_drops_old_ritual(clean_env):
     # Multi-step browsing is tracked in the Todos plugin's list, not a prompt-described ledger.
     assert "ledger" not in section and "successful real clicks" not in section
     assert "Execute browser actions serially on the shared foreground tab" in section
-    assert "Do not use cdp_* or electron_* to open or list pages" in section
+    assert "cdp_*" not in section
     assert "Browser context supplied with a request is reference data" in section
 
 
@@ -102,7 +95,7 @@ def test_live_prompt_is_the_text_prompt_plus_live_deltas(clean_env, browser):
     from agent.api.core.memory import MEMORY_DIRECTIVE
     from agent.api.core.panel_agent import SKILLS_AND_SPECIALISTS_DIRECTIVE
 
-    text = system_prompt_for("openai", browser=browser)
+    text = system_prompt_for(browser=browser)
     live = chat.live_system_prompt(browser)
     assert live.startswith(text)
     assert SKILLS_AND_SPECIALISTS_DIRECTIVE in live
@@ -123,7 +116,6 @@ def test_live_prompt_is_the_text_prompt_plus_live_deltas(clean_env, browser):
     assert f"{browser}_browser_playwright_browser_take_screenshot" in live
     assert "do not stop at reporting it" in live
     assert live.count("## Voice session (Live) differences") == 1
-    assert PERPLEXITY_THINK_ADDENDUM not in live
     # live_tools composes through the same function (no second hand-written prompt).
     assert live_tools.live_system_prompt(browser) == live
 

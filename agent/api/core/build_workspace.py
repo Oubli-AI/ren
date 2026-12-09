@@ -7,8 +7,7 @@ preview). Contract: ``docs/build-agent.md``.
 * Every path that arrives from a request goes through :func:`resolve_workspace_path`, which only ever returns a real
   path inside the workspace: no NUL bytes, no absolute paths, no ``..`` segment, no symlink that leads out
   (``os.path.realpath`` + ``os.path.commonpath``).
-* :class:`BuildWorkspaceGuard` is a native ``BeforeToolCallEvent`` plugin (the ``ThinkToolsGuard`` pattern in
-  ``panel_tools.py``). The installed ``strands_tools.shell`` runs in the process cwd when ``work_dir`` is omitted
+* :class:`BuildWorkspaceGuard` is a native ``BeforeToolCallEvent`` plugin. The installed ``strands_tools.shell`` runs in the process cwd when ``work_dir`` is omitted
   (``shell.py``: ``if work_dir is None: work_dir = os.getcwd()``) and ``strands_tools.editor`` only
   ``os.path.expanduser``s its ``path``, so a relative path resolves against the process cwd, which for the API is the
   Ron repository. The guard points both at the workspace. It is a default, not a sandbox: an absolute (or ``~``) path
@@ -638,7 +637,7 @@ class BuildWorkspaceGuard(Plugin):
 
     ``shell`` without ``work_dir`` gets the workspace; a relative ``work_dir`` or editor ``path`` is made absolute
     under it. Absolute and ``~`` paths are left untouched. The writable ``tool_use`` input is rewritten before the
-    tool runs (the executor reads ``before_event.tool_use``), exactly as ``ThinkToolsGuard`` does.
+    tool runs (the executor reads ``before_event.tool_use``).
     """
 
     def __init__(self, root: Path | str) -> None:
