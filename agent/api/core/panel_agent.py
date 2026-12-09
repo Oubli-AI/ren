@@ -270,7 +270,7 @@ NATIVE_PROVIDER_CAPABILITIES = {
         },
     },
     "telnyx": {
-        "adapter": "strands OpenAIResponsesModel on https://api.telnyx.com/v2/ai/openai, stateful=False (RonNIMModel for TELNYX_CHAT_COMPLETIONS_MODELS); images per model_info.accepted_mime_types",
+        "adapter": "strands OpenAIResponsesModel on https://api.telnyx.com/v2/ai/openai, stateful=False (strands OpenAIModel for TELNYX_CHAT_COMPLETIONS_MODELS); images per model_info.accepted_mime_types",
         "hosted_tools_configurable": (),
         "hosted_tools_default": (),
         "env": "TELNYX_API_KEY, TELNYX_MODEL, TELNYX_INFERENCE_BASE_URL, TELNYX_MAX_RETRIES",
@@ -736,7 +736,6 @@ def _provider_model(
     if provider == "nim":
         if not provider_api_key("nim"):
             raise ValueError("NVIDIA_NIM_API_KEY is not configured.")
-        from agent.api.core.nim_model import RonNIMModel
         from strands.models.openai import OpenAIModel
 
         supported = NIM_REASONING_EFFORTS_BY_MODEL.get(model_id, ())
@@ -751,7 +750,7 @@ def _provider_model(
         nim_config: OpenAIModel.OpenAIConfig = {"model_id": model_id}
         if reasoning_effort:
             nim_config["params"] = {"reasoning_effort": reasoning_effort}
-        return RonNIMModel(client_args=client_args, **nim_config)
+        return OpenAIModel(client_args=client_args, **nim_config)
 
     if provider == "openai":
         client_args = _native_client_args(provider)
@@ -776,7 +775,6 @@ def _provider_model(
 
     if provider == "telnyx":
         client_args = {**_native_client_args(provider), "base_url": TELNYX_INFERENCE_BASE_URL}
-        from agent.api.core.nim_model import RonNIMModel
         from agent.api.core.telnyx_model import TELNYX_CHAT_COMPLETIONS_MODELS
         from strands.models.openai import OpenAIModel
         from strands.models.openai_responses import OpenAIResponsesModel
@@ -791,7 +789,7 @@ def _provider_model(
             if reasoning_effort:
                 chat_params["reasoning_effort"] = reasoning_effort
             chat_config: OpenAIModel.OpenAIConfig = {"model_id": model_id, "params": chat_params}
-            return RonNIMModel(client_args=client_args, **chat_config)
+            return OpenAIModel(client_args=client_args, **chat_config)
         # Telnyx keeps no response ids ("Response id parameter is not supported"): stateless, full history per call.
         responses_params: dict[str, Any] = {"max_output_tokens": TELNYX_MAX_OUTPUT_TOKENS}
         if reasoning_effort:
