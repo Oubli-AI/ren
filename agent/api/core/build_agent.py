@@ -4,14 +4,13 @@
 fallback: a failed call reaches the runtime's respawn, as on every other destination.
 
 **Agent.** ``create_harness`` with the choices ``create_issue_chat_agent`` documents for a multi-tenant host:
-``builtin_tools=[]`` (the harness ``shell``/``read``/``write``/``edit`` run in ``agent.sandbox``, whose local
-default is the API process's cwd, i.e. this repository), ``builtin_plugins=["todos"]`` (``todo_write``, the Plan
+the harness's own ``shell``/``read``/``write``/``edit`` (Strands' sandbox-routed file system tools, which take
+absolute paths; the prompt names the session's workspace), ``builtin_plugins=["todos"]`` (``todo_write``, the Plan
 pane), ``skills=False``, ``memory`` every agent's (``dreaming.agent_memory``: the second brain and this agent's
 journal, folder ``build``), ``session=False`` (the runtime's ``ThreadSessionManager`` arrives in
 ``agent_kwargs``), ``mcp_servers=None``, ``caching=False`` (pre-built models) and only the runtime's ``interventions`` (its steering handler). The context
 modes are the panel composition's (``_context_kwargs``), so every Build thread saved before this module restores. The
-tools are the installed ``strands_tools`` ``shell`` and ``editor`` (the names the workbench reads,
-``src/lib/build-insights.ts``), which ``BuildWorkspaceGuard`` defaults to the session's workspace, plus
+tools are those built-ins (the workbench reads ``shell``, ``write`` and ``edit``, ``src/lib/build-insights.ts``) plus
 ``http_request`` and the web search tools (``core/web_tools.py``; Brave while ``RON_BRAVE_TOOLS`` is on) for documentation.
 """
 
@@ -95,11 +94,11 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
     from strands.vended_plugins.context_offloader import ContextOffloader
     from strands.vended_plugins.goal import GoalLoop, JudgeConfig
     from strands_harness import create_harness
-    from strands_tools import editor, load_tool, shell
+    from strands_tools import load_tool
 
     from agent.api.core.brave_tools import brave_tools
     from agent.api.core.web_tools import hosted_web_clients, web_tools
-    from agent.api.core.build_workspace import BuildWorkspaceGuard, build_agent_prompt, ensure_workspace
+    from agent.api.core.build_workspace import build_agent_prompt, ensure_workspace
     from agent.api.core.deep_research_tools import deep_research_tools
     from agent.api.core.connections import connection_tools
     from agent.api.core.panel_storage import get_user_session_storage
@@ -115,7 +114,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
     (Path(workspace) / "tools").mkdir(exist_ok=True)
     (Path.cwd() / "tools").mkdir(exist_ok=True)
     storage = get_user_session_storage(user_id)
-    consumer_plugins: list[Any] = [*plugins, BuildWorkspaceGuard(workspace)]
+    consumer_plugins: list[Any] = [*plugins]
     context_kwargs = _context_kwargs(context, side_model_factory, model)
     if context != "agentic":
         consumer_plugins.append(ContextOffloader(storage=storage))
@@ -129,8 +128,6 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
         caching=False,
         instructions=build_agent_prompt(workspace).strip() + MEMORY_PROTOCOL,
         tools=[
-            _installed_tool(shell, "shell"),
-            _installed_tool(editor, "editor"),
             _installed_tool(load_tool, "load_tool"),
             installed_http_request(),
             *brave_tools(),
@@ -143,6 +140,10 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
         mcp_servers=None,
         builtin_tools={
             "*": False,
+            "shell": True,
+            "read": True,
+            "write": True,
+            "edit": True,
             "programmatic_tool_caller": True,
             "subagent": True,
         },

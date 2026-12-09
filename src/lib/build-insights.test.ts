@@ -19,6 +19,18 @@ test('shell results become the commands’ own output; a non-zero exit marks the
   assert.deepEqual(shellOutput('plain text'), { text: 'plain text', failed: false })
 })
 
+test('Strands’ vended shell and the write/edit tools feed the console and the changes', () => {
+  const vended = (output: string, exit = 0, error = '') => [{ text: JSON.stringify({ output, error, exit_code: exit }) }]
+  assert.deepEqual(shellOutput(vended('index.html\n')), { text: 'index.html', failed: false })
+  assert.deepEqual(shellOutput(vended('FAIL x', 1, 'npm ERR! code 1')), { text: 'FAIL x\nnpm ERR! code 1', failed: true })
+  const insights = buildInsights([{ id: 'a', role: 'assistant', parts: [
+    tool('write', { path: '/ws/index.html', content: '<html>' }, [{ text: 'ok' }]),
+    tool('edit', { path: '/ws/index.html', old_str: 'a', new_str: 'b' }, [{ text: 'ok' }]),
+    tool('read', { path: '/ws/index.html' }, [{ text: '<html>' }]),
+  ] }])
+  assert.deepEqual(insights.changes.map((change) => `${change.action} ${change.path}`), ['write /ws/index.html', 'edit /ws/index.html'])
+})
+
 test('the plan is the latest todo_write; commands, edits, servers and tests come from the run in order', () => {
   const messages: PanelMessage[] = [
     { id: 'u1', role: 'user', parts: [{ kind: 'text', key: 't', text: 'Build me a timer' } as never] },

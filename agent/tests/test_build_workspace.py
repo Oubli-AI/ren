@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
-import itertools
 import json
-import shutil
 import stat
 import subprocess
 from datetime import datetime
@@ -15,11 +12,6 @@ from pathlib import Path
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from strands import Agent
-from strands.hooks.events import BeforeToolCallEvent
-from strands.models.model import Model
-from strands_tools.editor import editor as editor_tool
-from strands_tools.shell import shell as shell_tool
 
 from agent.api.core import build_workspace as bw
 from agent.api.core import config as app_config
@@ -355,88 +347,3 @@ def test_staged_renames_consume_their_old_path() -> None:
     assert bw.parse_status(raw) == [{"path": "index.html", "status": " M"},
                                     {"path": "new name.txt", "status": "R "},
                                     {"path": "untracked.txt", "status": "??"}]
-
-
-# --- The agent: workspace guard -----------------------------------------------------------------------------------
-
-class ScriptedModel(Model):
-    """The provider double: requests each scripted tool call in turn, then answers."""
-
-    def __init__(self, *calls: tuple[str, dict]) -> None:
-        self.calls = list(calls)
-        self.ids = itertools.count()
-
-    def get_config(self):
-        return {"model_id": "scripted"}
-
-    def update_config(self, **kwargs):
-        pass
-
-    async def structured_output(self, *args, **kwargs):
-        raise NotImplementedError
-        yield
-
-    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
-        yield {"messageStart": {"role": "assistant"}}
-        if self.calls:
-            name, inputs = self.calls.pop(0)
-            yield {"contentBlockStart": {"contentBlockIndex": 0,
-                   "start": {"toolUse": {"toolUseId": f"call-{next(self.ids)}", "name": name}}}}
-            yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"toolUse": {"input": json.dumps(inputs)}}}}
-            yield {"contentBlockStop": {"contentBlockIndex": 0}}
-            yield {"messageStop": {"stopReason": "tool_use"}}
-        else:
-            yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "done"}}}
-            yield {"contentBlockStop": {"contentBlockIndex": 0}}
-            yield {"messageStop": {"stopReason": "end_turn"}}
-        yield {"metadata": {"usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2}, "metrics": {"latencyMs": 1}}}
-
-
-def test_guard_defaults_shell_and_editor_to_the_workspace(tmp_path: Path) -> None:
-    root = tmp_path / "ws"
-    root.mkdir()
-    real = str(root.resolve())
-    guard = bw.BuildWorkspaceGuard(root)
-    assert guard.name == "ron:build-workspace-guard" and guard.root == real
-    agent = Agent(model=ScriptedModel(), tools=[shell_tool, editor_tool], plugins=[guard], callback_handler=None,
-                  load_tools_from_directory=False)
-
-    def fire(name: str, inputs: dict) -> dict:
-        event = BeforeToolCallEvent(agent=agent, selected_tool=agent.tool_registry.registry.get(name),
-                                    tool_use={"toolUseId": "t", "name": name, "input": inputs}, invocation_state={})
-        fired, _interrupts = asyncio.run(agent.hooks.invoke_callbacks_async(event))
-        return fired.tool_use["input"]
-
-    assert fire("shell", {"command": "ls"}) == {"command": "ls", "work_dir": real}
-    assert fire("shell", {"command": "ls", "work_dir": None})["work_dir"] == real
-    assert fire("shell", {"command": "ls", "work_dir": "  "})["work_dir"] == real
-    assert fire("shell", {"command": "ls", "work_dir": "web"})["work_dir"] == f"{real}/web"
-    assert fire("shell", {"command": "ls", "work_dir": "/srv/app"})["work_dir"] == "/srv/app"
-    assert fire("shell", {"command": "ls", "work_dir": "~/code"})["work_dir"] == "~/code"
-    assert fire("editor", {"command": "create", "path": "src/app.js", "file_text": "x"})["path"] == f"{real}/src/app.js"
-    assert fire("editor", {"command": "view", "path": "./index.html"})["path"] == f"{real}/index.html"
-    assert fire("editor", {"command": "view", "path": "/etc/hosts"})["path"] == "/etc/hosts"
-    assert fire("editor", {"command": "view", "path": "~/notes.txt"})["path"] == "~/notes.txt"
-    assert fire("file_read", {"path": "x.txt"}) == {"path": "x.txt"}, "only shell and editor are defaulted"
-    shutil.rmtree(root)
-    assert fire("shell", {"command": "ls"})["work_dir"] == real and root.is_dir(), "a removed workspace is recreated"
-
-
-def test_guard_applies_inside_a_real_agent_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The native executor runs the rewritten input: the real editor and shell land in the workspace, not the cwd."""
-    root, elsewhere = tmp_path / "ws", tmp_path / "process-cwd"
-    root.mkdir()
-    elsewhere.mkdir()
-    monkeypatch.chdir(elsewhere)
-    monkeypatch.setenv("STRANDS_NON_INTERACTIVE", "true")
-    model = ScriptedModel(("editor", {"command": "create", "path": "notes/hello.txt", "file_text": "hi from Ren"}),
-                          ("shell", {"command": "pwd > where.txt", "timeout": 30}))
-    agent = Agent(model=model, tools=[shell_tool, editor_tool], plugins=[bw.BuildWorkspaceGuard(root)],
-                  callback_handler=None, load_tools_from_directory=False)
-    agent("Write the note and record where commands run.")
-    results = [block["toolResult"]["status"] for message in agent.messages for block in message["content"]
-               if "toolResult" in block]
-    assert results == ["success", "success"]
-    assert (root / "notes" / "hello.txt").read_text() == "hi from Ren"
-    assert Path((root / "where.txt").read_text().strip()).resolve() == root.resolve()
-    assert list(elsewhere.iterdir()) == []
