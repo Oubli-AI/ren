@@ -42,7 +42,7 @@ agent/                  Python backend and agent stack
       panel_runtime.py  PanelRuntimeManager: server-owned sessions/runs, versioned SSE envelopes
       panel_agent.py    Composition root: create_panel_agent() via strands config_to_agent + overrides
       panel_browser.py  Browser targets (user/cloud), BrowserAvailabilityHook
-      panel_tools.py    PanelToolCatalog, ManagedMCP, core tools, vendored tool loading, vendored think + ThinkToolsGuard
+      panel_tools.py    PanelToolCatalog, ManagedMCP, core tools, vendored tool loading
       memory.py         Long-term memory: native FileMemoryStores (facts/remember/feedback/tasks + project/issue), MemoryManager config
       tool_observation.py  CAT-49: AfterToolCallEvent -> span event + agent.state failure flag; provenance + redaction; evals exporter flag
       harness_agents.py Specialist agents: create_harness from the harness portable config, Supabase harness_agents, A2A at /a2a/agents/<id>

@@ -160,12 +160,13 @@ def test_real_constructor_defaults_stream_and_complete_cleanup(offline):
     assert kwargs["retry_strategy"]._max_attempts == 6
     names = set(agent.tool_registry.registry)
     assert "strands_manage_background_task" in names
-    # User-mandated core set is always registered, Brave's while RON_BRAVE_TOOLS=1 (off here); think is Perplexity-only.
+    # User-mandated core set is always registered, Brave's while RON_BRAVE_TOOLS=1 (off here).
     from agent.api.core.brave_tools import BRAVE_TOOL_NAMES
     from agent.api.core.panel_tools import CORE_TOOL_NAMES
     assert set(CORE_TOOL_NAMES) - set(BRAVE_TOOL_NAMES) <= names
     assert not set(BRAVE_TOOL_NAMES) & names
-    assert {"ask_user", "load_tool", "subagent", "think", "research_review", "reasoning_swarm",
+    assert "think" not in names
+    assert {"ask_user", "load_tool", "subagent", "research_review", "reasoning_swarm",
             "nested_research_review", "retrieve_offloaded_content"} <= names
     assert "review" not in names and "discover_tools" not in names
     # The summarizer is one long-lived Agent on the panel model. think/formations still build per call.
@@ -231,7 +232,7 @@ def test_runtime_merge_context_executor_and_retry(offline, monkeypatch, mode):
     assert sorted(calls) == ["hook", "plugin"]
 
 
-def test_sync_extra_adapted_and_think_child_inherits_parent_tools(offline, monkeypatch):
+def test_sync_extra_tool_is_adapted(offline, monkeypatch):
     build, models, _, _, _ = offline
 
     @tool
@@ -240,24 +241,12 @@ def test_sync_extra_adapted_and_think_child_inherits_parent_tools(offline, monke
         return value
 
     agent = build(extra_tools=[blocking])
-    # Parent calls the sync extra tool and the vendored think.py. think.py builds its child
-    # over the parent's own model and tools; ThinkToolsGuard (native BeforeToolCallEvent)
-    # removes parent-only tools from that inherited set.
-    models[-1].uses = [("blocking", {"value": "adapted"}),
-                       ("think", {"thought": "reason offline", "cycle_count": 1, "system_prompt": "child"})]
+    models[-1].uses = [("blocking", {"value": "adapted"})]
     result = asyncio.run(agent.invoke_async("use tools"))
     assert result.stop_reason == "end_turn"
     results = [b["toolResult"] for m in agent.messages for b in m["content"] if "toolResult" in b]
-    # Both blocking and think run in `always: ["*"]` (2 dispatch acks + 2 strands_manage_background_task settlements).
-    assert len(results) == 4 and all(r["status"] == "success" for r in results)
-    assert len(models) == 1  # think.py reuses the parent's model instance
-    child_calls = [specs for messages, specs in models[0].tool_spec_history
-                   if "Thought to process:\nreason offline" in json.dumps(messages[0]["content"]).replace("\\n", "\n")]
-    assert child_calls
-    child_tool_names = {spec["name"] for spec in child_calls[0]}
-    assert {"blocking", "shell", "editor", "perplexity_search", "mcp_client"} <= child_tool_names
-    assert not child_tool_names & {"think", "ask_user", "tool_catalog", "load_tool", "subagent"}
-    assert not any(name.startswith("strands_") for name in child_tool_names)
+    # blocking runs in `always: ["*"]` (a dispatch ack + a strands_manage_background_task settlement).
+    assert len(results) == 2 and all(r["status"] == "success" for r in results)
 
 
 @pytest.mark.parametrize("formation", ["research_review", "reasoning_swarm", "nested_research_review"])
@@ -799,15 +788,9 @@ def test_browser_client_factory_builds_prefixed_client_with_elicitation_policy(o
 
 
 def test_browser_tools_are_parent_only(offline):
-    """think children and formation children never inherit <browser>_browser_* tools."""
-    from agent.api.core.panel_tools import THINK_EXCLUDED_TOOLS, is_parent_only_tool
-
+    """Formation children never inherit <browser>_browser_* tools."""
     build, _models, _catalogs, _constructed, _storage = offline
     agent = build(browser="user")
-    assert is_parent_only_tool("user_browser_playwright_List_tabs")
-    assert is_parent_only_tool("cloud_browser_playwright_List_tabs")
-    assert not is_parent_only_tool("shell")
-    assert "tool_catalog" in THINK_EXCLUDED_TOOLS
     with pytest.raises(ValueError):
         composition._assigned_tools(agent, ["user_browser_x"])
 

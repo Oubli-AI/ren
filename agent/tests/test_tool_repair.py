@@ -1106,7 +1106,6 @@ def test_every_ron_agent_carries_native_a2a_tools(monkeypatch, tmp_path):
     """a2a_tools() is the single source: panel server URL (default this API's /a2a) + RON_A2A_AGENTS;
     PANEL_A2A_ENABLED=0 removes the tools everywhere; children never inherit them (parent-only)."""
     from agent.api.core import a2a_tools as a
-    from agent.api.core.panel_tools import is_parent_only_tool
 
     monkeypatch.delenv("PANEL_A2A_ENABLED", raising=False)
     monkeypatch.delenv("PANEL_A2A_URL", raising=False)
@@ -1115,6 +1114,5 @@ def test_every_ron_agent_carries_native_a2a_tools(monkeypatch, tmp_path):
     assert urls[0].endswith("/a2a") and urls[1:] == ["http://peer.local/a2a"]
     tools = a.a2a_tools()
     assert sorted(t.tool_name for t in tools) == sorted(a.A2A_TOOL_NAMES)
-    assert all(is_parent_only_tool(name) for name in a.A2A_TOOL_NAMES)
     monkeypatch.setenv("PANEL_A2A_ENABLED", "0")
     assert a.a2a_tools() == [] and tool_repair.fixer_a2a_provider() is None

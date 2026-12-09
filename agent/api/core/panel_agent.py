@@ -98,9 +98,9 @@ from agent.api.core.panel_storage import ThreadSessionManager, get_user_session_
 from agent.api.core.tool_observation import ToolObservation, trace_attributes
 from agent.api.core.panel_tools import (
     DOCUMENT_TOOL_NAMES,
-    ChildSpec, GraphSpec, ManagedMCP, MCPConnectionGuard, PanelToolCatalog, SwarmSpec, ThinkToolsGuard,
+    ChildSpec, GraphSpec, ManagedMCP, MCPConnectionGuard, PanelToolCatalog, SwarmSpec,
     build_core_tools, create_formation_tool,
-    create_skill_tool, create_tool_catalog, load_vendored_think, skills_from_env,
+    create_skill_tool, create_tool_catalog, skills_from_env,
 )
 
 logger = logging.getLogger(__name__)
@@ -995,7 +995,7 @@ def _assigned_tools(agent: Agent, names: Any) -> tuple[Any, ...]:
         if name in seen:
             continue
         seen.add(name)
-        if name in {"tool_catalog", "think", "run_skill", "skills",
+        if name in {"tool_catalog", "run_skill", "skills",
                     "search_memory", "add_memory",
                     # Context manager (agentic) and context offloader (auto/sliding).
                     "retrieve_context", "summarize_context", "truncate_context", "pin_context",
@@ -1347,7 +1347,7 @@ def create_panel_agent(
             def skill_tools() -> list[Any]:
                 available = list(agent.tool_registry.registry.values()) if agent is not None else [*core, *local_tools]
                 excluded = {
-                    "use_skill", "list_learned_skills", "think", "ask_user", "tool_catalog", "create_harness",
+                    "use_skill", "list_learned_skills", "ask_user", "tool_catalog", "create_harness",
                     "subagent",
                 }
                 return [
@@ -1391,9 +1391,6 @@ def create_panel_agent(
         if repair_config.enabled and not is_document:
             # userTurn note "<tool> was repaired and is active", once per live session (agent.state).
             plugins.append(revision_notice(user_id))
-        if provider == "perplexity" and not is_document:
-            catalog.add_tools([load_vendored_think(tools_dir)])
-            plugins.append(ThinkToolsGuard())
 
         skills = None if is_document else skills_from_env()
         if skills is not None:

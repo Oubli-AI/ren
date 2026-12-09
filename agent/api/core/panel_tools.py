@@ -13,7 +13,6 @@ import copy
 import importlib
 import importlib.util
 import os
-import re
 import sys
 import threading
 import weakref
@@ -57,8 +56,8 @@ __all__ = [
     "SwarmSpec", "ToolAssignment", "create_child_agent",
     "create_formation_tool", "create_skill_tool",
     "serializable_event", "skills_from_env",
-    "accept_browser_elicitation", "load_vendored_think", "THINK_EXCLUDED_TOOLS",
-    "ThinkToolsGuard", "MCPConnectionGuard", "is_parent_only_tool",
+    "accept_browser_elicitation",
+    "MCPConnectionGuard",
     "CORE_TOOL_NAMES", "DOCUMENT_TOOL_NAMES", "VENDORED_PACKAGE", "build_core_tools", "create_tool_catalog",
     "import_vendored_module", "import_vendored_revision", "load_library_tool", "scan_vendored_tools", "stamp_source",
 ]
@@ -1097,28 +1096,6 @@ def create_skill_tool(
 
     return run_skill
 
-#: Tools the think child never inherits: itself (no recursion), user interrupts
-#: (the parent owns the conversation), and catalog loading (parent registry only).
-THINK_EXCLUDED_TOOLS = frozenset({
-    "think", "ask_user", "tool_catalog", "load_tool", "subagent", "create_harness", "programmatic_tool_caller",
-})
-
-#: Non-browser ways of reading the web. Withheld from the think child when the user's current
-#: request says "browser only", because browser tools themselves are parent-only.
-RESEARCH_TOOL_NAMES = frozenset({
-    "http_request", "perplexity_search", "brave_answer", "brave_web_search", "brave_news_search",
-    "brave_image_search", "brave_video_search", "brave_local_search", "brave_rich_answer",
-    "exa_search", "exa_get_contents", "bright_data",
-    "fetch_url", "web_search", "retrieve_context", "retrieve_offloaded_content",
-})
-
-_BROWSER_ONLY_PATTERN = re.compile(
-    r"\b(?:use|using|with|via|through|in)\s+(?:the\s+|my\s+|your\s+)?browser\s+only\b"
-    r"|\bbrowser[- ]only\b|\bonly\s+(?:use\s+)?(?:the\s+|my\s+|your\s+)?browser\b",
-    re.IGNORECASE,
-)
-
-
 def current_request_text(messages: Any) -> str | None:
     """Text of the user's current request: the newest user message that is not a tool-result or
     ``[ui_action ...]`` turn. Used as repair evidence (``tool_repair.RepairEvidence``)."""
@@ -1132,104 +1109,6 @@ def current_request_text(messages: Any) -> str | None:
         if text and not text.startswith("[ui_action "):
             return text
     return None
-
-
-def browser_only_requested(messages: Any) -> bool:
-    """True when the user's current request restricts the work to the browser.
-
-    Reads the newest user message that is not a tool-result turn, so a restriction holds for the whole run and lifts when the user
-    sends a new request without it.
-    """
-    for message in reversed(messages or []):
-        if message.get("role") != "user":
-            continue
-        blocks = message.get("content") or []
-        if any("toolResult" in block for block in blocks):
-            continue
-        text = " ".join(block.get("text", "") for block in blocks if isinstance(block, dict))
-        if text.startswith("[ui_action "):
-            continue
-        return bool(_BROWSER_ONLY_PATTERN.search(text))
-    return False
-
-
-def is_parent_only_tool(name: str) -> bool:
-    """Tools children must never inherit or be assigned.
-
-    Browser tools (``<browser>_browser_*``) stay parent-only: the availability
-    interrupt hook is registered on the parent agent only, so a child driving the
-    browser could bypass the unavailability policy.
-    """
-    from agent.api.core.a2a_tools import is_a2a_tool
-    from agent.api.core.deep_research_tools import is_deep_research_tool
-    from agent.api.core.panel_browser import is_browser_tool
-
-    # A2A and Deep Research orchestration tools are parent-only, never inherited by children.
-    return (
-        name in THINK_EXCLUDED_TOOLS
-        or name.startswith("strands_")
-        or is_browser_tool(name)
-        or is_a2a_tool(name)
-        or is_deep_research_tool(name)
-    )
-
-
-class ThinkToolsGuard(Plugin):
-    """Keep parent-only tools out of the vendored ``think`` child (native ``BeforeToolCallEvent``).
-
-    ``research/think.py`` inherits every parent tool when its ``tools`` argument is omitted and
-    looks each explicit name up in the parent registry otherwise. This plugin rewrites the writable
-    ``tool_use`` input before the tool runs: an omitted list becomes the parent registry minus
-    :func:`is_parent_only_tool`; an explicit list is intersected with that set. A blank
-    ``model_provider`` (models emit ``""`` for "unset") is dropped so think.py takes its documented
-    ``None`` branch (the parent's model) instead of warning about an unknown provider. The vendored
-    file itself is never modified.
-    """
-
-    @property
-    def name(self) -> str:
-        return "ron:think-tools-guard"
-
-    def init_agent(self, agent: Agent) -> None:
-        agent.add_hook(self.before_tool_call, BeforeToolCallEvent)
-
-    def before_tool_call(self, event: BeforeToolCallEvent) -> None:
-        if event.tool_use.get("name") != "think":
-            return
-        allowed = [name for name in event.agent.tool_registry.registry if not is_parent_only_tool(name)]
-        if browser_only_requested(event.agent.messages):
-            # The user restricted this request to the browser. Browser tools are parent-only, so the
-            # think child must not quietly answer through research/HTTP tools instead (2026-10-15: a
-            # "browser only" flight search was completed by think over fetch/search and then dropped).
-            from agent.api.core.web_tools import is_web_tool
-
-            allowed = [name for name in allowed if name not in RESEARCH_TOOL_NAMES and not is_web_tool(name)]
-        inputs = dict(event.tool_use.get("input") or {})
-        requested = inputs.get("tools")
-        if isinstance(requested, list):
-            wanted = {str(name) for name in requested}
-            inputs["tools"] = [name for name in allowed if name in wanted]
-        else:
-            inputs["tools"] = allowed
-        if not inputs.get("model_provider"):
-            inputs.pop("model_provider", None)
-        event.tool_use["input"] = inputs
-
-
-def load_vendored_think(tools_dir: Path) -> AgentTool:
-    """The vendored strands_tools ``think`` (``research/think.py``), loaded unchanged.
-
-    The native loader builds its ``DecoratedFunctionTool``; the SDK injects the parent ``agent``
-    and runs the synchronous body off the event loop. Each cycle is a fresh child ``Agent`` over
-    the parent's model and tools, reporting to the parent's ``callback_handler`` (none in the
-    panel), so its steps do not stream; the conclusion is the tool result.
-    """
-    root = tools_dir.expanduser().resolve()
-    module = import_vendored_module(root, root / "research" / "think.py")
-    loaded = [value for value in load_tools_from_module(module, "think") if value.tool_name == "think"]
-    if not loaded:
-        raise RuntimeError("vendored research/think.py did not export a `think` tool")
-    return loaded[0]
 
 
 @dataclass(frozen=True)
