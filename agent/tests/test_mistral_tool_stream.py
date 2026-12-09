@@ -320,14 +320,12 @@ def test_thinking_then_text_then_tool_in_one_stream(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_max_effort_reaches_the_wire_through_the_real_sdk():
-    """mistralai 2.10.1 drops ``reasoning_effort="max"`` (not in its literal); the adapter's hook must
-    put it back on the actual serialized request. Verified against the installed SDK, not a hand-built
-    httpx.Request."""
+async def test_effort_reaches_the_wire_through_the_real_sdk():
+    """The installed SDK serializes a ``ReasoningEffort`` literal value on the actual request."""
     wire = Wire(_chunk({"content": "ok"}, "stop", USAGE))
-    model = wire.model(reasoning_effort="max")
+    model = wire.model(reasoning_effort="high")
     events = [e async for e in model.stream([{"role": "user", "content": [{"text": "hi"}]}])]
-    assert wire.requests[0]["reasoning_effort"] == "max"
+    assert wire.requests[0]["reasoning_effort"] == "high"
     assert events[-2] == {"messageStop": {"stopReason": "end_turn"}}
 
 
@@ -394,11 +392,11 @@ def test_non_streaming_mode_uses_the_same_client_content_and_tool_validation():
         "tool_calls": [{"id": "ns0000000", "index": 0, "function": {"name": "tool_catalog", "arguments": {"action": "load", "name": "user_browser"}}}],
     }, "tool_calls"))
     tool_catalog, calls = _recorder()
-    model = wire.model(reasoning_effort="max", stream=False)
+    model = wire.model(reasoning_effort="high", stream=False)
     agent = Agent(model=model, tools=[tool_catalog], callback_handler=None)
     asyncio.run(agent.invoke_async("go"))
     assert calls == [{"action": "load", "name": "user_browser"}]
-    assert wire.requests[0]["reasoning_effort"] == "max" and wire.requests[0].get("stream") is False
+    assert wire.requests[0]["reasoning_effort"] == "high" and wire.requests[0].get("stream") is False
     first = agent.messages[1]["content"]
     assert first[0] == {"reasoningContent": {"reasoningText": {"text": "plan", "signature": "sig-1"}}}
     assert first[1] == {"text": "Loading"} and first[2]["toolUse"]["input"] == {"action": "load", "name": "user_browser"}
@@ -431,11 +429,11 @@ async def test_structured_output_goes_through_rons_client_and_validation():
     wire = JsonWire(_completion({
         "tool_calls": [{"id": "so0000000", "index": 0, "function": {"name": "extract_pick", "arguments": '{"action":"load","name":"x"}'}}],
     }, "tool_calls"))
-    model = wire.model(reasoning_effort="max")
+    model = wire.model(reasoning_effort="high")
     outputs = [e async for e in model.structured_output(Pick, [{"role": "user", "content": [{"text": "pick"}]}])]
     assert outputs == [{"output": Pick(action="load", name="x")}]
     sent = wire.requests[0]
-    assert sent["tool_choice"] == "any" and sent["parallel_tool_calls"] is False and sent["reasoning_effort"] == "max"
+    assert sent["tool_choice"] == "any" and sent["parallel_tool_calls"] is False and sent["reasoning_effort"] == "high"
 
     wire = JsonWire(_completion({
         "tool_calls": [{"id": "so0000001", "index": 0, "function": {"name": "extract_pick", "arguments": '{"action":'}}],

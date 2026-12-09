@@ -355,9 +355,8 @@ XAI_REASONING_EFFORTS_BY_MODEL: dict[str, tuple[str, ...]] = {
 #: generation model answers ``400 "reasoning_effort is not enabled for this
 #: model"`` (code 3051). Ordered lowest to highest. ``zai-glm-5-2`` (deprecated
 #: 2026-09-29) accepts the whole enum live but Mistral documents no effort for it,
-#: so it is left out and reports no efforts. ``max`` is not in the pinned SDK
-#: literal, so ``MistralModel`` sends it through ``_MistralReasoningEffortHook``
-#: (the SDK marshaller drops ``UnrecognizedStr`` values). Longest prefix wins.
+#: so it is left out and reports no efforts. Only values in the pinned SDK literal
+#: are offered (``max`` is not in it). Longest prefix wins.
 MISTRAL_REASONING_EFFORTS_BY_MODEL: dict[str, tuple[str, ...]] = {
     # Live 2026-11-10: none/minimal/xhigh/max -> 400 "supported values: high, low, medium"; the docs say the same
     # ("Mistral Large 4 does not accept none, minimal, xhigh, or max").
@@ -367,9 +366,9 @@ MISTRAL_REASONING_EFFORTS_BY_MODEL: dict[str, tuple[str, ...]] = {
     "mistral-vibe-cli": ("none", "high"),
     "magistral-medium": ("none", "high"),
     "magistral-small": ("none", "high"),
-    "zai-glm-5-3": ("low", "high", "max"),
-    "zai-glm-5": ("low", "high", "max"),
-    "zai-glm-latest": ("low", "high", "max"),
+    "zai-glm-5-3": ("low", "high"),
+    "zai-glm-5": ("low", "high"),
+    "zai-glm-latest": ("low", "high"),
 }
 
 #: Mistral ids that match a family prefix above but reject the parameter live
