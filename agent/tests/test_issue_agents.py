@@ -243,9 +243,9 @@ def test_a_model_failure_respawns_the_task_agent_on_the_same_session(monkeypatch
         await asyncio.gather(*(run.task for run in runtime.active.values()))
         assert db.runs[record['run']['id']]['status'] == 'completed'
         assert db.runs[record['run']['id']]['output'] == 'task reply'
-        # The fresh agent restored the failed turn from the session and was told why it took over.
+        # The fresh agent restored the failed turn from the session; A2A needs a message to start its turn.
         sent = json.dumps(models[1].calls[0]['messages'])
-        assert sent.count('finish the task') == 1 and 'The previous model call failed.' in sent
+        assert sent.count('finish the task') == 1 and 'Continue where you stopped.' in sent
         await runtime.shutdown()
 
     asyncio.run(scenario())

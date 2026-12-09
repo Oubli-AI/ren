@@ -424,9 +424,9 @@ def test_context_overflow_respawns_seamlessly_on_the_same_session():
             for message in agents[1].messages if message["role"] == "assistant"
             for block in message["content"]
         )
-        # The fresh instance's call carries the recovery note and the context cut to fit the window.
+        # The fresh instance's call carries the context cut to fit the window, and no note of ours.
         injected = _injected_text(model)
-        assert "[recovery]" in injected and "context window" in injected
+        assert "[recovery]" not in injected
         assert "[reference context shortened to fit]" in injected
         assert len(injected) < len(reference) // 2
         # Neither is conversation text: the SDK keeps them only as this injector's ``injected`` block,
@@ -436,7 +436,7 @@ def test_context_overflow_respawns_seamlessly_on_the_same_session():
         blocks = [block["injected"] for message in agents[1].messages for block in message["content"]
                   if "injected" in block]
         assert [block["source"] for block in blocks] == [REQUEST_CONTEXT_INJECTOR]
-        assert "[recovery]" in blocks[0]["text"] and len(blocks[0]["text"]) < len(reference) // 2
+        assert len(blocks[0]["text"]) < len(reference) // 2
         await manager.shutdown()
 
     asyncio.run(scenario())
@@ -659,7 +659,7 @@ def test_restart_continues_the_interrupted_run_from_the_latest_snapshot():
         assert [b.get("text") for m in sent for b in m["content"]].count("first") == 1
         results = [b["toolResult"] for m in sent for b in m["content"] if "toolResult" in b]
         assert results[0]["content"] == [{"text": "Tool was interrupted."}]
-        assert "[recovery] The server restarted" in json.dumps(sent)
+        assert "[recovery]" not in json.dumps(sent)
         assert len(agents) == 1 and restored.messages[-1]["role"] == "assistant"
         again = await second.start("u", "crash", "next")
         assert (await finished(again, again.replay_after))[-1]["status"] == "completed"
@@ -741,7 +741,7 @@ def test_factory_failure_is_terminal_and_releases_reservation():
 
 
 @pytest.mark.parametrize("failure_call", [1, 2])
-def test_provider_failure_preserves_history_and_error_across_reload(failure_call):
+def test_a_provider_outage_is_taken_over_until_the_provider_answers(failure_call):
     async def scenario():
         tool_calls = []
 
@@ -754,34 +754,21 @@ def test_provider_failure_preserves_history_and_error_across_reload(failure_call
         down = [True]
 
         async def fail_while_down(count):
-            # Down from ``failure_call`` on: the first attempt and both fresh agents fail.
+            # Down from ``failure_call`` on, for three more calls: each failure gets a fresh agent.
+            if count >= failure_call + 3:
+                down[0] = False
             if count >= failure_call and down[0]:
                 raise RuntimeError("503 Service Unavailable")
 
+        agents = []
         model = OfflineModel(tools=("work",), on_call=fail_while_down)
-        manager = manager_for(factory_for(model, tools=[work]))
+        manager = manager_for(factory_for(model, tools=[work], constructed=agents))
         session = await manager.start("u", "provider-failure", "go")
         events = await finished(session)
-        assert session.status == "failed"
-        assert not session.recovery_required
-        assert events[-2]["recovery_required"] is False
-        before = await session.snapshot()
-        assert "503 Service Unavailable" in before["error"]["message"]
-        assert tool_calls == (["done"] if failure_call == 2 else [])
-        await manager.shutdown()
-
-        down[0] = False
-        restored_manager = PanelRuntimeManager(factory=manager.factory, storage_factory=manager.storage_factory)
-        restored = await restored_manager.get("u", "provider-failure")
-        assert restored.messages == before["messages"]
-        assert (await restored.snapshot())["error"] == before["error"]
-        assert not restored.recovery_required
-        await restored_manager.start("u", "provider-failure", "continue")
-        await finished(restored, restored.replay_after)
-        assert restored.status == "completed"
-        assert (await restored.snapshot())["error"] is None
+        assert session.status == "completed" and len(agents) == 4
+        assert not [e for e in events if e["type"] == "error"]
         assert tool_calls == ["done"]  # Completed tool calls were not replayed.
-        await restored_manager.shutdown()
+        await manager.shutdown()
 
     asyncio.run(scenario())
 
@@ -1295,6 +1282,10 @@ def test_perplexity_native_tool_events_reach_the_sse_stream():
     asyncio.run(scenario())
 
 
+async def _fail(count):
+    raise RuntimeError("503 Service Unavailable")
+
+
 def _respawn_factory(models, agents, tools=()):
     """A factory that hands out models[i] in construction order and records the agents."""
     async def factory(*, user_id, session_id, selection, options, runtime_options):
@@ -1306,63 +1297,11 @@ def _respawn_factory(models, agents, tools=()):
 
 
 async def _until(predicate, timeout=20.0):
-    """Poll until predicate holds; the watchdog acts asynchronously of run completion."""
+    """Poll until predicate holds."""
     deadline = time.monotonic() + timeout
     while not predicate():
         assert time.monotonic() < deadline, "expected condition was not reached"
         await asyncio.sleep(0.05)
-
-
-def test_stall_watchdog_respawns_fresh_agent_in_the_same_run():
-    async def scenario():
-        agents = []
-        wedged = OfflineModel(release=asyncio.Event())  # never releases: silent stream
-        healthy = OfflineModel()
-        manager = manager_for(_respawn_factory([wedged, healthy], agents),
-                              stall_seconds=1.0, tool_stall_seconds=1.0, max_recoveries=2)
-        session = await manager.start("u", "s", "do the research", selection={"model_id": "offline"})
-        run_id = session.run_id
-        await _until(lambda: session.status == "completed")
-        assert session.recovery_required is False and session.run_id == run_id
-        # A fresh agent instance was constructed on the same session and continued the turn.
-        assert len(agents) == 2 and agents[0] is not agents[1]
-        events = [event async for event in session.events(0)]
-        assert not [e for e in events if e["type"] == "error"], events
-        assert [e["type"] for e in events].count("run_started") == 1
-        assert session.input == "do the research"
-        prompts = [m for m in healthy.calls[-1] if m["role"] == "user"]
-        assert len(prompts) == 1 and prompts[0]["content"][0]["text"] == "do the research"
-        assert "[recovery]" in _injected_text(healthy) and "Run stalled" in _injected_text(healthy)
-        assert "Tool was interrupted" not in _injected_text(healthy)  # no tool was cut off
-        await manager.shutdown()
-
-    asyncio.run(scenario())
-
-
-def test_stalled_tool_is_closed_and_the_turn_continues_on_a_fresh_agent():
-    async def scenario():
-        @tool
-        async def hang() -> str:
-            await asyncio.Event().wait()
-            return "never"
-
-        agents = []
-        first, second = OfflineModel(tools=("hang",)), OfflineModel()
-        manager = manager_for(_respawn_factory([first, second], agents, tools=(hang,)),
-                              stall_seconds=1.0, tool_stall_seconds=1.0, max_recoveries=2)
-        session = await manager.start("u", "s", "use the tool", selection={"model_id": "offline"})
-        events = await finished(session)
-        assert session.status == "completed" and len(agents) == 2
-        assert not [e for e in events if e["type"] == "error"]
-        closed = [e for e in events if e["type"] == "tool_result" and e["id"] == "call-0"]
-        assert closed and closed[0]["status"] == "error"
-        # The SDK closed the unanswered toolUse natively before the fresh agent's model call.
-        results = [b["toolResult"] for m in second.calls[-1] for b in m["content"] if "toolResult" in b]
-        assert results == [{"toolUseId": "call-0", "status": "error", "content": [{"text": "Tool was interrupted."}]}]
-        assert "Tool was interrupted" in _injected_text(second)
-        await manager.shutdown()
-
-    asyncio.run(scenario())
 
 
 class TimesOutOnce(OfflineModel):
@@ -1387,7 +1326,7 @@ def test_model_timeout_respawns_on_the_same_session():
         events = await finished(session)
         assert session.status == "completed" and len(agents) == 2
         assert not [e for e in events if e["type"] == "error"]
-        assert "timed out" in _injected_text(model)
+        assert "[recovery]" not in _injected_text(model)
         await manager.shutdown()
 
     asyncio.run(scenario())
@@ -1407,7 +1346,7 @@ def test_any_provider_failure_respawns_on_the_same_session():
         events = await finished(session)
         assert session.status == "completed" and len(agents) == 2
         assert not [e for e in events if e["type"] == "error"]
-        assert "model call failed (503 Service Unavailable)" in _injected_text(model)
+        assert "[recovery]" not in _injected_text(model)
         await manager.shutdown()
 
     asyncio.run(scenario())
@@ -1430,129 +1369,34 @@ def test_timeouts_are_recognised_through_the_cause_chain():
     assert not strategy.is_retryable(ValueError("bad request"))
 
 
-def test_stall_recovery_budget_spent_fails_the_run_and_keeps_the_session_open():
+def test_takeovers_continue_until_the_run_finishes():
     async def scenario():
         agents = []
-        models = [*(OfflineModel(release=asyncio.Event()) for _ in range(3)), OfflineModel()]
-        manager = manager_for(_respawn_factory(models, agents),
-                              stall_seconds=0.5, tool_stall_seconds=0.5, max_recoveries=2)
-        session = await manager.start("u", "s", "hang forever", selection={"model_id": "offline"})
-        await _until(lambda: not session.active)
-        # Initial run plus two respawns; the third stall fails the run with the stall as its error.
-        assert len(agents) == 3 and session.status == "cancelled" and not session.recovery_required
-        assert "Run stalled" in session.error and session.agent is None
-        again = await manager.start("u", "s", "try again")
-        events = await finished(again, again.replay_after)
-        assert events[-1]["status"] == "completed" and len(agents) == 4
-        # The fresh agent continued the same conversation.
-        assert [b["text"] for m in models[3].calls[0] for b in m["content"] if "text" in b] == ["hang forever", "try again"]
-        await manager.shutdown()
-
-    asyncio.run(scenario())
-
-
-def test_a_message_sent_long_after_the_previous_run_is_not_cancelled_at_startup():
-    async def scenario():
-        construct = asyncio.Event()
-        build = factory_for(OfflineModel())
-
-        async def factory(**kwargs):
-            await construct.wait()
-            return await build(**kwargs)
-
-        manager = manager_for(factory, stall_seconds=1.0, tool_stall_seconds=1.0)
-        session = await manager.start("u", "s", "go", selection={"model_id": "offline"})
-        # The previous activity is older than the stall window when the run is admitted.
-        assert time.monotonic() - session._last_event_at < 0.5
-        session._last_event_at -= 0.6
-        await asyncio.sleep(0.6)
-        construct.set()
+        models = [*(OfflineModel(on_call=_fail) for _ in range(4)), OfflineModel()]
+        manager = manager_for(_respawn_factory(models, agents))
+        session = await manager.start("u", "s", "keep going", selection={"model_id": "offline"})
         events = await finished(session)
-        assert events[-1]["status"] == "completed" and not any(e["type"] == "error" for e in events)
-        await manager.shutdown()
-
-    asyncio.run(scenario())
-
-
-def test_recovery_budget_counts_consecutive_recoveries_only():
-    async def scenario():
-        agents, calls = [], []
-
-        @tool
-        def step() -> str:
-            """A tool that completes."""
-            calls.append(1)
-            return "done"
-
-        class Scripted(OfflineModel):
-            """Asks for the tool until the conversation holds ``want`` results; hangs on call ``hang_on``."""
-            async def stream(self, messages, *args, **kwargs):
-                self.calls.append(1)
-                if len(self.calls) == self.hang_on:
-                    await asyncio.Event().wait()
-                results = sum("toolResult" in b for m in messages for b in m["content"])
-                yield {"messageStart": {"role": "assistant"}}
-                if results < self.want:
-                    yield {"contentBlockStart": {"contentBlockIndex": 0,
-                        "start": {"toolUse": {"toolUseId": f"call-{results}", "name": "step"}}}}
-                    yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"toolUse": {"input": "{}"}}}}
-                    yield {"contentBlockStop": {"contentBlockIndex": 0}}
-                    yield {"messageStop": {"stopReason": "tool_use"}}
-                else:
-                    yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "answer"}}}
-                    yield {"contentBlockStop": {"contentBlockIndex": 0}}
-                    yield {"messageStop": {"stopReason": "end_turn"}}
-
-        def model(want, hang_on):
-            instance = Scripted()
-            instance.want, instance.hang_on = want, hang_on
-            return instance
-
-        # Two instances each complete a tool call and then stall; the budget is one recovery.
-        models = [model(1, 2), model(2, 2), model(2, None)]
-        manager = manager_for(_respawn_factory(models, agents, tools=(step,)),
-                              stall_seconds=0.5, tool_stall_seconds=0.5, max_recoveries=1)
-        session = await manager.start("u", "s", "work", selection={"model_id": "offline"})
-        await _until(lambda: not session.active)
-        assert session.status == "completed", session.error
-        assert len(agents) == 3 and len(calls) == 2
-        await manager.shutdown()
-
-    asyncio.run(scenario())
-
-
-def test_stall_watchdog_disabled_leaves_run_alone():
-    async def scenario():
-        agents = []
-        wedged = OfflineModel(release=asyncio.Event())
-        manager = manager_for(_respawn_factory([wedged], agents),
-                              stall_seconds=0.0, shutdown_timeout=0.5)
-        session = await manager.start("u", "s", "hang", selection={"model_id": "offline"})
-        await asyncio.sleep(1.5)
-        assert session.active and session.status == "running"
-        assert len(agents) == 1
-        await manager.shutdown()  # close() force-cancels the wedged run
-        assert session.recovery_required is False
-
-    asyncio.run(scenario())
-
-
-def test_no_recovery_while_events_flow_or_tool_in_flight():
-    async def scenario():
-        @tool
-        def slow_probe() -> str:
-            time.sleep(2.5)
-            return "ok"
-
-        agents = []
-        model = OfflineModel(tools=("slow_probe",))
-        manager = manager_for(_respawn_factory([model], agents, tools=(slow_probe,)),
-                              stall_seconds=1.0, tool_stall_seconds=10.0, max_recoveries=2)
-        session = await manager.start("u", "s", "run the probe", selection={"model_id": "offline"})
-        await _until(lambda: session.status == "completed")
-        assert len(agents) == 1 and session.recovery_required is False
-        events = [event async for event in session.events(0)]
+        assert events[-1]["status"] == "completed" and len(agents) == 5
         assert not [e for e in events if e["type"] == "error"]
+        assert session.recoveries == 4
+        await manager.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_a_silent_model_call_is_never_cut_off():
+    async def scenario():
+        agents = []
+        release = asyncio.Event()
+        quiet = OfflineModel(release=release)  # sends nothing until released
+        manager = manager_for(_respawn_factory([quiet], agents))
+        session = await manager.start("u", "s", "think hard", selection={"model_id": "offline"})
+        await asyncio.sleep(1.5)
+        assert session.active and session.status == "running" and len(agents) == 1
+        release.set()
+        events = await finished(session)
+        assert events[-1]["status"] == "completed" and len(agents) == 1
+        assert not [e for e in events if e["type"] in ("error", "retry")]
         await manager.shutdown()
 
     asyncio.run(scenario())
@@ -1655,8 +1499,6 @@ def test_agent_polls_and_cancels_hung_background_tool_and_persists_through_runti
                 tools=[hung_scrape, fallback_lookup],
                 background_tasks={"agentic": ["*"], "wait_for_completion": True},
             ),
-            stall_seconds=1.0,
-            tool_stall_seconds=5.0,
         )
         session = await manager.start("u", "persist-session", "scrape or recover")
         events = await finished(session)

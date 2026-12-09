@@ -581,9 +581,6 @@ async def _create_build_agent(*, user_id, session_id, selection, options, runtim
 def create_runtime_manager() -> PanelRuntimeManager:
     return PanelRuntimeManager(
         factory=_create_runtime_agent,
-        stall_seconds=app_config.PANEL_RUN_STALL_SECONDS,
-        tool_stall_seconds=app_config.PANEL_RUN_TOOL_STALL_SECONDS,
-        max_recoveries=app_config.PANEL_RUN_MAX_RECOVERIES,
     )
 
 

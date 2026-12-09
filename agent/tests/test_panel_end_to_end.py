@@ -63,7 +63,8 @@ class PanelModel(Model):
             script.entered.set()
             await script.release.wait()
         if root and script.failure:
-            raise RuntimeError(script.failure)
+            failure, script.failure = script.failure, None  # one failed call; the fresh agent's call succeeds
+            raise RuntimeError(failure)
         yield {"messageStart": {"role": "assistant"}}
         if root and script.throttle and len(self.calls) == 2:
             yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "discard draft"}}}
@@ -516,7 +517,7 @@ def test_native_failures_are_json_events_and_terminal_snapshots(offline, tool_er
 
     async def scenario():
         async with connect() as (client, manager):
-            events = sse(await client.post("/chat", json=request()), status="completed" if tool_error else "error")
+            events = sse(await client.post("/chat", json=request()))
             before = await snapshot(client)
             session = await manager.get("alice", "e2e")
             assert session.task.done() and session.task.exception() is None
@@ -533,12 +534,10 @@ def test_native_failures_are_json_events_and_terminal_snapshots(offline, tool_er
                 assert "offline tool failed" in json.dumps(before["messages"])
                 assert not of_type(events, "error") and not before["recovery_required"]
             else:
-                error, = of_type(events, "error")
-                assert error["error"] == {"type": "RuntimeError", "message": "offline model failed"}
-                assert error["sequence"] + 1 == events[-1]["sequence"]
-                assert events[-1]["stop_reason"] == "error"
-                assert before["status"] == "error" and not before["recovery_required"]
-                assert before["error"] == error["error"]
+                # A failed model call gets a fresh agent on the same session, with no error and no note.
+                assert not of_type(events, "error") and before["status"] == "completed"
+                assert [e["silent"] for e in of_type(events, "retry")] == [True]
+                assert "[recovery]" not in json.dumps(before["messages"])
 
         async with connect() as (client, _):
             assert await snapshot(client) == before

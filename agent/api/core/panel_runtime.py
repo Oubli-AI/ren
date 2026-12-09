@@ -47,15 +47,13 @@ application resume/retry/result-transform hooks must use a lower priority.
 Steering is Strands' Guide intervention (user_steering): a message reaches the agent it names, the root or a
 running child, at that agent's next model call. A message to the idle root starts a run with it as the input;
 one to a paused root waits for its next model call; a child's message expires when the run ends first.
-A stalled attempt (the manager's watchdog: stall_seconds/tool_stall_seconds; 0 disables), a model
-timeout the native retry strategy gave up on, or a context-window overflow the conversation
-manager could not reduce is recovered inside the same run, max_recoveries times: the old
-instance is saved as the session's latest snapshot, the factory builds a fresh agent on the same
-ThreadSessionManager (which restores it), and the run continues with no error event. The
-ContextInjector adds a recovery note to the model input; after an overflow the request context
-is shortened to RECOVERY_CONTEXT_SHARE of the model's window. The budget counts consecutive
-recoveries: a completed tool call resets it. A run that spends it fails with its error; the
-session stays open and the next message continues on a fresh agent from the saved conversation.
+A model or provider failure the native retry strategy gave up on (a timeout included), or a
+context-window overflow the conversation manager could not reduce, is recovered inside the same
+run, every time, until the run finishes or is cancelled: the old instance is saved as the
+session's latest snapshot, the factory builds a fresh agent on the same ThreadSessionManager
+(which restores it), and the run continues with [] and no error event. Nothing is added to the
+conversation or the model input; after an overflow the request context is shortened to
+RECOVERY_CONTEXT_SHARE of the model's window.
 Finishing-phase arrivals are admitted after the native stream exits. Root model
 deltas/retries carry cycle (native cycle ID) and model_attempt (1-based per cycle).
 Retry identifies the discarded attempt; attempt is the next attempt number.
@@ -69,7 +67,6 @@ import hashlib
 import json
 import logging
 import threading
-import time
 import uuid
 from collections import Counter, deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
@@ -107,26 +104,6 @@ _LOGGER = logging.getLogger(__name__)
 #: session restore (strands.vended_plugins.context_injector.plugin.ContextInjector).
 REQUEST_CONTEXT_INJECTOR = "ron:request-context"
 
-#: Note the ContextInjector adds to the model input after an in-run respawn. It is an ``injected``
-#: block, not conversation text, so the thread shows nothing.
-RECOVERY_NOTE = (
-    "[recovery] {what} A fresh agent instance took over this same conversation (recovery {attempt} "
-    "of {limit}); your messages, agent state and todo list were restored. Continue the user's request "
-    "from where it stopped without redoing completed work.{tools}"
-)
-#: Added only when a tool call was cut off by the respawn.
-RECOVERY_TOOL_NOTE = (
-    " The tool call whose result reads \"Tool was interrupted.\" never returned: do not repeat it if it "
-    "may already have had side effects until you have checked whether it did."
-)
-RECOVERY_REASONS = {
-    "stall": "{detail}; the previous attempt was stopped.",
-    "timeout": "The previous model call timed out ({detail}).",
-    "error": "The previous model call failed ({detail}).",
-    "restart": "{detail}",
-    "overflow": "The previous model call exceeded the model's context window; the reference context "
-                "attached to this request was shortened to fit.",
-}
 #: Share of the model's context window the per-request reference context may use after an overflow.
 RECOVERY_CONTEXT_SHARE = 0.25
 _DISPOSE_SECONDS = 30.0
@@ -199,7 +176,7 @@ class SessionRun:
 
     def __init__(
         self, user_id: str, session_id: str, storage: Storage, *, history_limit: int,
-        history_bytes: int, factory: AgentFactory | None, max_recoveries: int = 2,
+        history_bytes: int, factory: AgentFactory | None,
     ) -> None:
         self.user_id, self.session_id = user_id, session_id
         self.storage = storage
@@ -251,22 +228,15 @@ class SessionRun:
         self._cycle: str | None = None
         self._model_attempt = 0
         self._retried: tuple[str, None] | tuple[str | None, int] | None = None
-        # Stall-watchdog state: every emitted event refreshes _last_event_at; tool ids enter
-        # _tools_in_flight at their (deduplicated) input event and leave at AfterToolCallEvent,
-        # so a legitimately long silent tool gets the longer tool window.
-        self._last_event_at = time.monotonic()
+        # Tool ids enter _tools_in_flight at their (deduplicated) input event and leave at
+        # AfterToolCallEvent, so a respawn can close the calls it cut off.
         self._tools_in_flight: set[str] = set()
         # The children a message can name while they run: the subagent tool's calls and the graph or swarm nodes
         # (multiagent_node_start / multiagent_node_stop). A child's unread messages expire when it stops.
         self._subagents: set[str] = set()
         self._nodes: Counter[str] = Counter()
-        self._stall_reason: str | None = None
-        # In-run recovery: the current stream attempt (the watchdog cancels only this), the
-        # per-run respawn count and the note the ContextInjector adds after a respawn.
-        self._attempt_task: asyncio.Task[AgentResult | None] | None = None
-        self._max_recoveries = max_recoveries
+        # In-run recovery: how many fresh agents this run has had (logged and journaled).
         self.recoveries = 0
-        self._recovery_note: str | None = None
         # What continues the run: its input, or [] once that input is in the saved conversation.
         self._run_input: Any = None
         # A previous process stopped during this session's run; the next access continues it.
@@ -337,12 +307,6 @@ class SessionRun:
     async def _resume_interrupted(self) -> None:
         """Continue, in the same run, the invocation a previous process stopped in."""
         self._interrupted = False
-        if self.recoveries >= self._max_recoveries:
-            self.status = "failed"
-            await self._emit("error", error="The server restarted repeatedly during this run. The conversation is "
-                                            "saved up to its last completed step; send a message to continue.")
-            await self._emit("run_finished", stop_reason="error", status=self.status)
-            return
         self.recoveries += 1
         self._reserve(self.input, restart=True)
 
@@ -393,11 +357,10 @@ class SessionRun:
         """
         if kind != "restart":
             self.recoveries += 1
-        _LOGGER.warning("session_id=<%s>, kind=<%s>, recovery=<%d/%d>, error=<%s> | respawning the agent on "
-                        "the same session", self.session_id, kind, self.recoveries, self._max_recoveries, error)
+        _LOGGER.warning("session_id=<%s>, kind=<%s>, recovery=<%d>, error=<%s> | respawning the agent on "
+                        "the same session", self.session_id, kind, self.recoveries, error)
         # Silent: the renderer drops the failed attempt's partial text without showing a retry.
         await self._model_retry(kind, silent=True)
-        tools_cut = RECOVERY_TOOL_NOTE if self._tools_in_flight else ""
         for tool_id in sorted(self._tools_in_flight):
             await self._tool_result({"toolUseId": tool_id, "status": "error",
                                      "content": [{"text": "Tool was interrupted."}]}, ())
@@ -420,16 +383,9 @@ class SessionRun:
         if self.messages != pre_run:
             self._run_input = []
         self.messages = pre_run
-        last = self.agent.messages[-1]["content"] if self.agent.messages else []
-        if any("toolUse" in block for block in last):
-            tools_cut = RECOVERY_TOOL_NOTE
         if kind == "overflow" and self.request_context:
             self.request_context = await self._fit_request_context(self.agent.model, self.request_context)
-        self._recovery_note = RECOVERY_NOTE.format(
-            what=RECOVERY_REASONS[kind].format(detail=error), attempt=self.recoveries, limit=self._max_recoveries,
-            tools=tools_cut)
-        self._drop_injected_request_context(self.agent)
-        self._last_event_at = time.monotonic()
+            self._drop_injected_request_context(self.agent)
 
     @staticmethod
     def _drop_injected_request_context(agent: Agent) -> None:
@@ -437,8 +393,7 @@ class SessionRun:
 
         The restored conversation's unanswered latest user message still holds the block the failed
         attempt's injector wrote, and the SDK never writes a message that already has one, so the
-        fresh call would resend the same context (the whole window again after an overflow) without
-        the recovery note. Only this injector's block is removed, only from that last message.
+        fresh call would resend the whole window again after an overflow. Only this injector's block is removed, only from that last message.
         """
         if not agent.messages or agent.messages[-1]["role"] != "user":
             return
@@ -472,7 +427,6 @@ class SessionRun:
     async def _emit_locked(self, event_type: str, *, node_path: tuple[str, ...] = (), **payload: Any) -> dict[str, Any]:
         if event_type == "error" and not node_path:
             self.error = _wire(payload.get("error"))
-        self._last_event_at = time.monotonic()
         self.sequence += 1
         event = {"version": 1, "sequence": self.sequence, "session_id": self.session_id,
                  "run_id": self.run_id, "type": event_type, "node_path": list(node_path), **_wire(payload)}
@@ -551,7 +505,7 @@ class SessionRun:
                     "recovery_required": self.recovery_required, "error": copy.deepcopy(self.error)}
 
     async def _render_context(self, context: InjectionContext) -> str | None:
-        """``ContextInjector`` render: browser context and the recovery note for this model call.
+        """``ContextInjector`` render: the browser context for this model call.
 
         Runs after BeforeModel hooks/interrupt gates and the complete tool batch; the SDK folds
         the text into this call's input only (never agent.messages, the session or the journal).
@@ -559,8 +513,7 @@ class SessionRun:
         if self._cancel.is_set():
             return None
         async with self._lock:
-            parts = [part for part in (self.request_context, self._recovery_note) if part]
-            return "\n\n".join(parts) or None
+            return self.request_context or None
 
     def _before_model(self, event: BeforeModelCallEvent) -> None:
         cycle = str(event.invocation_state["event_loop_cycle_id"])
@@ -837,7 +790,7 @@ class SessionRun:
         return final
 
     def _can_recover(self) -> bool:
-        return self.recoveries < self._max_recoveries and not self._cancel.is_set() and self.factory is not None
+        return not self._cancel.is_set() and self.factory is not None
 
     def _answered(self) -> bool:
         """The restored conversation already ends with the assistant's answer to this run."""
@@ -847,7 +800,7 @@ class SessionRun:
                 and not any("toolUse" in block for block in last["content"]))
 
     async def _run_attempt(self, recovery: tuple[str, Any] | None) -> AgentResult | None:
-        """One cancellable attempt: the respawn a recovery asks for, then the native stream."""
+        """One attempt: the respawn a recovery asks for, then the native stream."""
         if recovery is not None:
             await self._respawn(*recovery)
             if self._answered():
@@ -875,19 +828,11 @@ class SessionRun:
                     await self._emit_locked("run_started", model_id=self.selection.get("model_id"), provider=self.selection.get("provider"))
             final = None
             while not self._cancel.is_set():
-                # The watchdog cancels only this task; a respawn that hangs is recovered like a stream.
-                self._stall_reason = None
-                self._last_event_at = time.monotonic()
-                self._attempt_task = asyncio.create_task(self._run_attempt(recovery))
                 try:
-                    final = await self._attempt_task
+                    # Its own task: steering callbacks the stream schedules settle only then
+                    # (test_native_checkpoint_restart_resume_and_queued_steering hangs without it).
+                    final = await asyncio.create_task(self._run_attempt(recovery))
                     break
-                except asyncio.CancelledError:
-                    # Only the watchdog cancels the attempt alone; cancelling the run is not a stall.
-                    current = asyncio.current_task()
-                    if self._stall_reason is None or (current and current.cancelling()) or not self._can_recover():
-                        raise
-                    recovery = ("stall", self._stall_reason)
                 except ContextWindowOverflowException as overflow:
                     # The SDK already ran the conversation manager's reduce_context and retried.
                     if not self._can_recover():
@@ -932,7 +877,7 @@ class SessionRun:
                 await self._emit_locked("run_finished", stop_reason=stop, status=status, result=self.result)
         except asyncio.CancelledError:
             if not self._closed:
-                await self._fail(self._stall_reason or "The run was stopped before it finished.", cancelled=True)
+                await self._fail("The run was stopped before it finished.", cancelled=True)
         except Exception as error:
             await self._fail(error)
         finally:
@@ -958,7 +903,6 @@ class SessionRun:
         self.error = None
         self.request_context = request_context or None
         self._run_input = prompt
-        self._last_event_at = time.monotonic()
         self._cancel = threading.Event()
         self._results.clear()
         self._inputs.clear()
@@ -968,9 +912,6 @@ class SessionRun:
         self._model_attempt = 0
         self._retried = None
         self._tools_in_flight.clear()
-        self._stall_reason = None
-        self._attempt_task = None
-        self._recovery_note = None
         self.task = asyncio.create_task(self._execute(restart), name=f"panel-{self.session_id}-{self.run_id}")
         self.task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
 
@@ -1087,21 +1028,15 @@ class PanelRuntimeManager:
         storage_factory: Callable[[str], Storage] = get_user_session_storage,
         history_limit: int = 2048, history_bytes: int = 8 * 1024 * 1024,
         shutdown_timeout: float = 10.0,
-        stall_seconds: float = 120.0, tool_stall_seconds: float = 480.0, max_recoveries: int = 2,
     ) -> None:
         if history_limit < 1 or history_bytes < 1 or shutdown_timeout <= 0:
             raise ValueError("History limits and shutdown timeout must be positive")
-        if stall_seconds < 0 or tool_stall_seconds < 0 or max_recoveries < 0:
-            raise ValueError("Stall windows and recovery budget must be nonnegative")
         self.factory, self.storage_factory = factory, storage_factory
         self.history_limit, self.history_bytes = history_limit, history_bytes
         self.shutdown_timeout = shutdown_timeout
-        self.stall_seconds, self.tool_stall_seconds = stall_seconds, tool_stall_seconds
-        self.max_recoveries = max_recoveries
         self._sessions: dict[tuple[str, str], SessionRun] = {}
         self._locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._closed = False
-        self._watchdog_task: asyncio.Task[None] | None = None
 
     def _key(self, user_id: str, session_id: str) -> tuple[str, str]:
         if not isinstance(user_id, str) or not user_id.strip():
@@ -1116,14 +1051,12 @@ class PanelRuntimeManager:
         session = self._sessions.get(key)
         if session is None:
             session = SessionRun(*key, self.storage_factory(key[0]), history_limit=self.history_limit,
-                                 history_bytes=self.history_bytes, factory=factory or self.factory,
-                                 max_recoveries=self.max_recoveries)
+                                 history_bytes=self.history_bytes, factory=factory or self.factory)
             exists = await session._load()
             if not exists and not create:
                 return None
             self._sessions[key] = session
             if session._interrupted and session.factory is not None:
-                self._ensure_watchdog()
                 await session._resume_interrupted()
         elif factory is not None and session.factory is None:
             session.factory = factory
@@ -1146,7 +1079,6 @@ class PanelRuntimeManager:
         key = self._key(user_id, session_id)
         if action not in ("message", "resume", "interrupt"):
             raise ValueError("action must be message, resume, or interrupt")
-        self._ensure_watchdog()
         async with self._locks.setdefault(key, asyncio.Lock()):
             session = await self._get_locked(key, factory, create=True)
             assert session is not None
@@ -1239,79 +1171,6 @@ class PanelRuntimeManager:
             await asyncio.to_thread(session.agent.cancel, cancel_background_tasks=True)
         return {"session_id": session_id, "run_id": session.run_id, "cancel_requested": True}
 
-    def _ensure_watchdog(self) -> None:
-        """One loop-local stall watchdog; ``stall_seconds=0`` disables it entirely."""
-        if self.stall_seconds <= 0 or self._closed:
-            return
-        if self._watchdog_task is None or self._watchdog_task.done():
-            tick = max(1.0, min(15.0, self.stall_seconds / 4))
-            self._watchdog_task = asyncio.create_task(self._watchdog(tick), name="panel-runtime-watchdog")
-
-    def _stalled_for(self, session: SessionRun) -> float | None:
-        """Seconds the run has been silent past its window, or None when it is healthy.
-
-        A tool call in flight is legitimate silence (tools emit no events while executing),
-        so it gets the longer tool window; everything else must produce events inside the
-        plain stall window.
-        """
-        if session.status not in ("starting", "running") or session._closed:
-            return None
-        idle = time.monotonic() - session._last_event_at
-        background_busy = False
-        if session.agent is not None:
-            background_busy = any(
-                isinstance(task, Mapping) and task.get("status") in ("queued", "working")
-                for task in (session.agent.state.get(_BACKGROUND_STATE) or [])
-            )
-            if not background_busy:
-                subagent_tool = session.agent.tool_registry.registry.get("subagent")
-                runs_by_parent = getattr(subagent_tool, "_runs_by_parent", None)
-                if runs_by_parent is not None:
-                    background_busy = any(
-                        getattr(sub_run, "status", None) == "running"
-                        for sub_run in (runs_by_parent.get(session.agent) or {}).values()
-                    )
-        limit = self.tool_stall_seconds if (session._tools_in_flight or background_busy) else self.stall_seconds
-        return idle if idle > limit else None
-
-    async def _watchdog(self, tick: float) -> None:
-        while not self._closed:
-            await asyncio.sleep(tick)
-            for key, session in list(self._sessions.items()):
-                try:
-                    await self._recover_if_stalled(key, session)
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    _LOGGER.exception("Stall recovery failed for session %s", session.session_id)
-
-    async def _recover_if_stalled(self, key: tuple[str, str], session: SessionRun) -> None:
-        """Stop a silent attempt so its run respawns the agent; hard-cancel a run that stays wedged.
-
-        The first window cancels only the stream attempt (a wedged agent does not heed the
-        cooperative cancel event); ``SessionRun._execute`` then continues the same run on a fresh
-        agent. A window that passes outside an attempt (the run's startup I/O) cancels the run:
-        it fails with the stall as its error and the session stays open for the next message.
-        """
-        async with self._locks.setdefault(key, asyncio.Lock()):
-            idle = self._stalled_for(session)
-            if idle is None or not session.active or session.task is None:
-                return
-            attempt = session._attempt_task
-            if session._stall_reason is None and attempt is not None and not attempt.done():
-                session._stall_reason = f"Run stalled (no activity for {idle:.0f}s)"
-                session._last_event_at = time.monotonic()
-                attempt.cancel()
-                return
-            session._stall_reason = f"Run stalled (no activity for {idle:.0f}s)"
-            task = session.task
-            task.cancel()
-            done, _ = await asyncio.wait({task}, timeout=_DISPOSE_SECONDS)
-            if not done:
-                # A run that ignores asyncio cancellation cannot be recovered from the loop;
-                # leave it to the existing shutdown/409 semantics instead of double-booking.
-                _LOGGER.error("run_id=<%s> | stalled run ignored cancellation", session.run_id)
-
     async def snapshot(self, user_id: str, session_id: str, *, factory: AgentFactory | None = None) -> dict[str, Any]:
         session = await self.get(user_id, session_id, factory=factory)
         if session is None:
@@ -1320,9 +1179,6 @@ class PanelRuntimeManager:
 
     async def shutdown(self) -> None:
         self._closed = True
-        if self._watchdog_task is not None:
-            self._watchdog_task.cancel()
-            await asyncio.gather(self._watchdog_task, return_exceptions=True)
         # Join GET construction and registry loads admitted before the close fence.
         # New callers cannot pass _get_locked once the fence is set.
         for lock in list(self._locks.values()):

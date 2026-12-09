@@ -334,7 +334,7 @@ class _StalledOrErroredNIMHandler(BaseHTTPRequestHandler):
         del format, args
 
 
-def test_504_nim_endpoint_gets_fresh_agents_then_the_clients_error(monkeypatch, tmp_path):
+def test_504_nim_endpoint_gets_fresh_agents_on_the_same_model(monkeypatch, tmp_path):
     from strands import ModelRetryStrategy
     from strands.storage import InMemoryStorage
 
@@ -377,22 +377,22 @@ def test_504_nim_endpoint_gets_fresh_agents_then_the_clients_error(monkeypatch, 
         manager = PanelRuntimeManager(
             factory=factory,
             storage_factory=lambda user: stores.setdefault(user, InMemoryStorage()),
-            max_recoveries=2,
         )
         try:
-            # Empty-body NVCF 504: the client's own APIStatusError once the fresh agents fail too.
+            # Empty-body NVCF 504: every failure gets a fresh agent on the same model until the run is stopped.
             session_504 = await manager.start(
                 "u1",
                 "s-504",
                 "Hello",
                 selection={"provider": "nim", "model_id": "z-ai/glm-5.3-flash", "browser": "user"},
             )
+            while len(_StalledOrErroredNIMHandler.calls) < 3:
+                await asyncio.sleep(0.05)
+            await manager.cancel("u1", "s-504")
             await session_504.wait()
-            events_504 = [event async for event in session_504.events(0, run_id=session_504.run_id)]
-            assert session_504.status == "failed"
-            assert _StalledOrErroredNIMHandler.calls == ["z-ai/glm-5.3-flash"] * 3
-            err_504 = json.dumps([e for e in events_504 if e.get("type") == "error"][0]["error"])
-            assert "504" in err_504
+            assert session_504.status == "cancelled"
+            assert set(_StalledOrErroredNIMHandler.calls) == {"z-ai/glm-5.3-flash"}
+            assert len(constructed) >= 3
         finally:
             await manager.shutdown()
 

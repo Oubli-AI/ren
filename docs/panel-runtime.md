@@ -102,19 +102,13 @@ message continues on a fresh agent from the saved conversation. The renderer sho
 "…used all available credits…") and keeps the raw payload as `errorDetails`
 behind a *Details* toggle in a height-bounded alert.
 
-### Recovery: stalls, timeouts and context overflow (seamless agent respawn)
+### Recovery: model failures, timeouts and context overflow (seamless agent respawn)
 
-Three failures are recovered **inside the same run**, with no `error` envelope, no new run
-and no change to the thread:
+These failures are recovered **inside the same run**, with no `error` envelope, no new run
+and no change to the thread. There is no activity timer: a model call or tool that is silent
+keeps running until it answers, fails, or the provider client's own timeout ends it.
 
-- **Stall.** `PanelRuntimeManager` runs one loop-local watchdog (started by the first
-  `start()`, cancelled in `shutdown()`). Every emitted event refreshes a run's activity clock;
-  a `starting`/`running` run silent past `PANEL_RUN_STALL_SECONDS` (default 120s; `0`
-  disables the watchdog) is stalled. A tool call in flight gets the longer
-  `PANEL_RUN_TOOL_STALL_SECONDS` (default 480s, above song generation's 420s); tool ids enter
-  the in-flight set at their deduplicated `tool_input` and leave at `AfterToolCallEvent`. The
-  watchdog cancels only the run's current stream attempt (`SessionRun._attempt_task`; a wedged
-  agent does not heed the cooperative cancel event).
+- **Any model or provider failure** that the native retry strategy did not retry.
 - **Timeout.** The panel agent's `TimeoutRetryStrategy` is the native `ModelRetryStrategy`
   with its documented `is_retryable` extended to timeouts (`is_model_timeout`: `TimeoutError`,
   an httpx timeout, or gRPC `DEADLINE_EXCEEDED`, anywhere on the cause chain). A timeout that
@@ -124,8 +118,7 @@ and no change to the thread:
   `overflow_protection` floor) and retries; only an overflow it could not reduce reaches the
   runtime.
 
-Recovery (`SessionRun._respawn`, at most `PANEL_RUN_MAX_RECOVERIES` = 2 consecutive recoveries;
-a completed tool call resets the count): the old
+Recovery (`SessionRun._respawn`, every time, until the run finishes or is cancelled): the old
 instance is saved as `snapshot_latest` and disposed (bounded memory flush + cleanup); the same
 factory builds a fresh agent on the same `ThreadSessionManager`, whose construction restores
 it, so it has the same conversation manager, `ContextOffloader`, `ContextInjector` and tools.
@@ -134,22 +127,17 @@ a `toolUse` the old instance never finished with its own "Tool was interrupted."
 (`Agent._convert_prompt_to_messages`), and the runtime emits that `tool_result` so the live
 tool card closes. The runtime emits one `retry` with `silent: true`, which the renderer uses
 to discard the failed attempt's partial text without drawing a retry line (the
-`XAIStatePruner` overflow retry is silent too). The `ContextInjector` adds a `[recovery]` note
-to every later model call of the run; it is never stored. After an overflow the request's
+`XAIStatePruner` overflow retry is silent too). Nothing is added to the conversation or the
+model input. After an overflow the request's
 browser context is shortened to `RECOVERY_CONTEXT_SHARE` (25%) of the model's real window
-(`count_tokens` + `estimate_utilization`). The respawn runs inside the cancellable attempt, so
-a disposal or factory that hangs is itself recovered. A run that spends the budget, or whose
-startup I/O stays silent for a whole window, fails with that error like any provider error: its
-history is saved, the instance is dropped, and the next message builds a fresh agent on the same
-session. A run that ignores asyncio cancellation is left to shutdown semantics.
+(`count_tokens` + `estimate_utilization`).
 
 **Restart.** A run that was active when the process stopped (crash, or a shutdown that cancelled
 it) keeps its journal entry active. The first access to the session in the next process
 (`GET /sessions/{id}` or `/chat`) continues it under the same `run_id`: a fresh agent restores
 `snapshot_latest`, the run goes on with `[]` (or with its input when that had not been saved
 yet), an unanswered `toolUse` gets the SDK's "Tool was interrupted." result, and a run whose
-answer was already saved is committed without another model call. Restarts count against the
-same budget, which is stored in the journal.
+answer was already saved is committed without another model call.
 
 **Context threshold.** `SummarizingConversationManager` compresses before a model call once the
 projected input reaches `PANEL_CONTEXT_COMPRESSION_THRESHOLD` (default `0.87`) of the model's

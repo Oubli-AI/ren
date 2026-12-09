@@ -42,6 +42,7 @@ class OfflineModel(Model):
         if self.release:
             await self.release.wait()
         if self.fail:
+            self.fail = False  # one failed call; a fresh agent takes over
             raise RuntimeError("offline model failed")
         use_tool = self.tool_name and not any("toolResult" in b for m in messages for b in m["content"])
         yield {"messageStart": {"role": "assistant"}}
@@ -314,11 +315,11 @@ def test_overflow_before_headers_and_native_failure_status(monkeypatch):
             assert (await client.get("/sessions/overflow/events?after=99999")).status_code == 422
         async with offline_api(monkeypatch, model=OfflineModel(fail=True)) as (client, *_):
             result = events(await client.post("/chat", json={"session_id": "failed", "message": "go", "provider": "openai"}))
-            assert result[-1]["status"] == "error"
+            assert result[-1]["status"] == "completed"
+            assert not [event for event in result if event["type"] == "error"]
             snap = (await client.get("/sessions/failed")).json()
-            assert snap["status"] == "error"
+            assert snap["status"] == "completed" and snap["error"] is None
             assert not snap["recovery_required"]
-            assert "offline model failed" in snap["error"]["message"]
     asyncio.run(scenario())
 
 

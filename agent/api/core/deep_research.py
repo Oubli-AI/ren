@@ -449,14 +449,12 @@ async def _execute(run: _Run, lead: Agent, task: str, respawn: Callable[[], Agen
     # The save runs beside the stream, one at a time, so a slow bucket never holds the run's events.
     checkpoint: asyncio.Task[None] | None = None
     prompt: str | list[ContentBlock] = task
-    recoveries = 0
+    recoveries = 0  # fresh leads this run has had, for the log
     try:
         while True:
             try:
                 async with lead:
                     async for event in lead.stream_async(prompt):
-                        if "message" in event:
-                            recoveries = 0
                         kept = filter_event(event)
                         if kept is None:
                             continue
@@ -468,12 +466,11 @@ async def _execute(run: _Run, lead: Agent, task: str, respawn: Callable[[], Agen
                 break
             except Exception as error:
                 # Strands' retry strategy retries throttling only; any other model failure gets a fresh lead on the
-                # same session, which the SnapshotSessionManager restores on construction, and [] continues it.
-                if recoveries == app_config.PANEL_RUN_MAX_RECOVERIES:
-                    raise
+                # same session, which the SnapshotSessionManager restores on construction, and [] continues it,
+                # every time, until the run finishes or is cancelled.
                 recoveries += 1
-                logger.warning("session_id=<%s>, recovery=<%d/%d>, error=<%s> | respawning the squad lead",
-                               run.meta["session_id"], recoveries, app_config.PANEL_RUN_MAX_RECOVERIES, error)
+                logger.warning("session_id=<%s>, recovery=<%d>, error=<%s> | respawning the squad lead",
+                               run.meta["session_id"], recoveries, error)
                 await asyncio.to_thread(lead.cleanup)
                 lead, prompt = respawn(), []
         _finish(run, "completed", None)

@@ -599,23 +599,30 @@ async def test_a_run_saved_before_the_levels_is_listed_and_opened(isolated: None
 class FailingModel(ScriptedModel):
     """Fails every call, as a stalled provider does."""
 
+    calls = 0
+
     async def stream(
         self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None, **kwargs: Any
     ) -> AsyncIterator[StreamEvent]:
         del messages, tool_specs, system_prompt
+        self.calls += 1
         raise RuntimeError("NIM container stalled")
         yield {}
 
 
 @pytest.mark.asyncio
-async def test_a_failing_model_fails_the_run_with_its_error(isolated: None, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_failing_model_gets_fresh_leads_until_the_run_is_stopped(
+    isolated: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     model = FailingModel()
     monkeypatch.setattr(deep_research, "build_model", lambda *args, **kwargs: model)
     monkeypatch.setattr(deep_research, "resolve_selection", lambda *args: ("nim", "minimaxai/minimax-m3.1-flash"))
     meta = await deep_research.start_run(user_id="u1", query="Coachella Valley population health")
+    while model.calls < 4:
+        await _sleep(0.05)
+    await deep_research.cancel_run(user_id="u1", session_id=meta["session_id"])
     run = await _wait_until_done("u1", meta["session_id"])
-    assert run["status"] == "failed"
-    assert "NIM container stalled" in str(run["error"])
+    assert run["status"] == "cancelled"
 
 
 class FlakyTimeoutModel(ScriptedModel):
@@ -657,8 +664,7 @@ async def test_transient_timeout_retries_and_the_chosen_model_is_the_only_model(
     assert run_retry["status"] == "completed", run_retry["error"]
     assert flaky.nodes == ["researcher", "writer"]
 
-    # 2. The research model is the chosen model alone, even with other
-    #    providers configured, and a persistent failure fails the run with its own error.
+    # 2. The research model is the chosen model alone, even with other providers configured.
     dead_nim = FailingModel()
     built: list[tuple[str, str]] = []
 
@@ -674,12 +680,11 @@ async def test_transient_timeout_retries_and_the_chosen_model_is_the_only_model(
     assert deep_research.build_research_model("nim", "minimaxai/minimax-m3.1-flash") is dead_nim
     assert built == [("nim", "minimaxai/minimax-m3.1-flash")]
 
-    # No respawn here: this checks that no other model is used, not the lead's recovery.
-    monkeypatch.setattr(app_config, "PANEL_RUN_MAX_RECOVERIES", 0)
     meta_failed = await deep_research.start_run(user_id="u1", query="No fallback test")
-    run_failed = await _wait_until_done("u1", meta_failed["session_id"])
-    assert run_failed["status"] == "failed"
-    assert "NIM container stalled" in str(run_failed["error"])
+    while dead_nim.calls < 3:
+        await real_sleep(0.05)
+    await deep_research.cancel_run(user_id="u1", session_id=meta_failed["session_id"])
+    await _wait_until_done("u1", meta_failed["session_id"])
     assert {provider for provider, _model in built} == {"nim"}
 
 
