@@ -56,7 +56,8 @@ from agent.api.core.brave_answers_tool import answers_client
 from agent.api.core.brave_search import BraveSearchError
 from agent.api.core.dreaming import INDEX_INJECTION, MEMORY_PROTOCOL, agent_memory
 from agent.api.core.panel_agent import (
-    NIM_REASONING_EFFORTS_BY_MODEL, PROVIDERS, build_model, gemini_thinking_levels, mistral_reasoning_efforts,
+    NIM_REASONING_EFFORTS_BY_MODEL, PERPLEXITY_MAX_STEPS, PROVIDERS, build_model, gemini_thinking_levels,
+    mistral_reasoning_efforts,
     provider_api_key, telnyx_reasoning_efforts, xai_reasoning_efforts,
 )
 from agent.api.core.xai_model import XAIStatePruner
@@ -1149,7 +1150,7 @@ def build_shopping_request(
             {"type": "fetch_url"},
             {"type": "image_search"},
         ],
-        "max_steps": 10,
+        "max_steps": PERPLEXITY_MAX_STEPS,
         "stream": True,
     }
 

@@ -221,7 +221,7 @@ You are speaking with the user over a live voice connection; the rest of these i
 apply. Your tool set is fixed when the call starts and is already declared, so there is nothing to
 connect or load: the browser server ({server}) is already loaded and its {server}_playwright_* tools
 are in your registry now. Do not call tool_catalog or mcp_client (you do not have them). You also
-have no think, ask_user or {server}_playwright_browser_take_screenshot: use scoped snapshots
+have no ask_user or {server}_playwright_browser_take_screenshot: use scoped snapshots
 instead of screenshots, search_memory for memory, decide and act instead of
 reasoning aloud, and ask the user directly in speech only when a required decision or permission is
 genuinely missing. Carry multi-step work through to
@@ -247,32 +247,12 @@ def live_system_prompt(browser: str) -> str:
     )
 
 
-#: Backwards-compatible default prompt (default browser, no think addendum) for main.py's A2A card.
+#: Backwards-compatible default prompt (default browser) for main.py's A2A card.
 AGENT_SYSTEM_PROMPT = AGENT_SYSTEM_PROMPT_BASE + browser_prompt_section(default_browser()) + WORKSPACE_ADDENDUM
 
-#: Perplexity Agent API configuration: reasoning is delegated to the `think`
-#: agent-tool, which runs a child agent with this same prompt, model and tools.
-PERPLEXITY_THINK_ADDENDUM = """
-
-## Reasoning with `think` (REQUIRED)
-You have a `think` tool. It is not a scratchpad: it is an agent that has the same
-tools you have (search, fetch, shell, editor, MCP, library tools) and the same
-model, and it will USE those tools while it reasons to improve its conclusions.
-Use `think` frequently and early:
-- before answering anything non-trivial, to plan and gather evidence;
-- when a task has multiple steps, to decide the order and verify assumptions;
-- when weighing sources or conflicting information;
-- after a surprising tool result, to reinterpret it.
-Give `think` a self-contained thought with the context it needs. Treat its
-conclusion as evidence and act on it. Interleave thinking with your own tool
-calls; do not try to reason everything out in your visible answer."""
-
-
-def system_prompt_for(provider: str, browser: str | None = None) -> str:
-    """Full prompt for one provider and one browser target (default: `default_browser()`)."""
-    return _compose(default_browser() if browser is None else browser) + (
-        PERPLEXITY_THINK_ADDENDUM if provider == "perplexity" else ""
-    )
+def system_prompt_for(browser: str | None = None) -> str:
+    """Full prompt for one browser target (default: `default_browser()`)."""
+    return _compose(default_browser() if browser is None else browser)
 
 
 DOCUMENT_AGENT_SYSTEM_PROMPT = """You are Document Agent. You are Ren working inside one page of Ren Documents, writing polished, publication-ready Markdown directly for that page.
@@ -425,7 +405,7 @@ def repair_emitter(manager: PanelRuntimeManager):
 
 async def _create_runtime_agent(*, user_id, session_id, selection, options, runtime_options: dict[str, Any]):
     # The manager calls this once per loaded session, never once per HTTP turn.
-    # Core tools + tool_catalog (+ think for Perplexity) are composed inside
+    # Core tools + tool_catalog are composed inside
     # create_panel_agent; nothing is injected here.
     browser = selection.get("browser", default_browser())
     destination = selection.get("destination", "panel")
@@ -468,7 +448,7 @@ async def _create_runtime_agent(*, user_id, session_id, selection, options, runt
     destination_prompt = (
         DOCUMENT_AGENT_SYSTEM_PROMPT + agent_prompt
         if destination == "document"
-        else system_prompt_for(selection["provider"], browser=browser) + {
+        else system_prompt_for(browser=browser) + {
             "panel": "",
             "search": "\nYou are Search Agent. Research the user's question, verify claims with search tools, and cite original sources.",
             "context": context_agent_prompt(user_id),
