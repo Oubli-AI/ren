@@ -111,7 +111,6 @@ def test_target_kind_classifies_mcp_core_library_and_other(library):
     mcp_tool = Mock(spec=MCPAgentTool)
     mcp_tool.wrapped = None
     assert tool_repair.target_kind(mcp_tool) == "mcp"
-    assert tool_repair.target_kind(tool_repair._AdaptedTool(mcp_tool, SimpleNamespace(), "r")) == "mcp"  # adapted MCP tools stay mcp
     assert tool_repair.target_kind(None) == "other"
     # Every kind is repairable per user (file / adapter / server); only a system prompt is not.
     assert tool_repair.route_fix("OTHERS", source_path="x.py", kind="mcp") == "repair"
@@ -176,10 +175,10 @@ def _fake_sandbox(run):
 
 
 
-# --- Trigger: evidence capture, guidance, no live retry for side effects, no recursion ----------
+# --- Trigger: evidence capture, second identical failure, no recursion ----------------------
 
-def test_trigger_records_guidance_and_starts_one_investigation_with_full_evidence(library):
-    """Two identical failures: the first (idempotent, visible params) is a guided retry, the second
+def test_trigger_starts_one_investigation_with_full_evidence(library):
+    """Two identical failures: the first goes back to the agent as its error result, the second
     starts an investigation with the evidence the fixer needs; the request is redacted, the
     evidence keeps the exact failing input and the user's current request."""
     started: list = []
@@ -208,26 +207,20 @@ def test_trigger_records_guidance_and_starts_one_investigation_with_full_evidenc
     assert evidence.tool_spec["name"] == "flaky" and "inputSchema" in evidence.tool_spec
     assert evidence.current_request == "please label my records" and evidence.browser == "user"
     assert "KeyError" in evidence.error and len(evidence.messages) >= 2 and evidence.side_effecting is False
-    guide = agent.state.get("panel.tool_failure")
-    assert guide["phase"] == "investigating" and guide["tool_name"] == "flaky" and guide["count"] == 2
-    from agent.api.core.tool_failure import failure_guidance
-    from strands.vended_plugins.context_injector import InjectionContext
-    text = failure_guidance(InjectionContext(messages=agent.messages, state=agent.state, agent=agent))
-    assert text is not None and "investigating" in text and "Do not call this tool again" in text
+    assert agent.state.get("panel.tool_failure") is None, "nothing is injected into the agent"
     # A later failure of the same tool while investigating does not start a second one.
     agent.model = ScriptedModel([("flaky", {"record": {}})])
     asyncio.run(agent.invoke_async("again"))
     assert len(started) == 1
 
 
-def test_trigger_guides_one_retry_for_idempotent_tools_and_none_for_side_effects(library):
-    """First idempotent failure -> `retry` guidance (no investigation). A side-effecting tool (browser,
-    shell, non-GET http) is never repeated on the live environment: it investigates at once."""
+def test_trigger_starts_on_the_second_identical_failure_for_every_tool(library):
+    """A first failure starts nothing, for an idempotent tool and a side-effecting browser tool alike:
+    the agent has the error and may try again. The same failure again starts the fixer."""
     started: list = []
     once = _agent(library, [("flaky", {"record": {}})], extra_hooks=())
     asyncio.run(once.invoke_async("go"))
     assert pending_proposal(once) is None
-    assert once.state.get("panel.tool_failure")["phase"] == "retry"
 
     @tool(name="user_browser_browser_click")
     async def click(selector: str) -> str:
@@ -238,22 +231,17 @@ def test_trigger_guides_one_retry_for_idempotent_tools_and_none_for_side_effects
                  hooks=[ToolObservation(), ToolRepairTrigger(RepairConfig(threshold=2, models=("m",)), start=started.append, browser="user")],
                  callback_handler=None, trace_attributes=trace_attributes(session_id="s1", user_id="alice"))
     asyncio.run(live.invoke_async("click it"))
-    assert len(started) == 1 and started[0].side_effecting is True and started[0].count == 1
-    assert live.state.get("panel.tool_failure")["phase"] == "investigating"
-    assert "side effects" in failure_guidance_text(live)
-
-
-def failure_guidance_text(agent) -> str:
-    from agent.api.core.tool_failure import failure_guidance
-    from strands.vended_plugins.context_injector import InjectionContext
-    return failure_guidance(InjectionContext(messages=agent.messages, state=agent.state, agent=agent)) or ""
+    assert started == [] and pending_proposal(live) is None
+    live.model = ScriptedModel([("user_browser_browser_click", {"selector": "#a"})])
+    asyncio.run(live.invoke_async("click it again"))
+    assert len(started) == 1 and started[0].side_effecting is True and started[0].count == 2
 
 
 def test_input_validation_failure_is_a_call_defect_not_a_tool_defect(library):
     """A call whose arguments fail the tool's own input schema is rejected by the native decorator
     before the body runs (``Validation failed for input parameters``). That is what a lost
     required argument (``{}``) looks like: it must never count toward a repair or start a fixer —
-    even for a side-effecting tool such as shell — and the agent is told to correct its call."""
+    even for a side-effecting tool such as shell. The agent has the validation error as the result."""
     started: list = []
     bodies: list = []
 
@@ -273,19 +261,16 @@ def test_input_validation_failure_is_a_call_defect_not_a_tool_defect(library):
     assert bodies == [], "the tool body must not have executed"
     assert started == [] and pending_proposal(agent) is None
     assert agent.state.get(tool_repair.REPAIR_COUNTS_STATE_KEY) in (None, {})
-    guide = agent.state.get("panel.tool_failure")
-    assert guide["phase"] == "rejected" and guide["tool_name"] == "shell" and guide["count"] == 0
-    text = failure_guidance_text(agent)
-    assert "rejected before it ran" in text and "no repair was started" in text and "required" in text
+    assert any("Validation failed" in str(r["content"]) for r in results)
 
-    # The same tool failing *inside* its body with valid arguments is a real tool failure and
-    # investigates at once (side-effecting), exactly as before.
+    # The same tool failing *inside* its body with valid arguments is a real tool failure: the second
+    # identical one investigates.
     @tool(name="shell")
     def shell_body_fails(command: str) -> str:
         """Body raises."""
         raise RuntimeError("pty failed")
 
-    live = Agent(model=ScriptedModel([("shell", {"command": "ls"})]), tools=[shell_body_fails],
+    live = Agent(model=ScriptedModel([("shell", {"command": "ls"}), ("shell", {"command": "ls"})]), tools=[shell_body_fails],
                  hooks=[ToolObservation(), ToolRepairTrigger(RepairConfig(threshold=2, models=("m",)), start=started.append, browser="user")],
                  callback_handler=None, trace_attributes=trace_attributes(session_id="s1", user_id="alice"))
     asyncio.run(live.invoke_async("go"))
@@ -373,38 +358,11 @@ def _fixer_script(status="verified", fix_type="OTHERS", demos=5):
     ]
 
 
-class _ASGIConfig:
-    """``a2a`` ``ClientConfig`` whose httpx client talks to an in-process app serving the real
-    native ``A2AServer`` at ``/a2a/fixer`` (the same ``create_panel_a2a_server`` main.py mounts).
-    The httpx client is created per event loop because each test scenario runs ``asyncio.run``."""
-
-    def __init__(self, service: RepairService) -> None:
-        from fastapi import FastAPI
-
-        from agent.api.core.panel_a2a import create_panel_a2a_server, mount_panel_a2a
-
-        self.app = FastAPI()
-        self.integration = create_panel_a2a_server(agent_factory=service.agent_for, http_url="http://test/a2a/fixer")
-        assert mount_panel_a2a(self.app, self.integration, enabled=True, path="/a2a/fixer")
-
-    def config(self):
-        import httpx
-        from a2a.client import ClientConfig
-
-        http = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="http://test", timeout=60)
-        return ClientConfig(httpx_client=http, streaming=True)
-
-
 def _service(script, *, timeout_s=60, sandbox=None) -> RepairService:
-    service = RepairService(RepairConfig(threshold=2, models=("m1",), timeout_s=timeout_s, max_concurrent=2),
-                            fixer_url="http://test/a2a/fixer")
+    service = RepairService(RepairConfig(threshold=2, models=("m1",), timeout_s=timeout_s, max_concurrent=2))
     service.build_model = _fixer_builder(script)
     service.sandbox_factory = sandbox or _fake_sandbox
     service.sop_prompt = "SOP: repair carefully."
-    asgi = _ASGIConfig(service)
-    service.client = lambda: __import__("agent.api.core.panel_a2a", fromlist=["x"]).create_panel_a2a_client(
-        service.fixer_url, client_config=asgi.config())
-    service._asgi = asgi
     return service
 
 
@@ -420,7 +378,7 @@ def _fail_twice(library, *, user_id="alice", session_id="s1", service: RepairSer
 def test_tool_failure_runs_the_harness_fixer_in_the_background_and_waits_for_approve(library):
     """Two failures start the create_harness fixer without blocking the agent; its stream reaches the
     originating session; a verified result is offered for approval; Approve (activate with the
-    token) applies it for this user only and the agent is told to call the tool again."""
+    token) applies it for this user only."""
     events: list = []
     service = _service(_fixer_script())
 
@@ -436,20 +394,21 @@ def test_tool_failure_runs_the_harness_fixer_in_the_background_and_waits_for_app
         assert agent.state.get(REPAIR_REQUEST_STATE_KEY)["status"] in ("investigating", "approval")
         result = await service.wait("alice", "flaky")
         assert result["status"] == "verified" and result["approval_token"] and inv.state == "approval"
-        assert agent.state.get("panel.tool_failure")["phase"] == "approval"
+        assert agent.state.get(REPAIR_REQUEST_STATE_KEY)["status"] == "approval"
         kinds = [next(k for k in p if k not in ("revision", "tool_name")) for _, _, p in events]
-        assert kinds[0] == "investigating" and "a2a" in kinds and kinds[-1] == "approval"
+        assert kinds[0] == "investigating" and "event" in kinds and kinds[-1] == "approval"
+        # The fixer's own SDK events stream in this process (no final AgentResult forwarded).
+        assert all("result" not in p["event"] for _, _, p in events if "event" in p)
         assert all(u == "alice" and s == "s1" for u, s, _ in events)
         assert service.active("alice")[0]["artifact"]["approval_token"] == result["approval_token"]
         manifest = (await tool_repair.list_repairs("alice"))[0]
         assert manifest["status"] == "verified" and "files/demo/flaky.py" in manifest["files"]
-        # Approve = activate with the token, then the agent must confirm by calling the tool.
+        # Approve = activate with the token.
         with pytest.raises(PermissionError):
             await tool_repair.activate("alice", "flaky", result["revision"], approval_token_="0" * 64)
         await tool_repair.activate("alice", "flaky", result["revision"], approval_token_=result["approval_token"])
         await service.applied("alice", "flaky", result["revision"])
-        assert agent.state.get("panel.tool_failure")["phase"] == "confirm"
-        assert "Call flaky again now" in failure_guidance_text(agent)
+        assert inv.state == "done" and inv.run.manifest["status"] == "active"
         assert await tool_repair.list_repairs("bob") == []
 
     asyncio.run(scenario())
@@ -464,7 +423,7 @@ def test_decline_and_cancel_leave_nothing_applied(library):
         result = await service.wait("alice", "flaky")
         service.decline("alice", "flaky", result["revision"])
         assert await tool_repair.read_active("alice", "flaky") is None
-        assert agent.state.get("panel.tool_failure")["phase"] == "declined"
+        assert agent.state.get(REPAIR_REQUEST_STATE_KEY)["status"] == "done"
         with pytest.raises(LookupError):
             service.decline("alice", "flaky", result["revision"])
 
@@ -516,7 +475,34 @@ def test_without_docker_the_fixer_runs_locally_with_real_paths_and_failed_withou
         await agent.invoke_async("go")
         result = await service.wait("alice", "flaky")
         assert result["status"] == "failed" and "submit_repair" in result["summary"]
-        assert agent.state.get("panel.tool_failure")["phase"] == "failed"
+        assert agent.state.get(REPAIR_REQUEST_STATE_KEY)["status"] == "done"
+
+    asyncio.run(scenario())
+
+
+def test_an_error_from_the_fixers_model_is_stored_by_name(library):
+    """The fixer runs in this process with ``stream_async``: an error its model raises (here a provider's
+    400) reaches the manifest by type and text instead of a fixed sentence."""
+
+    class BadRequestError(Exception):
+        pass
+
+    class RefusingModel(ScriptedModel):
+        async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+            raise BadRequestError("Error code: 400 - external_connector_error: connector_github could not list its tools")
+            yield
+
+    service = _service([])
+    service.build_model = lambda provider, model_id, effort=None, *, hosted_tools=True: RefusingModel([])
+
+    async def scenario():
+        agent = _fail_twice(library, service=service)
+        await agent.invoke_async("go")
+        result = await service.wait("alice", "flaky")
+        assert result["status"] == "failed"
+        assert result["summary"].startswith("BadRequestError: Error code: 400 - external_connector_error")
+        stored = await tool_repair.read_manifest("alice", "flaky", result["revision"])
+        assert stored is not None and stored["summary"] == result["summary"]
 
     asyncio.run(scenario())
 
@@ -708,8 +694,8 @@ def test_fixer_repairs_a_core_tool_with_a_user_scoped_adapter(library):
 
     def run_as(user_id):
         catalog = panel_tools.PanelToolCatalog(tools=[host_tool])
-        catalog.set_tool_adapter(lambda value: tool_repair.adapt_tool(user_id, value))
-        live = Agent(model=ScriptedModel([("host_tool", {"value": "hello"})]), tools=[catalog], callback_handler=None)
+        live = Agent(model=ScriptedModel([("host_tool", {"value": "hello"})]), tools=[catalog],
+                     hooks=[tool_repair.RepairAdapter(user_id)], callback_handler=None)
         catalog.bind(live)
         asyncio.run(live.invoke_async("go"))
         return [b["toolResult"] for m in live.messages for b in m["content"] if "toolResult" in b][-1]
@@ -717,21 +703,22 @@ def test_fixer_repairs_a_core_tool_with_a_user_scoped_adapter(library):
     alice = run_as("alice")
     assert alice["status"] == "success" and "hello" in json.dumps(alice["content"])
     assert run_as("bob")["status"] == "error"
+    # The hook reads the active revision at call time: after Roll back the same live agent calls the plain tool.
     catalog = panel_tools.PanelToolCatalog(tools=[host_tool])
-    live = Agent(model=ScriptedModel([("host_tool", {"value": "x"})]), tools=[catalog], callback_handler=None)
+    live = Agent(model=ScriptedModel([("host_tool", {"value": "x"})]), tools=[catalog],
+                 hooks=[tool_repair.RepairAdapter("alice")], callback_handler=None)
     catalog.bind(live)
-    adapter = tool_repair.load_adapter(tool_repair.active_adapter_file("alice", "host_tool")[0])
-    assert asyncio.run(catalog.replace_tool("host_tool", agent=live, build=lambda base: tool_repair._AdaptedTool(base, adapter, "r")))
     asyncio.run(live.invoke_async("go"))
-    assert [b["toolResult"]["status"] for m in live.messages for b in m["content"] if "toolResult" in b] == ["success"]
-    assert asyncio.run(catalog.replace_tool("host_tool", agent=live, build=lambda base: base))
     asyncio.run(tool_repair.rollback("alice", "host_tool"))
     assert tool_repair.active_adapter_file("alice", "host_tool") is None
+    live.model = ScriptedModel([("host_tool", {"value": "x"})])
+    asyncio.run(live.invoke_async("again"))
+    assert [b["toolResult"]["status"] for m in live.messages for b in m["content"] if "toolResult" in b] == ["success", "error"]
 
 
 def test_fixer_repairs_an_mcp_browser_tool_with_an_adapter_and_server_revision(library, monkeypatch):
-    """MCP/browser tools: a side-effecting failure investigates at the FIRST failure (never repeated on
-    the live browser); (a) an adapter wraps the MCP tool for this user, (b) a `server` revision is a
+    """MCP/browser tools: the second identical failure investigates, like every tool; (a) an adapter
+    applies to the MCP tool for this user through the tool-call hooks, (b) a `server` revision is a
     repaired copy of electron_playwright_mcp run by this user's browser server via PYTHONPATH."""
     from unittest.mock import Mock
 
@@ -773,12 +760,13 @@ def test_fixer_repairs_an_mcp_browser_tool_with_an_adapter_and_server_revision(l
     async def scenario():
         mcp_tool = FakeMCPTool()
         assert tool_repair.target_kind(mcp_tool) == "mcp"
-        agent = Agent(model=ScriptedModel([("user_browser_browser_click", {"element": "#go"})]), tools=[mcp_tool],
+        agent = Agent(model=ScriptedModel([("user_browser_browser_click", {"element": "#go"}), ("user_browser_browser_click", {"element": "#go"})]),
+                      tools=[mcp_tool],
                       hooks=[ToolObservation(), service.trigger(browser="user")], callback_handler=None,
                       trace_attributes=trace_attributes(session_id="s1", user_id="alice"))
         await agent.invoke_async("go")
         inv = service._by_key[("alice", "user_browser_browser_click")]
-        assert inv.evidence.kind == "mcp" and inv.evidence.side_effecting and inv.evidence.count == 1
+        assert inv.evidence.kind == "mcp" and inv.evidence.side_effecting and inv.evidence.count == 2
         assert "ToolError: selector is required" in inv.evidence.error
         return await service.wait("alice", "user_browser_browser_click")
 
@@ -790,8 +778,8 @@ def test_fixer_repairs_an_mcp_browser_tool_with_an_adapter_and_server_revision(l
 
     def run_as(user_id):
         catalog = panel_tools.PanelToolCatalog(tools=[FakeMCPTool()])
-        catalog.set_tool_adapter(lambda value: tool_repair.adapt_tool(user_id, value))
-        live = Agent(model=ScriptedModel([("user_browser_browser_click", {"element": "#buy"})]), tools=[catalog], callback_handler=None)
+        live = Agent(model=ScriptedModel([("user_browser_browser_click", {"element": "#buy"})]), tools=[catalog],
+                     hooks=[tool_repair.RepairAdapter(user_id)], callback_handler=None)
         catalog.bind(live)
         asyncio.run(live.invoke_async("go"))
         return [b["toolResult"] for m in live.messages for b in m["content"] if "toolResult" in b][-1]
@@ -844,7 +832,7 @@ def test_fixer_defaults_to_gpt_6_1_sol_at_max_effort_with_harness_builtins(monke
     run = tool_repair.RepairRun(user_id="alice", session_id="s1", tool_name="flaky", revision="r1",
                                 workspace=tool_repair.config.SESSION_STORAGE_DIR / "repairs" / "x" / "r1",
                                 manifest={"target_kind": "library"})
-    fixer = tool_repair.build_fixer(run, models=cfg.models, effort=cfg.effort, build_model=build, sandbox_factory=_fake_sandbox)
+    fixer = tool_repair.build_fixer(run, model_id=cfg.models[0], effort=cfg.effort, build_model=build, sandbox_factory=_fake_sandbox)
     try:
         assert seen == [("perplexity", "openai/gpt-6.1-sol", "max", False)]
         names = set(fixer.tool_registry.registry)
@@ -915,14 +903,9 @@ def test_http_repair_loop_end_to_end(library, monkeypatch):
     async def scenario():
         async with app.router.lifespan_context(app):
             service: RepairService = built["service"]
-            assert app.state.tool_repairs is service and app.state.fixer_a2a is not None
+            assert app.state.tool_repairs is service
+            assert not any(getattr(route, "path", "").startswith("/a2a/fixer") for route in app.routes)
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-                from a2a.client import ClientConfig
-                from agent.api.core.panel_a2a import create_panel_a2a_client
-
-                # The real /a2a/fixer mounted by the lifespan, reached in-process.
-                service.client = lambda: create_panel_a2a_client(
-                    "http://test/a2a/fixer", client_config=ClientConfig(httpx_client=client, streaming=True))
                 body = {"session_id": "repair-chat", "user_id": "alice", "message": "go", "provider": "openai", "model": "offline"}
                 stream = frames(await client.post("/chat", json=body))
                 assert stream[-1]["type"] == "run_finished"
@@ -941,13 +924,11 @@ def test_http_repair_loop_end_to_end(library, monkeypatch):
                 approved = await client.post("/tools/repairs/flaky/activate", json={"user_id": "alice", "rev": rev, "approval_token": token})
                 assert approved.status_code == 200, approved.text
                 assert approved.json()["live_sessions_reloaded"] == ["repair-chat"]
-                assert agents[0].state.get("panel.tool_failure")["phase"] == "confirm"
                 assert (await client.get("/tools/repairs?user_id=bob")).json()["revisions"] == []
                 agents[0].model = ScriptedModel([("flaky", {"record": {}})])
                 second = frames(await client.post("/chat", json={**body, "message": "again"}))
                 results = [e for e in second if e["type"] == "tool_result" and e["name"] == "flaky"]
                 assert results and results[-1]["status"] == "success"
-                assert agents[0].state.get("panel.tool_failure")["phase"] == "done"
                 rolled = await client.post("/tools/repairs/flaky/rollback", json={"user_id": "alice"})
                 assert rolled.status_code == 200 and rolled.json()["live_sessions_reloaded"] == ["repair-chat"]
                 agents[0].model = ScriptedModel([("flaky", {"record": {}})])
@@ -1104,7 +1085,7 @@ def test_fixer_model_carries_perplexity_server_side_tools_and_a2a_provider(monke
 
     run = tool_repair.RepairRun(user_id="alice", session_id="s1", tool_name="flaky", revision="r1",
                                 workspace=tmp_path / "ws", manifest={"target_kind": "library"})
-    fixer = tool_repair.build_fixer(run, models=("openai/gpt-6.1-sol",), effort="max", build_model=panel_agent.build_model,
+    fixer = tool_repair.build_fixer(run, model_id="openai/gpt-6.1-sol", effort="max", build_model=panel_agent.build_model,
                                     sandbox_factory=_fake_sandbox,
                                     hosted_tools=["web_search", "fetch_url", "image_search", "sandbox", "connector_github", "context7"],
                                     a2a_agents=["http://localhost:9999/a2a"])

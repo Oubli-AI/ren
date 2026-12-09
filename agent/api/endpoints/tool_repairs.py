@@ -137,8 +137,9 @@ async def cancel_repair(tool: str, body: RepairUser, request: Request) -> dict[s
 
 async def reload_live_sessions(manager: Any, user_id: str, tool_name: str, revision_file: Any,
                                repair_kind: str, *, rollback: bool = False) -> list[str]:
-    """Apply (or undo) a revision in every live session of this user. ``file``/``adapter`` go through
-    the catalog -> native ``ToolRegistry.replace`` (next invocation). ``server`` restarts this user's
+    """Apply (or undo) a revision in every live session of this user. ``file`` goes through the catalog ->
+    native ``ToolRegistry.replace`` (next invocation); ``adapter`` is read by the session's ``RepairAdapter``
+    hook at the next tool call. ``server`` restarts this user's
     browser MCP server in each live session (``PanelToolCatalog.restart_mcp_server``): the old stdio
     process is stopped, a new one is spawned with the user's current ``PYTHONPATH`` (repaired package
     or none after rollback) and its tools are re-published at the next invocation boundary."""
@@ -159,13 +160,11 @@ async def reload_live_sessions(manager: Any, user_id: str, tool_name: str, revis
             continue
         try:
             if repair_kind == "adapter":
-                if rollback:
-                    done = await owner_catalog.replace_tool(tool_name, agent=session.agent, build=lambda base: base)
-                else:
-                    adapter = tool_repair.load_adapter(Path(revision_file))
-                    rev = (await tool_repair.read_active(user_id, tool_name) or {}).get("revision", "")
-                    done = await owner_catalog.replace_tool(
-                        tool_name, agent=session.agent, build=lambda base: tool_repair._AdaptedTool(base, adapter, str(rev)))
+                # Every session's RepairAdapter hook reads the active revision at the next tool call; the
+                # module is imported here once so a broken adapter fails the activation, not a later call.
+                if not rollback:
+                    tool_repair.load_adapter(Path(revision_file))
+                done = True
             elif repair_kind == "file":
                 source = tool_repair.tool_source(registered)
                 relative = source["path"] if source is not None else None

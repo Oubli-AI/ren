@@ -183,24 +183,12 @@ class PanelToolCatalog(ToolProvider):
         #: ``(tool_name, vendored_path) -> revision file | None``; set by the composition root
         #: (``tool_repair.revision_resolver(user_id)``) so dynamic loads honour the user's active repair.
         self._revision_resolver: Callable[[str, Path], Path | None] | None = None
-        self._tool_adapter: Callable[[AgentTool], AgentTool] | None = None
         #: server name -> tool names of the process being replaced by restart_mcp_server.
         self._restarting: dict[str, list[str]] = {}
 
     def set_revision_resolver(self, resolver: Callable[[str, Path], Path | None] | None) -> None:
         """Install the per-user active-revision lookup used by ``stage_tool``/``reload_tool``."""
         self._revision_resolver = resolver
-
-    def set_tool_adapter(self, adapter: Callable[[AgentTool], AgentTool] | None) -> None:
-        """Install the per-user adapter wrapper (``tool_repair.adapt_tool``): applied to every tool
-        the catalog publishes — static, dynamically loaded and MCP provider tools — so a user's
-        active ``adapter`` revision wraps the tool from the first invocation of a new session."""
-        self._tool_adapter = adapter
-
-    def _adapted(self, tools: Sequence[AgentTool]) -> list[AgentTool]:
-        if self._tool_adapter is None:
-            return list(tools)
-        return [self._tool_adapter(value) for value in tools]
 
     def add_tools(self, tools: Sequence[AgentTool]) -> None:
         """Complete circular factory wiring before Agent(tools=[catalog])."""
@@ -288,7 +276,7 @@ class PanelToolCatalog(ToolProvider):
                              for entry, previous in zip(self._mcp, self._provider_tools, strict=True)]
             try:
                 dynamic = await self._loader() if self._loader else ()
-                snapshot = _validated(self._adapted([*self._static, *dynamic, *self._loaded.values(), *(t for p in providers for t in p)]))
+                snapshot = _validated([*self._static, *dynamic, *self._loaded.values(), *(t for p in providers for t in p)])
             except BaseException:
                 self._closed = True
                 await asyncio.to_thread(self._cleanup)
@@ -338,7 +326,7 @@ class PanelToolCatalog(ToolProvider):
         dynamic = await self._loader() if self._loader else ()
         providers = [updates.get(entry.client, previous)
                      for entry, previous in zip(entries, previous_tools, strict=True)]
-        desired = _validated(self._adapted([*self._static, *dynamic, *loaded.values(), *(t for p in providers for t in p)]))
+        desired = _validated([*self._static, *dynamic, *loaded.values(), *(t for p in providers for t in p)])
         registry = event.agent.tool_registry
         # Check both maps before changing anything. SDK plugin/dynamic-only tools
         # and tools owned by other providers must never be overwritten.
@@ -428,9 +416,7 @@ class PanelToolCatalog(ToolProvider):
             current = registry.registry.get(name)
             if current is None or self._snapshot.get(name) is not current:
                 return False
-            from agent.api.core.tool_repair import _AdaptedTool
-
-            value = build(current.wrapped if isinstance(current, _AdaptedTool) else current)
+            value = build(current)
             if name in self._loaded:
                 self._loaded[name] = value
             elif any(item.tool_name == name for item in self._static):

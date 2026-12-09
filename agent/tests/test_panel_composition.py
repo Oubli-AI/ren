@@ -694,12 +694,13 @@ def test_create_panel_agent_merges_application_and_runtime_hooks(offline):
     # then runtime hooks.
     from agent.api.core.threads import ThreadProjection
     from agent.api.core.tool_observation import ToolObservation
-    from agent.api.core.tool_repair import ToolRepairTrigger
+    from agent.api.core.tool_repair import RepairAdapter, ToolRepairTrigger
 
-    always = (ToolObservation, ThreadProjection, ToolRepairTrigger)
+    always = (ToolObservation, ThreadProjection, ToolRepairTrigger, RepairAdapter)
     assert [h for h in kwargs["hooks"] if not isinstance(h, always)] == [app_hook, runtime_hook]
     assert isinstance(kwargs["hooks"][1], ToolObservation)
     assert isinstance(kwargs["hooks"][2], ThreadProjection) and isinstance(kwargs["hooks"][3], ToolRepairTrigger)
+    assert isinstance(kwargs["hooks"][4], RepairAdapter)
     assert order == ["app", "runtime"]
 
 
@@ -709,11 +710,12 @@ def test_create_panel_agent_without_hooks_is_unchanged(offline):
     from agent.api.core.tool_observation import ToolObservation
 
     from agent.api.core.threads import ThreadProjection
-    from agent.api.core.tool_repair import ToolRepairTrigger
+    from agent.api.core.tool_repair import RepairAdapter, ToolRepairTrigger
 
     hooks = constructed[-1][1]["hooks"]
-    assert len(hooks) == 3 and isinstance(hooks[0], ToolObservation)
+    assert len(hooks) == 4 and isinstance(hooks[0], ToolObservation)
     assert isinstance(hooks[1], ThreadProjection) and isinstance(hooks[2], ToolRepairTrigger)
+    assert isinstance(hooks[3], RepairAdapter)
     assert constructed[-1][1]["trace_attributes"] == {"session.id": "session", "user.id": "user"}
 
 

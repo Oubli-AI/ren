@@ -433,16 +433,15 @@ change to the shared library. The flow is: **a tool fails → one `create_harnes
 background → the user approves.**
 
 1. **Trigger.** `RepairService.trigger()` (`ToolRepairTrigger`, `AfterToolCallEvent`, order 310) on
-   every panel agent and the Live `BidiAgent`. One guided retry for an idempotent tool below
-   `RON_TOOL_REPAIR_THRESHOLD` (2); at the threshold, or on the first failure of a side-effecting
-   tool, it captures the evidence and calls `service.investigate()`, which starts the run as an
-   asyncio task and returns at once. The `ContextInjector` tells the agent the phase
-   (`investigating` → `approval` → `confirm` → `done`, or `declined`/`failed`).
-2. **Fixer.** `build_fixer` = one `create_harness` (model router over `RON_TOOL_REPAIR_MODELS`,
+   every panel agent and the Live `BidiAgent`. A failure goes back to the agent as its error result,
+   as Strands documents; at `RON_TOOL_REPAIR_THRESHOLD` (2) identical failures of any tool it
+   captures the evidence and calls `service.investigate()`, which starts the run as an asyncio task
+   and returns at once. Nothing is injected into the agent's turns.
+2. **Fixer.** `build_fixer` = one `create_harness` (the first `RON_TOOL_REPAIR_MODELS` model,
    hosted Perplexity tools, built-in `shell`/`read`/`write`/`edit` through `Agent(sandbox=)`,
    `todos`/`environment`, read-only memory search, `record_demonstration`/`submit_repair`).
-   `RepairService._run` streams `fixer.stream_async(sop_task(...))`; events render as the "Repair"
-   chain under `repair:<rev>`. Sandbox: a bounded `DockerSandbox` when Docker works, otherwise the
+   `RepairService._run` streams `fixer.stream_async(sop_task(...))` in the API process (no A2A hop);
+   events render as the "Repair" chain under `repair:<rev>`, and a model error is stored by name. Sandbox: a bounded `DockerSandbox` when Docker works, otherwise the
    SDK local environment with absolute host paths (`sandbox: local`, shown to the user).
 3. **Result.** `tool_repair_approval` (verified: summary, diff, demonstrations, sandbox,
    `approval_token`) or `tool_repair_ready` (failed / needs_maintainer / not_reproducible /
@@ -450,7 +449,9 @@ background → the user approves.**
 4. **Approve = activate.** `POST /tools/repairs/{tool}/activate {user_id, rev, approval_token}`
    re-checks owner, base sha (409), artifact digest (409) and token (403), writes `active.json` and
    reloads the owner's live sessions through native `ToolRegistry.replace` (next invocation);
-   adapters use `replace_tool`, server revisions `restart_mcp_server`. New sessions load the
+   adapters apply through every session's `RepairAdapter` hook (`BeforeToolCallEvent.tool_use`,
+   `AfterToolCallEvent.result`, read at call time), server revisions `restart_mcp_server`. Agents learn
+   of an applied revision once from `revision_notice` (`ContextInjector`). New sessions load the
    revision through `revision_resolver(user_id)`. `/decline`, `/cancel`, `/rollback`,
    `GET /tools/repairs/active`.
 

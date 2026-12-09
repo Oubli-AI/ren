@@ -14,10 +14,9 @@ without new types.
 back to sessions (``StrandsInMemorySessionMapper``) for diagnosis.
 
 Provenance (CAT-50 prerequisite): each outcome also names the registered tool's
-``implementation`` class, the ``wrapped`` chain (only ``tool_repair._AdaptedTool`` exposes
-``.wrapped``: a user's active adapter revision around the registered tool) and the ``source``
+``implementation`` class, the ``wrapped`` chain (tools that expose ``.wrapped``) and the ``source``
 file of the innermost callable (vendored path relative to ``PROJECT_TOOLS_DIR`` plus its
-``sha256``), so a repair can tell an adapter defect from a library defect.
+``sha256``), so a repair reads the real implementation file.
 """
 
 from __future__ import annotations
@@ -71,7 +70,7 @@ def _tools_dir() -> Path:
 
 
 def wrapped_chain(tool: Any) -> list[Any]:
-    """``[outermost, ..., innermost]`` following ``.wrapped`` (``tool_repair._AdaptedTool``)."""
+    """``[outermost, ..., innermost]`` following ``.wrapped`` (a tool that delegates to another)."""
     chain: list[Any] = []
     current = tool
     while current is not None and len(chain) < _MAX_WRAPPED:
@@ -86,10 +85,11 @@ def _innermost_callable(tool: Any) -> Any:
     """The Python function a native function tool wraps, or ``None`` for MCP/agent/opaque tools."""
     # DecoratedFunctionTool applies functools.update_wrapper, so __wrapped__ is public API;
     # PythonAgentTool (TOOL_SPEC modules) exposes only _tool_func.
+    # inspect.unwrap follows every further __wrapped__ (e.g. a @deprecated function) down to the real one.
     for name in ("__wrapped__", "_tool_func"):
         function = getattr(tool, name, None)
         if callable(function):
-            return function
+            return inspect.unwrap(function)
     return None
 
 

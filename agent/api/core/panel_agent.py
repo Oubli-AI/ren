@@ -1179,7 +1179,7 @@ def create_panel_agent(
         raise ValueError("Pass the owning MCPClient in extra_tools, not unowned MCP tool references")
     local_tools = [value for value in extra_tools if not isinstance(value, MCPClient)]
     from agent.api.core.tool_repair import (
-        RepairConfig, ToolRepairTrigger, adapt_tool, browser_server_env, revision_notice, revision_resolver,
+        RepairAdapter, RepairConfig, ToolRepairTrigger, browser_server_env, revision_notice, revision_resolver,
     )
 
     is_document = agent_scope == "document"
@@ -1233,9 +1233,10 @@ def create_panel_agent(
         if not any(isinstance(hook, ToolRepairTrigger) for hook in runtime.get("hooks", [])):
             hooks.append(ToolRepairTrigger(repair_config, browser=selected_browser))
         # Dynamic loads honour this user's active repaired revisions (other users are unaffected):
-        # `file` revisions replace the vendored module, `adapter` revisions wrap any tool (incl. MCP).
+        # `file` revisions replace the vendored module; `adapter` revisions apply to any tool (incl. MCP)
+        # through the native tool-call hooks.
         catalog.set_revision_resolver(revision_resolver(user_id))
-        catalog.set_tool_adapter(lambda value: adapt_tool(user_id, value))
+        hooks.append(RepairAdapter(user_id))
     agent = None
     summarizer: Agent | None = None
     try:
@@ -1466,12 +1467,6 @@ def create_panel_agent(
                                    *runtime.get("interventions", [])]
         # Application hooks (e.g. browser availability) register before runtime hooks (order 200).
         kwargs["hooks"] = [*hooks, *runtime.get("hooks", [])]
-        if repair_config.enabled:
-            # Native ContextInjector tells the agent what to do about a failed tool (one reviewed
-            # retry for idempotent tools, otherwise wait for the investigation; never repeat a
-            # side-effecting action; call the tool again before claiming it is fixed).
-            from agent.api.core.tool_failure import failure_guidance_injector
-            kwargs["plugins"] = [*kwargs["plugins"], failure_guidance_injector()]
         # The catalog is the sole owner even when runtime overrides are supplied.
         kwargs["tools"] = [catalog]
         formations_file = os.getenv("PANEL_FORMATIONS_FILE")
