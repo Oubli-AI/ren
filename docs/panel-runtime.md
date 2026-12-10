@@ -120,7 +120,7 @@ keeps running until it answers, fails, or the provider client's own timeout ends
 
 Recovery (`SessionRun._respawn`, every time, until the run finishes or is cancelled): the old
 instance is saved as `snapshot_latest` and disposed (bounded memory flush + cleanup); the same
-factory builds a fresh agent on the same `ThreadSessionManager`, whose construction restores
+factory builds a fresh agent on the same `SnapshotSessionManager`, whose construction restores
 it, so it has the same conversation manager, `ContextOffloader`, `ContextInjector` and tools.
 The run continues with `[]` once its input is in the saved conversation; the SDK then answers
 a `toolUse` the old instance never finished with its own "Tool was interrupted." result
@@ -589,16 +589,12 @@ at thinking level High through the model's `params`), `voice`
 - **System prompt** is the text agent's prompt (`chat.live_system_prompt(browser)`, pinned by
   `test_panel_prompt.py::test_live_prompt_is_the_text_prompt_plus_live_deltas`).
 - **Tools** are the text agent's tools except those `BidiAgent` cannot run (`think`, `ask_user`,
-  `tool_catalog`, `mcp_client`) and those Gemini Live cannot declare: Strands'
-  `GoogleGeminiLiveModel._format_tools_for_live_api` (pinned and upstream main) validates schemas
-  as a genai `Schema`, so `$schema`/`$ref`/`$defs` fail and `additionalProperties` is refused by
-  the Live API with 1007. `gemini_live_declarable` filters host tools and, as a callable in the
-  browser `MCPClient`'s native `tool_filters`, browser tools. The browser client also rejects
-  `playwright_browser_take_screenshot` (image results end the session) and `request_approval`.
+  `tool_catalog`, `mcp_client`); every other tool, browser and MCP servers included, is declared as
+  its server declares it (Tim 2026-12-09: no filter).
   `ready.tools` lists exactly what was declared.
 - **Stop.** `{type:'stop'}` calls native `cancel()`, reports `{type:'stopped'}` and closes.
 - **Persistence / takeover.** With a thread id the agent uses the user's `thread_agent_id` and
-  `ThreadSessionManager`, so the SDK restores and saves the thread (see *Session ownership*).
+  `SnapshotSessionManager`, so the SDK restores and saves the thread (see *Session ownership*).
 
 Teach Ron (`endpoints/teaching_observe.py`, `core/teaching_journal.py`) is one documented
 `BidiAgent` per lesson seeded with `messages=` (SOP, brief, prior journal). Its input stream
@@ -606,7 +602,7 @@ Teach Ron (`endpoints/teaching_observe.py`, `core/teaching_journal.py`) is one d
 screen frame as an `ImageBlock`, then the newest frame with each note and with `finish_demo`
 (`[TextBlock, ImageBlock]`), since every image is a user turn; `stop` as a `TextBlock`. Its tools
 are its own `journal`, `copy_into_lesson`, `finish_observation`, the scope's learned skills and
-memory search, under `LessonWorkspacePolicy` (native `BeforeToolCallEvent` `cancel_tool`).
+memory search.
 
 ### Live Music (Lyria RealTime)
 

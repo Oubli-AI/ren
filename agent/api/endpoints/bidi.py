@@ -14,10 +14,7 @@ import logging
 from typing import Any, Literal
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-from google import genai
 from strands.bidi.models.google import GoogleGeminiLiveModel
-from strands.types.tools import ToolSpec
-from typing_extensions import override
 
 from agent.api.core import config
 from agent.api.core.dreaming import index_block
@@ -44,24 +41,8 @@ async def live_settings() -> dict:
 THINKING = {"thinking_config": {"thinking_level": "HIGH"}}
 
 
-class JsonSchemaLiveModel(GoogleGeminiLiveModel):
-    """Strands' Gemini Live model declaring each tool's input schema directly via ``parameters_json_schema``
-    (matching Strands' ``GeminiModel``), so JSON Schema tools from MCP servers, swarm, and graph work on Live."""
-
-    @override
-    def _format_tools_for_live_api(self, tool_specs: list[ToolSpec]) -> list[genai.types.Tool]:
-        if not tool_specs:
-            return []
-        return [genai.types.Tool(function_declarations=[
-            genai.types.FunctionDeclaration(
-                name=spec["name"], description=spec["description"], parameters_json_schema=spec["inputSchema"]["json"],
-            )
-            for spec in tool_specs
-        ])]
-
-
 def live_model(model: str, voice: str) -> GoogleGeminiLiveModel:
-    return JsonSchemaLiveModel(
+    return GoogleGeminiLiveModel(
         model_id=model, voice=voice, client_args={"api_key": config.GEMINI_API_KEY}, params=THINKING
     )
 

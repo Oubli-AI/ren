@@ -295,8 +295,8 @@ def test_xai_efforts_are_documented_not_probed(monkeypatch, model, expected):
     ("mistral-vibe-cli-fast", ["none", "high"]),
     ("magistral-medium-latest", ["none", "high"]),
     ("ft:mistral-small-latest:8e731c8a:20250811:f4462e68", ["none", "high"]),
-    ("zai-glm-5-3", ["low", "high", "max"]),
-    ("zai-glm-latest", ["low", "high", "max"]),
+    ("zai-glm-5-3", ["low", "high"]),
+    ("zai-glm-latest", ["low", "high"]),
     ("mistral-large-latest", []),  # -> mistral-large-2512: "reasoning_effort is not enabled for this model"
     ("mistral-large-2512", []),
     ("codestral-latest", []),
@@ -366,9 +366,9 @@ def test_mistral_and_gemini_build_model_validate_effort(monkeypatch):
         panel_agent.build_model("mistral", "mistral-large-latest", "high")
     with pytest.raises(ValueError, match="supported: none, high"):
         panel_agent.build_model("mistral", "mistral-small-latest", "medium")
-    model = panel_agent.build_model("mistral", "zai-glm-5-3", "max")
+    model = panel_agent.build_model("mistral", "zai-glm-5-3", "high")
     assert type(model) is RonMistralModel
-    assert model.reasoning_effort == "max"
+    assert model.reasoning_effort == "high"
     assert panel_agent.build_model("mistral", "mistral-small-latest").reasoning_effort is None
 
     with pytest.raises(ValueError, match="supported: low, medium, high"):

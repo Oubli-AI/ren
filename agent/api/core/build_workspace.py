@@ -7,12 +7,8 @@ preview). Contract: ``docs/build-agent.md``.
 * Every path that arrives from a request goes through :func:`resolve_workspace_path`, which only ever returns a real
   path inside the workspace: no NUL bytes, no absolute paths, no ``..`` segment, no symlink that leads out
   (``os.path.realpath`` + ``os.path.commonpath``).
-* :class:`BuildWorkspaceGuard` is a native ``BeforeToolCallEvent`` plugin. The installed ``strands_tools.shell`` runs in the process cwd when ``work_dir`` is omitted
-  (``shell.py``: ``if work_dir is None: work_dir = os.getcwd()``) and ``strands_tools.editor`` only
-  ``os.path.expanduser``s its ``path``, so a relative path resolves against the process cwd, which for the API is the
-  Ron repository. The guard points both at the workspace. It is a default, not a sandbox: an absolute (or ``~``) path
-  the model chose is left as it is, because the user may name files outside the workspace, and ``shell``/``editor``
-  run on the host like every core tool.
+* The Build Agent's own file and shell work goes through Strands' sandbox-routed ``shell``/``read``/``write``/``edit``
+  (harness built-ins), which take absolute paths; its prompt names the workspace.
 """
 
 from __future__ import annotations
@@ -31,15 +27,9 @@ import tempfile
 import threading
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
-from typing import IO, TYPE_CHECKING, Any
-
-from strands.hooks.events import BeforeToolCallEvent
-from strands.plugins import Plugin
+from typing import IO, Any
 
 from agent.api.core import config as app_config
-
-if TYPE_CHECKING:
-    from strands import Agent
 
 logger = logging.getLogger(__name__)
 
@@ -624,57 +614,6 @@ def parse_status(raw: bytes) -> list[dict[str, str]]:
 
 # --- Agent --------------------------------------------------------------------------------------------------------
 
-def _chosen_location(value: str) -> bool:
-    """An absolute or home-relative path: the model chose where it points (``editor`` expands ``~`` itself)."""
-    return os.path.isabs(value) or value.startswith("~")
-
-
-class BuildWorkspaceGuard(Plugin):
-    """Default the Build Agent's ``shell`` and ``editor`` to its workspace (native ``BeforeToolCallEvent``).
-
-    ``shell`` without ``work_dir`` gets the workspace; a relative ``work_dir`` or editor ``path`` is made absolute
-    under it. Absolute and ``~`` paths are left untouched. The writable ``tool_use`` input is rewritten before the
-    tool runs (the executor reads ``before_event.tool_use``).
-    """
-
-    def __init__(self, root: Path | str) -> None:
-        self._root = os.path.realpath(root)
-        super().__init__()
-
-    @property
-    def name(self) -> str:
-        return "ron:build-workspace-guard"
-
-    @property
-    def root(self) -> str:
-        return self._root
-
-    def init_agent(self, agent: Agent) -> None:
-        agent.add_hook(self.before_tool_call, BeforeToolCallEvent)
-
-    def before_tool_call(self, event: BeforeToolCallEvent) -> None:
-        name = event.tool_use.get("name")
-        if name not in ("shell", "editor", "load_tool"):
-            return
-        raw = event.tool_use.get("input")
-        if raw is None:
-            raw = {}
-        if not isinstance(raw, dict):
-            return
-        inputs = dict(raw)
-        key = "work_dir" if name == "shell" else "path"
-        value = inputs.get(key)
-        if name == "shell" and (value is None or (isinstance(value, str) and not value.strip())):
-            inputs[key] = self._root
-        elif isinstance(value, str) and value.strip() and not _chosen_location(value):
-            inputs[key] = os.path.normpath(os.path.join(self._root, value))
-        else:
-            return
-        # The session may outlive a workspace someone removed by hand; the tools need the directory to exist.
-        os.makedirs(self._root, mode=0o700, exist_ok=True)
-        event.tool_use["input"] = inputs
-
-
 def build_agent_prompt(root: Path | str) -> str:
     """The Build destination's addendum to the panel system prompt; ``root`` is the project directory."""
     return (
@@ -683,10 +622,10 @@ def build_agent_prompt(root: Path | str) -> str:
         "files, its live preview and its git history in the workbench beside this chat.\n"
         "- Plan first: for work with more than one step, call todo_write with the plan before you start, and keep "
         "it updated as each step is done.\n"
-        "- Inspect before you edit: look at what is there (`ls -la`, `git status`, editor view) before you change "
+        "- Inspect before you edit: look at what is there (read, `ls -la`, `git status`) before you change "
         "anything.\n"
-        "- Write and change files with editor, using paths inside the project directory (a relative path resolves "
-        "there). Run commands with shell; they run in the project directory unless you pass work_dir.\n"
+        "- Create files with write and change them with edit, using absolute paths inside the project directory. "
+        f"Run commands with shell, starting each one with `cd {root} && `.\n"
         "- For a quick UI, prefer one self-contained static index.html at the project root (inline CSS and "
         "JavaScript): it is served live in the user's preview pane.\n"
         "- When the project needs a dev server, bind it to 127.0.0.1 on a free port from 4100 to 4999 and start it "

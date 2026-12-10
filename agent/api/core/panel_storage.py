@@ -20,7 +20,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, TypeVar
 
-from strands.session import SnapshotSessionManager
 from strands.storage import InMemoryStorage, LocalFileStorage, Storage
 from strands.storage.search import KeywordSearchStrategy, SearchStrategy
 from strands.storage.search.bm25 import Bm25SearchStrategy
@@ -363,23 +362,3 @@ def thread_agent_id(user_id: str) -> str:
     take over a Live thread) when they construct with the same ``agent_id``.
     """
     return "panel-" + hashlib.sha256(user_id.encode()).hexdigest()[:32]
-
-
-class ThreadSessionManager(SnapshotSessionManager):
-    """``SnapshotSessionManager`` for a thread shared by more than one agent kind.
-
-    The stock manager captures ``take_snapshot(preset="session", include=["system_prompt"])`` so a
-    rehydrated agent "behaves identically to the original". A Ron thread is opened by the Chat
-    ``Agent`` and the Live ``BidiAgent``, whose prompts differ (the Live addendum, music, etc.), so
-    the prompt must stay with the agent, not the thread: this captures the plain native ``"session"``
-    preset (``messages`` + ``state`` for a BidiAgent; plus conversation-manager, interrupt and model
-    state for an Agent) through the same ``take_snapshot`` API. Nothing else is overridden.
-    """
-
-    def _capture(self, agent: Any) -> Any:
-        return agent.take_snapshot(preset="session")
-
-
-def thread_session_manager(user_id: str, session_id: str, **kwargs: Any) -> ThreadSessionManager:
-    """The native session manager for one of this user's threads (same key for every agent kind)."""
-    return ThreadSessionManager(session_id, storage=get_user_session_storage(user_id), **kwargs)

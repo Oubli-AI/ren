@@ -1,11 +1,11 @@
-"""Live tools: native SDK tools plus the Electron MCP client, minus tools BidiAgent cannot run."""
+"""Live tools: native SDK tools plus the Electron MCP client, minus tools BidiAgent cannot register."""
 
 from strands.tools.decorator import DecoratedFunctionTool
 from strands.tools.mcp import MCPClient
 from strands.tools.tools import PythonAgentTool
 
 from agent.api.core.live_io import context_text
-from agent.api.core.live_tools import LIVE_REJECTED_BROWSER_TOOLS, build_live_tools, gemini_live_declarable
+from agent.api.core.live_tools import build_live_tools
 from agent.api.core.panel_browser import browser_client_factory
 
 
@@ -28,12 +28,7 @@ def test_live_tools_are_native_and_exclude_tools_bidi_cannot_run():
     # register tools after the connection has declared its tools.
     for name in ("think", "ask_user", "tool_catalog", "mcp_client"):
         assert name not in names, name
-    # JsonSchemaLiveModel declares tools via parameters_json_schema, so shell (additionalProperties) stays on Live.
     assert "shell" in names
-    from agent.api.endpoints.bidi import JsonSchemaLiveModel
-    model = JsonSchemaLiveModel(model_id="gemini-4-live", voice="Kore", client_args={"api_key": "test"})
-    declarations = model._format_tools_for_live_api([value.tool_spec for value in tools])
-    assert any(decl.name == "shell" for decl in declarations[0].function_declarations or [])
     # The Brave tools are off unless RON_BRAVE_TOOLS=1.
     assert not {name for name in names if name.startswith("brave_")}
     host = [value for value in tools if value.tool_name in
@@ -62,9 +57,9 @@ def test_live_music_tools_and_lyria_skill_join_only_with_a_renderer_socket():
     assert "## Live music (Lyria RealTime)" in addendum and "<name>lyria-realtime-prompting</name>" in addendum
 
 
-def test_live_browser_client_rejects_image_results_natively():
-    client = browser_client_factory("user", tool_filters={"rejected": list(LIVE_REJECTED_BROWSER_TOOLS)})()
+def test_live_browser_client_keeps_every_tool():
+    client = browser_client_factory("user")()
     assert isinstance(client, MCPClient)
     assert client._prefix == "user_browser"
-    assert client._tool_filters == {"rejected": ["playwright_browser_take_screenshot", "request_approval"]}
+    assert not client._tool_filters
     assert client._background_thread is None

@@ -626,7 +626,7 @@ async def test_a_failing_model_gets_fresh_leads_until_the_run_is_stopped(
 
 
 class FlakyTimeoutModel(ScriptedModel):
-    """Fails ``fail_times`` calls with an ``httpx.ReadTimeout``-chained ``RuntimeError`` (matching ``RonNIMModel``)."""
+    """Fails ``fail_times`` calls with an ``httpx.ReadTimeout``-chained ``RuntimeError`` (matching an OpenAI-compatible model)."""
 
     def __init__(self, fail_times: int) -> None:
         super().__init__()

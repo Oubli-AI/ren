@@ -13,10 +13,11 @@ from strands.bidi.types.events import (
     BidiConnectionStartEvent, BidiResponseStartEvent, BidiResponseStopEvent, BidiTextDeltaEvent, BidiTextStartEvent,
     BidiTextStopEvent, BidiToolUseBlocksEvent,
 )
+from strands.session import SnapshotSessionManager
 from strands.storage import InMemoryStorage
 
 from agent.api.core.live_takeover import TAKEOVER_PROMPT, pending_work, start_takeover, takeover_selection
-from agent.api.core.panel_storage import ThreadSessionManager, thread_agent_id
+from agent.api.core.panel_storage import thread_agent_id
 from agent.tests.test_panel_runtime import OfflineModel
 
 
@@ -157,7 +158,7 @@ async def test_live_thread_restores_natively_into_a_chat_agent_with_the_same_ses
 
     # 1. Live writes the thread natively (SnapshotSessionManager, every message).
     live = BidiAgent(model=ScriptedBidiModel(), tools=[remember], system_prompt="live prompt", agent_id=agent_id,
-                     session_manager=ThreadSessionManager(session_id, storage=storage))
+                     session_manager=SnapshotSessionManager(session_id, storage=storage))
     out, inp = UntilReply(), OneText("my cat is Biscuit")
     task = asyncio.create_task(live.run(inputs=[inp], outputs=[out]))
     await asyncio.wait_for(out.done.wait(), 5)
@@ -176,9 +177,10 @@ async def test_live_thread_restores_natively_into_a_chat_agent_with_the_same_ses
     # 2. A Chat Agent on the SAME session_id + agent_id restores those messages on construction (native).
     chat_model = OfflineModel()
     chat = Agent(model=chat_model, tools=[remember], system_prompt="chat prompt", agent_id=agent_id,
-                 session_manager=ThreadSessionManager(session_id, storage=storage), callback_handler=None)
+                 session_manager=SnapshotSessionManager(session_id, storage=storage), callback_handler=None)
     assert [m["role"] for m in chat.messages] == [m["role"] for m in live.messages]
-    assert chat.system_prompt == "chat prompt", "the Chat agent keeps its own prompt; only messages/state come from the thread"
+    assert chat.system_prompt == "live prompt", "the native restore loads the thread's saved prompt (Agent.load_snapshot)"
+    chat.system_prompt = "chat prompt"  # what panel_agent does after construction
 
     # 3. It continues the thread; the model sees the Live history (text agent whitelists role/content).
     result = await chat.invoke_async("what did I tell you?")

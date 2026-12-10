@@ -48,7 +48,7 @@ from starlette.types import ASGIApp
 from websockets.asyncio.client import connect as ws_connect
 from websockets.typing import Subprotocol
 
-from strands.tools.mcp import MCPClient, ToolFilters
+from strands.tools.mcp import MCPClient
 
 from agent.api.core.panel_browser import browser_server_config, default_browser
 
@@ -304,18 +304,15 @@ def local_client_factory() -> Callable[[], Any]:
     return factory
 
 
-def local_computer_clients(left_out: ToolFilters | None = None) -> list[MCPClient]:
+def local_computer_clients() -> list[MCPClient]:
     """Desktop Commander on the user's computer through the hub, as an unstarted ``MCPClient`` for an agent's ``tools``
     (the agent opens and closes it; ``continue_on_error`` leaves the tools out when the hub can't be reached); none
-    when this backend isn't joined to a hub. ``left_out``'s ``rejected`` leaves out the tools it matches."""
+    when this backend isn't joined to a hub."""
     url = hub_url()
     if url is None:
         return []
-    filters: ToolFilters = {"allowed": [_LOCAL_TOOLS]}
-    if left_out and "rejected" in left_out:
-        filters["rejected"] = left_out["rejected"]
     return [MCPClient(url=hub_http_url(url), headers={"Authorization": f"Bearer {hub_token()}"}, continue_on_error=True,
-                      tool_filters=filters)]
+                      tool_filters={"allowed": [_LOCAL_TOOLS]})]
 
 
 def local_prompt_section(*, staged: bool = True) -> str:

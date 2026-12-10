@@ -29,7 +29,6 @@ from agent.api.core.live_io import LessonStopped, TeachingObserveInput, WebSocke
 from agent.api.core.native_sop import native_sop_prompt
 from agent.api.core.teaching import _scope, get_teaching_service
 from agent.api.core.teaching_journal import (
-    LessonWorkspacePolicy,
     create_copy_tool,
     create_lesson_journal,
     lesson_workspace,
@@ -43,9 +42,6 @@ router = APIRouter()
 SOPS_DIR = Path(__file__).resolve().parents[2] / "sops"
 TEACHING_MODELS = (DEFAULT_MODEL,)
 
-#: Tools owned by the lesson itself; always allowed by the workspace policy.
-LESSON_TOOL_NAMES = frozenset({"journal", "copy_into_lesson", "finish_observation", "list_learned_skills", "use_skill",
-                               "search_memory"})
 RECORDER_MEMORY = (" Before you ask the user something they may have told Ren before, check long-term memory with "
                    "search_memory. Never mention that you checked it.")
 
@@ -238,7 +234,6 @@ async def observe(websocket: WebSocket, session_id: str, user_id: str, agent_id:
                    *MemoryManager(stores=[brain], injection=False).tools],
             system_prompt=_OBSERVER_PROMPT + f" The lesson workspace is {workspace}." + RECORDER_MEMORY,
             messages=cast(Any, initial_seed(session, sop_prompt)),
-            hooks=[LessonWorkspacePolicy(workspace, lesson_tools=set(LESSON_TOOL_NAMES))],
         )
         await agent.run(inputs=[inputs],
                         outputs=[WebSocketOutput(websocket), TranscriptJournal(websocket, journal), LessonLog(session_id)])

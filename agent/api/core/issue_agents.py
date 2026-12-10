@@ -317,7 +317,7 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
       agent.py:436-444); the default resolves a file store under ``./.agent/memory`` (agent.py:509-518,
       defaults.py:39). The stores are the issue agent's read-only ``learned-skills`` store, as ``IssueAgentRuntime``,
       and the caller's second brain and this agent's journal (``dreaming.agent_memory``, folder ``issue``).
-    - ``session=False``: the runtime's ``session_manager`` (``ThreadSessionManager``) arrives in ``agent_kwargs`` and
+    - ``session=False``: the runtime's ``session_manager`` (``SnapshotSessionManager``) arrives in ``agent_kwargs`` and
       wins over the sugar (agent.py:474-487); off guarantees nothing is ever written to ``./.agent/sessions``
       (defaults.py:35).
     - ``mcp_servers=None``: no MCP servers are loaded (agent.py:433-434); the prompt says there is no browser.
@@ -334,7 +334,7 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
     from strands.tools.executors import ConcurrentToolExecutor, SequentialToolExecutor
     from strands.vended_plugins.context_offloader import ContextOffloader
     from strands.vended_plugins.todos import Todos
-    from strands_harness import create_harness
+    from strands_harness import build_system_prompt, create_harness
 
     from agent.api.core.a2a_tools import a2a_tools
     from agent.api.core.brave_tools import brave_tools
@@ -377,10 +377,11 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
         *([XAIStatePruner()] if provider == "xai" else []),
         *(agent_kwargs.pop("hooks", None) or []),
     ]
+    instructions = issue_agent_prompt(issue) + ISSUE_CHAT_ADDENDUM + MEMORY_PROTOCOL
     agent = create_harness(
         model=model,
         caching=False,
-        instructions=issue_agent_prompt(issue) + ISSUE_CHAT_ADDENDUM + MEMORY_PROTOCOL,
+        instructions=instructions,
         tools=[
             *assigned,
             installed_http_request(),
@@ -415,6 +416,8 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
         hooks=issue_hooks,
         **agent_kwargs,
     )
+    # SnapshotSessionManager restores the thread's saved prompt on construction (Agent.load_snapshot); this agent keeps its own.
+    agent.system_prompt = build_system_prompt(instructions)
     logger.info("user=<%s>, session=<%s>, issue=<%s>, provider=<%s>, model=<%s> | issue chat agent built",
                 user_id, session_id, issue_id, provider, model_id)
     return agent

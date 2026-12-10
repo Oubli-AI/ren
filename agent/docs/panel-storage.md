@@ -29,16 +29,16 @@ Run the focused tests against the installed, unmodified SDK:
 
 ```python
 from strands import Agent
+from strands.session import SnapshotSessionManager
 from agent.api.core.memory import create_memory_config
 from agent.api.core.panel_storage import (
     get_panel_storage,
     get_user_session_storage,
     thread_agent_id,
-    thread_session_manager,
 )
 
 storage = get_panel_storage()  # Process singleton, native Storage protocol.
-session_manager = thread_session_manager(user_id, session_id)
+session_manager = SnapshotSessionManager(session_id, storage=get_user_session_storage(user_id))
 agent = Agent(
     model=model,  # An explicit configured provider instance.
     agent_id=thread_agent_id(user_id),
