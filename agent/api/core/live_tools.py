@@ -6,15 +6,8 @@
 fixed when the socket starts, and it holds only tools the bidi loop can run:
 
 * The browser is the selected target's native ``MCPClient`` (``electron-playwright-mcp``),
-  passed directly in ``tools``. Its native ``tool_filters`` drop
-  ``playwright_browser_take_screenshot``: that tool returns an image block, which
-  ``GoogleGeminiLiveModel._format_tool_result`` rejects, and the bidi loop turns the
-  rejection into an error that ends the session.
-* Only tools Gemini Live can declare (``gemini_live_declarable``). Strands'
-  ``GoogleGeminiLiveModel._format_tools_for_live_api`` (pinned and current upstream main) validates each
-  input schema as a genai ``Schema``: ``$schema``/``$ref``/``$defs`` fail that validation and
-  ``additionalProperties`` reaches the Live API as ``additional_properties``, which it refuses with
-  1007. Either ends the session, so such a tool stays off voice.
+  passed directly in ``tools`` with all of its tools; every server's tools reach Live as the
+  server declares them (Strands ``MCPClient`` + ``GoogleGeminiLiveModel``, nothing filtered).
 * The text agent's host tools, memory tools, learned skills and formations, minus four
   tools that cannot work on ``BidiAgent``. ``think`` is text-only. ``ask_user`` is a tool
   interrupt, and the bidi loop raises "tool interrupts are not supported in bidi".
@@ -41,7 +34,7 @@ from strands import tool
 from strands.bidi import BidiAgent
 from strands.tools.loader import load_tools_from_module
 from strands.types.content import Messages
-from strands.tools.mcp import MCPClient, ToolFilters
+from strands.tools.mcp import MCPClient
 from strands.types.tools import AgentTool
 
 from agent.api.core import config
@@ -60,23 +53,6 @@ from agent.api.core.panel_tools import (
     import_vendored_module,
     skills_from_env,
 )
-
-#: Unprefixed electron-playwright-mcp tools Live cannot use. The screenshot returns image content,
-#: which GoogleGeminiLiveModel rejects. request_approval is FastMCP's Approval app: it returns a UI card
-#: and tells the model to stop until an "I selected:" message arrives, but Ron renders no MCP Apps UI.
-LIVE_REJECTED_BROWSER_TOOLS = ("playwright_browser_take_screenshot", "request_approval")
-
-#: JSON Schema keys ``GoogleGeminiLiveModel`` cannot declare (see the module docstring).
-UNDECLARABLE_SCHEMA_KEYS = frozenset({"additionalProperties", "$schema", "$ref", "$defs"})
-
-
-def gemini_live_declarable(tool: Any) -> bool:
-    """Whether Strands' ``GoogleGeminiLiveModel`` can declare this tool's input schema to Gemini Live."""
-    def clean(value: Any) -> bool:
-        if isinstance(value, dict):
-            return not UNDECLARABLE_SCHEMA_KEYS & value.keys() and all(clean(item) for item in value.values())
-        return all(clean(item) for item in value) if isinstance(value, list) else True
-    return clean(tool.tool_spec["inputSchema"]["json"])
 
 #: Installed ``strands_tools`` host tools the text agent also registers (``mcp_client`` excluded).
 LIVE_HOST_TOOLS = ("editor", "shell", "environment", "http_request")
@@ -180,15 +156,9 @@ def build_live_tools(
         *deep_research_tools(user_id=user_id),
         *connection_tools(user_id),
     ]
-    # The hosted servers' tools Gemini Live can't declare are left out by the client's own filter (ToolFilters).
     from agent.api.core.web_tools import hosted_web_clients
 
-    def undeclarable(tool: AgentTool, **_: Any) -> bool:
-        return not gemini_live_declarable(tool)
-
-    left_out: ToolFilters = {"rejected": [undeclarable]}
-    return [*(value for value in tools if gemini_live_declarable(value)),
-            *hosted_web_clients(left_out), *local_computer_clients(left_out)]
+    return [*tools, *hosted_web_clients(), *local_computer_clients()]
 
 
 def live_music_tools(emit: Callable[[dict[str, Any]], Awaitable[None]] | None, user_id: str = "default") -> tuple[list[AgentTool], str, Any]:
@@ -236,8 +206,7 @@ def create_live_agent(
     created: dict[str, Any] = {}
     tools = build_live_tools(user_id, agent_scope, resolve_agent=lambda: created.get("agent"))
     music_tools, music_addendum, music = live_music_tools(emit, user_id)
-    client = browser_client_factory(browser, tool_filters={
-        "rejected": [*LIVE_REJECTED_BROWSER_TOOLS, lambda value: not gemini_live_declarable(value)]})()
+    client = browser_client_factory(browser)()
     live_id = f"live-{uuid.uuid4().hex}"
     session_kwargs: dict[str, Any] = {}
     hooks: list[Any] = []

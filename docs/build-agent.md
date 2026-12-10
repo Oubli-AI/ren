@@ -25,7 +25,7 @@ when its target is inside the workspace (and never descends into it); one that l
 ## The agent
 
 `chat._create_runtime_agent` routes `destination == "build"` to `_create_build_agent` (before the panel
-composition and the tool-repair trigger: `shell`/`editor` here are not catalog tools, so a repaired revision could
+composition and the tool-repair trigger: `shell`/`read`/`write`/`edit` here are not catalog tools, so a repaired revision could
 never be activated for them). It pops the runtime's `hooks` and `plugins` out of `runtime_options`, builds the model
 and calls `build_agent.create_build_agent`, both offloaded with `asyncio.to_thread`. Every agent construction,
 including a stall/overflow respawn, builds a fresh model and guard.
@@ -43,12 +43,12 @@ for a multi-tenant host:
 
 | Option | Value | Why |
 |---|---|---|
-| `tools` | installed `strands_tools` `shell` and `editor`, `http_request`, the Brave search tools | the names the workbench reads (`src/lib/build-insights.ts`); docs lookups |
-| `builtin_tools` | `[]` | the harness `shell`/`read`/`write`/`edit` run in `agent.sandbox`, whose local default is the API's cwd (this repository) |
+| `tools` | `http_request`, the Brave search tools | docs lookups |
+| `builtin_tools` | `shell`, `read`, `write`, `edit`, `programmatic_tool_caller`, `subagent` | Strands' own sandbox-routed file system (absolute paths); the workbench reads these names (`src/lib/build-insights.ts`) |
 | `builtin_plugins` | `["todos"]` | `todo_write`, the Plan pane; no `environment` (it reads the API cwd's `AGENTS.md`) |
-| `plugins` | the runtime's `ContextInjector`, `BuildWorkspaceGuard(root)`, a `ContextOffloader` on the user's session storage (not with `agentic`), and a `GoalLoop(preserve_context=True)` when a goal is set | |
+| `plugins` | the runtime's `ContextInjector`, a `ContextOffloader` on the user's session storage (not with `agentic`), and a `GoalLoop(preserve_context=True)` when a goal is set | |
 | context (`context` option) | the panel composition's modes: `auto` = `context_manager=False` + `SummarizingConversationManager(preserve_recent_messages=4, proactive_compression=PANEL_CONTEXT_COMPRESSION_THRESHOLD)` whose summarizer is a separate `Agent` on the chosen model (`build_side_model`); `sliding` = `SlidingWindowConversationManager`; `agentic` = the native agentic `ContextManager` | a thread's snapshot stores its conversation manager's state under the class name and the SDK refuses another class ("Invalid conversation manager state."), so these keep every Build thread saved before `build_agent.py` restorable |
-| `background_tasks` | off unless the `background` option is on (then `wait_for_completion=True`, `editor` never backgrounded) | |
+| `background_tasks` | off unless the `background` option is on (then `wait_for_completion=True`, file tools never backgrounded) | |
 | `session`, `skills`, `memory`, `mcp_servers`, `interventions`, `caching` | off | the runtime's `SnapshotSessionManager` arrives through the agent kwargs; models are pre-built |
 | agent kwargs | `agent_id`, `session_manager`, `callback_handler` from the runtime; `tool_executor`, `checkpointing`, `trace_attributes` | |
 
@@ -56,25 +56,10 @@ After construction it adds `ToolObservation`, `ThreadProjection(destination="bui
 and the runtime's hooks with `agent.hooks.add_hook`. The Build Agent has no browser tools, memory, workspace
 (projects/documents) tools, A2A or specialist tools: it builds software in its workspace.
 
-**`BuildWorkspaceGuard`** (`ron:build-workspace-guard`) is a native `Plugin` registering one `BeforeToolCallEvent`
-hook that rewrites the writable `tool_use["input"]` (the `ThinkToolsGuard` pattern; the executor runs
-`before_event.tool_use`). It exists because the installed `strands_tools.shell` uses `os.getcwd()` when `work_dir` is
-omitted and `strands_tools.editor` only `expanduser`s its `path`.
-
-| Call | Rewrite |
-|---|---|
-| `shell` without `work_dir` (or `null`/blank) | `work_dir` = the workspace |
-| `shell` with a relative `work_dir` | made absolute under the workspace |
-| `editor` with a relative `path` | made absolute under the workspace |
-| any absolute or `~` path | left as the model chose it (the user may name files outside the workspace) |
-| any other tool | untouched |
-
-It recreates the workspace directory if it was removed while the session lived. It is a default, not a sandbox:
-`shell`/`editor` run on the host like every core tool.
-
 **Prompt** (`build_agent_prompt`): "You are Ren's Build Agent", naming the absolute workspace path as the project
-directory; plan multi-step work with `todo_write` first and keep it updated; inspect before editing; write files with
-`editor` inside the workspace; run commands with `shell` (they run there by default); for a quick UI prefer a
+directory; plan multi-step work with `todo_write` first and keep it updated; inspect before editing; create files with
+`write` and change them with `edit` (absolute paths in the workspace); run commands with `shell`, each starting with
+`cd <workspace> && `; for a quick UI prefer a
 self-contained static `index.html` at the root (served live in the preview pane); a dev server binds `127.0.0.1` on a
 free port 4100–4999, starts in the background (`nohup … > .ren-dev.log 2>&1 &`) and its URL
 `http://127.0.0.1:<port>` is printed on its own line; `git init` before the first write (with a `.gitignore`) and a
@@ -216,7 +201,6 @@ Studio. A Studio narrower than 680px shows its tabs as icons, with the open tab'
 
 ## Tests
 
-`agent/tests/test_build_workspace.py` (real tmp filesystem, real `git`, the real router and app, real Strands
-`BeforeToolCallEvent`s and a real agent run of the installed `editor`/`shell` with a scripted model) and
+`agent/tests/test_build_workspace.py` (real tmp filesystem, real `git`, the real router and app) and
 `agent/tests/test_build_agent.py` (the `create_harness` composition on the chosen model alone and its context modes, a thread saved by the panel composition restoring into the Build Agent, and a silent model failing the turn with no other model called: the real `openai` client and harness agent against a local chat-completions server).
 `agent/tests/conftest.py` points `RON_BUILD_ROOT` at pytest's temp dir for every test.

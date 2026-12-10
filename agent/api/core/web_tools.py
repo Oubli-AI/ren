@@ -18,7 +18,7 @@ from typing import Any
 from collections.abc import Callable
 
 from strands import tool
-from strands.tools.mcp import MCPClient, ToolFilters
+from strands.tools.mcp import MCPClient
 from strands.tools.mcp.mcp_tasks import DEFAULT_TASK_CONFIG
 from strands.types.tools import AgentTool
 
@@ -145,23 +145,21 @@ def web_tools() -> list[AgentTool]:
     return tools
 
 
-def hosted_web_clients(left_out: ToolFilters | None = None) -> list[MCPClient]:
+def hosted_web_clients() -> list[MCPClient]:
     """Apify's core tools (``APIFY_CORE_TOOLS``) and Firecrawl, each where its key is set, as unstarted ``MCPClient``s
     for an agent's ``tools``: the agent opens and closes each one, and a server that can't be reached leaves its tools
-    out (``continue_on_error``, mcp_client.py: "a connection failure ... yields no tools instead of raising").
-    ``left_out``'s ``rejected`` leaves out the tools it matches (``ToolFilters``)."""
+    out (``continue_on_error``, mcp_client.py: "a connection failure ... yields no tools instead of raising")."""
     clients: list[MCPClient] = []
-    rejected: ToolFilters = {"rejected": left_out["rejected"]} if left_out and "rejected" in left_out else {}
     if app_config.APIFY_TOKEN and app_config.APIFY_MCP_URL:
         clients.append(MCPClient(
             url=app_config.APIFY_MCP_URL, headers={"Authorization": f"Bearer {app_config.APIFY_TOKEN}"},
             prefix=APIFY_PREFIX, tasks_config=DEFAULT_TASK_CONFIG, continue_on_error=True,
-            tool_filters={"allowed": list(APIFY_CORE_TOOLS), **rejected},
+            tool_filters={"allowed": list(APIFY_CORE_TOOLS)},
         ))
     if app_config.FIRECRAWL_MCP:
         clients.append(MCPClient(
             url=app_config.FIRECRAWL_MCP_URL, auth_provider=_firecrawl_oauth(), prefix=FIRECRAWL_PREFIX,
-            tasks_config=DEFAULT_TASK_CONFIG, continue_on_error=True, tool_filters=rejected,
+            tasks_config=DEFAULT_TASK_CONFIG, continue_on_error=True,
         ))
     return clients
 
