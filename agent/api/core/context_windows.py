@@ -41,10 +41,15 @@ XAI_MODELS_URL = "https://api.x.ai/v1/models"
 MISTRAL_MODELS_URL = "https://api.mistral.ai/v1/models"
 GEMINI_MODEL_URL = "https://generativelanguage.googleapis.com/v1beta/models/"
 
-#: NIM publishes no window in its model list; these come from each model's card on build.nvidia.com.
+#: NIM publishes windows only on select cards in /v1/models; these come from each model's card on build.nvidia.com.
 NIM_CONTEXT_WINDOWS = {
     "z-ai/glm-5.3-flash": 1_048_576,
     "deepseek-ai/deepseek-v4.1-flash": 1_048_576,
+    "moonshotai/kimi-k3.1-pro": 1_048_576,
+    "thinkingmachines/inkling-2-mini": 1_000_000,
+    "thinkingmachines/inkling-2-small": 1_000_000,
+    "stepfun-ai/step-5-preview": 1_000_000,
+    "nvidia/nemotron-3.5-super-vl-120b-a12b": 1_048_576,
 }
 
 #: Transport for metadata requests; ``None`` is the network. Tests set an ``httpx.MockTransport``.
