@@ -112,9 +112,14 @@ ANTHROPIC_VISION_MODELS = frozenset({
     "claude-opus-4-5-20251101", "claude-sonnet-4-5-20250929",
 })
 
-#: NVIDIA NIM models verified to accept multimodal image inputs (live-verified on ``minimaxai/minimax-m3.1-flash``).
+#: NVIDIA NIM multimodal vision models (verified on build.nvidia.com / NIM model metadata).
 NIM_VISION_MODELS = frozenset({
     "minimaxai/minimax-m3.1-flash",
+    "moonshotai/kimi-k3.1-pro",
+    "thinkingmachines/inkling-2-mini",
+    "thinkingmachines/inkling-2-small",
+    "stepfun-ai/step-5-preview",
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",
 })
 
 
@@ -247,7 +252,7 @@ def media_capability(provider: str, model_id: str) -> MediaCapability:
                 model_id,
                 frozenset({"image"}),
                 tool_result_images=False,
-                source="NVIDIA NIM multimodal vision model (minimaxai/minimax-m3.1-flash)",
+                source=f"NVIDIA NIM multimodal vision model ({model_id})",
             )
         return _unknown(provider, model_id, "the NIM models endpoint exposes no input modalities")
     return _unknown(provider, model_id, "unknown provider")

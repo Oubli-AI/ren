@@ -311,9 +311,15 @@ def _hosted_tool_names(env_name: str, allowed: tuple[str, ...], default: tuple[s
 #: treats ``xhigh`` as ``high``, so it is not offered there. grok-4.20-multi-agent
 #: repurposes effort as agent count, and grok-build / grok-4.20-0309 snapshots
 #: reject the parameter outright, so those return no efforts. Longest prefix wins.
-#: ``reasoning_effort`` values of the NIM chat-completions reference for each model
-#: (https://docs.api.nvidia.com/nim/reference/z-ai-glm-5-3-flash-infer); unlisted ids take none.
-NIM_REASONING_EFFORTS_BY_MODEL: dict[str, tuple[str, ...]] = {"z-ai/glm-5.3-flash": ("low", "high", "max")}
+#: ``reasoning_effort`` values documented on NVIDIA Build (build.nvidia.com) for each NIM model;
+#: unlisted ids take none (``stepfun-ai/step-5-preview`` does not accept ``reasoning_effort``).
+NIM_REASONING_EFFORTS_BY_MODEL: dict[str, tuple[str, ...]] = {
+    "z-ai/glm-5.3-flash": ("low", "high", "max"),
+    "moonshotai/kimi-k3.1-pro": ("low", "high", "max"),
+    "thinkingmachines/inkling-2-mini": ("none", "minimal", "low", "medium", "high", "xhigh", "max"),
+    "thinkingmachines/inkling-2-small": ("none", "minimal", "low", "medium", "high", "xhigh", "max"),
+    "nvidia/nemotron-3.5-super-vl-120b-a12b": ("none", "low", "high"),
+}
 
 #: Telnyx ``reasoning.effort`` for models whose catalogue entry declares no ``supported_reasoning_efforts``
 #: (the catalogue wins when it declares them: ``telnyx_reasoning_efforts``). Telnyx documents the enum
@@ -523,6 +529,8 @@ def infer_provider(model_id: str) -> ProviderName | None:
         selection = default_selection()
         return selection[0] if selection else None
     lowered = model_id.lower()
+    if model_id in NIM_MODELS:
+        return "nim"
     if lowered.startswith(("moonshotai/", "zai-org/", "poolside/", "qwen/")):
         return "telnyx"
     if lowered.startswith("z-ai/"):
@@ -1568,6 +1576,10 @@ def _strip_model_prefix(name: str) -> str:
 
 NIM_MODELS: tuple[str, ...] = (
     "minimaxai/minimax-m3.1-flash",
+    "moonshotai/kimi-k3.1-pro",
+    "thinkingmachines/inkling-2-mini",
+    "thinkingmachines/inkling-2-small",
+    "stepfun-ai/step-5-preview",
     "nvidia/nemotron-3-ultra-550b-a55b",
     "nvidia/nemotron-3.5-super-vl-120b-a12b",
     "mistralai/mistral-large-4-1t-a52b",
