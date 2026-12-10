@@ -705,6 +705,15 @@ class RonXAIModel(xAIModel):
     """``xAIModel`` whose requests carry one state blob, whose overflows are recoverable, and whose native tools stream as cards."""
 
     @override
+    def update_config(self, **model_config: Any) -> None:
+        """Accept Strands' native ``model_info`` override without triggering ``strands_xai``'s unknown-key warning."""
+        model_info = model_config.pop("model_info", None)
+        if model_config:
+            super().update_config(**model_config)
+        if model_info is not None:
+            self.config["model_info"] = model_info  # type: ignore[typeddict-unknown-key]
+
+    @override
     def _split_user_content(self, contents: list[Any]) -> tuple[list[tuple[str, str]], list[Any]]:
         """Vended split, plus a tool result's images as the next user message, for models that read images.
 

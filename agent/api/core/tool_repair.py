@@ -160,24 +160,28 @@ def fixer_a2a_provider(urls: Sequence[str] | None = None) -> Any | None:
 class RepairConfig:
     enabled: bool = True
     threshold: int = 2
-    models: tuple[str, ...] = DEFAULT_FIXER_MODELS
-    effort: str | None = DEFAULT_FIXER_EFFORT
-    timeout_s: int = 900
-    hosted_tools: tuple[str, ...] | None = None   # None -> RON_TOOL_REPAIR_HOSTED_TOOLS
+    provider: str | None = None
+    models: tuple[str, ...] = ()
+    effort: str | None = None
+    timeout_s: int | None = None
+    hosted_tools: tuple[str, ...] | None = None   # None -> RON_TOOL_REPAIR_HOSTED_TOOLS (when provider == "perplexity")
     a2a_agents: tuple[str, ...] | None = None     # None -> RON_TOOL_REPAIR_A2A_AGENTS (fixer-only peers)
-    #: Concurrent isolated investigations per API process (each one is a container).
-    max_concurrent: int = 2
+    max_concurrent: int | None = None
 
     @classmethod
     def from_env(cls) -> RepairConfig:
-        raw = os.getenv("RON_TOOL_REPAIR_MODELS", "") or config.RON_TOOL_REPAIR_MODELS
-        models = tuple(m.strip() for m in raw.split(",") if m.strip()) or DEFAULT_FIXER_MODELS
-        effort = (os.getenv("RON_TOOL_REPAIR_EFFORT", config.RON_TOOL_REPAIR_EFFORT) or "").strip() or None
+        raw_provider = (os.getenv("RON_TOOL_REPAIR_PROVIDER", "") or (config.RON_TOOL_REPAIR_PROVIDER or "")).strip().lower() or None
+        raw_models = os.getenv("RON_TOOL_REPAIR_MODELS", "") or config.RON_TOOL_REPAIR_MODELS
+        models = tuple(m.strip() for m in raw_models.split(",") if m.strip())
+        effort = (os.getenv("RON_TOOL_REPAIR_EFFORT", "") or (config.RON_TOOL_REPAIR_EFFORT or "")).strip() or None
         threshold = int(os.getenv("RON_TOOL_REPAIR_THRESHOLD", str(config.RON_TOOL_REPAIR_THRESHOLD)))
-        return cls(enabled=os.getenv("RON_TOOL_REPAIR", "1") != "0" and config.perplexity_agent_api_enabled(),
-                   threshold=max(1, threshold), models=models,
-                   effort=effort, timeout_s=int(os.getenv("RON_TOOL_REPAIR_TIMEOUT_S", str(config.RON_TOOL_REPAIR_TIMEOUT_S))),
-                   max_concurrent=max(1, int(os.getenv("RON_TOOL_REPAIR_MAX_CONCURRENT", "2"))))
+        return cls(
+            enabled=os.getenv("RON_TOOL_REPAIR", "1") != "0",
+            threshold=max(1, threshold),
+            provider=raw_provider,
+            models=models,
+            effort=effort,
+        )
 
 
 # --- Trigger ----------------------------------------------------------------------------------
@@ -265,6 +269,9 @@ class RepairEvidence:
     agent: Any                            # the originating agent (hooks/state); never run concurrently
     observation: bool
     side_effecting: bool
+    provider: str | None = None
+    model_id: str | None = None
+    effort: str | None = None
     captured_at: str = field(default_factory=_now)
 
 
@@ -323,11 +330,13 @@ class ToolRepairTrigger(HookProvider):
     """
 
     def __init__(self, config_: RepairConfig | None = None, *, start: StartInvestigation | None = None,
-                 browser: str | None = None, user_id: str | None = None, session_id: str | None = None) -> None:
+                 browser: str | None = None, user_id: str | None = None, session_id: str | None = None,
+                 provider: str | None = None, model_id: str | None = None, effort: str | None = None) -> None:
         self.config = config_ or RepairConfig.from_env()
         self.start = start
         self.browser = browser
         self.user_id, self.session_id = user_id, session_id
+        self.provider, self.model_id, self.effort = provider, model_id, effort
 
     def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
         registry.add_callback(AfterToolCallEvent, self.after_tool_call, order=REPAIR_HOOK_ORDER)
@@ -381,6 +390,7 @@ class ToolRepairTrigger(HookProvider):
             browser=self.browser, agent=event.agent,
             observation=bool(os.getenv("RON_TOOL_OBSERVATION", "").strip().lower() in {"1", "true", "yes"}),
             side_effecting=side_effecting,
+            provider=self.provider, model_id=self.model_id, effort=self.effort,
         )
         event.agent.state.set(REPAIR_REQUEST_STATE_KEY, {
             "id": uuid.uuid4().hex, "tool_name": name, "exception_class": evidence.exception_class, "kind": kind,
@@ -731,10 +741,10 @@ def create_sandbox(run: RepairRun) -> tuple[Any, str]:
     if shutil.which("docker"):
         container = f"ron-repair-{run.revision}"
         try:
-            subprocess.run(sandbox_run_args(run, container), check=True, capture_output=True, timeout=120)
+            subprocess.run(sandbox_run_args(run, container), check=True, capture_output=True)
             run.container = container
             subprocess.run(["docker", "exec", container, "pip", "install", "-q", "pytest"], check=False,
-                           capture_output=True, timeout=300)
+                           capture_output=True)
             return DockerSandbox(container, working_dir=SANDBOX_WORKDIR), "docker"
         except (subprocess.SubprocessError, OSError) as error:
             detail = getattr(error, "stderr", b"") or b""
@@ -758,7 +768,7 @@ def fixer_paths(run: RepairRun) -> dict[str, str]:
 
 def destroy_sandbox(run: RepairRun) -> None:
     if run.container:
-        subprocess.run(["docker", "rm", "-f", run.container], capture_output=True, timeout=60, check=False)
+        subprocess.run(["docker", "rm", "-f", run.container], capture_output=True, check=False)
         run.container = None
 
 
@@ -1000,27 +1010,50 @@ def _with_hosted_tools(model: Any, hosted: list[dict[str, Any]]) -> Any:
     return model
 
 
-def build_fixer(run: RepairRun, *, model_id: str, effort: str | None = DEFAULT_FIXER_EFFORT,
+def _resolve_fixer_selection(config_: RepairConfig, evidence: RepairEvidence) -> tuple[str, str, str | None]:
+    """Choose ``(provider, model_id, effort)`` for a fixer run: explicit override, else the user's active session model,
+    else the configured default provider."""
+    from agent.api.core import panel_agent
+
+    if config_.provider:
+        default_model = panel_agent.default_model_for(config_.provider)  # type: ignore[arg-type]
+        model_id = config_.models[0] if config_.models else default_model
+        return config_.provider, model_id, config_.effort
+    if evidence.provider and evidence.model_id:
+        return evidence.provider, evidence.model_id, config_.effort or evidence.effort
+    if config_.models:
+        candidate = config_.models[0]
+        inferred = panel_agent.infer_provider(candidate)
+        if inferred is None:
+            selection = panel_agent.default_selection()
+            inferred = selection[0] if selection is not None else "perplexity"
+        return inferred, candidate, config_.effort
+    selection = panel_agent.default_selection()
+    if selection is None:
+        raise RuntimeError("No model provider is configured for the tool fixer.")
+    return selection[0], selection[1], config_.effort
+
+
+def build_fixer(run: RepairRun, *, model_id: str, effort: str | None = None,
+                provider: str | None = None,
                 build_model: Callable[..., Any] | None = None,
                 sandbox_factory: Callable[[RepairRun], tuple[Any, str]] | None = None,
                 hosted_tools: Sequence[str] | None = None, a2a_agents: Sequence[str] | None = None,
                 sandbox: tuple[Any, str] | None = None) -> Agent:
-    """One ``create_harness`` call. The harness supplies the agent: built-in ``shell``/``read``/
-    ``write``/``edit`` (all routed through the SDK ``Agent(sandbox=)`` seam, here a ``DockerSandbox``
-    with the workspace writable and every source read-only), ``todos`` and ``environment`` for the
-    multi-step SOP, the harness context manager (oversized tool results offloaded to a temporary
-    directory), native throttling retry and the harness system-prompt contract. Ron adds only its
-    domain: ``record_demonstration``/``submit_repair``, and the user's second brain with the fixer's own
-    journal (``dreaming.agent_memory``, folder ``tool-fixer``). The SOP is the
-    agent's input (``sop_task``). The user approves the submitted revision in the panel; the fixer
-    never applies anything itself.
-    """
+    """One ``create_harness`` call running on the active user's model provider (or explicit override)."""
+    from strands.vended_plugins.todos import Todos
+
     from agent.api.core import panel_agent
 
     builder = build_model or panel_agent.build_model
-    # Reasoning effort is configured on the PerplexityResponsesModel instance (``reasoning.effort``);
-    # ``create_harness`` ignores ``effort`` for a prebuilt Model instance by design.
-    model = _with_hosted_tools(builder("perplexity", model_id, effort, hosted_tools=False), fixer_hosted_tools(hosted_tools))
+    resolved_provider = provider or panel_agent.infer_provider(model_id)
+    if resolved_provider is None:
+        selection = panel_agent.default_selection()
+        resolved_provider = selection[0] if selection is not None else "perplexity"
+    if resolved_provider == "perplexity":
+        model = _with_hosted_tools(builder("perplexity", model_id, effort, hosted_tools=False), fixer_hosted_tools(hosted_tools))
+    else:
+        model = builder(resolved_provider, model_id, effort, hosted_tools=hosted_tools != ())
     run.workspace.mkdir(parents=True, exist_ok=True)
     for folder in ("files", "adapter", "server", "tests"):
         (run.workspace / folder).mkdir(exist_ok=True)
@@ -1032,6 +1065,7 @@ def build_fixer(run: RepairRun, *, model_id: str, effort: str | None = DEFAULT_F
         tools.extend(a2a.tools)  # the provider vends plain AgentTools (not an SDK ToolProvider)
     return create_harness(
         model=model, instructions=FIXER_PROMPT + MEMORY_PROTOCOL, tools=tools,
+        plugins=[Todos()],
         builtin_tools={
             "*": False,
             "shell": True,
@@ -1040,7 +1074,7 @@ def build_fixer(run: RepairRun, *, model_id: str, effort: str | None = DEFAULT_F
             "edit": True,
             "programmatic_tool_caller": True,
         },
-        builtin_plugins=["todos", "environment"],
+        builtin_plugins=["environment"] if run.sandbox == "docker" else [],
         sandbox=environment, memory=brain_memory(run.user_id, "tool-fixer"), session=False, skills=False, caching=None,
         background_tasks=True,
         interventions=None, callback_handler=None, load_tools_from_directory=False,
@@ -1053,16 +1087,12 @@ FIXER_PROMPT = """You are Ren's tool fixer. Your input is a native Agent SOP ("R
 its parameters in <user-input>; run it in order and call submit_repair exactly once. The user decides
 in Ren's panel whether a verified revision is applied; you never apply anything.
 
-Server-side (Perplexity) tools run inside your model turn: web_search, fetch_url, image_search for
-documentation and prior art; the sandbox for scratch computation; the GitHub connector for upstream
-source/issues/PRs of the tool's project; Context7 (MCP) for current library documentation.
-Your shell, read, write and edit tools run inside one isolated container (a replica of Ren's
-runtime when the replica image is configured). Read-only mounts: /sources/tools (vendored tool
-library), /sources/core (Ren's wrapper code), /sources/strands_tools (installed host tools),
-/sources/mcp (browser MCP server package). /workspace is the only writable area. Install what you
-need with pip inside the sandbox. The container has no access to the user's live browser, Ren's
-API or the host: a demonstration against the live server is a dry run. Never claim a run you did
-not perform; a model's belief that code works is not a passed demonstration."""
+Your shell, read, write and edit tools run inside an isolated workspace (a Docker container when available, or
+the local workspace otherwise). Read-only mounts in Docker: /sources/tools (vendored tool library),
+/sources/core (Ren's wrapper code), /sources/strands_tools (installed host tools), /sources/mcp (browser MCP
+server package). /workspace is the only writable area. Install what you need with pip inside the sandbox.
+A demonstration against a live server is a dry run. Never claim a run you did not perform; a model's belief
+that code works is not a passed demonstration."""
 
 
 def sop_parameters(run: RepairRun, request: dict[str, Any], failing_use: dict[str, Any] | None,
@@ -1177,7 +1207,6 @@ class RepairService:
         self._reload_live_sessions = reload_live_sessions
         self._by_key: dict[tuple[str, str], Investigation] = {}
         self._results: dict[tuple[str, str], dict[str, Any]] = {}
-        self._slots = asyncio.Semaphore(max(1, self.config.max_concurrent))
         self._emit: Callable[[str, str, dict[str, Any]], Any] | None = None
         # Test seams (production uses panel_agent.build_model / create_sandbox / the native SOP server).
         self.build_model: Callable[..., Any] | None = None
@@ -1188,9 +1217,11 @@ class RepairService:
         """``emit(user_id, session_id, payload)`` delivers repair events to the originating session."""
         self._emit = emit
 
-    def trigger(self, *, browser: str | None = None, user_id: str | None = None, session_id: str | None = None) -> ToolRepairTrigger:
-        """The hook to register on an agent (Chat agents carry ids in ``trace_attributes``; Live passes them)."""
-        return ToolRepairTrigger(self.config, start=self.investigate, browser=browser, user_id=user_id, session_id=session_id)
+    def trigger(self, *, browser: str | None = None, user_id: str | None = None, session_id: str | None = None,
+                provider: str | None = None, model_id: str | None = None, effort: str | None = None) -> ToolRepairTrigger:
+        """The hook to register on an agent (carries the session's active model provider)."""
+        return ToolRepairTrigger(self.config, start=self.investigate, browser=browser, user_id=user_id,
+                                 session_id=session_id, provider=provider, model_id=model_id, effort=effort)
 
     # -- inspection ---------------------------------------------------------------------------
 
@@ -1242,7 +1273,8 @@ class RepairService:
         return investigation
 
     async def start(self, *, user_id: str, session_id: str, tool_name: str, session_messages: Sequence[dict[str, Any]],
-                    agent: Agent | None, **_: Any) -> dict[str, Any]:
+                    agent: Agent | None, provider: str | None = None, model_id: str | None = None,
+                    effort: str | None = None, **_: Any) -> dict[str, Any]:
         """``POST /tools/repairs``: repair a tool the user names, from the session's recorded failure."""
         if not self.config.enabled:
             raise RuntimeError("RON_TOOL_REPAIR=0: tool repair is disabled")
@@ -1271,6 +1303,7 @@ class RepairService:
             tool_spec={"name": spec.get("name"), "inputSchema": spec.get("inputSchema")} if isinstance(spec, dict) else None,
             current_request=current_request_text(list(session_messages)), messages=list(session_messages), browser=None,
             agent=agent, observation=bool(request.get("observation")), side_effecting=is_side_effecting(tool_name, failing_use["input"]),
+            provider=provider, model_id=model_id, effort=effort,
         )
         investigation = self.investigate(evidence)
         if investigation is None:
@@ -1282,7 +1315,7 @@ class RepairService:
         if investigation is None or investigation.task is None or investigation.task.done():
             raise LookupError(f"No running repair of {tool_name!r} for this user")
         if investigation.fixer is not None:
-            investigation.fixer.cancel()  # native Agent.cancel(): the run stops at the next safe point
+            investigation.fixer.cancel(cancel_background_tasks=True)  # native Agent.cancel(): stops foreground and background tasks
         investigation.task.cancel()
         return investigation.summary()
 
@@ -1346,39 +1379,44 @@ class RepairService:
     async def _run(self, investigation: Investigation, request: dict[str, Any]) -> dict[str, Any]:
         run, evidence = investigation.run, investigation.evidence
         try:
-            async with self._slots:
-                await write_manifest(run.user_id, run.manifest)
-                await self._notify(investigation, {"investigating": {"kind": run.manifest.get("target_kind"), "count": evidence.count,
-                                                                      "exception_class": evidence.exception_class}})
-                self._record_state(investigation)
-                diagnosis = None
-                try:
-                    from agent.api.core import panel_agent
+            await write_manifest(run.user_id, run.manifest)
+            await self._notify(investigation, {"investigating": {"kind": run.manifest.get("target_kind"), "count": evidence.count,
+                                                                  "exception_class": evidence.exception_class}})
+            self._record_state(investigation)
+            fixer_provider, fixer_model_id, fixer_effort = _resolve_fixer_selection(self.config, evidence)
+            diagnosis = None
+            try:
+                from agent.api.core import panel_agent
 
-                    diag_builder = self.build_model or panel_agent.build_model
-                    diagnosis = await diagnose(run.session_id, model=diag_builder("perplexity", self.config.models[0], None, hosted_tools=False))
-                except Exception as error:
-                    logger.info("error=<%s> | diagnosis unavailable; fixer works from recorded outcomes", error)
-                run.manifest["diagnosis"] = diagnosis
-                failing_use = {"toolUseId": evidence.tool_use.get("toolUseId"), "input": evidence.tool_use.get("input", {})}
-                context = select_context_examples(evidence.messages, run.tool_name, exclude_tool_use_id=evidence.failing_tool_use_id)
-                task_text = await asyncio.to_thread(sop_task, run, request, failing_use, context, diagnosis, sop_prompt=self.sop_prompt)
-                fixer = await asyncio.to_thread(
-                    build_fixer, run, model_id=self.config.models[0], effort=self.config.effort, build_model=self.build_model,
-                    sandbox_factory=self.sandbox_factory, hosted_tools=self.config.hosted_tools, a2a_agents=self.config.a2a_agents)
-                investigation.fixer = fixer
-                logger.warning("tool_name=<%s>, revision=<%s> | fixer started", run.tool_name, run.revision)
+                diag_builder = self.build_model or panel_agent.build_model
+                diagnosis = await diagnose(run.session_id, model=diag_builder(fixer_provider, fixer_model_id, None, hosted_tools=False))
+            except Exception as error:
+                logger.info("error=<%s> | diagnosis unavailable; fixer works from recorded outcomes", error)
+            run.manifest["diagnosis"] = diagnosis
+            failing_use = {"toolUseId": evidence.tool_use.get("toolUseId"), "input": evidence.tool_use.get("input", {})}
+            context = select_context_examples(evidence.messages, run.tool_name, exclude_tool_use_id=evidence.failing_tool_use_id)
+            task_text = await asyncio.to_thread(sop_task, run, request, failing_use, context, diagnosis, sop_prompt=self.sop_prompt)
+            fixer = await asyncio.to_thread(
+                build_fixer, run, provider=fixer_provider, model_id=fixer_model_id, effort=fixer_effort,
+                build_model=self.build_model, sandbox_factory=self.sandbox_factory,
+                hosted_tools=self.config.hosted_tools, a2a_agents=self.config.a2a_agents)
+            investigation.fixer = fixer
+            logger.warning("tool_name=<%s>, revision=<%s>, provider=<%s>, model=<%s> | fixer started",
+                           run.tool_name, run.revision, fixer_provider, fixer_model_id)
 
-                async def drive() -> None:
-                    # The documented streaming call (Strands "Async iterators"): an error from the fixer's
-                    # model is raised here and stored by name below. The final AgentResult is not forwarded.
-                    async for event in fixer.stream_async(task_text):
-                        if "result" not in event:
-                            await self._notify(investigation, {"event": event})
+            async def drive() -> None:
+                # The documented streaming call (Strands "Async iterators"): an error from the fixer's
+                # model is raised here and stored by name below. The final AgentResult is not forwarded.
+                async for event in fixer.stream_async(task_text):
+                    if "result" not in event:
+                        await self._notify(investigation, {"event": event})
 
+            if self.config.timeout_s is not None:
                 await asyncio.wait_for(drive(), timeout=self.config.timeout_s)
-                if not run.submitted:
-                    run.manifest.update({"status": "failed", "summary": "The fixer ended without calling submit_repair."})
+            else:
+                await drive()
+            if not run.submitted:
+                run.manifest.update({"status": "failed", "summary": "The fixer ended without calling submit_repair."})
         except asyncio.CancelledError:
             run.manifest.update({"status": "cancelled", "summary": "The repair was cancelled."})
         except asyncio.TimeoutError:
@@ -1390,7 +1428,7 @@ class RepairService:
             run.manifest.setdefault("demonstrations", run.demonstrations)
             run.manifest["sandbox"] = run.sandbox
             if investigation.fixer is not None:
-                investigation.fixer.cancel()
+                investigation.fixer.cancel(cancel_background_tasks=True)
                 try:
                     await asyncio.to_thread(investigation.fixer.cleanup)
                 except Exception:

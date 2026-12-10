@@ -606,11 +606,11 @@ class MCPConnectionGuard(Plugin):
         from strands_tools import mcp_client as module
 
         inputs = event.tool_use.get("input") or {}
+        action = inputs.get("action")
         connection_id = inputs.get("connection_id")
         connection = module._get_connection(connection_id)
         if not (connection and connection.is_active):
             return
-        action = inputs.get("action")
         if action == "connect":
             event.cancel_tool = (f"Connection {connection_id!r} is already active. Reuse it; "
                                  "load_tools only if its tools are not in your registry.")

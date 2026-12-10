@@ -127,13 +127,20 @@ async def test_render_workflow_connects_steps_in_order_when_connections_are_omit
     dict(title="T", steps=[{"id": "a", "label": "A"}], connections=[{"source": "a", "target": "a"}]),
     dict(title="T", steps=[{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
          connections=[{"source": "a", "target": "b", "type": "dotted"}]),
-    dict(title="T", steps=[{"id": f"s{n}", "label": "S"} for n in range(61)]),
 ])
 async def test_render_workflow_rejects_invalid_graphs(kwargs):
     from agent.api.core.render_ui_tool import render_workflow
 
     with pytest.raises(ValueError):
         await render_workflow(**kwargs)
+
+
+@pytest.mark.asyncio
+async def test_render_workflow_has_no_arbitrary_step_cap():
+    from agent.api.core.render_ui_tool import render_workflow
+
+    res = await render_workflow(title="Large", steps=[{"id": f"s{n}", "label": f"Step {n}"} for n in range(75)])
+    assert res["status"] == "success"
 
 
 def test_every_agent_gets_render_workflow():

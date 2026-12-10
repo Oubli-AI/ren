@@ -333,6 +333,7 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
     """
     from strands.tools.executors import ConcurrentToolExecutor, SequentialToolExecutor
     from strands.vended_plugins.context_offloader import ContextOffloader
+    from strands.vended_plugins.todos import Todos
     from strands_harness import create_harness
 
     from agent.api.core.a2a_tools import a2a_tools
@@ -361,14 +362,15 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
     # it described by RON_MEDIA_MODEL (understand_media). Decided from the provider's own model metadata.
     media = media_tools(lambda: service.identity, provider=provider, model_id=model_id)
     storage = get_user_session_storage(user_id)
-    consumer_plugins: list[Any] = [*plugins, ContextOffloader(storage=storage)]
+    consumer_plugins: list[Any] = [*plugins, Todos(), ContextOffloader(storage=storage)]
     goal = options.get("goal") or ""
     if goal:
         # The panel runtime supports GoalLoop only with preserve_context=True (panel_runtime.py docstring).
         consumer_plugins.append(GoalLoop(goal=goal, judge=JudgeConfig(model=side_model_factory("goal-judge")),
                                          preserve_context=True))
     from agent.api.core.deep_research_tools import deep_research_tools
-    from agent.api.core.connections import connection_tools
+    from agent.api.core.connections import connection_clients
+    from agent.api.core.mcp_apps import mcp_app_clients
 
     issue_hooks: list[HookProvider] = [
         ToolObservation(),
@@ -387,7 +389,8 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
             *web_tools(),
             *hosted_web_clients(),
             *deep_research_tools(user_id=user_id),
-            *connection_tools(user_id),
+            *connection_clients(user_id),
+            *mcp_app_clients(),
             *render_ui_tools(),
             *learned,
             *a2a_tools(),
@@ -395,7 +398,7 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
         plugins=consumer_plugins,
         mcp_servers=None,
         builtin_tools=[],
-        builtin_plugins=["todos"],
+        builtin_plugins=[],
         background_tasks=_issue_chat_background(options),
         context_manager={"auto": "auto", "agentic": "agentic", "sliding": False}[context],
         session=False,
@@ -547,7 +550,8 @@ class IssueAgentRuntime:
                 from agent.api.core.brave_tools import brave_tools
                 from agent.api.core.web_tools import hosted_web_clients, web_tools
                 from agent.api.core.deep_research_tools import DEEP_RESEARCH_TOOL_NAMES, deep_research_tools
-                from agent.api.core.connections import connection_tools
+                from agent.api.core.connections import connection_clients
+                from agent.api.core.mcp_apps import mcp_app_clients
                 from agent.api.core.media_understanding import media_tools
                 from agent.api.core.panel_tools import installed_http_request
                 # Context intake as the caller (their JWT, refreshed by polling): links with http_request; media seen
@@ -581,7 +585,7 @@ class IssueAgentRuntime:
                 )
                 agent = config_to_agent({"name": "Task Ren", "model": agent_record["model_id"], "prompt": prompt + MEMORY_PROTOCOL, "tools": []},
                     model=model,
-                    tools=[*base_issue_tools, *hosted_web_clients(), task_subagent, *deep_research_tools(user_id=service.identity.user_id), *connection_tools(service.identity.user_id), *a2a_tools()],
+                    tools=[*base_issue_tools, *hosted_web_clients(), task_subagent, *deep_research_tools(user_id=service.identity.user_id), *connection_clients(service.identity.user_id), *mcp_app_clients(), *a2a_tools()],
                     description="Private canonical issue assistant",
                     memory_manager={"stores": [get_teaching_service().get_memory_store(service.identity.user_id, agent_scope),
                                                *agent_memory(service.identity.user_id, agent_scope)],

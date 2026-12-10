@@ -89,7 +89,7 @@ def test_sign_in_proxy_and_approval(world: tuple[str, list[tuple[str, str]]]) ->
         listed = {row["name"]: row for row in http.get(f"{base}/connections", params={"user_id": "u1"}).json()}
         assert listed["netlify"]["oauth"] and not listed["netlify"]["connected"]
         assert not listed["github"]["oauth"]
-        assert connections.connection_tools("u1") == []
+        assert connections.connection_clients("u1") == []
 
         page = http.post(f"{base}/connections/netlify/start", params={"user_id": "u1"}).json()["url"]
         assert parse_qs(urlparse(page).query)["redirect_uri"] == ["https://ren.example/connections/callback"]
@@ -101,8 +101,11 @@ def test_sign_in_proxy_and_approval(world: tuple[str, list[tuple[str, str]]]) ->
         while not (connections.FileStorage("u1", "netlify").read().tokens or time.monotonic() > deadline):
             time.sleep(0.1)
 
-        assert sorted(tool.tool_name for tool in connections.connection_tools("u1")) == ["netlify_deploy", "netlify_list_sites"]
-        assert connections.connection_tools("u2") == []
+        clients = connections.connection_clients("u1")
+        assert len(clients) == 1
+        with clients[0] as client:
+            assert sorted(tool.tool_name for tool in client.list_tools_sync()) == ["netlify_deploy", "netlify_list_sites"]
+        assert connections.connection_clients("u2") == []
         assert http.get(f"{base}/connections/client.json").json()["client_id"] == "https://ren.example/connections/client.json"
 
     async def calls() -> None:

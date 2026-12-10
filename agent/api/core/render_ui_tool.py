@@ -75,8 +75,6 @@ def workflow_kind(value: Any) -> str | None:
         return None
     name = value.strip().lower()
     return name if name in STEP_KINDS else _KIND_ALIASES.get(name)
-MAX_STEPS = 60
-MAX_CONNECTIONS = 200
 
 
 @tool
@@ -134,8 +132,6 @@ def _jsx_value(value: Any) -> str:
 def _workflow_steps(steps: Any) -> list[dict[str, str]]:
     if not isinstance(steps, list) or not steps:
         raise ValueError("steps must be a non-empty list of {id, label, ...}")
-    if len(steps) > MAX_STEPS:
-        raise ValueError(f"a workflow holds at most {MAX_STEPS} steps; split it into stages")
     result, seen = [], set()
     for index, step in enumerate(steps):
         if not isinstance(step, dict):
@@ -166,8 +162,8 @@ def _workflow_steps(steps: Any) -> list[dict[str, str]]:
 def _workflow_connections(connections: Any, step_ids: list[str]) -> list[dict[str, str]]:
     if connections is None:
         return [{"source": a, "target": b, "type": "animated"} for a, b in zip(step_ids, step_ids[1:])]
-    if not isinstance(connections, list) or len(connections) > MAX_CONNECTIONS:
-        raise ValueError(f"connections must be a list of at most {MAX_CONNECTIONS} {{source, target, type}}")
+    if not isinstance(connections, list):
+        raise ValueError("connections must be a list of {source, target, type}")
     known, result, seen = set(step_ids), [], set()
     for index, connection in enumerate(connections):
         if not isinstance(connection, dict):

@@ -103,8 +103,6 @@ _PRICE_RE = re.compile(r"\$\d[\d,]*(?:\.\d{2})?(?:\s*[–-]\s*\$\d[\d,]*(?:\.\d{
 _RATING_RE = re.compile(r"(\d\.\d)\s*(?:/\s*5|\★|stars?)", re.IGNORECASE)
 _PHONE_RE = re.compile(r"(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}")
 
-_STREAM_TIMEOUT = httpx.Timeout(connect=10.0, read=300.0, write=30.0, pool=10.0)
-
 
 class SearchAgentError(Exception):
     """Typed failure of one Search Agent run. ``code`` is stable for the UI."""
@@ -1211,7 +1209,7 @@ async def stream_agent(
             raise SearchAgentError("not_configured", "API key is not set", status=503)
         headers = {"Authorization": f"Bearer {api_key}", "Accept": "text/event-stream"}
         try:
-            async with httpx.AsyncClient(transport=transport, timeout=_STREAM_TIMEOUT) as client:
+            async with httpx.AsyncClient(transport=transport, timeout=None) as client:
                 async with client.stream("POST", url, json=request, headers=headers) as response:
                     if response.status_code != 200:
                         body = (await response.aread()).decode("utf-8", "replace")

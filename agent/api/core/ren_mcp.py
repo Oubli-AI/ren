@@ -268,14 +268,14 @@ def hub_server_config() -> dict[str, dict[str, object]]:
 
 def hub_client_factory() -> Callable[[], Any]:
     """Factory for an unstarted ``MCPClient`` on the hub: the phone's tools under ``phone_``, the desktop's own left out."""
-    from mcp.client.streamable_http import streamablehttp_client
-    from strands.tools.mcp import MCPClient
-
     def factory() -> MCPClient:
         config = hub_server_config()[PHONE_SERVER]
         return MCPClient(
-            lambda: streamablehttp_client(str(config["url"]), headers=dict(config["headers"])),  # type: ignore[call-overload]
-            prefix=PHONE_SERVER, tool_filters={"rejected": [_OWN_TOOLS, _LOCAL_TOOLS]},
+            url=str(config["url"]),
+            headers=dict(config["headers"]),  # type: ignore[arg-type]
+            prefix=PHONE_SERVER,
+            tool_filters={"rejected": [_OWN_TOOLS, _LOCAL_TOOLS]},
+            auto_reconnect=True,
         )
 
     return factory
@@ -292,14 +292,13 @@ def local_server_config() -> dict[str, dict[str, object]]:
 
 def local_client_factory() -> Callable[[], Any]:
     """Factory for an unstarted ``MCPClient`` on the hub with only the user's computer (``local_*``)."""
-    from mcp.client.streamable_http import streamablehttp_client
-    from strands.tools.mcp import MCPClient
-
     def factory() -> MCPClient:
         config = local_server_config()[LOCAL_SERVER]
         return MCPClient(
-            lambda: streamablehttp_client(str(config["url"]), headers=dict(config["headers"])),  # type: ignore[call-overload]
+            url=str(config["url"]),
+            headers=dict(config["headers"]),  # type: ignore[arg-type]
             tool_filters={"allowed": [_LOCAL_TOOLS]},
+            auto_reconnect=True,
         )
 
     return factory
@@ -351,8 +350,9 @@ The user's phone runs ren mobile and is reachable as one MCP server. Load it whe
 tool_catalog(action="load", name="{PHONE_SERVER}")
 
 After load, `{PHONE_SERVER}_hub_peers` says whether the phone is attached. Its tools are prefixed `{PHONE_SERVER}_`:
-texts (`{PHONE_SERVER}_sms_list`, `{PHONE_SERVER}_sms_send`), calls, contacts (`{PHONE_SERVER}_contacts_search`,
-`{PHONE_SERVER}_contact_save`), calendar, reminders, notifications (`{PHONE_SERVER}_notifications_list`,
-`{PHONE_SERVER}_notification_reply`), apps, and the phone's own browser (`{PHONE_SERVER}_browser_tabs`,
-`{PHONE_SERVER}_browser_open`, `{PHONE_SERVER}_browser_read`, ...). Before an action on the phone that sends, calls,
-buys or deletes, call `{PHONE_SERVER}_request_approval`; the user answers it on the phone."""
+inbound texts/MMS to Ren's Telnyx number (`{PHONE_SERVER}_number_texts`), phone texts (`{PHONE_SERVER}_sms_list`,
+`{PHONE_SERVER}_sms_send`), calls, contacts (`{PHONE_SERVER}_contacts_search`, `{PHONE_SERVER}_contact_save`),
+calendar, reminders, notifications (`{PHONE_SERVER}_notifications_list`, `{PHONE_SERVER}_notification_reply`), apps,
+and the phone's own browser (`{PHONE_SERVER}_browser_tabs`, `{PHONE_SERVER}_browser_open`, `{PHONE_SERVER}_browser_read`,
+...). Before an action on the phone that sends, calls, buys or deletes, call `{PHONE_SERVER}_request_approval`; the user
+answers it on the phone."""

@@ -106,7 +106,6 @@ REQUEST_CONTEXT_INJECTOR = "ron:request-context"
 
 #: Share of the model's context window the per-request reference context may use after an overflow.
 RECOVERY_CONTEXT_SHARE = 0.25
-_DISPOSE_SECONDS = 30.0
 
 
 def is_model_timeout(error: BaseException | None) -> bool:
@@ -223,6 +222,7 @@ class SessionRun:
         self._callback_tasks: set[asyncio.Task[None]] = set()
         self._results: dict[tuple[tuple[str, ...], str], Any] = {}
         self._inputs: dict[tuple[tuple[str, ...], str], Any] = {}
+        self._tool_names: dict[tuple[tuple[str, ...], str], str] = {}
         self._background_results: dict[str, Any] = {}
         self._attempt = 0
         self._cycle: str | None = None
@@ -373,7 +373,7 @@ class SessionRun:
         if old is not None:
             try:
                 old.state.set(STEERING_STATE_KEY, self.steering)
-                await asyncio.wait_for(self.session_manager.save_snapshot(old, is_latest=True), _DISPOSE_SECONDS)
+                await self.session_manager.save_snapshot(old, is_latest=True)
             except Exception:
                 _LOGGER.exception("session_id=<%s> | saving the old instance failed; continuing from the last "
                                   "saved message", self.session_id)
@@ -405,12 +405,12 @@ class SessionRun:
 
     @staticmethod
     async def _dispose(agent: Agent) -> None:
-        """Bounded memory flush and cleanup of an instance this session no longer uses."""
+        """Memory flush and cleanup of an instance this session no longer uses."""
         if agent.memory_manager is not None:
             with suppress(Exception):
-                await asyncio.wait_for(agent.memory_manager.flush(), _DISPOSE_SECONDS)
+                await agent.memory_manager.flush()
         with suppress(Exception):
-            await asyncio.wait_for(asyncio.to_thread(agent.cleanup), _DISPOSE_SECONDS)
+            await asyncio.to_thread(agent.cleanup)
 
     @staticmethod
     async def _fit_request_context(model: Any, text: str) -> str:
@@ -494,9 +494,11 @@ class SessionRun:
                 # No await between reading native messages and pairing the cursor.
                 # These are completed messages, NOT a projection of in-flight text.
                 messages = _wire(self.agent.messages) if self.agent is not None else self.messages
+            from agent.api.core.mcp_apps import enrich_snapshot_messages
+
             return {"version": 1, "session_id": self.session_id, "run_id": self.run_id,
                     "status": self.status, "active": self.active, "sequence": self.sequence,
-                    "replay_after": cursor, "messages": copy.deepcopy(messages),
+                    "replay_after": cursor, "messages": enrich_snapshot_messages(copy.deepcopy(messages)),
                     "history_incomplete": incomplete, "replay_status": "gap" if incomplete else "complete",
                     "input": copy.deepcopy(self.input) if replaying and not incomplete else None,
                     "checkpoint": copy.deepcopy(self.checkpoint), "interrupts": copy.deepcopy(self.interrupts),
@@ -688,14 +690,25 @@ class SessionRun:
             await self._translate({"tool_stream_event": {"tool_use": tool_use, "data": payload["event"]}})
 
     async def _tool_result(self, result: dict[str, Any], path: tuple[str, ...], *, name: str | None = None) -> None:
+        from agent.api.core.mcp_apps import describe_tool_app
+
         tool_id = result.get("toolUseId", "")
         key = (path, tool_id)
         payload = _wire(result)
         if self._results.get(key) == payload:
             return
         self._results[key] = payload
-        await self._emit("tool_result", node_path=path, id=tool_id, name=name,
-                         status=result.get("status", "success"), content=result.get("content", []))
+        resolved_name = name or self._tool_names.get(key)
+        extra: dict[str, Any] = {}
+        if "structuredContent" in result and result["structuredContent"] is not None:
+            extra["structured_content"] = result["structuredContent"]
+        if isinstance(result.get("metadata"), Mapping) and result["metadata"]:
+            extra["metadata"] = result["metadata"]
+        mcp_app = describe_tool_app(resolved_name, result.get("structuredContent"))
+        if mcp_app is not None:
+            extra["mcp_app"] = mcp_app
+        await self._emit("tool_result", node_path=path, id=tool_id, name=resolved_name,
+                         status=result.get("status", "success"), content=result.get("content", []), **extra)
 
     async def _tool_input(self, use: dict[str, Any], path: tuple[str, ...]) -> None:
         key = (path, use.get("toolUseId", ""))
@@ -703,6 +716,8 @@ class SessionRun:
         if self._inputs.get(key) == payload:
             return
         self._inputs[key] = payload
+        if isinstance(use.get("name"), str) and use["name"]:
+            self._tool_names[key] = use["name"]
         self._tools_in_flight.add(str(use.get("toolUseId", "")))
         if not path and use.get("name") == SUBAGENT:
             self._subagents.add(str(use.get("toolUseId", "")))
@@ -906,6 +921,7 @@ class SessionRun:
         self._cancel = threading.Event()
         self._results.clear()
         self._inputs.clear()
+        self._tool_names.clear()
         self._background_results.clear()
         self._attempt = 0
         self._cycle = None
@@ -964,9 +980,8 @@ class SessionRun:
                 self.messages = _wire(agent.messages)
                 agent.state.set(STEERING_STATE_KEY, self.steering)
                 try:
-                    snapshot_id = await asyncio.wait_for(self.session_manager.save_snapshot(agent, is_latest=False),
-                                                         _DISPOSE_SECONDS)
-                    await asyncio.wait_for(self.session_manager.save_snapshot(agent, is_latest=True), _DISPOSE_SECONDS)
+                    snapshot_id = await self.session_manager.save_snapshot(agent, is_latest=False)
+                    await self.session_manager.save_snapshot(agent, is_latest=True)
                     self.snapshot_id = snapshot_id
                 except Exception:
                     _LOGGER.exception("session_id=<%s> | saving the failed run's history failed", self.session_id)
@@ -979,7 +994,7 @@ class SessionRun:
             await self._expire_children_locked()
             await self._emit_locked("run_finished", stop_reason="cancelled" if cancelled else "error", status=self.status)
 
-    async def close(self, timeout: float) -> None:
+    async def close(self, timeout: float | None = None) -> None:
         if self._closed:
             return
         self._closed = True
@@ -992,10 +1007,13 @@ class SessionRun:
                 except Exception as error:
                     errors.append(error)
             if self.task is not None and not self.task.done():
-                try:
-                    await asyncio.wait_for(asyncio.shield(self.task), timeout)
-                except TimeoutError:
-                    self.task.cancel()
+                if timeout is not None:
+                    try:
+                        await asyncio.wait_for(asyncio.shield(self.task), timeout)
+                    except TimeoutError:
+                        self.task.cancel()
+                        await asyncio.gather(self.task, return_exceptions=True)
+                else:
                     await asyncio.gather(self.task, return_exceptions=True)
             if self.agent is not None:
                 try:
@@ -1027,9 +1045,9 @@ class PanelRuntimeManager:
         self, *, factory: AgentFactory | None = None,
         storage_factory: Callable[[str], Storage] = get_user_session_storage,
         history_limit: int = 2048, history_bytes: int = 8 * 1024 * 1024,
-        shutdown_timeout: float = 10.0,
+        shutdown_timeout: float | None = None,
     ) -> None:
-        if history_limit < 1 or history_bytes < 1 or shutdown_timeout <= 0:
+        if history_limit < 1 or history_bytes < 1 or (shutdown_timeout is not None and shutdown_timeout <= 0):
             raise ValueError("History limits and shutdown timeout must be positive")
         self.factory, self.storage_factory = factory, storage_factory
         self.history_limit, self.history_bytes = history_limit, history_bytes

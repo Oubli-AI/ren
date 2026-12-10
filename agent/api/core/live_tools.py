@@ -41,7 +41,7 @@ from strands import tool
 from strands.bidi import BidiAgent
 from strands.tools.loader import load_tools_from_module
 from strands.types.content import Messages
-from strands.tools.mcp import MCPClient, ToolFilters
+from strands.tools.mcp import MCPClient
 from strands.types.tools import AgentTool
 
 from agent.api.core import config
@@ -167,7 +167,8 @@ def build_live_tools(
     from agent.api.core.a2a_tools import a2a_tools
     from agent.api.core.harness_agents import create_harness_tools
     from agent.api.core.music_generation import music_generation_tools
-    from agent.api.core.connections import connection_tools
+    from agent.api.core.connections import connection_clients
+    from agent.api.core.mcp_apps import mcp_app_clients
     from agent.api.core.ren_mcp import local_computer_clients
 
     tools = [
@@ -178,17 +179,10 @@ def build_live_tools(
         *create_harness_tools(user_id),
         *music_generation_tools(user_id),
         *deep_research_tools(user_id=user_id),
-        *connection_tools(user_id),
     ]
-    # The hosted servers' tools Gemini Live can't declare are left out by the client's own filter (ToolFilters).
     from agent.api.core.web_tools import hosted_web_clients
 
-    def undeclarable(tool: AgentTool, **_: Any) -> bool:
-        return not gemini_live_declarable(tool)
-
-    left_out: ToolFilters = {"rejected": [undeclarable]}
-    return [*(value for value in tools if gemini_live_declarable(value)),
-            *hosted_web_clients(left_out), *local_computer_clients(left_out)]
+    return [*tools, *hosted_web_clients(), *connection_clients(user_id), *mcp_app_clients(), *local_computer_clients()]
 
 
 def live_music_tools(emit: Callable[[dict[str, Any]], Awaitable[None]] | None, user_id: str = "default") -> tuple[list[AgentTool], str, Any]:
@@ -234,8 +228,7 @@ def create_live_agent(
     created: dict[str, Any] = {}
     tools = build_live_tools(user_id, agent_scope, resolve_agent=lambda: created.get("agent"))
     music_tools, music_addendum, music = live_music_tools(emit, user_id)
-    client = browser_client_factory(browser, tool_filters={
-        "rejected": [*LIVE_REJECTED_BROWSER_TOOLS, lambda value: not gemini_live_declarable(value)]})()
+    client = browser_client_factory(browser, tool_filters={"rejected": [*LIVE_REJECTED_BROWSER_TOOLS]})()
     live_id = f"live-{uuid.uuid4().hex}"
     session_kwargs: dict[str, Any] = {}
     hooks: list[Any] = []
@@ -257,7 +250,13 @@ def create_live_agent(
         if service is not None and service.config.enabled:
             from agent.api.core.tool_observation import ToolObservation
 
-            hooks.extend([ToolObservation(), service.trigger(browser=browser, user_id=user_id, session_id=session_id)])
+            hooks.extend([
+                ToolObservation(),
+                service.trigger(
+                    browser=browser, user_id=user_id, session_id=session_id,
+                    provider="gemini", model_id=config.GEMINI_DEFAULT_MODEL,
+                ),
+            ])
     else:
         session_kwargs = {"agent_id": live_id}
     if hooks:

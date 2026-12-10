@@ -147,7 +147,7 @@ async def public_address(url: str) -> tuple[str, str]:
 async def fetch_html(url: str) -> tuple[bytes, str]:
     """The page's bytes and its final URL. Pins each connection to the validated address (including
     every redirect), retaining hostname TLS verification. Environment proxies are disabled."""
-    async with asyncio.timeout(18), httpx.AsyncClient(timeout=10, trust_env=False, follow_redirects=False) as client:
+    async with httpx.AsyncClient(timeout=None, trust_env=False, follow_redirects=False) as client:
         for _ in range(6):
             hostname, address = await public_address(url)
             target = httpx.URL(url).copy_with(host=address)
@@ -630,9 +630,9 @@ async def fetch_rendered_html(url: str) -> tuple[bytes, str]:
                 await route.continue_()
 
             await page.route("**/*", handle_route)
-            await page.goto(url, wait_until="domcontentloaded", timeout=9_000)
+            await page.goto(url, wait_until="domcontentloaded", timeout=0)
             try:
-                await page.wait_for_load_state("networkidle", timeout=2_500)
+                await page.wait_for_load_state("networkidle", timeout=0)
             except Exception:
                 pass
             final_url = _upgrade_http_to_https(page.url or url)
