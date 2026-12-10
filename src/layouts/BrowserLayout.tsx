@@ -2,7 +2,7 @@ import { ReactNode, useState, useEffect, useRef } from 'react'
 import { motion } from 'framer-motion'
 import { ChromeToolbar } from '@/components/chrome/ChromeToolbar'
 import { SplitWorkspace } from '@/components/chrome/SplitWorkspace'
-import { TabBar, useTabSync } from '@/components/chrome/TabBar'
+import { TabBar, openNewHomeTab, useTabSync } from '@/components/chrome/TabBar'
 import { AgentPanel } from '@/components/agent-panel/AgentPanel'
 import { MusicSidePanel } from '@/components/agent-panel/MusicSidePanel'
 import { ScreenVisionOverlay } from '@/components/agent-panel/ScreenVisionOverlay'
@@ -129,6 +129,7 @@ function BrowserLayoutContent({ children }: BrowserLayoutProps) {
     if (shortcut === 'search') { nav.requestSearchFocus(); return }
     if (shortcut === 'toggle-sidebar') { nav.toggleSidebar(); return }
     if (shortcut === 'focus-url') { nav.requestUrlFocus(); return }
+    if (shortcut === 'new-tab') { void openNewHomeTab(); return }
     const selected = (selectionText ?? window.getSelection()?.toString() ?? '').trim()
     if (selected) {
       const url = sourceUrl || useTabStore.getState().getActiveTab()?.url || window.location.href

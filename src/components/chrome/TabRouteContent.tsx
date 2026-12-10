@@ -5,20 +5,23 @@ import {
   getSearchQueryFromRonUrl,
 } from '@/components/chrome/UrlBar'
 import { BuildWorkbenchPage } from '@/components/build'
+import { SearchHome } from '@/components/home/SearchHome'
 import { SearchChat } from '@/components/search-results'
+import { SuperAgentInterface } from '@/components/superagent/SuperAgentInterface'
+import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
 import { parseResearchUrl } from '@/lib/deep-research-api'
 import { parseDocumentsLibraryUrl } from '@/lib/project-documents'
 import { DEFAULT_SEARCH_LEVEL, type SearchLevel } from '@/lib/search-api'
 import { ArticleReaderPage } from '@/pages/ArticleReaderPage'
+import { CalendarPage } from '@/pages/CalendarPage'
 import { DeepResearchPage } from '@/pages/DeepResearchPage'
 import { DocumentsPage } from '@/pages/DocumentsPage'
 import { ExecutePage } from '@/pages/ExecutePage'
-import { HomePage } from '@/pages/HomePage'
+import { DiscoverPage } from '@/pages/HomePage'
 import { ProjectHomePage } from '@/pages/ProjectHomePage'
 import { ProjectsIndexPage } from '@/pages/ProjectsIndexPage'
 import { SearchResultsPage } from '@/pages/SearchResultsPage'
 import { useAuthStore } from '@/stores/authStore'
-import { useNavigationStore } from '@/stores/navigationStore'
 import { selectShowChat, selectShowFullResults, useSearchStore } from '@/stores/searchStore'
 
 export interface TabRouteContentProps {
@@ -36,10 +39,10 @@ export interface TabRouteContentProps {
 export function TabRouteContent({ tabId, url, singleSearchOverride }: TabRouteContentProps) {
   const { isSplitPane } = useTabPane()
   const userId = useAuthStore((state) => state.user?.id)
-  const activeNavTab = useNavigationStore((state) => state.activeTab)
   const searchStore = useSearchStore()
   const preferredSearchLevel = searchStore.level
 
+  const isHomeUrl = !url || url === 'ron://home' || url === 'ron://home/'
   const isRonSearchUrl = Boolean(url?.startsWith('ron://search'))
   const urlSearchQuery = url ? getSearchQueryFromRonUrl(url) : null
   const urlSearchLevel = url ? getSearchLevelFromRonUrl(url) : null
@@ -47,6 +50,7 @@ export function TabRouteContent({ tabId, url, singleSearchOverride }: TabRouteCo
 
   const showSingleOverrideSearch =
     !isSplitPane &&
+    isHomeUrl &&
     Boolean(
       singleSearchOverride?.forceResults ||
         selectShowFullResults(searchStore) ||
@@ -81,7 +85,7 @@ export function TabRouteContent({ tabId, url, singleSearchOverride }: TabRouteCo
     )
   }
 
-  if (!isSplitPane && selectShowChat(searchStore) && searchStore.query) {
+  if (!isSplitPane && isHomeUrl && selectShowChat(searchStore) && searchStore.query) {
     return (
       <SearchChat
         searchResult={{
@@ -135,6 +139,26 @@ export function TabRouteContent({ tabId, url, singleSearchOverride }: TabRouteCo
     return <ArticleReaderPage key={url} href={url} />
   }
 
+  if (url === 'ron://discover' || url === 'ron://discover/') {
+    return <DiscoverPage />
+  }
+
+  if (url === 'ron://calendar' || url === 'ron://calendar/') {
+    return (
+      <div className="h-full overflow-auto bg-surface-0 text-ink dark:bg-surface-900 dark:text-ink-inverse">
+        <ErrorBoundary componentName="Calendar"><CalendarPage /></ErrorBoundary>
+      </div>
+    )
+  }
+
+  if (url === 'ron://vibe' || url === 'ron://vibe/') {
+    return (
+      <div className="h-full overflow-auto bg-surface-0 text-ink dark:bg-surface-900 dark:text-ink-inverse">
+        <ErrorBoundary componentName="SuperAgentInterface"><SuperAgentInterface /></ErrorBoundary>
+      </div>
+    )
+  }
+
   if (url === 'ron://build' || url === 'ron://build/') {
     return <BuildWorkbenchPage />
   }
@@ -143,19 +167,6 @@ export function TabRouteContent({ tabId, url, singleSearchOverride }: TabRouteCo
     return <ExecutePage />
   }
 
-  // In single-pane mode, preserve legacy navigationStore fallback on `ron://home`.
-  if (!isSplitPane) {
-    switch (activeNavTab) {
-      case 'execute':
-        return <ExecutePage />
-      case 'build':
-        return <BuildWorkbenchPage />
-      case 'research':
-        return <DeepResearchPage key={userId} sessionId={null} />
-      default:
-        return <HomePage />
-    }
-  }
-
-  return <HomePage />
+  // `ron://home` (including every newly added tab) always opens the Home search page.
+  return <ErrorBoundary componentName="SearchHome"><SearchHome /></ErrorBoundary>
 }

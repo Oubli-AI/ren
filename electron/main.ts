@@ -14,6 +14,7 @@ import {
   type AutomationTab,
 } from 'electron-playwright-mcp'
 import { CURSOR_SVG, CURSOR_TIP } from '../src/lib/agent-cursor'
+import { internalTitleForUrl } from '../src/lib/internal-routes'
 import {
   SINGLE_SPLIT_STATE,
   SPLIT_PANE_GAP_PX,
@@ -206,8 +207,9 @@ function updateWebContentsViewBounds(): void {
  *   ⌘/Ctrl+K  Search (opens the sidebar and focuses its search field)
  *   ⌘/Ctrl+\  Toggle the sidebar
  *   ⌘/Ctrl+L  Focus the address bar
+ *   ⌘/Ctrl+T  New tab on Ren Home (the search page)
  */
-type ChromeShortcut = 'ask-ron' | 'search' | 'toggle-sidebar' | 'focus-url'
+type ChromeShortcut = 'ask-ron' | 'search' | 'toggle-sidebar' | 'focus-url' | 'new-tab'
 
 function chromeShortcutFor(input: Electron.Input): ChromeShortcut | null {
   if (input.type !== 'keyDown' || input.isAutoRepeat || input.shift || input.alt) return null
@@ -218,6 +220,7 @@ function chromeShortcutFor(input: Electron.Input): ChromeShortcut | null {
     case 'k': return 'search'
     case '\\': return 'toggle-sidebar'
     case 'l': return 'focus-url'
+    case 't': return 'new-tab'
     default: return null
   }
 }
@@ -398,18 +401,7 @@ interface TabRecord {
 }
 
 function defaultInternalTitle(url: string): string {
-  if (url.startsWith('ron://search')) return 'Search'
-  if (url.startsWith('ron://research')) return 'Deep Research'
-  if (url.startsWith('ron://projects') || url.startsWith('ron://project/')) return 'Projects'
-  if (url.startsWith('ron://documents')) return 'Documents'
-  if (url.startsWith('ron://execute')) return 'Execute'
-  if (url.startsWith('ron://build')) return 'Build'
-  if (url.startsWith('ron://home')) return 'Home'
-  if (url.startsWith('ron://read')) {
-    try { return new URL(url).searchParams.get('title') || 'Article' }
-    catch { return 'Article' }
-  }
-  return 'Ren'
+  return internalTitleForUrl(url)
 }
 
 class TabsManager {

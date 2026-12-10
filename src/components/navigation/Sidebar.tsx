@@ -17,10 +17,9 @@ import { useEffect, useRef, useState } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
 import { ArrowUp, Search, X } from 'lucide-react'
 import { RenWordmark } from '@/components/brand'
-import { useNavigationStore, type HomeTab } from '@/stores/navigationStore'
+import { useNavigationStore } from '@/stores/navigationStore'
 import { useTabStore } from '@/stores/tabStore'
-import { parseDocumentsLibraryUrl } from '@/lib/project-documents'
-import { parseResearchUrl } from '@/lib/deep-research-api'
+import { destinationForUrl } from '@/lib/internal-routes'
 import { DESTINATIONS, openDestination } from '@/components/navigation/destinations'
 import { ApplicationsSection } from '@/components/navigation/ApplicationsSection'
 import { useTextAssist } from '@/hooks/useTextAssist'
@@ -63,42 +62,9 @@ const ROW_HOVER = 'hover:bg-ink/[0.06] hover:text-ink dark:hover:bg-ink-inverse/
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function Sidebar() {
-  const { isSidebarOpen, searchFocusRequest, activeTab } = useNavigationStore()
-  // The library and Deep Research are routed by the tab's URL, so they light whenever their URL shows.
+  const { isSidebarOpen, searchFocusRequest } = useNavigationStore()
   const activeTabUrl = useTabStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.url)
-  const splitMode = useTabStore((state) => state.split.mode)
-  const onDocuments = parseDocumentsLibraryUrl(activeTabUrl) !== null
-  const onResearch = parseResearchUrl(activeTabUrl) !== null
-  const onExecute = Boolean(
-    activeTabUrl &&
-      (activeTabUrl === 'ron://execute' ||
-        activeTabUrl === 'ron://execute/' ||
-        activeTabUrl === 'ron://projects' ||
-        activeTabUrl === 'ron://projects/' ||
-        activeTabUrl.startsWith('ron://project/')),
-  )
-  const onBuild = activeTabUrl === 'ron://build' || activeTabUrl === 'ron://build/'
-  const onExternalOrReaderSearch = Boolean(
-    activeTabUrl &&
-      (!activeTabUrl.startsWith('ron://') ||
-        activeTabUrl.startsWith('ron://search') ||
-        activeTabUrl.startsWith('ron://read')),
-  )
-  const currentDestination: HomeTab | null = onExternalOrReaderSearch
-    ? null
-    : onResearch
-      ? 'research'
-      : onDocuments
-        ? 'documents'
-        : onExecute
-          ? 'execute'
-          : onBuild
-            ? 'build'
-            : splitMode !== 'single' && (activeTab === 'execute' || activeTab === 'build' || activeTab === 'research' || activeTab === 'documents')
-              ? 'home'
-              : activeTab === 'documents'
-                ? 'home'
-                : activeTab
+  const currentDestination = destinationForUrl(activeTabUrl)
   const { level } = useSearchStore()
   const reduced = useReducedMotion()
   const user = useAuthStore((state) => state.user?.id || 'default')
