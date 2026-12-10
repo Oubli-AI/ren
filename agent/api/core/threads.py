@@ -1,6 +1,6 @@
 """Threads: the Supabase read model of a user's native Strands sessions.
 
-The source of truth is the SDK snapshot (``ThreadSessionManager`` under the user's HF storage). This
+The source of truth is the SDK snapshot (``SnapshotSessionManager`` under the user's HF storage). This
 module projects ``agent.messages`` into ``public.threads`` / ``public.thread_messages``
 (``supabase/migrations/014_threads.sql``) so the renderer can list threads and read them in order,
 and both agent kinds -- the Chat ``Agent`` and the Live ``BidiAgent`` -- land in the same thread.

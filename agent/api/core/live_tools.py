@@ -228,7 +228,9 @@ def create_live_agent(
     the renderer socket sender; when given, the Live Music tools stream ``music_*`` frames through it and
     ``bidi.py`` closes the Lyria session with ``close_live_music`` after ``run``.
     """
-    from agent.api.core.panel_storage import ThreadSessionManager, thread_agent_id
+    from strands.session import SnapshotSessionManager
+
+    from agent.api.core.panel_storage import thread_agent_id
     from agent.api.core.panel_agent import get_user_session_storage
 
     created: dict[str, Any] = {}
@@ -244,7 +246,7 @@ def create_live_agent(
 
         session_kwargs = {
             "agent_id": thread_agent_id(user_id),
-            "session_manager": ThreadSessionManager(session_id, storage=get_user_session_storage(user_id)),
+            "session_manager": SnapshotSessionManager(session_id, storage=get_user_session_storage(user_id)),
         }
         # Same Supabase read model the Chat agent writes; `agent="live"` marks who wrote each row.
         hooks.append(ThreadProjection(user_id=user_id, session_id=session_id, destination=agent_scope, agent="live", browser=browser))
@@ -262,10 +264,12 @@ def create_live_agent(
         session_kwargs = {"agent_id": live_id}
     if hooks:
         session_kwargs["hooks"] = hooks
+    system_prompt = live_system_prompt(browser) + music_addendum + (f"\n\n{context}" if context else "")
     try:
         agent = BidiAgent(model=model, tools=[client, *tools, *music_tools], messages=messages,
-                          system_prompt=live_system_prompt(browser) + music_addendum + (f"\n\n{context}" if context else ""),
-                          **session_kwargs)
+                          system_prompt=system_prompt, **session_kwargs)
+        # The thread's restored snapshot carries the last writer's prompt (BidiAgent.load_snapshot); Live keeps its own.
+        agent.system_prompt = system_prompt
     except BaseException:
         client.stop(None, None, None)
         raise

@@ -40,6 +40,7 @@ import httpx
 from strands import tool
 from strands.memory import MemoryManager
 from strands.types.tools import AgentTool
+from strands_harness import build_system_prompt
 from strands_harness import create_harness as harness_factory
 from strands_harness import defaults as harness_defaults
 from strands_harness import define_harness_agent_config, harness_agent_kwargs_from_config
@@ -145,7 +146,11 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
         configured = kwargs.get("interventions")
         own = [] if configured is None else configured if isinstance(configured, list) else [configured]
         agent_kwargs = {**agent_kwargs, "interventions": [*own, *agent_kwargs["interventions"]]}
-    return harness_factory(**{"callback_handler": None, **kwargs, **agent_kwargs})
+    merged = {"callback_handler": None, **kwargs, **agent_kwargs}
+    agent = harness_factory(**merged)
+    # SnapshotSessionManager restores the thread's saved prompt on construction (Agent.load_snapshot); this agent keeps its own.
+    agent.system_prompt = merged.get("system_prompt") or build_system_prompt(merged.get("instructions"))
+    return agent
 
 
 def context_search_tools(owner_id: str) -> list[AgentTool]:

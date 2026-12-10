@@ -3,7 +3,7 @@
 A run IS a panel conversation with that specialist, exactly what Chat in the Context widget starts:
 ``PanelRuntimeManager.start`` on a new ``session_id`` with ``selection.agent = {"kind": "specialist", "id": ...}``
 on the panel destination, so ``chat._create_specialist_agent`` builds the specialist (``build_specialist`` ->
-``create_harness``) on the runtime's ``ThreadSessionManager`` with the runtime's ``ContextInjector``, hooks and
+``create_harness``) on the runtime's ``SnapshotSessionManager`` with the runtime's ``ContextInjector``, hooks and
 ``ThreadProjection``. Conversation, context management, state and snapshots are therefore the SDK's, the same as
 the panel agent's, and the run lists as a thread. The message that starts the run is a durable user message, so the
 thread shows when and why it ran (like the Live takeover's ``[handoff]``, ``core/live_takeover.py``).

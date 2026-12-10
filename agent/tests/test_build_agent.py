@@ -148,11 +148,13 @@ def test_a_build_thread_saved_by_the_panel_composition_restores_into_the_build_a
     """Build threads were saved by ``create_panel_agent`` (``SummarizingConversationManager``) before this module."""
     from strands import Agent
 
-    from agent.api.core.panel_storage import ThreadSessionManager, get_user_session_storage, thread_agent_id
+    from strands.session import SnapshotSessionManager
+
+    from agent.api.core.panel_storage import get_user_session_storage, thread_agent_id
 
     def thread():
         return {"agent_id": thread_agent_id("default"),
-                "session_manager": ThreadSessionManager("old-build", storage=get_user_session_storage("default"))}
+                "session_manager": SnapshotSessionManager("old-build", storage=get_user_session_storage("default"))}
 
     saved = Agent(model=panel_agent.build_model("nim", GLM_NIM, "max"), callback_handler=None,
                   conversation_manager=SummarizingConversationManager(

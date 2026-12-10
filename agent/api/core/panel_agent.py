@@ -54,6 +54,7 @@ from typing import Any, Literal
 from strands import ModelRetryStrategy
 from strands.agent.agent import Agent
 from strands.experimental import config_to_agent
+from strands.session import SnapshotSessionManager
 from strands.hooks import HookProvider
 from strands.tools import ToolProvider
 from strands.tools.mcp import MCPClient
@@ -94,7 +95,7 @@ from agent.api.core.panel_browser import (
 from agent.api.core.dreaming import INDEX_INJECTION, MEMORY_PROTOCOL, agent_memory, inherited_memory
 from agent.api.core.memory import MEMORY_DIRECTIVE, MemoryScope, live_memory_tools, memory_manager_config
 from agent.api.core.panel_runtime import is_model_timeout
-from agent.api.core.panel_storage import ThreadSessionManager, get_user_session_storage, thread_agent_id
+from agent.api.core.panel_storage import get_user_session_storage, thread_agent_id
 from agent.api.core.tool_observation import ToolObservation, trace_attributes
 from agent.api.core.panel_tools import (
     DOCUMENT_TOOL_NAMES,
@@ -1408,7 +1409,7 @@ def create_panel_agent(
         kwargs: dict[str, Any] = {
             "model": panel_model, "system_prompt": system_prompt, "tools": [catalog],
             "agent_id": thread_agent_id(user_id),
-            "session_manager": ThreadSessionManager(session_id, storage=storage),
+            "session_manager": SnapshotSessionManager(session_id, storage=storage),
             "storage": storage, "memory_manager": memory,
             "callback_handler": None, "load_tools_from_directory": not is_document,
             # Copied by the SDK onto every agent/cycle/model/tool span (tool observation, CAT-49).
@@ -1505,6 +1506,9 @@ def create_panel_agent(
                     "calls with `programmatic_tool_caller`."
                 )
         agent = config_to_agent(str(path), **kwargs)
+        # SnapshotSessionManager restores the thread's saved prompt on construction (Agent.load_snapshot); the
+        # Chat and Live agents share the thread, so each sets its own prompt through the SDK's system_prompt setter.
+        agent.system_prompt = kwargs["system_prompt"]
         agent.add_hook(pause_gate, AfterInvocationEvent, order=200)
         catalog.bind(agent)
         delegated = []

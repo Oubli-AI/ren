@@ -7,7 +7,7 @@ fallback: a failed call reaches the runtime's respawn, as on every other destina
 the harness's own ``shell``/``read``/``write``/``edit`` (Strands' sandbox-routed file system tools, which take
 absolute paths; the prompt names the session's workspace), ``builtin_plugins=["todos"]`` (``todo_write``, the Plan
 pane), ``skills=False``, ``memory`` every agent's (``dreaming.agent_memory``: the second brain and this agent's
-journal, folder ``build``), ``session=False`` (the runtime's ``ThreadSessionManager`` arrives in
+journal, folder ``build``), ``session=False`` (the runtime's ``SnapshotSessionManager`` arrives in
 ``agent_kwargs``), ``mcp_servers=None``, ``caching=False`` (pre-built models) and only the runtime's ``interventions`` (its steering handler). The context
 modes are the panel composition's (``_context_kwargs``), so every Build thread saved before this module restores. The
 tools are those built-ins (the workbench reads ``shell``, ``write`` and ``edit``, ``src/lib/build-insights.ts``) plus
@@ -93,7 +93,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
     from strands.tools.executors import ConcurrentToolExecutor, SequentialToolExecutor
     from strands.vended_plugins.context_offloader import ContextOffloader
     from strands.vended_plugins.goal import GoalLoop, JudgeConfig
-    from strands_harness import create_harness
+    from strands_harness import build_system_prompt, create_harness
     from strands_tools import load_tool
 
     from agent.api.core.brave_tools import brave_tools
@@ -123,10 +123,11 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
         # The panel runtime supports GoalLoop only with preserve_context=True (panel_runtime.py docstring).
         consumer_plugins.append(GoalLoop(goal=goal, judge=JudgeConfig(model=side_model_factory("goal-judge")),
                                          preserve_context=True))
+    instructions = build_agent_prompt(workspace).strip() + MEMORY_PROTOCOL
     agent = create_harness(
         model=model,
         caching=False,
-        instructions=build_agent_prompt(workspace).strip() + MEMORY_PROTOCOL,
+        instructions=instructions,
         tools=[
             _installed_tool(load_tool, "load_tool"),
             installed_http_request(),
@@ -168,5 +169,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
                                   browser=browser),
                  *hooks):
         agent.hooks.add_hook(hook)
+    # SnapshotSessionManager restores the thread's saved prompt on construction (Agent.load_snapshot); this agent keeps its own.
+    agent.system_prompt = build_system_prompt(instructions)
     logger.info("user=<%s>, session=<%s>, model=<%s> | build agent built", user_id, session_id, type(model).__name__)
     return agent

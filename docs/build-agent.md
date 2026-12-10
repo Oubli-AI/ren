@@ -49,7 +49,7 @@ for a multi-tenant host:
 | `plugins` | the runtime's `ContextInjector`, `BuildWorkspaceGuard(root)`, a `ContextOffloader` on the user's session storage (not with `agentic`), and a `GoalLoop(preserve_context=True)` when a goal is set | |
 | context (`context` option) | the panel composition's modes: `auto` = `context_manager=False` + `SummarizingConversationManager(preserve_recent_messages=4, proactive_compression=PANEL_CONTEXT_COMPRESSION_THRESHOLD)` whose summarizer is a separate `Agent` on the chosen model (`build_side_model`); `sliding` = `SlidingWindowConversationManager`; `agentic` = the native agentic `ContextManager` | a thread's snapshot stores its conversation manager's state under the class name and the SDK refuses another class ("Invalid conversation manager state."), so these keep every Build thread saved before `build_agent.py` restorable |
 | `background_tasks` | off unless the `background` option is on (then `wait_for_completion=True`, `editor` never backgrounded) | |
-| `session`, `skills`, `memory`, `mcp_servers`, `interventions`, `caching` | off | the runtime's `ThreadSessionManager` arrives through the agent kwargs; models are pre-built |
+| `session`, `skills`, `memory`, `mcp_servers`, `interventions`, `caching` | off | the runtime's `SnapshotSessionManager` arrives through the agent kwargs; models are pre-built |
 | agent kwargs | `agent_id`, `session_manager`, `callback_handler` from the runtime; `tool_executor`, `checkpointing`, `trace_attributes` | |
 
 After construction it adds `ToolObservation`, `ThreadProjection(destination="build")` (guests are never projected)
