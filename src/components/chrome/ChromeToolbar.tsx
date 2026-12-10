@@ -3,8 +3,9 @@ import { UrlBar } from './UrlBar'
 import { UserMenu } from './UserMenu'
 import { ThemeToggle } from './ThemeToggle'
 import { useAgentUi } from '@/context/AgentUiContext'
-import { useTabStore } from '@/stores/tabStore'
+import { openNewHomeTab } from './TabBar'
 import { useNavigationStore } from '@/stores/navigationStore'
+import { useSearchStore } from '@/stores/searchStore'
 import { cn } from '@/utils/cn'
 import { useState, useEffect, type ReactNode } from 'react'
 import { TeachSkill } from '@/components/agent-panel/TeachSkill'
@@ -95,6 +96,7 @@ export function ChromeToolbar() {
   }, [])
 
   const handleHome = async () => {
+    useSearchStore.getState().clearSearch()
     useNavigationStore.getState().setActiveTab('home')
     if (typeof window !== 'undefined' && window.electron?.browser) {
       await window.electron.browser.navigate('ron://home')
@@ -120,13 +122,7 @@ export function ChromeToolbar() {
   }
 
   const handleNewTab = async () => {
-    const id = useTabStore.getState().createTab('ron://home', true)
-    try {
-      await window.electron?.tabs.create('ron://home', id)
-      await window.electron?.tabs.switch(id)
-    } catch (e) {
-      console.error('Failed to create tab', e)
-    }
+    await openNewHomeTab()
   }
 
   return (
