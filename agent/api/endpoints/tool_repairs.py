@@ -91,6 +91,9 @@ async def start_repair(body: RepairStart, request: Request) -> dict[str, Any]:
         return await _service(request).start(
             user_id=body.user_id, session_id=body.session_id, tool_name=body.tool_name,
             session_messages=list(session.agent.messages), agent=session.agent,
+            provider=session.selection.get("provider"),
+            model_id=session.selection.get("model_id"),
+            effort=session.selection.get("reasoning_effort"),
         )
     except ValueError as error:
         raise HTTPException(422, str(error)) from error

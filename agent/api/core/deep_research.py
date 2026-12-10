@@ -255,7 +255,8 @@ def build_squad_agent(
     from agent.api.core.build_agent import _context_kwargs
     # The user's connected accounts (Vercel, Netlify, GitHub, GitLab, Supabase, Bitbucket): an app or a site the run
     # builds is pushed and deployed with them.
-    from agent.api.core.connections import connection_tools
+    from agent.api.core.connections import connection_clients
+    from agent.api.core.mcp_apps import mcp_app_clients
 
     workspace = artifacts_dir(session_id).resolve()
     workspace.mkdir(parents=True, exist_ok=True)
@@ -275,7 +276,7 @@ def build_squad_agent(
     )
     tools: list[AgentTool | MCPClient] = [
         graph, swarm, *brave_tools(), *([places_search] if app_config.APIFY_TOKEN else []), *hosted_web_clients(),
-        installed_http_request(), *connection_tools(user_id), *local_computer_clients()]
+        installed_http_request(), *connection_clients(user_id), *mcp_app_clients(), *local_computer_clients()]
     if outcome in REPORT_OUTCOMES:
         tools.append(render_workflow)
     if outcome in BUILD_OUTCOMES:

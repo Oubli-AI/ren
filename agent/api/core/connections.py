@@ -35,11 +35,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import parse_qs, urlparse
 
 import mcp.types as mt
@@ -56,7 +54,6 @@ from mcp.client.auth import OAuthClientProvider, TokenStorage
 from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAuthToken
 from pydantic import AnyHttpUrl, AnyUrl, BaseModel
 from strands.tools.mcp import MCPClient
-from strands.types.tools import AgentTool
 
 from agent.api.core import config as app_config
 from agent.api.core import ren_mcp
@@ -247,31 +244,24 @@ async def approved(action: Approval, details: str) -> bool:
 
 # --- for ren's own agents -----------------------------------------------------------------------
 
-_lock = threading.Lock()
-_clients: dict[str, MCPClient] = {}
+def has_connections(user_id: str) -> bool:
+    """True when ``user_id`` has signed in to at least one connected provider."""
+    return any(FileStorage(user_id, name).read().tokens is not None for name in PROVIDERS)
 
 
-def connection_tools(user_id: str) -> list[AgentTool]:
-    """The tools of the accounts [user_id] connected, from this server's ``/connections/mcp``; none when there are none."""
-    with _lock:
-        client = _clients.get(user_id)
-        if client is not None and not client._is_session_active():
-            client.stop(None, None, None)
-            client = None
-        try:
-            if client is None:
-                client = MCPClient(
-                    url=f"http://127.0.0.1:{app_config.API_PORT}/connections/mcp/", headers={"X-Ren-User": user_id}
-                )
-                client.start()
-                _clients[user_id] = client
-            return list(client.list_tools_sync())
-        except Exception:
-            logger.exception("The user's connected accounts didn't load; their tools are left out")
-            if client is not None:
-                client.stop(None, None, None)
-            _clients.pop(user_id, None)
-            return []
+def connection_clients(user_id: str, left_out: Any = None) -> list[MCPClient]:
+    """Unstarted native ``MCPClient`` for ``user_id``'s connected accounts, or ``[]`` when none are connected."""
+    if not has_connections(user_id):
+        return []
+    return [
+        MCPClient(
+            url=f"http://127.0.0.1:{app_config.API_PORT}/connections/mcp/",
+            headers={"X-Ren-User": user_id},
+            continue_on_error=True,
+            auto_reconnect=True,
+            tool_filters=left_out,
+        )
+    ]
 
 
 # --- signing in from the phone ------------------------------------------------------------------

@@ -219,6 +219,10 @@ const electronAPI = {
     goForward: () => ipcRenderer.invoke('browser:go-forward'),
     reload: () => ipcRenderer.invoke('browser:reload'),
   },
+
+  mcpApps: {
+    sandboxOrigin: (): Promise<string> => ipcRenderer.invoke('mcp-apps:sandbox-origin'),
+  },
 }
 
 if (process.contextIsolated) {

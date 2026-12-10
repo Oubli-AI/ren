@@ -224,8 +224,7 @@ async def embed(texts: list[str]) -> list[array[float]]:
     async with Mistral(api_key=config.MISTRAL_API_KEY) as client:
         for text in texts:
             cut = text.encode("utf-8")[:EMBEDDING_BYTES].decode("utf-8", errors="ignore")
-            response = await client.embeddings.create_async(
-                model=EMBEDDING_MODEL, inputs=[cut], timeout_ms=int(config.RON_MEMORY_SEARCH_SECONDS * 1000))
+            response = await client.embeddings.create_async(model=EMBEDDING_MODEL, inputs=[cut])
             vectors.append(array("f", response.data[0].embedding or []))
     return vectors
 

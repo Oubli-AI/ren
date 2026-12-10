@@ -1199,8 +1199,11 @@ def create_panel_agent(
     # browser and the phone: their schemas are ~130,000 tokens, too many to send with every model call.
     from agent.api.core.web_tools import APIFY_SERVER, apify_client_factory, apify_server_config, hosted_web_clients
 
-    # Apify's core tools and Firecrawl join every panel agent as catalog-owned clients, as Exa and Bright Data join it.
-    clients = [*clients, *hosted_web_clients()]
+    # Apify's core tools, Firecrawl, connected accounts, and MCP App servers (OubliTelnyxMCP) join as catalog-owned clients.
+    from agent.api.core.connections import connection_clients
+    from agent.api.core.mcp_apps import mcp_app_clients
+
+    clients = [*clients, *hosted_web_clients(), *(() if is_document else (*connection_clients(user_id), *mcp_app_clients()))]
 
     apify_server = {} if is_document else apify_server_config()
     if apify_server:
@@ -1361,7 +1364,9 @@ def create_panel_agent(
             catalog.add_tools(create_learned_skill_tools(
                 user_id, agent_scope, model_factory, additional_tools=skill_tools(), tool_supplier=skill_tools,
             ))
-            system_prompt += SKILLS_AND_SPECIALISTS_DIRECTIVE
+            from agent.api.core.mcp_apps import mcp_apps_directive
+
+            system_prompt += SKILLS_AND_SPECIALISTS_DIRECTIVE + mcp_apps_directive()
             # Native MemoryManager (core/memory.py): search_memory, add_memory, remember_person, userTurn injection,
             # the second brain and this agent's journal (core/dreaming.py).
             memory = user_memory_config(user_id, agent_scope)
@@ -1372,9 +1377,6 @@ def create_panel_agent(
             # Specialists built with strands_harness create_harness, stored in Supabase, served over A2A.
             from agent.api.core.harness_agents import create_harness_tools
             catalog.add_tools(create_harness_tools(user_id))
-            # The user's own Vercel, Netlify, GitHub, GitLab, Supabase and Bitbucket accounts, the ones they connected.
-            from agent.api.core.connections import connection_tools
-            catalog.add_tools(connection_tools(user_id))
             # Batch music generation (Lyria 3.5 / Clip via the Interactions API, ElevenLabs Music); saves to the songs library.
             from agent.api.core.music_generation import music_generation_tools
             catalog.add_tools(music_generation_tools(user_id))

@@ -63,7 +63,6 @@ MAX_IMAGE_BYTES = 5 * 1024 * 1024
 #: Longest edge passed through untouched (Anthropic applies a stricter limit above 3000 px in many-image requests).
 MAX_IMAGE_EDGE = 2048
 FRAME_EDGE = 1280
-FFMPEG_TIMEOUT = 120
 MEDIA_PREFIXES = ("image/", "video/", "audio/")
 YOUTUBE_OEMBED = "https://www.youtube.com/oembed"
 _PATH = re.compile(r"^[0-9a-f-]{36}/[0-9a-f-]{36}/[A-Za-z0-9._-]{1,200}$")
@@ -127,7 +126,7 @@ async def _get_public(url: str, accept: Callable[[str], str]) -> tuple[bytes, st
     """GET a public HTTPS resource; every redirect hop is re-validated and pinned (articles.public_address)."""
     from agent.api.core.articles import public_address
 
-    async with asyncio.timeout(120), httpx.AsyncClient(timeout=30, trust_env=False, follow_redirects=False) as client:
+    async with httpx.AsyncClient(timeout=None, trust_env=False, follow_redirects=False) as client:
         for _ in range(5):
             hostname, address = await public_address(url)
             target = httpx.URL(url).copy_with(host=address)
@@ -154,7 +153,7 @@ async def download_attachment(identity: Any, path: str) -> tuple[bytes, str]:
     if not _PATH.fullmatch(path):
         raise ValueError("Not an issue attachment path (<project_id>/<issue_id>/<file>)")
     url = f"{identity.url}/storage/v1/object/authenticated/{ISSUE_ATTACHMENTS_BUCKET}/{quote(path)}"
-    async with httpx.AsyncClient(timeout=60) as client:
+    async with httpx.AsyncClient(timeout=None) as client:
         async with client.stream("GET", url, headers={"apikey": identity.key, "Authorization": f"Bearer {identity.token}"}) as response:
             if response.status_code in (400, 401, 403, 404):
                 raise PermissionError("That issue file does not exist or is not accessible to you.")
@@ -180,12 +179,7 @@ def _binary(name: str) -> str:
 async def _run(*args: str) -> bytes:
     process = await asyncio.create_subprocess_exec(*args, stdin=asyncio.subprocess.DEVNULL,
                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-    try:
-        out, err = await asyncio.wait_for(process.communicate(), FFMPEG_TIMEOUT)
-    except TimeoutError:
-        process.kill()
-        await process.wait()
-        raise RuntimeError(f"{Path(args[0]).name} timed out reading this media") from None
+    out, err = await process.communicate()
     if process.returncode:
         raise RuntimeError(f"{Path(args[0]).name} could not read this media: {err.decode(errors='replace').strip()[-300:]}")
     return out

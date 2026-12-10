@@ -94,6 +94,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
     from strands.tools.executors import ConcurrentToolExecutor, SequentialToolExecutor
     from strands.vended_plugins.context_offloader import ContextOffloader
     from strands.vended_plugins.goal import GoalLoop, JudgeConfig
+    from strands.vended_plugins.todos import Todos
     from strands_harness import create_harness
     from strands_tools import editor, load_tool, shell
 
@@ -101,7 +102,8 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
     from agent.api.core.web_tools import hosted_web_clients, web_tools
     from agent.api.core.build_workspace import BuildWorkspaceGuard, build_agent_prompt, ensure_workspace
     from agent.api.core.deep_research_tools import deep_research_tools
-    from agent.api.core.connections import connection_tools
+    from agent.api.core.connections import connection_clients
+    from agent.api.core.mcp_apps import mcp_app_clients
     from agent.api.core.panel_storage import get_user_session_storage
     from agent.api.core.panel_tools import installed_http_request
     from agent.api.core.threads import ThreadProjection
@@ -115,7 +117,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
     (Path(workspace) / "tools").mkdir(exist_ok=True)
     (Path.cwd() / "tools").mkdir(exist_ok=True)
     storage = get_user_session_storage(user_id)
-    consumer_plugins: list[Any] = [*plugins, BuildWorkspaceGuard(workspace)]
+    consumer_plugins: list[Any] = [*plugins, Todos(), BuildWorkspaceGuard(workspace)]
     context_kwargs = _context_kwargs(context, side_model_factory, model)
     if context != "agentic":
         consumer_plugins.append(ContextOffloader(storage=storage))
@@ -137,7 +139,8 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
             *web_tools(),
             *hosted_web_clients(),
             *deep_research_tools(user_id=user_id),
-            *connection_tools(user_id),
+            *connection_clients(user_id),
+            *mcp_app_clients(),
         ],
         plugins=consumer_plugins,
         mcp_servers=None,
@@ -146,7 +149,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
             "programmatic_tool_caller": True,
             "subagent": True,
         },
-        builtin_plugins=["todos"],
+        builtin_plugins=[],
         background_tasks=_background(options),
         session=False,
         skills=False,

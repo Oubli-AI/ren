@@ -28,7 +28,6 @@ logger = logging.getLogger(__name__)
 VIDEO_SUMMARY_PROVIDER = "mistral"
 VIDEO_SUMMARY_MODEL = "zai-glm-5-3-flash"
 VIDEO_SUMMARY_EFFORT = "low"
-VIDEO_SUMMARY_MAX_TOKENS = 2048
 TRANSCRIPT_MAX_CHARS = 24_000
 DESCRIPTION_MAX_CHARS = 6_000
 CACHE_TTL_SECONDS = 3600
@@ -155,7 +154,7 @@ def extract_youtube_id(url: str) -> str | None:
 
 async def _fetch_public_bytes(url: str, *, max_bytes: int = 4_000_000, extra_headers: dict[str, str] | None = None) -> bytes:
     """SSRF-pinned public HTTPS GET for YouTube metadata and timedtext tracks."""
-    async with asyncio.timeout(12), httpx.AsyncClient(timeout=8, trust_env=False, follow_redirects=False) as client:
+    async with httpx.AsyncClient(timeout=None, trust_env=False, follow_redirects=False) as client:
         for _ in range(5):
             hostname, address = await public_address(url)
             target = httpx.URL(url).copy_with(host=address)
@@ -288,7 +287,7 @@ def _parse_timedtext(raw: bytes) -> str:
 
 async def _post_public_json(url: str, payload: dict[str, Any], *, max_bytes: int = 3_000_000, extra_headers: dict[str, str] | None = None) -> dict[str, Any] | None:
     """SSRF-pinned public HTTPS POST for YouTube Innertube player metadata and caption tracks."""
-    async with asyncio.timeout(12), httpx.AsyncClient(timeout=8, trust_env=False, follow_redirects=False) as client:
+    async with httpx.AsyncClient(timeout=None, trust_env=False, follow_redirects=False) as client:
         hostname, address = await public_address(url)
         target = httpx.URL(url).copy_with(host=address)
         headers = {
@@ -465,7 +464,6 @@ async def _stream_mistral_glm_deltas(prompt: str) -> AsyncIterator[str]:
         VIDEO_SUMMARY_EFFORT,
         hosted_tools=False,
     )
-    model.update_config(max_tokens=VIDEO_SUMMARY_MAX_TOKENS)
     async for event in model.stream(
         [{"role": "user", "content": [{"text": prompt}]}],
         None,

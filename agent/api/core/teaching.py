@@ -470,17 +470,16 @@ class TeachingService:
         from agent.api.core.panel_browser import browser_server_config, default_browser
         reviewer = None
         try:
-            async with asyncio.timeout(300):
-                servers = {} if session["agent_id"].startswith("issue:") else browser_server_config(default_browser())
-                catalog = PanelToolCatalog(mcp_servers=servers)
-                catalog.add_tools([create_tool_catalog(catalog, PROJECT_TOOLS_DIR),
-                                   *self.discovery_tools(session["user_id"], session["agent_id"])])
-                learning_sop = await asyncio.to_thread(learning_sop_injector)
-                logger.info("lesson=<%s>, phase=<review>, sop=<learning-a-new-skill> | preparing process review", session["id"])
-                reviewer = Agent(model=teaching_model(),
-                    plugins=[learning_sop],
-                    memory_manager=brain_memory(session["user_id"], "teaching-reviewer"),
-                    tools=[catalog], callback_handler=None, system_prompt="""Turn the actual teaching brief and timestamped journal into a process document for human approval.
+            servers = {} if session["agent_id"].startswith("issue:") else browser_server_config(default_browser())
+            catalog = PanelToolCatalog(mcp_servers=servers)
+            catalog.add_tools([create_tool_catalog(catalog, PROJECT_TOOLS_DIR),
+                               *self.discovery_tools(session["user_id"], session["agent_id"])])
+            learning_sop = await asyncio.to_thread(learning_sop_injector)
+            logger.info("lesson=<%s>, phase=<review>, sop=<learning-a-new-skill> | preparing process review", session["id"])
+            reviewer = Agent(model=teaching_model(),
+                plugins=[learning_sop],
+                memory_manager=brain_memory(session["user_id"], "teaching-reviewer"),
+                tools=[catalog], callback_handler=None, system_prompt="""Turn the actual teaching brief and timestamped journal into a process document for human approval.
 The user taught an OUTCOME and their judgement of a good result, not a click script: the
 process you write is what Ren will do with its own tools to produce that outcome faster and
 more automatically (http_request and web search instead of browsing, the browser only where a
@@ -506,38 +505,38 @@ that replace browsing, the render_ui view and its controls (players, size option
 up/down, ranking, feedback) when the result is something the user looks at, and the memory
 topic used to store and reuse their feedback. Put ONLY the questions that remain unanswered
 after the debrief in `questions`.""" + MEMORY_PROTOCOL)
-                catalog.bind(reviewer)
+            catalog.bind(reviewer)
 
-                def review_discovery_only(event: BeforeToolCallEvent) -> None:
-                    if event.tool_use["name"] == ProcessDocument.__name__ or event.tool_use["name"] in DISCOVERY_TOOLS:
-                        return
-                    if event.tool_use["name"] != "tool_catalog" or event.tool_use["input"].get("action") not in {"list", "search", "describe"}:
-                        event.cancel_tool = "Review phase only permits catalog discovery; human approval is required for publication."
+            def review_discovery_only(event: BeforeToolCallEvent) -> None:
+                if event.tool_use["name"] == ProcessDocument.__name__ or event.tool_use["name"] in DISCOVERY_TOOLS:
+                    return
+                if event.tool_use["name"] != "tool_catalog" or event.tool_use["input"].get("action") not in {"list", "search", "describe"}:
+                    event.cancel_tool = "Review phase only permits catalog discovery; human approval is required for publication."
 
-                reviewer.add_hook(review_discovery_only, BeforeToolCallEvent)
-                request = json.dumps(dict(phase="review",
-                    brief={field: session.get(field, "") for field in ("title", "objective", "context")},
-                    journal=session["journal"], previous_document=(session.get("review") or {}).get("document"),
-                    user_corrections=feedback,
-                    registered_tools=list(self._assigned_tools.get(_scope(session["user_id"], session["agent_id"]), {})),
-                    existing_skills=[item["name"] for item in await self.list_skills(session["user_id"], session["agent_id"])]), ensure_ascii=False)
-                document = cast(ProcessDocument, (await reviewer.invoke_async([{"text": request}, {"text":
-                    "Return the observed process and its explicit capability assessment, grounded in the journal and catalog results."}],
-                    structured_output_model=ProcessDocument)).structured_output)
-                evidence = {entry["sequence"] for entry in session["journal"]}
-                covered = {sequence for step in document.steps for sequence in step.evidence_sequences}
-                observations = {entry["sequence"] for entry in session["journal"] if entry["kind"] == "observation"}
-                if not covered.issubset(evidence) or not observations.issubset(covered):
-                    raise ValueError("Process document cites missing evidence or omits observed actions")
-                revision = max(session.get("review_revision", 0), (session.get("review") or {}).get("revision", 0)) + 1
-                created = _now()
-                session.update(status="awaiting_approval", error=None, approval=None, review_failure=False, review_feedback="",
-                    review_revision=revision, review=dict(revision=revision, created_at=created,
-                    journal_digest=_journal_digest(session), document=document.model_dump(),
-                    html=render_process_document(document, revision, created)))
-                await self._write(key, session)
-                logger.info("lesson=<%s>, revision=<%d>, steps=<%d>, capabilities=<%d>, questions=<%d> | process review ready",
-                            session["id"], revision, len(document.steps), len(document.capabilities), len(document.questions))
+            reviewer.add_hook(review_discovery_only, BeforeToolCallEvent)
+            request = json.dumps(dict(phase="review",
+                brief={field: session.get(field, "") for field in ("title", "objective", "context")},
+                journal=session["journal"], previous_document=(session.get("review") or {}).get("document"),
+                user_corrections=feedback,
+                registered_tools=list(self._assigned_tools.get(_scope(session["user_id"], session["agent_id"]), {})),
+                existing_skills=[item["name"] for item in await self.list_skills(session["user_id"], session["agent_id"])]), ensure_ascii=False)
+            document = cast(ProcessDocument, (await reviewer.invoke_async([{"text": request}, {"text":
+                "Return the observed process and its explicit capability assessment, grounded in the journal and catalog results."}],
+                structured_output_model=ProcessDocument)).structured_output)
+            evidence = {entry["sequence"] for entry in session["journal"]}
+            covered = {sequence for step in document.steps for sequence in step.evidence_sequences}
+            observations = {entry["sequence"] for entry in session["journal"] if entry["kind"] == "observation"}
+            if not covered.issubset(evidence) or not observations.issubset(covered):
+                raise ValueError("Process document cites missing evidence or omits observed actions")
+            revision = max(session.get("review_revision", 0), (session.get("review") or {}).get("revision", 0)) + 1
+            created = _now()
+            session.update(status="awaiting_approval", error=None, approval=None, review_failure=False, review_feedback="",
+                review_revision=revision, review=dict(revision=revision, created_at=created,
+                journal_digest=_journal_digest(session), document=document.model_dump(),
+                html=render_process_document(document, revision, created)))
+            await self._write(key, session)
+            logger.info("lesson=<%s>, revision=<%d>, steps=<%d>, capabilities=<%d>, questions=<%d> | process review ready",
+                        session["id"], revision, len(document.steps), len(document.capabilities), len(document.questions))
         except asyncio.CancelledError:
             session.update(status="error", review_failure=True, error="Process review interrupted; your journal is saved.")
             await self._write(key, session)
@@ -553,8 +552,7 @@ after the debrief in `questions`.""" + MEMORY_PROTOCOL)
 
     async def _compile(self, session: dict[str, Any], key: str) -> None:
         try:
-            async with asyncio.timeout(600):
-                await self._compile_bundle(session, key)
+            await self._compile_bundle(session, key)
             logger.info("lesson=<%s>, skill_id=<%s> | skill published", session["id"], session.get("skill_id"))
             await self._demonstrate(session, key)
         except asyncio.CancelledError:
@@ -683,7 +681,7 @@ after the debrief in `questions`.""" + MEMORY_PROTOCOL)
             if len(assets) >= 30:
                 raise ValueError("Maximum 30 downloaded assets")
             original = url
-            async with asyncio.timeout(30), httpx.AsyncClient(timeout=15, trust_env=False) as client:
+            async with httpx.AsyncClient(timeout=None, trust_env=False) as client:
                 for _ in range(5):
                     hostname, address = await public_address(url)
                     async with client.stream("GET", httpx.URL(url).copy_with(host=address),
@@ -984,9 +982,8 @@ verify it with list_harness_agents, and assign a2a_send_message to the steps tha
                     raise ValueError("Script output exceeded 200 KB")
             return bytes(result)
         try:
-            async with asyncio.timeout(60):
-                stdout, stderr = await asyncio.gather(read_bounded(process.stdout), read_bounded(process.stderr))
-                await process.wait()
+            stdout, stderr = await asyncio.gather(read_bounded(process.stdout), read_bounded(process.stderr))
+            await process.wait()
         except BaseException:
             if process.returncode is None:
                 os.killpg(process.pid, signal.SIGKILL)
@@ -1063,10 +1060,9 @@ def create_learned_skill_tools(user_id: str, agent_id: str, model_factory: Calla
                 },
                 load_tools_from_directory=watch_dir,
                 callback_handler=None)
-            async with asyncio.timeout(300):
-                outcome = cast(StepOutcome, (await child.invoke_async([{"text": request}, {"text":
-                    "Verify the requested outcome against the actual execution results and report complete, evidence and result."}],
-                    structured_output_model=StepOutcome)).structured_output)
+            outcome = cast(StepOutcome, (await child.invoke_async([{"text": request}, {"text":
+                "Verify the requested outcome against the actual execution results and report complete, evidence and result."}],
+                structured_output_model=StepOutcome)).structured_output)
             return dict(skill=skill_name, **outcome.model_dump(),
                 status="completed" if outcome.complete else "blocked")
         manifest = sorted(candidates, key=lambda item: item["created_at"])[-1]
@@ -1124,10 +1120,9 @@ def create_learned_skill_tools(user_id: str, agent_id: str, model_factory: Calla
             "Use actual tool results to verify each expected outcome before advancing. "
             "Stop and report blocked when input, authorization or a required capability is missing."
             + (MEMORY_PROTOCOL if inherited else ""))
-        async with asyncio.timeout(300):
-            outcome = cast(StepOutcome, (await child.invoke_async([{"text": prompt}, {"text":
-                "Verify the SOP completion criteria against actual execution evidence. Report complete, evidence and result."}],
-                structured_output_model=StepOutcome)).structured_output)
+        outcome = cast(StepOutcome, (await child.invoke_async([{"text": prompt}, {"text":
+            "Verify the SOP completion criteria against actual execution evidence. Report complete, evidence and result."}],
+            structured_output_model=StepOutcome)).structured_output)
         return dict(skill=skill_name, status="completed" if outcome.complete else "blocked",
                     results=[outcome.model_dump()])
 

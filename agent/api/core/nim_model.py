@@ -17,13 +17,21 @@ from typing import Any
 
 from strands.agent.agent_metadata import AgentMetadata
 from strands.models.openai import OpenAIModel
-from strands.types.content import Messages, SystemContentBlock
+from strands.types.content import ContentBlock, Messages, SystemContentBlock
 from strands.types.tools import ToolChoice, ToolSpec
 from typing_extensions import override
 
 
 class RonNIMModel(OpenAIModel):
-    """``OpenAIModel`` on NVIDIA NIM, with the two NIM refusals above handled."""
+    """``OpenAIModel`` on NVIDIA NIM and Telnyx Chat Completions, stripping non-OpenAI image_url.format and empty tools."""
+
+    @classmethod
+    @override
+    def format_request_message_content(cls, content: ContentBlock, **kwargs: Any) -> dict[str, Any]:
+        part = super().format_request_message_content(content, **kwargs)
+        if part.get("type") == "image_url" and isinstance(part.get("image_url"), dict):
+            part = {**part, "image_url": {k: v for k, v in part["image_url"].items() if k != "format"}}
+        return part
 
     @classmethod
     @override

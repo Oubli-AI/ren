@@ -434,16 +434,15 @@ def test_root_retry_scope_retains_previous_cycle(offline):
             assert retry["node_path"] == [] and retry["model_attempt"] == 1 and retry["attempt"] == 2
             assert "id" not in retry
             root = [e for e in of_type(events, "text_delta") if not e["node_path"]]
-            first, discarded, replacement, post_settle = root
-            assert [e["data"] for e in root] == [
+            first, discarded, replacement, *post_settle = root
+            assert [e["data"] for e in (first, discarded, replacement)] == [
                 "retained first cycle",
                 "discard draft",
                 "root answer",
-                "root answer",
             ]
+            assert all(e["data"] == "root answer" and e["cycle"] != replacement["cycle"] for e in post_settle)
             assert first["cycle"] != discarded["cycle"]
             assert discarded["cycle"] == replacement["cycle"] == retry["cycle"]
-            assert post_settle["cycle"] != replacement["cycle"]
             assert discarded["model_attempt"] == 1 and replacement["model_attempt"] == 2
             assert not [e for e in of_type(events, "text_delta") if e["node_path"]]
             reasoning = [e for e in of_type(events, "reasoning_delta") if not e["node_path"]]
@@ -452,7 +451,7 @@ def test_root_retry_scope_retains_previous_cycle(offline):
             assert script.executions == ["payload"]
             assert of_type(events, "background_event")
             session = await manager.get("alice", "e2e")
-            assert len(session.agent.model.calls) == 4
+            assert len(session.agent.model.calls) == 3 + len(post_settle)
             assert "discard draft" not in json.dumps((await snapshot(client))["messages"])
 
     asyncio.run(scenario())

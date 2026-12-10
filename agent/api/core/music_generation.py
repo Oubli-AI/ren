@@ -130,7 +130,8 @@ async def lyria_generate(prompt: str, *, model: str = "lyria-3.5", audio_only: b
     kwargs: dict[str, Any] = {"model": model, "input": lyria_input(prompt, image_base64, image_mime_type)}
     if audio_only:
         kwargs["response_format"] = {"type": "audio"}
-    interaction = await asyncio.wait_for(client.aio.interactions.create(**kwargs), timeout or config.MUSIC_GENERATION_TIMEOUT)
+    call = client.aio.interactions.create(**kwargs)
+    interaction = await (asyncio.wait_for(call, timeout) if timeout is not None else call)
     status = str(getattr(interaction, "status", "") or "")
     audio = getattr(interaction, "output_audio", None)
     if status not in ("completed", "") and audio is None:
@@ -216,7 +217,7 @@ async def elevenlabs_compose(*, prompt: str | None = None, composition_plan: dic
         body["seed"] = seed
     params = {"output_format": output_format} if output_format else None
     own = http is None
-    http = http or httpx.AsyncClient(base_url=ELEVENLABS_BASE_URL, timeout=timeout or config.MUSIC_GENERATION_TIMEOUT)
+    http = http or httpx.AsyncClient(base_url=ELEVENLABS_BASE_URL, timeout=timeout)
     try:
         response = await http.post("/v1/music/detailed", json=body, params=params, headers=_elevenlabs_headers())
     finally:
@@ -246,7 +247,7 @@ async def elevenlabs_plan(*, prompt: str, music_length_ms: int | None = None, mo
     if source_plan:
         body["composition_plan"] = source_plan
     own = http is None
-    http = http or httpx.AsyncClient(base_url=ELEVENLABS_BASE_URL, timeout=60)
+    http = http or httpx.AsyncClient(base_url=ELEVENLABS_BASE_URL, timeout=None)
     try:
         response = await http.post("/v1/music/plan", json=body, headers=_elevenlabs_headers())
     finally:

@@ -28,9 +28,12 @@ def test_live_tools_are_native_and_exclude_tools_bidi_cannot_run():
     # register tools after the connection has declared its tools.
     for name in ("think", "ask_user", "tool_catalog", "mcp_client"):
         assert name not in names, name
-    # shell's schema has additionalProperties, which Strands' Gemini Live declaration cannot carry.
-    assert "shell" not in names
-    assert all(gemini_live_declarable(value) for value in tools)
+    # JsonSchemaLiveModel declares tools via parameters_json_schema, so shell (additionalProperties) stays on Live.
+    assert "shell" in names
+    from agent.api.endpoints.bidi import JsonSchemaLiveModel
+    model = JsonSchemaLiveModel(model_id="gemini-4-live", voice="Kore", client_args={"api_key": "test"})
+    declarations = model._format_tools_for_live_api([value.tool_spec for value in tools])
+    assert any(decl.name == "shell" for decl in declarations[0].function_declarations or [])
     # The Brave tools are off unless RON_BRAVE_TOOLS=1.
     assert not {name for name in names if name.startswith("brave_")}
     host = [value for value in tools if value.tool_name in

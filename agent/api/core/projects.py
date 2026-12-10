@@ -44,7 +44,7 @@ async def project_identity(request: Request) -> ProjectIdentity:
         raise HTTPException(503, "Supabase is not configured")
     token = authorization[7:]
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
+        async with httpx.AsyncClient(timeout=None) as client:
             response = await client.get(f"{url}/auth/v1/user", headers={"apikey": key, "Authorization": authorization})
         if response.status_code in (401, 403):
             raise HTTPException(401, "Session expired; sign in again")
@@ -70,7 +70,7 @@ class ProjectService:
             raise PermissionError(
                 "Project access has not been verified for this conversation. Ask the user to send the message again from the issue's Ren tab.")
         try:
-            async with httpx.AsyncClient(timeout=30) as client:
+            async with httpx.AsyncClient(timeout=None) as client:
                 response = await client.request(method, f"{self.identity.url}/rest/v1/{resource}",
                     headers={"apikey": self.identity.key, "Authorization": f"Bearer {self.identity.token}",
                              "Prefer": "return=representation"}, params=params, json=body)

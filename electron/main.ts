@@ -1,8 +1,9 @@
 import { app, BrowserWindow, clipboard, desktopCapturer, ipcMain, Menu, NativeImage, nativeImage, nativeTheme, powerSaveBlocker, session, shell, systemPreferences, WebContentsView } from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { createReadStream, existsSync, openSync, readFileSync, statSync } from 'node:fs'
+import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
+import { homedir } from 'node:os'
 import { extname, join, normalize, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
@@ -37,6 +38,7 @@ import {
 } from '../src/lib/tab-split'
 import { runAgentBrowserTool, type AgentBrowserTabs } from './agent-browser'
 import { ContextSurface, contextSurfaceEntry, type ContextSurfaceSnapshot } from './context-surface'
+import { startMcpAppSandboxServer, type McpAppSandboxServerHandle } from './mcp-app-sandbox'
 import { RepairSurface, surfaceEntry, type RepairSurfaceState } from './repair-surface'
 import { ScreenAccessSurface } from './screen-access-surface'
 import { SplitDropSurface } from './split-drop-surface'
@@ -991,11 +993,7 @@ class TabsManager {
 
 const tabsManager = new TabsManager()
 
-interface PendingContextBridgeCall {
-  resolve: (value: unknown) => void
-  timer: NodeJS.Timeout
-}
-const pendingContextBridgeCalls = new Map<string, PendingContextBridgeCall>()
+const pendingContextBridgeCalls = new Map<string, (value: unknown) => void>()
 let contextBridgeCallSeq = 0
 
 function invokeShellContextBridge(channel: 'context-surface:action' | 'context-surface:send-to-issue', payload: unknown): Promise<unknown> {
@@ -1004,19 +1002,14 @@ function invokeShellContextBridge(channel: 'context-surface:action' | 'context-s
   }
   const requestId = `ctx-${++contextBridgeCallSeq}`
   return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      pendingContextBridgeCalls.delete(requestId)
-      resolve(null)
-    }, 30_000)
-    pendingContextBridgeCalls.set(requestId, { resolve, timer })
+    pendingContextBridgeCalls.set(requestId, resolve)
     mainWindow?.webContents.send(channel, { requestId, payload })
   })
 }
 
 function clearPendingContextBridgeCalls(): void {
-  for (const [, entry] of pendingContextBridgeCalls) {
-    clearTimeout(entry.timer)
-    entry.resolve(null)
+  for (const [, resolve] of pendingContextBridgeCalls) {
+    resolve(null)
   }
   pendingContextBridgeCalls.clear()
 }
@@ -1573,16 +1566,38 @@ function serveRenderer(): Promise<string> {
     response.writeHead(200, { 'Content-Type': RENDERER_TYPES[extname(file)] ?? 'application/octet-stream' })
     createReadStream(file).pipe(response)
   })
-  return new Promise((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(RENDERER_PORT, 'localhost', () => resolve(`http://localhost:${RENDERER_PORT}`))
+  const listen = (port: number): Promise<string> => new Promise((resolve, reject) => {
+    const onError = (error: NodeJS.ErrnoException) => {
+      server.removeListener('listening', onListening)
+      reject(error)
+    }
+    const onListening = () => {
+      server.removeListener('error', onError)
+      const address = server.address()
+      if (!address || typeof address === 'string') {
+        reject(new Error('Renderer server bound without a TCP port'))
+        return
+      }
+      resolve(`http://localhost:${address.port}`)
+    }
+    server.once('error', onError)
+    server.once('listening', onListening)
+    server.listen(port, 'localhost')
+  })
+  return listen(RENDERER_PORT).catch((error: NodeJS.ErrnoException) => {
+    if (error?.code === 'EADDRINUSE') return listen(0)
+    throw error
   })
 }
 
 // Ren.app starts ren's backend from the checkout it was built from (`renRepo`, electron-builder's extraMetadata) when
-// nothing answers on its port, as `npm run electron:dev` does; a backend Ren.app started stops with it.
+// nothing answers on its port, as `npm run electron:dev` does; a backend Ren.app started stops with it and restarts on
+// unexpected exit (e.g. launching at login before Wi-Fi/DNS is ready).
 const BACKEND_PORT = 8765
+const BACKEND_RESTART_DELAY_MS = 2000
 let backend: ChildProcess | null = null
+let backendRestartTimer: NodeJS.Timeout | null = null
+let appQuitting = false
 
 function builtFrom(): string | null {
   const meta: unknown = JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8'))
@@ -1590,21 +1605,75 @@ function builtFrom(): string | null {
     ? meta.renRepo : null
 }
 
-async function startBackend(): Promise<void> {
-  const answering = await fetch(`http://127.0.0.1:${BACKEND_PORT}/health`, { signal: AbortSignal.timeout(1500) })
-    .then((response) => response.ok, () => false)
-  const repo = builtFrom()
-  if (answering || !repo) return
-  const log = openSync(join(app.getPath('logs'), 'backend.log'), 'a')
-  backend = spawn('/bin/bash', ['deploy/local/dev-backend.sh'], {
-    cwd: repo,
-    env: { ...process.env, API_HOST: '127.0.0.1', API_PORT: String(BACKEND_PORT) },
-    stdio: ['ignore', log, log],
-  })
-  backend.once('exit', () => { backend = null })
+function backendPathEnv(): string {
+  const extra = ['/opt/homebrew/bin', '/usr/local/bin', join(homedir(), '.local', 'bin'), '/usr/local/sbin']
+  const current = (process.env['PATH'] ?? '').split(':').filter(Boolean)
+  return [...extra.filter((dir) => !current.includes(dir)), ...current].join(':')
 }
 
-app.on('will-quit', () => { backend?.kill() })
+function isBackendHealthy(): Promise<boolean> {
+  return fetch(`http://127.0.0.1:${BACKEND_PORT}/health`).then((response) => response.ok, () => false)
+}
+
+function waitForBackendReady(child: ChildProcess): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      clearInterval(poll)
+      child.removeListener('exit', finish)
+      resolve()
+    }
+    child.once('exit', finish)
+    const check = () => {
+      if (settled || child.exitCode !== null || child.signalCode !== null) {
+        finish()
+        return
+      }
+      void isBackendHealthy().then((ok) => { if (ok) finish() })
+    }
+    const poll = setInterval(check, 250)
+    check()
+  })
+}
+
+async function startBackend(waitForReady = true): Promise<void> {
+  if (appQuitting || backend) return
+  const answering = await isBackendHealthy()
+  const repo = builtFrom()
+  if (answering || !repo) return
+  const logsDir = app.getPath('logs')
+  mkdirSync(logsDir, { recursive: true })
+  const log = openSync(join(logsDir, 'backend.log'), 'a')
+  const child = spawn('/bin/bash', ['deploy/local/dev-backend.sh'], {
+    cwd: repo,
+    env: { ...process.env, PATH: backendPathEnv(), API_HOST: '127.0.0.1', API_PORT: String(BACKEND_PORT) },
+    stdio: ['ignore', log, log],
+  })
+  closeSync(log)
+  backend = child
+  child.once('exit', () => {
+    if (backend === child) backend = null
+    if (appQuitting || backendRestartTimer) return
+    backendRestartTimer = setTimeout(() => {
+      backendRestartTimer = null
+      void startBackend(false)
+    }, BACKEND_RESTART_DELAY_MS)
+  })
+  if (waitForReady) await waitForBackendReady(child)
+}
+
+app.on('will-quit', () => {
+  appQuitting = true
+  if (backendRestartTimer) {
+    clearTimeout(backendRestartTimer)
+    backendRestartTimer = null
+  }
+  backend?.kill()
+  oauthServer?.close()
+  oauthServer = null
+})
 
 // Ren as the system's web browser. A link another app opens arrives as `open-url` (macOS, for the schemes Ren.app's
 // Info.plist declares), `open-file` (an HTML file) or a second instance's arguments (Windows, Linux), and opens in a
@@ -1667,15 +1736,36 @@ function setDockIcon() {
   if (file) app.dock.setIcon(nativeImage.createFromPath(file))
 }
 
+let mcpAppSandbox: McpAppSandboxServerHandle | null = null
+let mcpAppSandboxPromise: Promise<McpAppSandboxServerHandle> | null = null
+
+function ensureMcpAppSandbox(): Promise<McpAppSandboxServerHandle> {
+  if (!mcpAppSandboxPromise) {
+    mcpAppSandboxPromise = startMcpAppSandboxServer().then((handle) => {
+      mcpAppSandbox = handle
+      return handle
+    })
+  }
+  return mcpAppSandboxPromise
+}
+
 app.whenReady().then(async () => {
   if (!singleInstance) return
   if (app.isPackaged) {
     process.env['ELECTRON_RENDERER_URL'] = await serveRenderer()
     await startBackend()
   }
+  void ensureMcpAppSandbox().catch((err) => console.error('MCP App sandbox startup error:', err))
   setDockIcon()
   await openMainWindow()
   flushLinks()
+})
+
+app.on('will-quit', () => {
+  const handle = mcpAppSandbox
+  mcpAppSandbox = null
+  mcpAppSandboxPromise = null
+  if (handle) void handle.close()
 })
 
 app.on('window-all-closed', () => {
@@ -1684,6 +1774,12 @@ app.on('window-all-closed', () => {
 
 app.on('activate', () => {
   if (!mainWindow || mainWindow.isDestroyed()) void openMainWindow()
+})
+
+ipcMain.handle('mcp-apps:sandbox-origin', async (event) => {
+  if (!validateIpcSender(event.senderFrame)) throw new Error('Untrusted sender')
+  const handle = await ensureMcpAppSandbox()
+  return handle.origin
 })
 
 // Supabase OAuth (PKCE): the provider page loads in a Ron tab. Supabase then redirects to this
@@ -1718,7 +1814,6 @@ ipcMain.handle('auth:oauth-redirect', async (event) => {
     server.listen(0, '127.0.0.1', resolve)
   })
   oauthServer = server
-  setTimeout(() => { if (oauthServer === server) { server.close(); oauthServer = null } }, 10 * 60_000).unref()
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('OAuth listener has no port')
   return `http://127.0.0.1:${address.port}/auth/callback`
@@ -2011,11 +2106,10 @@ ipcMain.on('context-surface:action-result', (event, reply: unknown) => {
   if (!reply || typeof reply !== 'object') return
   const { requestId, result } = reply as { requestId?: unknown; result?: unknown }
   if (typeof requestId !== 'string') return
-  const pending = pendingContextBridgeCalls.get(requestId)
-  if (!pending) return
-  clearTimeout(pending.timer)
+  const resolve = pendingContextBridgeCalls.get(requestId)
+  if (!resolve) return
   pendingContextBridgeCalls.delete(requestId)
-  pending.resolve(result)
+  resolve(result)
 })
 
 // Only the shell's main frame may drive the repair surface (never a page or an iframe).

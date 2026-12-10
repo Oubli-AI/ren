@@ -40,14 +40,10 @@ APIFY_RUN_SYNC_URL = "https://api.apify.com/v2/acts/{actor}/run-sync-get-dataset
 #: Exa's ``numResults`` is 1-100.
 EXA_MAX_RESULTS = 100
 VIDEO_DOMAINS = ("youtube.com", "vimeo.com")
-#: Apify's run timeout (seconds) and the most one Places run may cost (USD).
-APIFY_RUN_TIMEOUT = 90
-APIFY_PLACES_MAX_CHARGE_USD = 0.25
 APIFY_PLACE_FIELDS = (
     "title,address,totalScore,reviewsCount,phone,website,url,categoryName,categories,location,imageUrl,placeId,"
     "price,openingHours,permanentlyClosed,temporarilyClosed"
 )
-_TIMEOUT = httpx.Timeout(connect=10.0, read=120.0, write=30.0, pool=10.0)
 
 
 class WebSearchError(Exception):
@@ -74,7 +70,7 @@ def configured() -> bool:
 
 
 async def _post(url: str, headers: dict[str, str], body: dict[str, Any], params: dict[str, str] | None = None) -> Any:
-    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+    async with httpx.AsyncClient(timeout=None) as client:
         try:
             response = await client.post(url, headers=headers, json=body, params=params)
         except httpx.HTTPError as error:
@@ -151,8 +147,7 @@ async def apify_places(q: str, count: int, location: FeedLocation | None) -> lis
                                           "radiusKm": (loc.radius_m or 5000) / 1000}
     elif loc.location:
         run_input["locationQuery"] = loc.location
-    params = {"timeout": str(APIFY_RUN_TIMEOUT), "maxTotalChargeUsd": str(APIFY_PLACES_MAX_CHARGE_USD),
-              "fields": APIFY_PLACE_FIELDS, "clean": "true"}
+    params = {"fields": APIFY_PLACE_FIELDS, "clean": "true"}
     url = APIFY_RUN_SYNC_URL.format(actor=app_config.APIFY_PLACES_ACTOR)
     data = await _post(url, {"Authorization": f"Bearer {app_config.APIFY_TOKEN}"}, run_input, params)
     return [_place_item(raw) for raw in data if isinstance(raw, dict)][:count] if isinstance(data, list) else []
@@ -196,7 +191,7 @@ async def exa_answer(q: str, country: str) -> AsyncIterator[tuple[str, Any]]:
     """Exa's streamed answer: ``("text", str)`` deltas, ``("citations", list[dict])`` and ``("cost", dict)``."""
     body = {"query": q, "stream": True, "userLocation": country}
     headers = {"x-api-key": str(app_config.EXA_API_KEY), "Accept": "text/event-stream"}
-    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+    async with httpx.AsyncClient(timeout=None) as client:
         try:
             async with client.stream("POST", EXA_ANSWER_URL, headers=headers, json=body) as response:
                 if response.status_code >= 400:

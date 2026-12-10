@@ -151,7 +151,7 @@ class PerplexityResponsesModel(OpenAIResponsesModel):
         args = dict(super()._resolve_client_args())
         client = args.get("http_client")
         if not isinstance(client, httpx.AsyncClient):
-            client = httpx.AsyncClient(timeout=args.get("timeout", 120))
+            client = httpx.AsyncClient(timeout=args.get("timeout", None))
             args.pop("timeout", None)
         client.event_hooks["response"] = [*client.event_hooks.get("response", []), self._tap_sse]
         args["http_client"] = client

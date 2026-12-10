@@ -1,0 +1,133 @@
+"""Tests for native MCP Apps host bridge in Ren."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from agent.api.core import config as app_config
+from agent.api.core.mcp_apps import (
+    McpAppRegistry,
+    McpAppServerConfig,
+    McpAppToolBinding,
+    enrich_snapshot_messages,
+    is_tool_visibility_app_only,
+    tool_ui_resource_uri,
+)
+from agent.api.main import app
+
+
+def test_tool_meta_visibility_and_uri_extraction() -> None:
+    assert tool_ui_resource_uri({"ui": {"resourceUri": "ui://prefab/generative.html"}}) == "ui://prefab/generative.html"
+    assert tool_ui_resource_uri({"ui/resourceUri": "ui://strands-ui/places-map.html"}) == "ui://strands-ui/places-map.html"
+    assert tool_ui_resource_uri({"ui": {"resourceUri": "https://evil.example/x.html"}}) is None
+    assert tool_ui_resource_uri(None) is None
+
+    assert is_tool_visibility_app_only({"ui": {"visibility": ["app"]}}) is True
+    assert is_tool_visibility_app_only({"ui": {"visibility": ["app", "model"]}}) is False
+    assert is_tool_visibility_app_only({"ui": {"visibility": ["model"]}}) is False
+    assert is_tool_visibility_app_only(None) is False
+
+
+def test_registry_filter_describe_and_snapshot_enrichment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(app_config, "TELNYX_MCP_URL", "https://oubli-catolabs.fastmcp.app/mcp")
+    monkeypatch.setattr(app_config, "TELNYX_MCP_AUTHORIZATION", "Bearer test-token")
+    reg = McpAppRegistry()
+
+    # Native MCPClient tool_filters callback records ui:// bindings and rejects app-only tools.
+    reject = reg.filter_tool("telnyx")
+    visible_tool = SimpleNamespace(
+        tool_name="telnyx_messaging",
+        mcp_tool=SimpleNamespace(
+            name="messaging",
+            meta={"ui": {"resourceUri": "ui://telnyx/messaging.html", "visibility": ["model", "app"]}},
+        ),
+    )
+    app_only_tool = SimpleNamespace(
+        tool_name="telnyx_internal_refresh",
+        mcp_tool=SimpleNamespace(
+            name="internal_refresh",
+            meta={"ui": {"resourceUri": "ui://telnyx/messaging.html", "visibility": ["app"]}},
+        ),
+    )
+    assert reject(visible_tool) is False  # type: ignore[arg-type]
+    assert reject(app_only_tool) is True  # type: ignore[arg-type]
+
+    assert reg.describe_tool_app("telnyx_messaging") == {
+        "server": "telnyx",
+        "toolName": "messaging",
+        "resourceUri": "ui://telnyx/messaging.html",
+    }
+    assert reg.describe_tool_app(
+        "telnyx_generate_prefab_ui",
+        structured_content={"$prefab": {"version": "0.3"}, "view": {}},
+    ) == {
+        "server": "telnyx",
+        "toolName": "generate_prefab_ui",
+        "resourceUri": "ui://prefab/generative.html",
+    }
+    assert reg.describe_tool_app("shell", structured_content=None) is None
+
+    messages = [
+        {"role": "assistant", "content": [{"toolUse": {"toolUseId": "t1", "name": "telnyx_generate_prefab_ui", "input": {}}}]},
+        {
+            "role": "user",
+            "content": [
+                {
+                    "toolResult": {
+                        "toolUseId": "t1",
+                        "status": "success",
+                        "content": [{"text": "rendered"}],
+                        "structuredContent": {"$prefab": {"version": "0.3"}, "view": {}},
+                    }
+                }
+            ],
+        },
+    ]
+    enriched = enrich_snapshot_messages(messages)
+    tr = enriched[1]["content"][0]["toolResult"]
+    assert tr["mcpApp"] == {
+        "server": "telnyx",
+        "toolName": "generate_prefab_ui",
+        "resourceUri": "ui://prefab/generative.html",
+    }
+
+
+def test_mcp_apps_endpoints_validate_uri_and_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(app_config, "STRANDS_TOOLS_MCP_URL", "")
+    monkeypatch.setattr(app_config, "TELNYX_MCP_AUTHORIZATION", "")
+    client = TestClient(app)
+
+    resp = client.get("/mcp-apps/resource", params={"server": "telnyx", "uri": "https://example.com/a.html"})
+    assert resp.status_code == 400
+
+    resp = client.get("/mcp-apps/resource", params={"server": "missing-server", "uri": "ui://prefab/generative.html"})
+    assert resp.status_code == 404
+
+    resp = client.post("/mcp-apps/call-tool", json={"server": "missing-server", "name": "foo", "arguments": {}})
+    assert resp.status_code == 404
+
+    resp = client.get("/mcp-apps/status")
+    assert resp.status_code == 200
+    assert resp.json()["servers"] == {}
+
+
+def test_server_config_headers_and_telnyx_directive(monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = McpAppServerConfig(server_id="telnyx", url="https://oubli-catolabs.fastmcp.app/mcp", prefix="telnyx", token="secret")
+    assert cfg.headers() == {"Authorization": "Bearer secret"}
+    cfg_bearer = McpAppServerConfig(server_id="telnyx", url="https://oubli-catolabs.fastmcp.app/mcp", prefix="telnyx", token="Bearer secret")
+    assert cfg_bearer.headers() == {"Authorization": "Bearer secret"}
+    cfg_no_tok = McpAppServerConfig(server_id="strands-tools", url="http://127.0.0.1:8000/mcp", prefix="strands")
+    assert cfg_no_tok.headers() is None
+
+    monkeypatch.setattr(app_config, "TELNYX_MCP_AUTHORIZATION", "")
+    reg = McpAppRegistry()
+    assert reg.directive() == ""
+    assert reg.clients() == []
+
+    monkeypatch.setattr(app_config, "TELNYX_MCP_AUTHORIZATION", "Bearer test-token")
+    assert "OubliTelnyxMCP" in reg.directive()
+    assert app_config.TELNYX_FROM_NUMBER in reg.directive()
+    assert len(reg.clients()) == 1

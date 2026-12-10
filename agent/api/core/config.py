@@ -52,7 +52,6 @@ BRAVE_ANSWERS_RPS = float(os.getenv("BRAVE_ANSWERS_RPS", "2"))
 # Answers plan defaults (POST /chat/completions). `brave` is the documented quick model; the API's
 # own default is `brave-pro`. Research mode can run for minutes, so it is opt-in per call.
 BRAVE_ANSWERS_MODEL = os.getenv("BRAVE_ANSWERS_MODEL", "brave")
-BRAVE_ANSWERS_TIMEOUT = float(os.getenv("BRAVE_ANSWERS_TIMEOUT", "120"))
 
 
 def brave_tools_enabled() -> bool:
@@ -89,6 +88,16 @@ APIFY_MCP_URL = os.getenv("RON_APIFY_MCP_URL", "https://mcp.apify.com/?tools=act
 # the bearer), where OpenCode runs. The Context Agent hands app and agent builds to OpenCode there (core/context_agent.py).
 COMPUTER_MCP_URL = os.getenv("RON_COMPUTER_MCP_URL", "").strip()
 COMPUTER_MCP_TOKEN = os.getenv("RON_COMPUTER_MCP_TOKEN", "").strip()
+
+# Optional Strands Tools FastMCP server (off by default until RON_STRANDS_TOOLS_MCP_URL is set).
+STRANDS_TOOLS_MCP_URL = os.getenv("RON_STRANDS_TOOLS_MCP_URL", "").strip()
+STRANDS_TOOLS_MCP_TOKEN = os.getenv("RON_STRANDS_TOOLS_MCP_TOKEN", "").strip()
+
+# Oubli Telnyx FastMCP server (SMS, MMS, incoming/outgoing voice calls + FastMCP Apps / Prefab UI).
+TELNYX_MCP_URL = os.getenv("RON_TELNYX_MCP_URL", "https://oubli-catolabs.fastmcp.app/mcp").strip()
+TELNYX_MCP_AUTHORIZATION = os.getenv("TELNYX_MCP_AUTHORIZATION", "").strip()
+TELNYX_FROM_NUMBER = os.getenv("RON_TELNYX_FROM_NUMBER", "+17608769757").strip()
+TELNYX_TEXML_APP_ID = os.getenv("RON_TELNYX_TEXML_APP_ID", "3110772920528405758").strip()
 
 # Perplexity Agent API. GET /v1/models is the model catalogue that backs the
 # picker; POST /v1/responses runs a turn (OpenAI Responses wire format).
@@ -180,8 +189,6 @@ LIVE_MUSIC_BUCKET = os.getenv("RON_LIVE_MUSIC_BUCKET", "music")
 
 # --- Batch music generation (core/music_generation.py): Lyria 3.5 via the Interactions API, ElevenLabs Music ---
 ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY") or os.getenv("XI_API_KEY")
-#: One Lyria 3.5 song or ElevenLabs composition is a single blocking request (Lyria Clip measured ~93 s).
-MUSIC_GENERATION_TIMEOUT = float(os.getenv("RON_MUSIC_GENERATION_TIMEOUT", "420"))
 #: RON_MUSIC_GENERATION=0 removes the batch generation tools from every agent.
 MUSIC_GENERATION_ENABLED = os.getenv("RON_MUSIC_GENERATION", "1") != "0"
 MISTRAL_DEFAULT_MODEL = os.getenv("MISTRAL_MODEL") or "mistral-large-latest"
@@ -247,8 +254,6 @@ AGENT_SANDBOX_ROOT.mkdir(parents=True, exist_ok=True)
 DEFAULT_MEMORY_MODEL = "google/gemini-3.5-flash-lite"
 #: Seconds a user journals nothing before their dream files the journals into the brain (core/dreaming.py).
 RON_MEMORY_IDLE_SECONDS = float(os.getenv("RON_MEMORY_IDLE_SECONDS", "300"))
-#: Seconds one Mistral embedding request may take. A brain search that runs out is skipped, never waited on.
-RON_MEMORY_SEARCH_SECONDS = float(os.getenv("RON_MEMORY_SEARCH_SECONDS", "6"))
 
 # --- Media intake (core/media_understanding.py, core/media_capabilities.py) ---
 #: `<provider>/<model id>` that looks at media for a lead model that cannot see images (`understand_media`).
@@ -261,21 +266,18 @@ RON_MEDIA_MAX_FRAMES = max(1, int(os.getenv("RON_MEDIA_MAX_FRAMES", "8")))
 # --- Prompt attachments (core/prompt_attachments.py, POST /attachments/title) ---
 #: Mistral model that names a pasted prompt's attachment card (the v0-clone-blurple PASTE_TITLE_MODEL).
 RON_ATTACHMENT_TITLE_MODEL = os.getenv("RON_ATTACHMENT_TITLE_MODEL", "zai-glm-5-3-flash")
-#: Its reasoning effort ("" = the model's default). GLM 5.3 Flash reasons by default and spent the whole
-#: 64-token title budget thinking (live 2026-11-09: 0 text tokens); at `low` it answers in ~10 tokens, <2 s.
+#: Its reasoning effort ("" = the model's default).
 RON_ATTACHMENT_TITLE_EFFORT = os.getenv("RON_ATTACHMENT_TITLE_EFFORT", "low") or None
-#: Seconds before the card keeps the name the panel gave it.
-RON_ATTACHMENT_TITLE_TIMEOUT = float(os.getenv("RON_ATTACHMENT_TITLE_TIMEOUT", "8"))
 
 # --- Tool repair (CAT-50/51): per-user fixer over sandboxed verification ---
 #: RON_TOOL_REPAIR=0 disables the repair trigger, endpoints stay inert (tool_repair.RepairConfig).
 RON_TOOL_REPAIR = os.getenv("RON_TOOL_REPAIR", "1") != "0"
 #: Same (tool, exception class) failures in one live session before a repair is proposed.
 RON_TOOL_REPAIR_THRESHOLD = int(os.getenv("RON_TOOL_REPAIR_THRESHOLD", "2"))
-#: Perplexity Agent API model(s) of the fixer: a strong coding model at maximum reasoning effort.
-#: Comma list = FallbackStrategy order; the effort applies to every candidate.
-RON_TOOL_REPAIR_MODELS = os.getenv("RON_TOOL_REPAIR_MODELS", "openai/gpt-6.1-sol")
-RON_TOOL_REPAIR_EFFORT = os.getenv("RON_TOOL_REPAIR_EFFORT", "max")
+#: Optional provider/model override for the tool repair fixer (unset uses the active session's model provider).
+RON_TOOL_REPAIR_PROVIDER = os.getenv("RON_TOOL_REPAIR_PROVIDER", "").strip().lower() or None
+RON_TOOL_REPAIR_MODELS = os.getenv("RON_TOOL_REPAIR_MODELS", "").strip()
+RON_TOOL_REPAIR_EFFORT = os.getenv("RON_TOOL_REPAIR_EFFORT", "").strip() or None
 #: Perplexity Agent API server-side tools on the fixer's model (docs.perplexity.ai/docs/agent-api/tools):
 #: built-ins by `type`, plus the managed GitHub connector (`{"type": "connector", "id": "connector_github"}`,
 #: must be connected on the Perplexity Project connectors page) and Context7's remote MCP server
@@ -292,8 +294,6 @@ RON_TOOL_REPAIR_A2A_AGENTS = os.getenv("RON_TOOL_REPAIR_A2A_AGENTS", "")
 #: (default http://127.0.0.1:<API_PORT>/a2a) and gives EVERY Ron agent the installed strands_tools
 #: A2AClientToolProvider tools over that server plus RON_A2A_AGENTS (comma list of HTTP(S) URLs).
 RON_A2A_AGENTS = os.getenv("RON_A2A_AGENTS", "")
-#: Wall-clock bound of one fixer run (seconds).
-RON_TOOL_REPAIR_TIMEOUT_S = int(os.getenv("RON_TOOL_REPAIR_TIMEOUT_S", "900"))
 
 # --- Browser search (`endpoints/search.py`, `core/search_agent.py`) ---
 #: Model provider for the Strands Harness search agent (follow-up conversation) and the shopping
