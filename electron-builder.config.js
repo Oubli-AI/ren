@@ -2,6 +2,23 @@
 // (CFBundleURLTypes, CFBundleDocumentTypes), which is what macOS reads to list a web browser, and Electron can make an
 // app the default only for the schemes its bundle declares (app.setAsDefaultProtocolClient). The app runs ren's backend
 // from this checkout (`renRepo`, read by electron/main.ts), so build it where the backend's venv is.
+const { execFileSync } = require('node:child_process')
+const { existsSync } = require('node:fs')
+const { dirname, join, resolve } = require('node:path')
+
+function resolveRenRepo() {
+  if (process.env.REN_REPO) return resolve(process.env.REN_REPO)
+  if (existsSync(join(__dirname, 'venv', 'bin', 'python'))) return __dirname
+  try {
+    const commonDir = execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd: __dirname, encoding: 'utf8' }).trim()
+    const mainCheckout = dirname(resolve(__dirname, commonDir))
+    if (existsSync(join(mainCheckout, 'venv', 'bin', 'python'))) return mainCheckout
+  } catch {
+    // Fall back to __dirname if git is unavailable.
+  }
+  return __dirname
+}
+
 module.exports = {
   appId: 'com.oubliai.ren',
   productName: 'Ren',
@@ -9,7 +26,7 @@ module.exports = {
   files: ['dist/electron/**', 'dist/renderer/**', 'public/ren-app-icon.png'],
   asar: false,
   npmRebuild: false,
-  extraMetadata: { renRepo: __dirname },
+  extraMetadata: { renRepo: resolveRenRepo() },
   protocols: [{ name: 'Web site URL', schemes: ['http', 'https'], role: 'Viewer' }],
   fileAssociations: [{ ext: ['html', 'htm', 'xhtml'], name: 'HTML document', role: 'Viewer' }],
   mac: {

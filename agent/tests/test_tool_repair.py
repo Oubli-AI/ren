@@ -458,15 +458,15 @@ def test_decline_and_cancel_leave_nothing_applied(library):
 def test_without_docker_the_fixer_runs_locally_with_real_paths_and_failed_without_submit(library, monkeypatch):
     """No Docker (the VPS service user): the fixer still runs, in the SDK local environment, and the
     SOP gets absolute host paths instead of /workspace. A fixer that never submits ends `failed`."""
-    monkeypatch.setattr(tool_repair.shutil, "which", lambda name: None)
-    run = tool_repair.RepairRun(user_id="a", session_id="s", tool_name="flaky", revision="r", workspace=library / "ws",
-                                manifest={"target_kind": "library", "source_path": "demo/flaky.py", "base_sha256": "abc"})
-    environment, kind = tool_repair.create_sandbox(run)
-    assert kind == "local" and type(environment).__name__ == "NotASandboxLocalEnvironment"
-    run.sandbox = kind
-    params = tool_repair.sop_parameters(run, {"outcome": {}, "count": 2}, None, [], None)
-    assert str((library / "ws").resolve()) in params and "/workspace" not in params and "WITHOUT a container" in params
-    monkeypatch.undo()
+    with monkeypatch.context() as scoped:
+        scoped.setattr(tool_repair.shutil, "which", lambda name: None)
+        run = tool_repair.RepairRun(user_id="a", session_id="s", tool_name="flaky", revision="r", workspace=library / "ws",
+                                    manifest={"target_kind": "library", "source_path": "demo/flaky.py", "base_sha256": "abc"})
+        environment, kind = tool_repair.create_sandbox(run)
+        assert kind == "local" and type(environment).__name__ == "NotASandboxLocalEnvironment"
+        run.sandbox = kind
+        params = tool_repair.sop_parameters(run, {"outcome": {}, "count": 2}, None, [], None)
+        assert str((library / "ws").resolve()) in params and "/workspace" not in params and "WITHOUT a container" in params
 
     service = _service([("shell", {"command": "echo hi"})])
 
@@ -818,11 +818,12 @@ def test_fixer_repairs_an_mcp_browser_tool_with_an_adapter_and_server_revision(l
     assert tool_repair.browser_server_env("alice") == {}
 
 
-def test_fixer_defaults_to_gpt_6_1_sol_at_max_effort_with_harness_builtins(monkeypatch):
+def test_fixer_defaults_to_active_provider_with_harness_builtins(monkeypatch):
+    monkeypatch.delenv("RON_TOOL_REPAIR_PROVIDER", raising=False)
     monkeypatch.delenv("RON_TOOL_REPAIR_MODELS", raising=False)
     monkeypatch.delenv("RON_TOOL_REPAIR_EFFORT", raising=False)
     cfg = RepairConfig.from_env()
-    assert cfg.models == ("openai/gpt-6.1-sol",) and cfg.effort == "max"
+    assert cfg.enabled is True and cfg.provider is None and cfg.models == () and cfg.effort is None and cfg.timeout_s is None
     seen = []
 
     def build(provider, model_id, effort=None, *, hosted_tools=True):
@@ -832,9 +833,10 @@ def test_fixer_defaults_to_gpt_6_1_sol_at_max_effort_with_harness_builtins(monke
     run = tool_repair.RepairRun(user_id="alice", session_id="s1", tool_name="flaky", revision="r1",
                                 workspace=tool_repair.config.SESSION_STORAGE_DIR / "repairs" / "x" / "r1",
                                 manifest={"target_kind": "library"})
-    fixer = tool_repair.build_fixer(run, model_id=cfg.models[0], effort=cfg.effort, build_model=build, sandbox_factory=_fake_sandbox)
+    fixer = tool_repair.build_fixer(run, provider="mistral", model_id="mistral-large-latest", effort="high",
+                                    build_model=build, sandbox_factory=_fake_sandbox)
     try:
-        assert seen == [("perplexity", "openai/gpt-6.1-sol", "max", False)]
+        assert seen == [("mistral", "mistral-large-latest", "high", True)]
         names = set(fixer.tool_registry.registry)
         assert {"shell", "read", "write", "edit", "todo_write", "record_demonstration", "submit_repair"} <= names
         assert not names & {"editor", "environment", "mcp_client", "http_request", "subagent", "web_fetch"}
@@ -1116,3 +1118,42 @@ def test_every_ron_agent_carries_native_a2a_tools(monkeypatch, tmp_path):
     assert sorted(t.tool_name for t in tools) == sorted(a.A2A_TOOL_NAMES)
     monkeypatch.setenv("PANEL_A2A_ENABLED", "0")
     assert a.a2a_tools() == [] and tool_repair.fixer_a2a_provider() is None
+
+
+def test_fixer_runs_on_active_provider_even_when_perplexity_is_disabled(library, monkeypatch):
+    """RepairConfig stays enabled when Perplexity is off, and the fixer uses the user's active session provider."""
+    monkeypatch.setenv("RON_PERPLEXITY_AGENT_API", "0")
+    cfg = tool_repair.RepairConfig.from_env()
+    assert cfg.enabled is True
+
+    seen: list[tuple[str, str, str | None]] = []
+    service = tool_repair.RepairService(cfg)
+    service.sandbox_factory = _fake_sandbox
+    service.sop_prompt = "SOP"
+
+    def fake_build_model(provider: str, model_id: str, effort: str | None = None, **kwargs):
+        seen.append((provider, model_id, effort))
+        return ScriptedModel([("shell", {"command": "echo hi"})])
+
+    service.build_model = fake_build_model
+
+    async def scenario():
+        from agent.api.core.panel_tools import load_library_tool
+        from agent.api.core.tool_observation import ToolObservation
+
+        agent = Agent(
+            model=ScriptedModel([("flaky", {"record": {}}), ("flaky", {"record": {}})]),
+            tools=[load_library_tool(library, library / "demo" / "flaky.py", "flaky")],
+            hooks=[
+                ToolObservation(),
+                service.trigger(user_id="alice", session_id="sess-mistral", provider="mistral", model_id="mistral-large-latest", effort="high"),
+            ],
+            callback_handler=None,
+            load_tools_from_directory=False,
+            trace_attributes={"user.id": "alice", "session.id": "sess-mistral"},
+        )
+        await agent.invoke_async("go")
+        await service.wait("alice", "flaky")
+
+    asyncio.run(scenario())
+    assert any(provider == "mistral" and model_id == "mistral-large-latest" for provider, model_id, _ in seen)

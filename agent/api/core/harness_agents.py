@@ -93,10 +93,13 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     from strands.tools.loader import load_tools_from_module
     from strands_tools import load_tool as load_tool_mod
 
+    from strands.vended_plugins.todos import Todos
+
     from agent.api.core.a2a_tools import a2a_tools
     from agent.api.core.brave_tools import brave_tools
     from agent.api.core.deep_research_tools import DEEP_RESEARCH_TOOL_NAMES, deep_research_tools
-    from agent.api.core.connections import connection_tools
+    from agent.api.core.connections import connection_clients
+    from agent.api.core.mcp_apps import mcp_app_clients
     from agent.api.core.ren_mcp import local_computer_clients
     from agent.api.core.panel_tools import installed_http_request
     from agent.api.core.web_tools import hosted_web_clients, web_tools
@@ -125,11 +128,17 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     seen_names.update(t.tool_name for t in extra_web)
     extra_research = [t for t in deep_research_tools(user_id=owner_id) if t.tool_name not in seen_names]
     kwargs["tools"] = [*existing, *clients, *extra_web, *hosted_web_clients(), *extra_research, *a2a_tools(),
-                       *context_search_tools(owner_id), *connection_tools(owner_id), *local_computer_clients()]
-    # Never the harness's "environment" plugin: it reads `pwd` and AGENTS.md from this server's working directory,
-    # Ren's own repository (strands_harness/plugins/environment.py).
-    kwargs["builtin_plugins"] = [name for name in kwargs.get("builtin_plugins", harness_defaults.DEFAULT_BUILTIN_PLUGINS)
-                                 if name != "environment"]
+                       *context_search_tools(owner_id), *connection_clients(owner_id), *mcp_app_clients(),
+                       *local_computer_clients()]
+    # Never the harness's "environment" plugin: it reads `pwd` and AGENTS.md from this server's working directory.
+    # Convert deprecated builtin_plugins=["todos"] to the native Todos() plugin.
+    raw_builtin = list(kwargs.get("builtin_plugins", harness_defaults.DEFAULT_BUILTIN_PLUGINS))
+    resolved_plugins = list(kwargs.get("plugins") or [])
+    if "todos" in raw_builtin and not any(isinstance(p, Todos) for p in resolved_plugins):
+        resolved_plugins.append(Todos())
+    kwargs["builtin_plugins"] = [name for name in raw_builtin if name not in ("environment", "todos")]
+    if resolved_plugins:
+        kwargs["plugins"] = resolved_plugins
     kwargs.setdefault(
         "background_tasks",
         {

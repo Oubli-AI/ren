@@ -11,6 +11,7 @@ test('⌘J asks Ren and ⌘K searches on macOS', () => {
   assert.equal(shortcutFor(key('K', { metaKey: true }), true), 'search')
   assert.equal(shortcutFor(key('\\', { metaKey: true }), true), 'toggle-sidebar')
   assert.equal(shortcutFor(key('l', { metaKey: true }), true), 'focus-url')
+  assert.equal(shortcutFor(key('t', { metaKey: true }), true), 'new-tab')
 })
 
 test('Ctrl is the modifier elsewhere', () => {

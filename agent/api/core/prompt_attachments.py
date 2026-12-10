@@ -106,7 +106,6 @@ def message_content(message: Any, attachments: list[PromptAttachment]) -> Any:
 # --- Card names for pasted prompts (POST /attachments/title) -------------------------------------
 # Ported from the v0-clone-blurple orchestrator (config.py PASTE_TITLE_*, attachments.py paste_title/_clean_title).
 
-PASTE_TITLE_MAX_OUTPUT_TOKENS = 64
 #: The opening of a paste the title model reads.
 PASTE_TITLE_SOURCE_MAX_CHARS = 6_000
 PASTE_TITLE_MAX_WORDS = 5
@@ -133,25 +132,22 @@ def clean_title(raw: str) -> str:
 
 
 async def paste_title(text: str) -> str:
-    """A short summary title for a pasted prompt; ValueError when none came back, TimeoutError when too slow."""
+    """A short summary title for a pasted prompt; ValueError when none came back."""
     from agent.api.core.panel_agent import build_model
 
     # build_model reads Mistral's model list once (context window) over HTTP: keep it off the event loop.
     model = await asyncio.to_thread(build_model, "mistral", app_config.RON_ATTACHMENT_TITLE_MODEL,
                                     app_config.RON_ATTACHMENT_TITLE_EFFORT, hosted_tools=False)
-    model.update_config(max_tokens=PASTE_TITLE_MAX_OUTPUT_TOKENS)
 
-    async def collect() -> str:
-        reply = ""
-        async for event in model.stream(
-            [{"role": "user", "content": [{"text": text[:PASTE_TITLE_SOURCE_MAX_CHARS]}]}],
-            None,
-            PASTE_TITLE_INSTRUCTIONS,
-        ):
-            reply += event.get("contentBlockDelta", {}).get("delta", {}).get("text", "") or ""
-        return reply
+    reply = ""
+    async for event in model.stream(
+        [{"role": "user", "content": [{"text": text[:PASTE_TITLE_SOURCE_MAX_CHARS]}]}],
+        None,
+        PASTE_TITLE_INSTRUCTIONS,
+    ):
+        reply += event.get("contentBlockDelta", {}).get("delta", {}).get("text", "") or ""
 
-    title = clean_title(await asyncio.wait_for(collect(), app_config.RON_ATTACHMENT_TITLE_TIMEOUT))
+    title = clean_title(reply)
     if not title:
         raise ValueError("The title model returned no title")
     return title

@@ -12,7 +12,9 @@ import {
   type SplitState,
 } from '@/lib/tab-split'
 import { shouldShowMusicDeck, useLiveMusicStore } from '@/stores/liveMusicStore'
+import { useNavigationStore } from '@/stores/navigationStore'
 import { usePanelAgentStore } from '@/stores/panelAgentStore'
+import { useSearchStore } from '@/stores/searchStore'
 import { useTabStore, type Tab } from '@/stores/tabStore'
 import { cn } from '@/utils/cn'
 
@@ -144,18 +146,26 @@ export function useTabSync() {
   }, [setTabs, setSplit])
 }
 
+/** Open a brand-new tab on the Ren Home (search) page, never inheriting another tab's section. */
+export async function openNewHomeTab(): Promise<string> {
+  useSearchStore.getState().clearSearch()
+  useNavigationStore.getState().setActiveTab('home')
+  const id = useTabStore.getState().createTab('ron://home', true)
+  try {
+    await window.electron?.tabs.create('ron://home', id)
+    await window.electron?.tabs.switch(id)
+  } catch (e) {
+    console.error('Failed to create tab', e)
+  }
+  return id
+}
+
 /** Tab actions shared by every tab surface. */
 export function useTabActions() {
-  const { createTab, closeTab, setActiveTab, splitTabLocal, unsplitTabLocal } = useTabStore()
+  const { closeTab, setActiveTab, splitTabLocal, unsplitTabLocal } = useTabStore()
 
   const create = async () => {
-    const id = createTab('ron://home', true)
-    try {
-      await window.electron?.tabs.create('ron://home', id)
-      await window.electron?.tabs.switch(id)
-    } catch (e) {
-      console.error('Failed to create tab', e)
-    }
+    await openNewHomeTab()
   }
 
   const select = async (id: string) => {

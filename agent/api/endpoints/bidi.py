@@ -9,7 +9,6 @@ passed in ``tools``.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from typing import Any, Literal
@@ -49,7 +48,7 @@ def live_model(model: str, voice: str) -> GoogleGeminiLiveModel:
 
 
 async def _read_frame(websocket: WebSocket) -> Any:
-    return json.loads(await asyncio.wait_for(websocket.receive_text(), 15))
+    return json.loads(await websocket.receive_text())
 
 
 async def _handshake(websocket: WebSocket) -> tuple[str, list[dict[str, Any]]]:
@@ -109,12 +108,7 @@ async def bidi(
     agent = None
     end_reason = "the Live socket closed"
     try:
-        try:
-            context, pending = await _handshake(websocket)
-        except (TimeoutError, asyncio.TimeoutError):
-            await _send(websocket, {"type": "error", "code": "handshake_timeout", "message": "Live handshake timed out."})
-            await websocket.close(code=1008)
-            return
+        context, pending = await _handshake(websocket)
         agent, prefix = create_live_agent(
             live_model(model, voice), user_id or "default", agent_scope or "panel", browser,
             emit=_music_emitter(websocket), session_id=thread_id or None,

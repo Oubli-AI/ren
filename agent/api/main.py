@@ -31,6 +31,7 @@ from agent.api.endpoints import music
 from agent.api.endpoints import context as context_endpoints
 from agent.api.endpoints import build as build_endpoints
 from agent.api.endpoints import deep_research as deep_research_endpoints
+from agent.api.endpoints import mcp_apps as mcp_apps_endpoints
 from agent.api.core.harness_agents import harness_a2a_host
 from agent.api.core import ren_mcp
 from agent.api.core.teaching import get_teaching_service, mcp_app as skills_mcp_app
@@ -189,6 +190,8 @@ app.include_router(context_endpoints.router, tags=["context"])
 app.include_router(build_endpoints.router, tags=["build"])
 # Deep Research formation status, background runs, and SSE stream; loopback-only.
 app.include_router(deep_research_endpoints.router, tags=["deep-research"])
+# MCP Apps host proxy (ui:// resource reads + iframe tool calls); loopback-only.
+app.include_router(mcp_apps_endpoints.router, tags=["mcp-apps"])
 app.mount("/skills/mcp", skills_mcp_app)
 # Ren desktop as an MCP server: its browser and its agent (core/ren_mcp.py); loopback-only like the rest of the API.
 ren_mcp_server = ren_mcp.create_ren_mcp(app)

@@ -425,7 +425,18 @@ async def _create_runtime_agent(*, user_id, session_id, selection, options, runt
     if service is not None:
         # The service's trigger is a native HookProvider; create_panel_agent recognises it among the
         # runtime hooks and does not add its own bare trigger.
-        runtime_options = {**runtime_options, "hooks": [*runtime_options.get("hooks", []), service.trigger(browser=browser)]}
+        runtime_options = {
+            **runtime_options,
+            "hooks": [
+                *runtime_options.get("hooks", []),
+                service.trigger(
+                    browser=browser,
+                    provider=selection.get("provider"),
+                    model_id=selection.get("model_id"),
+                    effort=selection.get("reasoning_effort"),
+                ),
+            ],
+        }
     if target.get("kind") == "specialist":
         return await _create_specialist_agent(user_id=user_id, session_id=session_id, agent_id=target["id"],
                                               selection=selection, options=options,
@@ -980,7 +991,7 @@ async def get_models() -> dict[str, Any]:
 
     if "perplexity" in ready:
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with httpx.AsyncClient(timeout=None) as client:
                 response = await client.get(
                     PERPLEXITY_MODELS_URL,
                     headers={"Authorization": f"Bearer {app_config.PERPLEXITY_API_KEY}"},
@@ -1151,7 +1162,7 @@ async def get_model_efforts(model_id: str, provider: str = "") -> dict[str, Any]
         if cached is not None:
             return {"model": model_id, "provider": "perplexity", "efforts": cached}
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(timeout=None) as client:
             results = await asyncio.gather(
                 *(_probe_effort(client, model_id, effort) for effort in REASONING_EFFORTS)
             )

@@ -425,10 +425,7 @@ class LiveMusicSession:
         self._closed.set()
         task, self._task = self._task, None
         try:
-            await asyncio.wait_for(task, 10)
-        except (asyncio.TimeoutError, TimeoutError):
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+            await task
         except Exception:
             pass
 
@@ -453,15 +450,13 @@ def owner_uuid(user_id: str) -> str:
 
 async def supabase_client() -> Any:
     """The official async Supabase client (service-role key), like ``harness_agents``."""
-    from supabase import acreate_client
-
-    from supabase import AsyncClientOptions
+    import httpx
+    from supabase import AsyncClientOptions, acreate_client
 
     url, key = os.getenv("SUPABASE_URL", ""), os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
     if not url or not key:
         raise RuntimeError("Saving music needs SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY on the Ren API host.")
-    # The default storage timeout is 20 s; a multi-minute WAV from the VPS needs the generation budget.
-    return await acreate_client(url, key, AsyncClientOptions(storage_client_timeout=int(config.MUSIC_GENERATION_TIMEOUT)))
+    return await acreate_client(url, key, AsyncClientOptions(httpx_client=httpx.AsyncClient(timeout=None)))
 
 
 def _is_not_found(error: Exception) -> bool:

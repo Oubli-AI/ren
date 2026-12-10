@@ -24,7 +24,7 @@ def native_sop_prompt(directory: Path, user_input: str = "", *, name: str = "wor
         command=sys.executable,
         args=["-m", "strands_agents_sops", "mcp", "--sop-paths", str(directory)],
     )
-    with MCPClient(lambda: stdio_client(parameters), startup_timeout=15) as client:
+    with MCPClient(lambda: stdio_client(parameters)) as client:
         result = client.get_prompt_sync(name, {"user_input": user_input})
         text = "\n".join(message.content.text for message in result.messages
                          if message.content.type == "text")

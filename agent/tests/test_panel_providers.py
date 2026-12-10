@@ -343,7 +343,6 @@ def test_config_schema_and_hosted_tool_separation(provider):
 
 
 def test_mistral_is_the_default_provider_and_nim_builds_the_sdk_openai_model(monkeypatch):
-    import httpx
     from strands.models.openai import OpenAIModel
 
     from agent.api.core import config as app_config
@@ -388,3 +387,49 @@ def test_gemini_4_hydrogen_is_gemini_default_text_model_and_live_stays_3_8_live(
     assert model.config["params"]["thinking_config"].thinking_level == "HIGH"
     with pytest.raises(ValueError, match="supported: low, medium, high"):
         panel_agent.build_model("gemini", "gemini-4-hydrogen", "minimal")
+
+
+def test_nim_catalogue_includes_requested_models_with_windows_vision_and_efforts(monkeypatch):
+    from strands.models.openai import OpenAIModel
+
+    from agent.api.core import context_windows, media_capabilities as caps
+
+    monkeypatch.setattr(app_config, "NVIDIA_NIM_API_KEY", "nvapi-offline-test")
+
+    expected = {
+        "moonshotai/kimi-k3.1-pro": (1_048_576, ("low", "high", "max")),
+        "thinkingmachines/inkling-2-mini": (1_000_000, ("none", "minimal", "low", "medium", "high", "xhigh", "max")),
+        "thinkingmachines/inkling-2-small": (1_000_000, ("none", "minimal", "low", "medium", "high", "xhigh", "max")),
+        "stepfun-ai/step-5-preview": (1_000_000, ()),
+        "nvidia/nemotron-3.5-super-vl-120b-a12b": (1_048_576, ("none", "low", "high")),
+    }
+
+    listed = panel_agent.list_provider_models("nim")
+    ids = [entry["id"] for entry in listed]
+    assert len(ids) == len(set(ids))
+    by_id = {entry["id"]: entry for entry in listed}
+
+    for model_id, (window, efforts) in expected.items():
+        assert model_id in by_id
+        assert by_id[model_id]["provider"] == "nim"
+        assert by_id[model_id]["owned_by"] == model_id.split("/", 1)[0]
+        assert panel_agent.infer_provider(model_id) == "nim"
+        assert context_windows.provider_context_window("nim", model_id) == window
+        assert panel_agent.NIM_REASONING_EFFORTS_BY_MODEL.get(model_id, ()) == efforts
+
+        cap = caps.media_capability("nim", model_id)
+        assert cap.known is True
+        assert cap.image is True
+        assert cap.tool_result_images is False
+        assert model_id in cap.source
+
+        model = panel_agent.build_model("nim", model_id, efforts[-1] if efforts else None)
+        assert type(model) is OpenAIModel
+        assert model.context_window_limit == window
+        assert model.model_info.capabilities.accepted_mime_types == ()
+
+        with pytest.raises(ValueError, match="does not accept reasoning_effort"):
+            panel_agent.build_model("nim", model_id, "unsupported-effort")
+
+    # Telnyx mixed-case Kimi K3.1 Pro still infers Telnyx when provider is omitted.
+    assert panel_agent.infer_provider("moonshotai/Kimi-K3.1-Pro") == "telnyx"

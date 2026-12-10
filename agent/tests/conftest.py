@@ -7,6 +7,9 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+# Load .env once up front so autouse isolation fixtures below always override developer env vars.
+import agent.api.core.config  # noqa: E402, F401
+
 
 @pytest.fixture(autouse=True)
 def _default_enable_perplexity_for_tests(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -59,3 +62,24 @@ def _no_telnyx_key_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
 def _every_chat_provider_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     """A developer's RON_CHAT_PROVIDERS allowlist (loaded from .env) must not change which providers tests see."""
     monkeypatch.delenv("RON_CHAT_PROVIDERS", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_strands_tools_mcp_by_default(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Offline tests must not dial external MCP servers, live HF buckets, or user connections unless explicitly configured."""
+    from agent.api.core import config as app_config
+    from agent.api.core import panel_storage
+
+    monkeypatch.setattr(app_config, "STRANDS_TOOLS_MCP_URL", "")
+    monkeypatch.setattr(app_config, "STRANDS_TOOLS_MCP_TOKEN", "")
+    monkeypatch.setattr(app_config, "TELNYX_MCP_AUTHORIZATION", "")
+    monkeypatch.setattr(app_config, "APIFY_TOKEN", None)
+    monkeypatch.setattr(app_config, "EXA_API_KEY", None)
+    monkeypatch.setattr(app_config, "BRIGHTDATA_API_KEY", None)
+    monkeypatch.setattr(app_config, "COMPUTER_MCP_URL", "")
+    monkeypatch.setattr(app_config, "CONNECTIONS_DIR", tmp_path_factory.getbasetemp() / "ron-connections")
+    monkeypatch.delenv("REN_HUB_URL", raising=False)
+    monkeypatch.delenv("RON_BRAVE_TOOLS", raising=False)
+    monkeypatch.setenv("PANEL_STORAGE", "memory")
+    monkeypatch.setattr(panel_storage, "_storage", None)
+    monkeypatch.setattr(app_config, "AGENT_SCHEDULES_ENABLED", False)

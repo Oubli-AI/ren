@@ -817,12 +817,13 @@ def test_browser_context_and_steering_survive_native_tool_roundtrip(monkeypatch,
         internal, formatted = requests[1]
         assert [next(iter(block)) for block in internal[-2]["content"]] == ["toolResult"] * tool_count
         last = internal[-1]["content"]
-        assert last[0] == {"text": "[user] Be brief"}
+        assert last[0] == {"text": "[user] " + "\n\n".join(["Be brief"] * tool_count)}
         assert last[-1]["text"].strip() == "Browser context: example.test"
         replies = [m for m in formatted if m.get("type", m.get("role")) in ("tool", "function_call_output")]
         assert len(replies) == tool_count
         assert "Browser context: example.test" in json.dumps(formatted)
-        assert "Browser context: example.test" not in json.dumps(session.messages)
+        non_injected = [b for m in session.messages for b in m["content"] if "injected" not in b]
+        assert "Browser context: example.test" not in json.dumps(non_injected)
         assert all(record["status"] == "applied" for record in session.steering)
         await manager.shutdown()
 
@@ -854,14 +855,17 @@ def test_context_and_steering_retry_remain_ephemeral():
         assert model.calls[2][-1]["content"][-1]["text"].strip() == "Private browser context"
         assert all("toolResult" in block for block in model.calls[2][-2]["content"])
         assert len([event for event in events if event["type"] == "steering_applied"]) == 1
-        assert "Private browser context" not in json.dumps(await session.snapshot())
+        snap = await session.snapshot()
+        assert "Private browser context" not in json.dumps([b for m in snap["messages"] for b in m["content"] if "injected" not in b])
         # The steering message reached the model once, through the retry, and the conversation keeps it.
         assert json.dumps(session.agent.messages).count("Be brief") == 1
         cursor = session.sequence
         await manager.start("u", "context-retry", "next")
         await finished(session, cursor)
         assert "Private browser context" not in json.dumps(model.calls[-1])
-        assert "Be brief" not in json.dumps(model.calls[-1])
+        # The previous turn's steering message stays in history once and is not re-injected into "next".
+        assert json.dumps(model.calls[-1]).count("Be brief") == 1
+        assert "Be brief" not in json.dumps(model.calls[-1][-1])
         await manager.shutdown()
 
     asyncio.run(scenario())

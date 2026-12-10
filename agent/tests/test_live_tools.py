@@ -28,6 +28,7 @@ def test_live_tools_are_native_and_exclude_tools_bidi_cannot_run():
     # register tools after the connection has declared its tools.
     for name in ("think", "ask_user", "tool_catalog", "mcp_client"):
         assert name not in names, name
+    assert "shell" in names
     # The Brave tools are off unless RON_BRAVE_TOOLS=1.
     assert not {name for name in names if name.startswith("brave_")}
     host = [value for value in tools if value.tool_name in

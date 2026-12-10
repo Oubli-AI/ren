@@ -89,7 +89,7 @@ const electronAPI = {
     setDrawerHeight: (height: number) => ipcRenderer.invoke('browser:set-drawer-height', height),
     setChromeHeight: (height: number) => ipcRenderer.invoke('browser:set-chrome-height', height),
     setSidebarWidth: (width: number) => ipcRenderer.invoke('browser:set-sidebar-width', width),
-    onChromeShortcut: (callback: (data: { shortcut: 'ask-ron' | 'search' | 'toggle-sidebar' | 'focus-url'; selectionText?: string; sourceUrl?: string }) => void) => {
+    onChromeShortcut: (callback: (data: { shortcut: 'ask-ron' | 'search' | 'toggle-sidebar' | 'focus-url' | 'new-tab'; selectionText?: string; sourceUrl?: string }) => void) => {
       const handler = (_: unknown, data: { shortcut: 'ask-ron' | 'search' | 'toggle-sidebar' | 'focus-url'; selectionText?: string; sourceUrl?: string }) => callback(data)
       ipcRenderer.on('chrome:shortcut', handler)
       return () => ipcRenderer.removeListener('chrome:shortcut', handler)
@@ -218,6 +218,10 @@ const electronAPI = {
     goBack: () => ipcRenderer.invoke('browser:go-back'),
     goForward: () => ipcRenderer.invoke('browser:go-forward'),
     reload: () => ipcRenderer.invoke('browser:reload'),
+  },
+
+  mcpApps: {
+    sandboxOrigin: (): Promise<string> => ipcRenderer.invoke('mcp-apps:sandbox-origin'),
   },
 }
 

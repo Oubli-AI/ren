@@ -298,4 +298,4 @@ def test_the_live_agent_keeps_its_prompt_without_the_workspace_tools():
     for browser in ('user', 'cloud'):
         live = chat.live_system_prompt(browser)
         assert '## Documents and projects' not in live and 'add_document_to_project' not in live
-        assert '## Documents and projects' not in chat.system_prompt_for('openai', browser=browser)
+        assert '## Documents and projects' not in chat.system_prompt_for(browser=browser)

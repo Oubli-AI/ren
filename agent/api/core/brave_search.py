@@ -38,7 +38,7 @@ from pydantic import BaseModel, Field
 
 from agent.api.core import config as app_config
 from agent.api.core.config import (
-    BRAVE_ANSWERS_API_KEY, BRAVE_ANSWERS_MODEL, BRAVE_ANSWERS_RPS, BRAVE_ANSWERS_TIMEOUT, BRAVE_ASSIST_RPS,
+    BRAVE_ANSWERS_API_KEY, BRAVE_ANSWERS_MODEL, BRAVE_ANSWERS_RPS, BRAVE_ASSIST_RPS,
     BRAVE_SEARCH_API_KEY, BRAVE_SEARCH_BASE_URL, BRAVE_SEARCH_RPS, BRAVE_SPELLCHECK_API_KEY, BRAVE_SUGGEST_API_KEY,
 )
 
@@ -418,7 +418,7 @@ class BraveClient:
         base_url: str = BRAVE_SEARCH_BASE_URL,
         limiter: RateLimiter | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
-        timeout: float = 15.0,
+        timeout: float | None = None,
         suggest_api_key: str | None = _UNSET,
         spellcheck_api_key: str | None = _UNSET,
         assist_limiter: RateLimiter | None = None,
@@ -653,7 +653,7 @@ class BraveAnswersClient:
 
     def __init__(self, api_key: str | None = BRAVE_ANSWERS_API_KEY, *, base_url: str = BRAVE_SEARCH_BASE_URL,
                  limiter: RateLimiter | None = None, transport: httpx.AsyncBaseTransport | None = None,
-                 timeout: float = BRAVE_ANSWERS_TIMEOUT, model: AnswersModel = BRAVE_ANSWERS_MODEL):  # type: ignore[assignment]
+                 timeout: float | None = None, model: AnswersModel = BRAVE_ANSWERS_MODEL):  # type: ignore[assignment]
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
         self.limiter = limiter or RateLimiter(BRAVE_ANSWERS_RPS)

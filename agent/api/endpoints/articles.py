@@ -1,4 +1,3 @@
-import asyncio
 import json
 
 import httpx
@@ -10,8 +9,6 @@ from agent.api.core.articles import ArticleUnavailableError, extract_article
 from agent.api.core.video_summary import extract_youtube_id, stream_video_writeup
 
 router = APIRouter()
-_slots = asyncio.Semaphore(6)
-_video_slots = asyncio.Semaphore(4)
 
 
 class ArticleRequest(BaseModel):
@@ -29,8 +26,7 @@ class VideoSummaryRequest(BaseModel):
 @router.post("/articles/extract")
 async def extract(request: ArticleRequest):
     try:
-        async with asyncio.timeout(25), _slots:
-            return await extract_article(request.url)
+        return await extract_article(request.url)
     except ArticleUnavailableError as error:
         if error.reason == "paywalled":
             raise HTTPException(422, "This publisher locks the full article behind a subscription. Use the preview or open the original.") from error
@@ -48,15 +44,14 @@ async def video_summary(request: VideoSummaryRequest):
 
     async def event_stream():
         try:
-            async with asyncio.timeout(45), _video_slots:
-                async for payload in stream_video_writeup(
-                    request.url,
-                    title=request.title,
-                    channel=request.channel,
-                    description=request.description,
-                    snippets=request.snippets,
-                ):
-                    yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+            async for payload in stream_video_writeup(
+                request.url,
+                title=request.title,
+                channel=request.channel,
+                description=request.description,
+                snippets=request.snippets,
+            ):
+                yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
         except Exception as error:
             err_payload = {"type": "error", "message": str(error) or "Video writeup unavailable."}
             yield f"data: {json.dumps(err_payload, ensure_ascii=False)}\n\n"

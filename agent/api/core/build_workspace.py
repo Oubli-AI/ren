@@ -50,7 +50,6 @@ MAX_ENV_BYTES = 256 * 1024
 #: Mode of a file the workbench creates (an overwrite keeps the file's own mode).
 NEW_FILE_MODE = 0o644
 #: Each git subprocess is killed after this many seconds.
-GIT_TIMEOUT_SECONDS = 10.0
 #: A workspace id: the first 32 hex digits of sha256(user_id \n session_id).
 WORKSPACE_ID = re.compile(r"[0-9a-f]{32}")
 
@@ -469,7 +468,7 @@ def preview_media_type(path: Path) -> str | None:
 # --- Git ----------------------------------------------------------------------------------------------------------
 
 class GitTimeout(RuntimeError):
-    """A git subprocess outlived :data:`GIT_TIMEOUT_SECONDS` and was killed."""
+    """Kept for caller compatibility."""
 
 
 #: Read-only queries never run repository-configured programs and keep machine-readable output.
@@ -491,20 +490,18 @@ def _git_env(base: str) -> dict[str, str]:
 
 
 async def _git(base: str, *args: str) -> tuple[int, bytes]:
-    """Run git in ``base`` (no shell, stdin closed); raises :class:`GitTimeout`, or FileNotFoundError without git."""
+    """Run git in ``base`` (no shell, stdin closed); raises FileNotFoundError without git."""
     process = await asyncio.create_subprocess_exec(
         "git", *_GIT_CONFIG, *args, cwd=base, env=_git_env(base),
         stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
     try:
-        stdout, stderr = await asyncio.wait_for(process.communicate(), GIT_TIMEOUT_SECONDS)
-    except BaseException as exc:
+        stdout, stderr = await process.communicate()
+    except BaseException:
         if process.returncode is None:
             with contextlib.suppress(ProcessLookupError):
                 process.kill()
             await process.wait()
-        if isinstance(exc, TimeoutError):
-            raise GitTimeout(f"git {args[0]} did not finish within {GIT_TIMEOUT_SECONDS:g} seconds") from exc
         raise
     code = process.returncode if process.returncode is not None else -1
     if code != 0:

@@ -143,7 +143,8 @@ def build_live_tools(
     from agent.api.core.a2a_tools import a2a_tools
     from agent.api.core.harness_agents import create_harness_tools
     from agent.api.core.music_generation import music_generation_tools
-    from agent.api.core.connections import connection_tools
+    from agent.api.core.connections import connection_clients
+    from agent.api.core.mcp_apps import mcp_app_clients
     from agent.api.core.ren_mcp import local_computer_clients
 
     tools = [
@@ -154,11 +155,10 @@ def build_live_tools(
         *create_harness_tools(user_id),
         *music_generation_tools(user_id),
         *deep_research_tools(user_id=user_id),
-        *connection_tools(user_id),
     ]
     from agent.api.core.web_tools import hosted_web_clients
 
-    return [*tools, *hosted_web_clients(), *local_computer_clients()]
+    return [*tools, *hosted_web_clients(), *connection_clients(user_id), *mcp_app_clients(), *local_computer_clients()]
 
 
 def live_music_tools(emit: Callable[[dict[str, Any]], Awaitable[None]] | None, user_id: str = "default") -> tuple[list[AgentTool], str, Any]:
@@ -228,7 +228,13 @@ def create_live_agent(
         if service is not None and service.config.enabled:
             from agent.api.core.tool_observation import ToolObservation
 
-            hooks.extend([ToolObservation(), service.trigger(browser=browser, user_id=user_id, session_id=session_id)])
+            hooks.extend([
+                ToolObservation(),
+                service.trigger(
+                    browser=browser, user_id=user_id, session_id=session_id,
+                    provider="gemini", model_id=config.GEMINI_DEFAULT_MODEL,
+                ),
+            ])
     else:
         session_kwargs = {"agent_id": live_id}
     if hooks:

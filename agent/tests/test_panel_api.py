@@ -78,8 +78,10 @@ def test_article_reaches_native_model_and_restored_history(monkeypatch, destinat
         article = {'id': 'article-1', 'title': 'Reference', 'url': 'https://example.com/story',
                    'source': 'example.com', 'text': 'Important content beyond the headline.', 'status': 'extracted'}
         async with offline_api(monkeypatch, model=model) as (client, manager, builds, agents, shell, threads):
+            from agent.api.core import panel_agent
             monkeypatch.setattr(chat, 'infer_provider', lambda _: 'openai')
             monkeypatch.setattr(chat, 'provider_default_model', lambda _: 'offline')
+            monkeypatch.setattr(panel_agent, 'provider_default_model', lambda _: 'offline')
             if destination == 'build':
                 # The Build Agent is its own create_harness agent (core/build_agent.py), built for real on this model.
                 from agent.api.core import panel_storage
@@ -142,9 +144,13 @@ async def offline_api(monkeypatch, *, model=None, tools=(), hooks=(), history_li
     manager = PanelRuntimeManager(factory=chat._create_runtime_agent,
                                   storage_factory=lambda user: users.setdefault(user, InMemoryStorage()),
                                   history_limit=history_limit, shutdown_timeout=0.05)
+    from agent.api.core import panel_agent
     monkeypatch.setattr(chat, "create_panel_agent", construct)
     monkeypatch.setattr(chat, "provider_api_key", lambda _: "offline-key-guard")
     monkeypatch.setattr(chat, "configured_providers", lambda: ["openai"])
+    monkeypatch.setattr(panel_agent, "configured_providers", lambda: ["openai"])
+    monkeypatch.setattr(panel_agent, "provider_api_key", lambda _: "offline-key-guard")
+    monkeypatch.setattr(panel_agent, "build_model", lambda *_, **__: model)
     monkeypatch.setattr(chat, "create_runtime_manager", lambda: manager)
     monkeypatch.delenv("PANEL_A2A_ENABLED", raising=False)
     async with app.router.lifespan_context(app):
@@ -168,12 +174,12 @@ def test_native_chat_snapshot_replay_context_and_configuration(monkeypatch):
             assert snap["replay_after"] == snap["sequence"]
             assert snap["input"] is None
             assert snap["selection"] == {"provider": "openai", "model_id": "offline", "reasoning_effort": None, "browser": "user"}
-            # Browser context reaches the MODEL (ephemeral input middleware) but never
-            # message history: the persisted/hydrated user turn is just the user's text.
+            # Browser context reaches the MODEL via native Strands ContextInjector (an `injected`
+            # block with source "ron:request-context"), never as a user text block.
             assert "https://first.test" in json.dumps(model.calls[0])
             assert [b["text"] for m in snap["messages"] if m["role"] == "user" for b in m["content"] if "text" in b] == ["first"]
-            assert "Browser context" not in json.dumps(snap["messages"])
-            assert "Browser context" not in json.dumps(agents[0].messages)
+            non_injected = [b for m in snap["messages"] for b in m["content"] if "injected" not in b]
+            assert "Browser context" not in json.dumps(non_injected)
             assert snap["steering"] == []
             second = events(await client.post("/chat", json={**body, "message": "second",
                                                            "browser_context": {"url": "https://second.test"}}))
@@ -181,7 +187,7 @@ def test_native_chat_snapshot_replay_context_and_configuration(monkeypatch):
             assert first[0]["run_id"] != second[0]["run_id"]
             assert "https://second.test" in json.dumps(model.calls[-1])
             assert "https://first.test" not in json.dumps(model.calls[-1])  # not carried across runs
-            assert "Browser context" not in json.dumps(agents[0].messages)
+            assert "Browser context" not in json.dumps([b for m in agents[0].messages for b in m["content"] if "injected" not in b])
             assert len(builds) == len(agents) == 1
             assert builds[0]["options"] == {"context": "auto", "tool_execution": "concurrent",
                                             "checkpointing": False, "background": True, "goal": ""}
@@ -225,8 +231,8 @@ def test_live_handoff_reaches_native_input_without_becoming_history_or_tools(mon
             assert "cobalt reference" in injected["content"][-1]["text"]
             assert not any("toolUse" in block for message in model.calls[0] for block in message["content"])
             snapshot = (await client.get("/sessions/live-handoff?user_id=alice")).json()
-            assert "cobalt reference" not in json.dumps(snapshot["messages"])
-            assert "cobalt reference" not in json.dumps(agents[0].messages)
+            assert "cobalt reference" not in json.dumps([b for m in snapshot["messages"] for b in m["content"] if "injected" not in b])
+            assert "cobalt reference" not in json.dumps([b for m in agents[0].messages for b in m["content"] if "injected" not in b])
             request.pop("browser_context")
             await client.post("/chat", json={**request, "message": "Next request"})
             assert "cobalt reference" not in json.dumps(model.calls[-1])

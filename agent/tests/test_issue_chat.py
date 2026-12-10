@@ -204,9 +204,12 @@ def test_issue_chat_streams_its_own_harness_agent_with_the_callers_access(monkey
             assert builds == [], "create_panel_agent is not used for the issue destination"
             assert len(harness_calls) == 1
             call = harness_calls[0]
-            assert call["builtin_tools"] == [] and call["builtin_plugins"] == ["todos"]
+            from strands.vended_plugins.todos import Todos
+
+            assert call["builtin_tools"] == [] and call["builtin_plugins"] == []
+            assert any(isinstance(plugin, Todos) for plugin in call["plugins"])
             assert call["skills"] is False and call["session"] is False and call["mcp_servers"] is None
-            assert isinstance(call["memory"], MemoryManager) and call["interventions"] is None
+            assert isinstance(call["memory"], MemoryManager) and len(call["interventions"]) == 1
             assert call["background_tasks"] == {
                 "always": ["*"],
                 "wait_for_completion": True,
@@ -221,7 +224,7 @@ def test_issue_chat_streams_its_own_harness_agent_with_the_callers_access(monkey
                     "save_work_product", "add_workflow_to_description", "read_comments", "add_comment",
                     "http_request", "understand_media",
                     "render_ui", "render_workflow", "list_learned_skills",
-                    "use_skill", "search_memory", "todo_write", "strands_manage_background_task"} <= registered
+                    "use_skill", "search_memory", "todo_write", "manage_background_task"} <= registered
             assert not registered & FORBIDDEN_TOOLS, registered & FORBIDDEN_TOOLS
             from strands_harness import HARNESS_CONTRACT
 

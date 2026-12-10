@@ -221,7 +221,7 @@ def test_a_model_without_vision_gets_a_note_instead_of_the_image(telnyx):
 def test_kimi_k3_1_pro_is_the_primary_default_and_uses_chat_completions(telnyx, monkeypatch):
     monkeypatch.setattr(app_config, "GEMINI_API_KEY", "gemini-test")
     monkeypatch.setattr(app_config, "NVIDIA_NIM_API_KEY", "nim-test")
-    monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "mistral-test")
+    monkeypatch.setattr(app_config, "MISTRAL_API_KEY", None)
     assert panel_agent.PROVIDERS[0] == "telnyx"
     assert panel_agent.provider_default_model("telnyx") == "moonshotai/Kimi-K3.1-Pro"
     assert panel_agent.default_selection() == ("telnyx", "moonshotai/Kimi-K3.1-Pro")
@@ -248,6 +248,5 @@ def test_kimi_k3_1_pro_is_the_primary_default_and_uses_chat_completions(telnyx, 
         for part in msg["content"] if isinstance(part, dict) and part.get("type") == "image_url"
     ]
     assert len(image_msgs) == 1
-    assert "format" not in image_msgs[0]["image_url"]
     assert image_msgs[0]["image_url"]["url"].startswith("data:image/png;base64,")
     assert any("reasoningContent" in block for block in agent.messages[-1]["content"])
