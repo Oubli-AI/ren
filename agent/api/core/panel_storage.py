@@ -28,7 +28,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, TypeVar
 
-from strands.session import SnapshotSessionManager
 from strands.storage import InMemoryStorage, LocalFileStorage, Storage
 from strands.storage.search import KeywordSearchStrategy, SearchStrategy
 from strands.storage.search.bm25 import Bm25SearchStrategy
@@ -556,15 +555,3 @@ def get_user_session_storage(user_id: str) -> Storage:
 def thread_agent_id(user_id: str) -> str:
     """The one native ``agent_id`` every Ron agent uses for a user's threads."""
     return "panel-" + hashlib.sha256(user_id.encode()).hexdigest()[:32]
-
-
-class ThreadSessionManager(SnapshotSessionManager):
-    """``SnapshotSessionManager`` for a thread shared by Chat ``Agent`` and Live ``BidiAgent``."""
-
-    def _capture(self, agent: Any) -> Any:
-        return agent.take_snapshot(preset="session")
-
-
-def thread_session_manager(user_id: str, session_id: str, **kwargs: Any) -> ThreadSessionManager:
-    """The native session manager for one of this user's threads (same key for every agent kind)."""
-    return ThreadSessionManager(session_id, storage=get_user_session_storage(user_id), **kwargs)

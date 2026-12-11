@@ -137,7 +137,7 @@ def create_harness(
 6. **`session`** (`options.py:138-160`, `agent.py:482-490`):
    - `session=True` (default): sets `session_dir = ./.agent/sessions` (used for `ContextOffloader` storage), no `SnapshotSessionManager` unless `"id"` is given.
    - `session="my-id"` or `{"id": "my-id", "dir": "..."}`: creates `SnapshotSessionManager(session_id=..., storage=FileStorage(session_dir), save_latest_on="trigger")` unless `session_manager` was passed directly in `agent_kwargs`.
-   - `session=False`: disables local `.agent/sessions` directory. Pass `session=False` + `session_manager=...` in `agent_kwargs` when using Ren's user/issue `SnapshotSessionManager` / `ThreadSessionManager`.
+   - `session=False`: disables local `.agent/sessions` directory. Pass `session=False` + `session_manager=...` in `agent_kwargs` when using Ren's user/issue `SnapshotSessionManager`.
 7. **`context_manager`** (`options.py:187-206`, `agent.py:492-511`):
    - `"auto"` (default) or `True`: attaches `ContextManager(mode="auto")` + `ContextOffloader(storage=FileStorage(offload_dir))` (unless consumer already passed `conversation_manager` or a `ContextOffloader` in `plugins`).
    - `"agentic"`: attaches `ContextManager(mode="agentic")` + `ContextOffloader`.
@@ -446,7 +446,7 @@ BackgroundTaskStatus = Literal[
 ### 5.2 How ANY of Ren's Agents Invokes Deep Research Asynchronously & Checks Status
 
 Ren has five agent surfaces:
-1. **Agent Panel Chat (`Agent` in `PanelRuntimeManager`)** — `background_tasks.wait_for_completion=True` per turn; session restored across turns via `ThreadSessionManager`.
+1. **Agent Panel Chat (`Agent` in `PanelRuntimeManager`)** — `background_tasks.wait_for_completion=True` per turn; session restored across turns via `SnapshotSessionManager`.
 2. **Gemini Live Voice (`BidiAgent` in `endpoints/bidi.py` + `live_tools.py`)** — native `BidiAgent` (supports `@tool` / `AgentTool`, does NOT support `_BackgroundTasks` plugin).
 3. **Issue Agents (`create_harness` in `issue_agents.py`)** — runs both via `IssueAgentRuntime` (A2A) and `PanelRuntimeManager` (`create_issue_chat_agent`), with `background_tasks={"agentic": ["*"], "wait_for_completion": True}`.
 4. **Project Agents (`Agent` in `project_agent.py`)** — constructed per request inside `PanelRuntimeManager`.

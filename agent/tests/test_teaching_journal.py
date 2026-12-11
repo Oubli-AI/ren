@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 from agent.api.core.teaching_journal import (
-    LessonWorkspacePolicy,
     create_copy_tool,
     create_lesson_journal,
     lesson_workspace,
@@ -88,41 +87,6 @@ async def test_copy_into_lesson_only_writes_inside_workspace_and_never_touches_s
         await copy(source_path=str(tmp_path / "missing"), destination="m.md")
     with pytest.raises(ValueError):
         await copy(source_path=str(workspace / "skills" / "skill.md"), destination="copy2.md")
-
-
-def test_workspace_policy_confines_editor_writes_and_denies_unconfinable_tools(tmp_path):
-    workspace = tmp_path / "lesson"
-    policy = LessonWorkspacePolicy(workspace, lesson_tools={"journal", "copy_into_lesson", "finish_observation"})
-    assert policy.decision("journal", {"action": "write"}) is None
-    assert policy.decision("http_request", {"url": "https://example.com"}) is None
-    assert policy.decision("user_browser_click", {"selector": "a"}) is None
-    assert policy.decision("editor", {"command": "view", "path": "/etc/hosts"}) is None
-    assert policy.decision("editor", {"command": "create", "path": str(workspace / "tool.py")}) is None
-    for command in ("create", "str_replace", "pattern_replace", "insert", "undo_edit"):
-        assert policy.decision("editor", {"command": command, "path": str(tmp_path / "existing.py")}), command
-        assert policy.decision("editor", {"command": command, "path": str(workspace / ".." / "x.py")}), command
-    assert policy.decision("editor", {"command": "create"}), "missing path is denied"
-    for name in ("shell", "environment", "mcp_client"):
-        assert "without a sandbox" in policy.decision(name, {"command": "ls"})
-
-
-def test_workspace_policy_cancels_through_native_before_tool_call_event(tmp_path):
-    from strands.hooks import BeforeToolCallEvent, HookRegistry
-
-    workspace = tmp_path / "lesson"
-    policy = LessonWorkspacePolicy(workspace, lesson_tools={"journal"})
-    registry = HookRegistry()
-    registry.add_hook(policy)
-    agent = object()
-    denied = BeforeToolCallEvent(agent=agent, selected_tool=None, invocation_state={},
-                                 tool_use={"toolUseId": "1", "name": "shell", "input": {"command": "rm -rf /"}})
-    registry.invoke_callbacks(denied)
-    assert isinstance(denied.cancel_tool, str) and "shell" in denied.cancel_tool
-    allowed = BeforeToolCallEvent(agent=agent, selected_tool=None, invocation_state={},
-                                  tool_use={"toolUseId": "2", "name": "journal", "input": {"action": "list"}})
-    registry.invoke_callbacks(allowed)
-    assert allowed.cancel_tool is False
-    assert policy.denied == [("shell", denied.cancel_tool)]
 
 
 def test_lesson_workspace_is_under_teaching_root():

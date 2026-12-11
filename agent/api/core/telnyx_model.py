@@ -5,7 +5,7 @@ Telnyx serves OpenAI-compatible endpoints under ``https://api.telnyx.com/v2/ai/o
   https://developers.telnyx.com/api-reference/openai-chat/create-an-openai-compatible-response).
 - ``moonshotai/Kimi-K3.1-Pro`` (``TELNYX_CHAT_COMPLETIONS_MODELS``) serves ``POST /chat/completions`` only
   (``POST /responses`` returns ``422 {"code": "10027", "detail": "Error code: 404"}``, verified live 2026-11-14), on
-  ``RonNIMModel`` (``OpenAIModel`` with the same two Chat Completions refusals as NIM).
+  the SDK's ``OpenAIModel``.
 
 Pictures a model can't read: ``panel_agent.build_model`` sets ``model_info.capabilities.accepted_mime_types`` from
 Telnyx's ``is_vision_supported`` catalogue flag (``media_capabilities``), and Strands sends them as a text note.

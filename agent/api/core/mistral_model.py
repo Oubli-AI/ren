@@ -5,9 +5,9 @@ routing, and ``ThinkChunk`` handling while keeping only verified SDK gaps:
 
 1. **Pooled ``Mistral`` client reuse**: avoids constructing a fresh ``Mistral`` client and hook
    stack on every turn (backed by ``shared_http_client()`` from ``provider_clients.py``).
-2. **``reasoning_effort`` + ``ThinkChunk.signature``**: forwards ``reasoning_effort`` (with a
-   ``BeforeRequestHook`` for ``max``, which ``mistralai==2.10.1``'s literal enum omits) and
-   preserves ``ThinkChunk.signature`` on multi-turn replay.
+2. **``reasoning_effort`` + ``ThinkChunk.signature``**: forwards native SDK ``reasoning_effort``
+   values (``none|minimal|low|medium|high|xhigh``) and preserves ``ThinkChunk.signature`` on
+   multi-turn replay.
 3. **Index-based ``ToolCall`` stream assembly**: Strands 1.68.0 groups tool deltas by ``tool_call.id``
    (``strands/models/mistral.py:600``), which merges continuation fragments whose omitted ``id``
    defaults to ``"null"``. ``_ToolCallAssembler`` correlates fragments by ``index`` and refuses to
@@ -24,9 +24,7 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any, TypeVar, cast
 
-import httpx
 from mistralai.client import Mistral
-from mistralai.client._hooks.types import BeforeRequestContext, BeforeRequestHook
 from mistralai.client.errors import MistralError
 from pydantic import BaseModel
 from strands.agent.agent_metadata import AgentMetadata
@@ -44,7 +42,7 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
 _SDK_MISTRAL = Mistral
-SDK_REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")
+#: The installed SDK's default for an omitted ``ToolCall.id`` (``mistralai/client/models/toolcall.py``).
 SDK_MISSING_TOOL_CALL_ID = "null"
 THROTTLE_STATUS_CODES = frozenset({429, 503})
 
@@ -124,34 +122,6 @@ class _ToolCallAssembler:
         return out
 
 
-class _MistralReasoningEffortHook(BeforeRequestHook):
-    """Re-insert a ``reasoning_effort`` value omitted by ``mistralai==2.10.1``'s literal enum (``max``)."""
-
-    def __init__(self, effort: str) -> None:
-        self.effort = effort
-
-    def before_request(self, hook_ctx: BeforeRequestContext, request: httpx.Request) -> httpx.Request:
-        if hook_ctx.operation_id not in ("chat_completion_v1_chat_completions_post", "stream_chat"):
-            if not request.url.path.endswith("/v1/chat/completions"):
-                return request
-        try:
-            body = json.loads(request.content or b"{}")
-        except ValueError:
-            return request
-        if body.get("reasoning_effort") == self.effort:
-            return request
-        body["reasoning_effort"] = self.effort
-        headers = dict(request.headers)
-        headers.pop("content-length", None)
-        return httpx.Request(
-            request.method,
-            request.url,
-            headers=headers,
-            content=json.dumps(body, separators=(",", ":")).encode("utf-8"),
-            extensions=request.extensions,
-        )
-
-
 def _piece_parts(content: Any) -> list[tuple[str, str, str | None]]:
     """Extract ``(kind, text, signature)`` tuples from Mistral string or ThinkChunk/TextChunk content."""
     if isinstance(content, str):
@@ -184,23 +154,15 @@ class RonMistralModel(MistralModel):
         self.reasoning_effort = reasoning_effort
         self._pooled_client: Mistral | None = None
 
-    def _build_client(self) -> Mistral:
-        client = Mistral(**self.client_args)
-        if self.reasoning_effort and self.reasoning_effort not in SDK_REASONING_EFFORTS:
-            client.sdk_configuration.__dict__["_hooks"].register_before_request_hook(
-                _MistralReasoningEffortHook(self.reasoning_effort)
-            )
-        return client
-
     @asynccontextmanager
     async def _get_client(self) -> AsyncIterator[Any]:
         """Reuse one ``Mistral`` client across turns when backed by a caller-supplied ``async_client``."""
         if Mistral is _SDK_MISTRAL and self.client_args.get("async_client") is not None:
             if self._pooled_client is None:
-                self._pooled_client = self._build_client()
+                self._pooled_client = Mistral(**self.client_args)
             yield self._pooled_client
             return
-        async with self._build_client() as client:
+        async with Mistral(**self.client_args) as client:
             yield client
 
     @override
@@ -233,7 +195,6 @@ class RonMistralModel(MistralModel):
                     if sig:
                         chunk["signature"] = sig
         return formatted
-
     @override
     def format_request(
         self,
@@ -350,6 +311,12 @@ class RonMistralModel(MistralModel):
     async def structured_output(
         self, output_model: type[T], prompt: Messages, system_prompt: str | None = None, **kwargs: Any
     ) -> AsyncGenerator[dict[str, T | Any], None]:
+        """Vended ``structured_output`` over Ron's client and tool-call validation.
+
+        The inherited implementation trusts the first tool call's arguments. This keeps its request
+        shape (``tool_choice="any"``, ``parallel_tool_calls=False``) and goes through
+        ``_ToolCallAssembler`` instead.
+        """
         tool_spec: ToolSpec = {
             "name": f"extract_{output_model.__name__.lower()}",
             "description": f"Extract structured data in the format of {output_model.__name__}",

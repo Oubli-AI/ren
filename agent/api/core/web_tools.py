@@ -19,7 +19,7 @@ from typing import Any
 from collections.abc import Callable
 
 from strands import tool
-from strands.tools.mcp import MCPClient, ToolFilters
+from strands.tools.mcp import MCPClient
 from strands.tools.mcp.mcp_tasks import DEFAULT_TASK_CONFIG
 from strands.types.tools import AgentTool
 
@@ -186,7 +186,7 @@ def close_pooled_web_clients() -> None:
             pass
 
 
-def hosted_web_clients(left_out: ToolFilters | None = None) -> list[MCPClient]:
+def hosted_web_clients() -> list[MCPClient]:
     """Apify's core tools (``APIFY_CORE_TOOLS``) and Firecrawl as pooled ``MCPClient``s.
 
     Uses Strands' native ``auto_reconnect=True``, ``continue_on_error=True``, and consumer
@@ -194,14 +194,11 @@ def hosted_web_clients(left_out: ToolFilters | None = None) -> list[MCPClient]:
     tool lists instead of repeating remote ``initialize`` + ``tools/list`` handshakes per turn.
     """
     clients: list[MCPClient] = []
-    rejected_list = list(left_out["rejected"]) if left_out and "rejected" in left_out else []
-    rejected: ToolFilters = {"rejected": rejected_list} if rejected_list else {}
-    rejected_key = tuple(str(item) for item in rejected_list)
     if app_config.APIFY_TOKEN and app_config.APIFY_MCP_URL:
         apify_url = str(app_config.APIFY_MCP_URL)
         apify_token = str(app_config.APIFY_TOKEN)
         clients.append(_pooled_mcp_client(
-            ("apify", apify_url, apify_token, rejected_key),
+            ("apify", apify_url, apify_token),
             lambda: MCPClient(
                 url=apify_url,
                 headers={"Authorization": f"Bearer {apify_token}"},
@@ -209,14 +206,14 @@ def hosted_web_clients(left_out: ToolFilters | None = None) -> list[MCPClient]:
                 tasks_config=DEFAULT_TASK_CONFIG,
                 continue_on_error=True,
                 auto_reconnect=True,
-                tool_filters={"allowed": list(APIFY_CORE_TOOLS), **rejected},
+                tool_filters={"allowed": list(APIFY_CORE_TOOLS)},
             ),
         ))
     if app_config.FIRECRAWL_MCP:
         fc_url = str(app_config.FIRECRAWL_MCP_URL)
         fc_dir = str(app_config.FIRECRAWL_OAUTH_DIR)
         clients.append(_pooled_mcp_client(
-            ("firecrawl", fc_url, fc_dir, rejected_key),
+            ("firecrawl", fc_url, fc_dir),
             lambda: MCPClient(
                 url=fc_url,
                 auth_provider=_firecrawl_oauth(),
@@ -224,7 +221,6 @@ def hosted_web_clients(left_out: ToolFilters | None = None) -> list[MCPClient]:
                 tasks_config=DEFAULT_TASK_CONFIG,
                 continue_on_error=True,
                 auto_reconnect=True,
-                tool_filters=rejected,
             ),
         ))
     return clients

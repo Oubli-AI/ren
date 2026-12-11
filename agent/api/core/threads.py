@@ -1,9 +1,11 @@
 """Threads: the Supabase read model of a user's native Strands sessions.
 
-The source of truth is the SDK snapshot (``ThreadSessionManager``). This module projects
-``agent.messages`` into ``public.threads`` / ``public.thread_messages`` asynchronously off the
-chat hot path, using incremental append-only inserts when earlier messages are unchanged and
-falling back to a writer-preserving full sync after compaction or takeover.
+The source of truth is the SDK snapshot (``SnapshotSessionManager`` under the user's storage). This
+module projects ``agent.messages`` into ``public.threads`` / ``public.thread_messages``
+(``supabase/migrations/014_threads.sql``) asynchronously off the chat hot path, using incremental
+append-only inserts when earlier messages are unchanged and falling back to a writer-preserving full
+sync after compaction or takeover so both Chat ``Agent`` and Live ``BidiAgent`` land in the same
+thread. Guests (non-UUID ``user_id``) are never projected: Supabase RLS keys rows by ``auth.users``.
 """
 
 from __future__ import annotations

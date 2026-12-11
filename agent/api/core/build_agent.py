@@ -4,14 +4,13 @@
 fallback: a failed call reaches the runtime's respawn, as on every other destination.
 
 **Agent.** ``create_harness`` with the choices ``create_issue_chat_agent`` documents for a multi-tenant host:
-``builtin_tools=[]`` (the harness ``shell``/``read``/``write``/``edit`` run in ``agent.sandbox``, whose local
-default is the API process's cwd, i.e. this repository), ``builtin_plugins=["todos"]`` (``todo_write``, the Plan
+the harness's own ``shell``/``read``/``write``/``edit`` (Strands' sandbox-routed file system tools, which take
+absolute paths; the prompt names the session's workspace), ``Todos()`` (``todo_write``, the Plan
 pane), ``skills=False``, ``memory`` every agent's (``dreaming.agent_memory``: the second brain and this agent's
-journal, folder ``build``), ``session=False`` (the runtime's ``ThreadSessionManager`` arrives in
+journal, folder ``build``), ``session=False`` (the runtime's ``SnapshotSessionManager`` arrives in
 ``agent_kwargs``), ``mcp_servers=None``, ``caching=False`` (pre-built models) and only the runtime's ``interventions`` (its steering handler). The context
 modes are the panel composition's (``_context_kwargs``), so every Build thread saved before this module restores. The
-tools are the installed ``strands_tools`` ``shell`` and ``editor`` (the names the workbench reads,
-``src/lib/build-insights.ts``), which ``BuildWorkspaceGuard`` defaults to the session's workspace, plus
+tools are those built-ins (the workbench reads ``shell``, ``write`` and ``edit``, ``src/lib/build-insights.ts``) plus
 ``http_request`` and the web search tools (``core/web_tools.py``; Brave while ``RON_BRAVE_TOOLS`` is on) for documentation.
 """
 
@@ -90,12 +89,12 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
     from strands.vended_plugins.context_offloader import ContextOffloader
     from strands.vended_plugins.goal import GoalLoop, JudgeConfig
     from strands.vended_plugins.todos import Todos
-    from strands_harness import create_harness
-    from strands_tools import editor, load_tool, shell
+    from strands_harness import build_system_prompt, create_harness
+    from strands_tools import load_tool
 
     from agent.api.core.brave_tools import brave_tools
     from agent.api.core.web_tools import hosted_web_clients, web_tools
-    from agent.api.core.build_workspace import BuildWorkspaceGuard, build_agent_prompt, ensure_workspace
+    from agent.api.core.build_workspace import build_agent_prompt, ensure_workspace
     from agent.api.core.deep_research_tools import deep_research_tools
     from agent.api.core.connections import connection_clients
     from agent.api.core.mcp_apps import mcp_app_clients
@@ -110,7 +109,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
         raise ValueError("context must be auto, agentic or sliding")
     workspace = ensure_workspace(user_id, session_id)
     storage = get_user_session_storage(user_id)
-    consumer_plugins: list[Any] = [*plugins, Todos(), BuildWorkspaceGuard(workspace)]
+    consumer_plugins: list[Any] = [*plugins, Todos()]
     context_kwargs = _context_kwargs(context, side_model_factory, model)
     if context != "agentic":
         consumer_plugins.append(ContextOffloader(storage=storage))
@@ -119,13 +118,12 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
         # The panel runtime supports GoalLoop only with preserve_context=True (panel_runtime.py docstring).
         consumer_plugins.append(GoalLoop(goal=goal, judge=JudgeConfig(model=side_model_factory("goal-judge")),
                                          preserve_context=True))
+    instructions = build_agent_prompt(workspace).strip() + MEMORY_PROTOCOL
     agent = create_harness(
         model=model,
         caching=False,
-        instructions=build_agent_prompt(workspace).strip() + MEMORY_PROTOCOL,
+        instructions=instructions,
         tools=[
-            _installed_tool(shell, "shell"),
-            _installed_tool(editor, "editor"),
             _installed_tool(load_tool, "load_tool"),
             installed_http_request(),
             *brave_tools(),
@@ -139,6 +137,10 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
         mcp_servers=None,
         builtin_tools={
             "*": False,
+            "shell": True,
+            "read": True,
+            "write": True,
+            "edit": True,
             "programmatic_tool_caller": True,
             "subagent": True,
         },
@@ -164,5 +166,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
                                   browser=browser),
                  *hooks):
         agent.hooks.add_hook(hook)
+    # SnapshotSessionManager restores the thread's saved prompt on construction (Agent.load_snapshot); this agent keeps its own.
+    agent.system_prompt = build_system_prompt(instructions)
     logger.info("user=<%s>, session=<%s>, model=<%s> | build agent built", user_id, session_id, type(model).__name__)
     return agent

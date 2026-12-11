@@ -55,6 +55,7 @@ from typing import Any, Literal
 from strands import ModelRetryStrategy
 from strands.agent.agent import Agent
 from strands.experimental import config_to_agent
+from strands.session import SnapshotSessionManager
 from strands.hooks import HookProvider
 from strands.tools import ToolProvider
 from strands.tools.mcp import MCPClient
@@ -95,7 +96,7 @@ from agent.api.core.panel_browser import (
 from agent.api.core.dreaming import INDEX_INJECTION, MEMORY_PROTOCOL, agent_memory, inherited_memory
 from agent.api.core.memory import MEMORY_DIRECTIVE, MemoryScope, live_memory_tools, memory_manager_config
 from agent.api.core.panel_runtime import is_model_timeout
-from agent.api.core.panel_storage import ThreadSessionManager, get_user_session_storage, thread_agent_id
+from agent.api.core.panel_storage import get_user_session_storage, thread_agent_id
 from agent.api.core.tool_observation import ToolObservation, trace_attributes
 from agent.api.core.panel_tools import (
     DOCUMENT_TOOL_NAMES,
@@ -271,7 +272,7 @@ NATIVE_PROVIDER_CAPABILITIES = {
         },
     },
     "telnyx": {
-        "adapter": "strands OpenAIResponsesModel on https://api.telnyx.com/v2/ai/openai, stateful=False (RonNIMModel for TELNYX_CHAT_COMPLETIONS_MODELS); images per model_info.accepted_mime_types",
+        "adapter": "strands OpenAIResponsesModel on https://api.telnyx.com/v2/ai/openai, stateful=False (strands OpenAIModel for TELNYX_CHAT_COMPLETIONS_MODELS); images per model_info.accepted_mime_types",
         "hosted_tools_configurable": (),
         "hosted_tools_default": (),
         "env": "TELNYX_API_KEY, TELNYX_MODEL, TELNYX_INFERENCE_BASE_URL, TELNYX_MAX_RETRIES",
@@ -362,9 +363,8 @@ XAI_REASONING_EFFORTS_BY_MODEL: dict[str, tuple[str, ...]] = {
 #: generation model answers ``400 "reasoning_effort is not enabled for this
 #: model"`` (code 3051). Ordered lowest to highest. ``zai-glm-5-2`` (deprecated
 #: 2026-09-29) accepts the whole enum live but Mistral documents no effort for it,
-#: so it is left out and reports no efforts. ``max`` is not in the pinned SDK
-#: literal, so ``MistralModel`` sends it through ``_MistralReasoningEffortHook``
-#: (the SDK marshaller drops ``UnrecognizedStr`` values). Longest prefix wins.
+#: so it is left out and reports no efforts. Only values in the pinned SDK literal
+#: are offered (``max`` is not in it). Longest prefix wins.
 MISTRAL_REASONING_EFFORTS_BY_MODEL: dict[str, tuple[str, ...]] = {
     # Live 2026-11-10: none/minimal/xhigh/max -> 400 "supported values: high, low, medium"; the docs say the same
     # ("Mistral Large 4 does not accept none, minimal, xhigh, or max").
@@ -374,9 +374,9 @@ MISTRAL_REASONING_EFFORTS_BY_MODEL: dict[str, tuple[str, ...]] = {
     "mistral-vibe-cli": ("none", "high"),
     "magistral-medium": ("none", "high"),
     "magistral-small": ("none", "high"),
-    "zai-glm-5-3": ("low", "high", "max"),
-    "zai-glm-5": ("low", "high", "max"),
-    "zai-glm-latest": ("low", "high", "max"),
+    "zai-glm-5-3": ("low", "high"),
+    "zai-glm-5": ("low", "high"),
+    "zai-glm-latest": ("low", "high"),
 }
 
 #: Mistral ids that match a family prefix above but reject the parameter live
@@ -760,7 +760,6 @@ def _provider_model(
         api_key = provider_api_key("nim")
         if not api_key:
             raise ValueError("NVIDIA_NIM_API_KEY is not configured.")
-        from agent.api.core.nim_model import RonNIMModel
         from strands.models.openai import OpenAIModel
 
         supported = NIM_REASONING_EFFORTS_BY_MODEL.get(model_id, ())
@@ -770,7 +769,7 @@ def _provider_model(
         nim_config: OpenAIModel.OpenAIConfig = {"model_id": model_id}
         if reasoning_effort:
             nim_config["params"] = {"reasoning_effort": reasoning_effort}
-        return RonNIMModel(
+        return OpenAIModel(
             client=get_openai_client(api_key=api_key, base_url=NVIDIA_NIM_BASE_URL, max_retries=0),
             **nim_config,
         )
@@ -808,7 +807,6 @@ def _provider_model(
 
     if provider == "telnyx":
         client_args = _native_client_args(provider)
-        from agent.api.core.nim_model import RonNIMModel
         from agent.api.core.telnyx_model import TELNYX_CHAT_COMPLETIONS_MODELS
         from strands.models.openai import OpenAIModel
         from strands.models.openai_responses import OpenAIResponsesModel
@@ -831,7 +829,7 @@ def _provider_model(
                 "model_id": model_id,
                 "params": chat_params,
             }
-            return RonNIMModel(client=telnyx_client, **chat_config)
+            return OpenAIModel(client=telnyx_client, **chat_config)
         # Telnyx keeps no response ids ("Response id parameter is not supported"): stateless, full history per call.
         responses_params: dict[str, Any] = {"max_output_tokens": TELNYX_MAX_OUTPUT_TOKENS}
         if reasoning_effort:
@@ -1445,7 +1443,7 @@ def create_panel_agent(
         kwargs: dict[str, Any] = {
             "model": panel_model, "system_prompt": system_prompt, "tools": [catalog],
             "agent_id": thread_agent_id(user_id),
-            "session_manager": ThreadSessionManager(session_id, storage=storage),
+            "session_manager": SnapshotSessionManager(session_id, storage=storage),
             "storage": storage, "memory_manager": memory,
             "callback_handler": None, "load_tools_from_directory": False,
             "sort_tools": True,
@@ -1517,6 +1515,9 @@ def create_panel_agent(
                 background.setdefault("agentic", ["*"])
             kwargs["background_tasks"] = background
         agent = config_to_agent(str(path), **kwargs)
+        # SnapshotSessionManager restores the thread's saved prompt on construction (Agent.load_snapshot); the
+        # Chat and Live agents share the thread, so each sets its own prompt through the SDK's system_prompt setter.
+        agent.system_prompt = kwargs["system_prompt"]
         agent.add_hook(pause_gate, AfterInvocationEvent, order=200)
         catalog.bind(agent)
         delegated = []

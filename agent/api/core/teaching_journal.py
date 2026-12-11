@@ -15,9 +15,7 @@ result shapes. It differs only where the original cannot run inside a native
   ``TeachingService`` journal remains the single evidence source for the review
   digest and approval; the Markdown file is the agent-facing mirror.
 
-Also provides ``LessonWorkspacePolicy``, a native ``BeforeToolCallEvent`` hook that
-confines mutating parent-scope tools to the lesson workspace, and
-``copy_into_lesson``, which copies an existing file into the workspace without ever
+Also provides ``copy_into_lesson``, which copies an existing file into the workspace without ever
 modifying the source.
 """
 
@@ -32,16 +30,10 @@ from pathlib import Path
 from typing import Any
 
 from strands import tool
-from strands.hooks import BeforeToolCallEvent, HookProvider, HookRegistry
 
 OnEntry = Callable[[str, str], Awaitable[Any]]
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MAX_COPY_BYTES = 5 * 1024 * 1024
-#: Editor commands that write; ``view``/``find_line`` only read.
-EDITOR_MUTATING = frozenset({"create", "str_replace", "pattern_replace", "insert", "undo_edit"})
-#: Parent-scope tools that execute on the host without a sandbox and therefore cannot be
-#: confined to the workspace by argument inspection.
-UNCONFINABLE_TOOLS = frozenset({"shell", "environment", "mcp_client", "load_tool"})
 
 
 def lesson_workspace(root: Path, scope: str, session_id: str) -> Path:
@@ -199,44 +191,3 @@ def create_copy_tool(workspace: Path, on_entry: OnEntry | None = None) -> Any:
         return {"status": "success", "content": [{"text": f"Copied {size} bytes to {target}"}]}
 
     return copy_into_lesson
-
-
-class LessonWorkspacePolicy(HookProvider):
-    """Confine mutating parent-scope tools to the lesson workspace.
-
-    Reads (``editor view``/``find_line``, ``http_request``, browser tools, lesson tools)
-    pass. Editor writes must target a path inside the workspace. Tools that run on the
-    host without a sandbox (``shell``, ``environment``, ``mcp_client``) cannot be confined by
-    argument inspection, so they are denied outright. Denials use the native
-    ``cancel_tool`` so the model receives an explanatory result instead of a crash.
-    """
-
-    def __init__(self, workspace: Path, *, lesson_tools: set[str]) -> None:
-        self.workspace = Path(workspace)
-        self.lesson_tools = set(lesson_tools)
-        self.denied: list[tuple[str, str]] = []
-
-    def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
-        registry.add_callback(BeforeToolCallEvent, self.before_tool_call)
-
-    def decision(self, name: str, tool_input: dict[str, Any]) -> str | None:
-        """Return a denial reason, or ``None`` when the call may proceed."""
-        if name in self.lesson_tools:
-            return None
-        if name in UNCONFINABLE_TOOLS:
-            return (f"{name} is not available while teaching: it runs on the host without a sandbox. "
-                    "Copy files into the lesson workspace with copy_into_lesson and edit the copies.")
-        if name == "editor":
-            command = tool_input.get("command")
-            if command in EDITOR_MUTATING:
-                path = tool_input.get("path")
-                if not isinstance(path, str) or not _inside(self.workspace, Path(path)):
-                    return (f"editor {command} is limited to the lesson workspace {self.workspace}; "
-                            "existing tools and skills must not be modified. Use copy_into_lesson first.")
-        return None
-
-    def before_tool_call(self, event: BeforeToolCallEvent) -> None:
-        reason = self.decision(event.tool_use["name"], dict(event.tool_use.get("input") or {}))
-        if reason is not None:
-            self.denied.append((event.tool_use["name"], reason))
-            event.cancel_tool = reason

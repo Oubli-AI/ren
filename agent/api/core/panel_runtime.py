@@ -50,7 +50,7 @@ one to a paused root waits for its next model call; a child's message expires wh
 A model or provider failure the native retry strategy gave up on (a timeout included), or a
 context-window overflow the conversation manager could not reduce, is recovered inside the same
 run, every time, until the run finishes or is cancelled: the old instance is saved as the
-session's latest snapshot, the factory builds a fresh agent on the same ThreadSessionManager
+session's latest snapshot, the factory builds a fresh agent on the same SnapshotSessionManager
 (which restores it), and the run continues with [] and no error event. Nothing is added to the
 conversation or the model input; after an overflow the request context is shortened to
 RECOVERY_CONTEXT_SHARE of the model's window.
@@ -87,7 +87,9 @@ from strands.storage import Storage
 from strands.types.exceptions import ContextWindowOverflowException
 from strands.vended_plugins.context_injector import ContextInjector, InjectionContext
 
-from .panel_storage import ThreadSessionManager, get_user_session_storage, thread_agent_id
+from strands.session import SnapshotSessionManager
+
+from .panel_storage import get_user_session_storage, thread_agent_id
 from .panel_tools import serializable_event
 from .user_steering import ROOT, SUBAGENT, Steer, UserSteering, node_changes
 
@@ -184,7 +186,7 @@ class SessionRun:
     ) -> None:
         self.user_id, self.session_id = user_id, session_id
         self.storage = storage
-        self.session_manager = ThreadSessionManager(session_id, storage=storage)
+        self.session_manager = SnapshotSessionManager(session_id, storage=storage)
         self.agent_id = thread_agent_id(user_id)
         self.key = f"panel-runtime/{hashlib.sha256(session_id.encode()).hexdigest()}.json"
         self.factory = factory
@@ -383,7 +385,7 @@ class SessionRun:
         """Continue this run on a fresh agent from the same factory and the same session.
 
         The old instance is saved as ``snapshot_latest``; the new one restores it on
-        construction (same ``agent_id`` and ``ThreadSessionManager``), so it carries the same
+        construction (same ``agent_id`` and ``SnapshotSessionManager``), so it carries the same
         conversation manager, offloader and ContextInjector. After a restart there is no old
         instance and the new one restores the ``snapshot_latest`` the session manager saved after
         the last message. ``_run_input`` becomes ``[]`` once the run's input is in the restored

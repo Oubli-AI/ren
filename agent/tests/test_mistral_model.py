@@ -200,26 +200,3 @@ async def test_think_chunks_stream_as_reasoning_content(monkeypatch):
     assert sum(1 for e in events if "contentBlockStop" in e) == 2
     assert events[-2] == {"messageStop": {"stopReason": "end_turn"}}
     assert events[-1]["metadata"]["usage"]["totalTokens"] == 8
-
-
-def test_max_effort_is_reinserted_on_the_wire():
-    # mistralai 2.10.1's ReasoningEffort literal has no "max": the marshaller drops it,
-    # so the hook puts it back for zai-glm-5-3 (documented low/high/max).
-    import json
-
-    import httpx
-
-    from agent.api.core.mistral_model import _MistralReasoningEffortHook
-
-    hook = _MistralReasoningEffortHook("max")
-    ctx = type("Ctx", (), {"operation_id": "stream_chat"})()
-    request = httpx.Request(
-        "POST", "https://api.mistral.ai/v1/chat/completions",
-        headers={"content-type": "application/json", "content-length": "20"},
-        content=json.dumps({"model": "zai-glm-5-3", "messages": []}).encode(),
-    )
-    patched = hook.before_request(ctx, request)
-    assert json.loads(patched.content)["reasoning_effort"] == "max"
-    assert "content-length" not in {k.lower() for k in patched.headers} or int(patched.headers["content-length"]) == len(patched.content)
-    other = httpx.Request("GET", "https://api.mistral.ai/v1/models")
-    assert hook.before_request(type("Ctx", (), {"operation_id": "list_models"})(), other) is other

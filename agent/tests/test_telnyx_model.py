@@ -19,7 +19,6 @@ from strands.models.openai_responses import OpenAIResponsesModel
 
 from agent.api.core import config as app_config
 from agent.api.core import context_windows, media_capabilities, panel_agent
-from agent.api.core.nim_model import RonNIMModel
 
 TINY_PNG = bytes.fromhex(
     "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
@@ -232,7 +231,7 @@ def test_kimi_k3_1_pro_is_the_primary_default_and_uses_chat_completions(telnyx, 
     assert panel_agent.infer_provider("moonshotai/Kimi-K3.1-Pro") == "telnyx"
 
     model = panel_agent.build_model("telnyx", "moonshotai/Kimi-K3.1-Pro")
-    assert type(model) is RonNIMModel and isinstance(model, OpenAIModel)
+    assert type(model) is OpenAIModel
     assert model.get_config().get("context_window_limit") == 1_000_000
 
     agent = Agent(model=model, system_prompt="You are a browser assistant.",
@@ -252,6 +251,5 @@ def test_kimi_k3_1_pro_is_the_primary_default_and_uses_chat_completions(telnyx, 
         for part in msg["content"] if isinstance(part, dict) and part.get("type") == "image_url"
     ]
     assert len(image_msgs) == 1
-    assert "format" not in image_msgs[0]["image_url"]
     assert image_msgs[0]["image_url"]["url"].startswith("data:image/png;base64,")
     assert any("reasoningContent" in block for block in agent.messages[-1]["content"])

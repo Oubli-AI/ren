@@ -36,7 +36,7 @@ def providers(monkeypatch):
 def test_build_destination_is_a_harness_agent_in_its_workspace(providers):
     from strands_harness.plugins import EnvironmentContext
 
-    from agent.api.core.build_workspace import BuildWorkspaceGuard, workspace_root
+    from agent.api.core.build_workspace import workspace_root
     from agent.api.endpoints import chat
 
     agent = asyncio.run(chat._create_runtime_agent(
@@ -48,12 +48,10 @@ def test_build_destination_is_a_harness_agent_in_its_workspace(providers):
     assert isinstance(agent.model, OpenAIModel) and agent.model.config["model_id"] == GLM_NIM
     assert "params" not in agent.model.config
     tools = set(agent.tool_registry.registry)
-    assert {"shell", "editor", "http_request", "todo_write"} <= tools
-    assert not tools & {"tool_catalog", "mcp_client", "read", "write", "edit"}
+    assert {"shell", "read", "write", "edit", "http_request", "todo_write"} <= tools
+    assert not tools & {"tool_catalog", "mcp_client", "editor"}
     plugins = list(agent._plugin_registry._plugins.values())
     assert not any(isinstance(plugin, EnvironmentContext) for plugin in plugins)
-    guards = [plugin for plugin in plugins if isinstance(plugin, BuildWorkspaceGuard)]
-    assert len(guards) == 1 and guards[0].root == str(root)
     assert root.is_dir() and (root.stat().st_mode & 0o777) == 0o700
     assert "You are Ren's Build Agent." in agent.system_prompt and str(root) in agent.system_prompt
     # The panel composition's context modes, so Build threads saved by it restore (see the restore test).
@@ -149,11 +147,13 @@ def test_a_build_thread_saved_by_the_panel_composition_restores_into_the_build_a
     """Build threads were saved by ``create_panel_agent`` (``SummarizingConversationManager``) before this module."""
     from strands import Agent
 
-    from agent.api.core.panel_storage import ThreadSessionManager, get_user_session_storage, thread_agent_id
+    from strands.session import SnapshotSessionManager
+
+    from agent.api.core.panel_storage import get_user_session_storage, thread_agent_id
 
     def thread():
         return {"agent_id": thread_agent_id("default"),
-                "session_manager": ThreadSessionManager("old-build", storage=get_user_session_storage("default"))}
+                "session_manager": SnapshotSessionManager("old-build", storage=get_user_session_storage("default"))}
 
     saved = Agent(model=panel_agent.build_model("nim", GLM_NIM, "max"), callback_handler=None,
                   conversation_manager=SummarizingConversationManager(

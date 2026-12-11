@@ -6,15 +6,8 @@
 fixed when the socket starts, and it holds only tools the bidi loop can run:
 
 * The browser is the selected target's native ``MCPClient`` (``electron-playwright-mcp``),
-  passed directly in ``tools``. Its native ``tool_filters`` drop
-  ``playwright_browser_take_screenshot``: that tool returns an image block, which
-  ``GoogleGeminiLiveModel._format_tool_result`` rejects, and the bidi loop turns the
-  rejection into an error that ends the session.
-* Only tools Gemini Live can declare (``gemini_live_declarable``). Strands'
-  ``GoogleGeminiLiveModel._format_tools_for_live_api`` (pinned and current upstream main) validates each
-  input schema as a genai ``Schema``: ``$schema``/``$ref``/``$defs`` fail that validation and
-  ``additionalProperties`` reaches the Live API as ``additional_properties``, which it refuses with
-  1007. Either ends the session, so such a tool stays off voice.
+  passed directly in ``tools`` with all of its tools; every server's tools reach Live as the
+  server declares them (Strands ``MCPClient`` + ``GoogleGeminiLiveModel``, nothing filtered).
 * The text agent's host tools, memory tools, learned skills and formations, minus four
   tools that cannot work on ``BidiAgent``. ``think`` is text-only. ``ask_user`` is a tool
   interrupt, and the bidi loop raises "tool interrupts are not supported in bidi".
@@ -60,23 +53,6 @@ from agent.api.core.panel_tools import (
     import_vendored_module,
     skills_from_env,
 )
-
-#: Unprefixed electron-playwright-mcp tools Live cannot use. The screenshot returns image content,
-#: which GoogleGeminiLiveModel rejects. request_approval is FastMCP's Approval app: it returns a UI card
-#: and tells the model to stop until an "I selected:" message arrives, but Ron renders no MCP Apps UI.
-LIVE_REJECTED_BROWSER_TOOLS = ("playwright_browser_take_screenshot", "request_approval")
-
-#: JSON Schema keys ``GoogleGeminiLiveModel`` cannot declare (see the module docstring).
-UNDECLARABLE_SCHEMA_KEYS = frozenset({"additionalProperties", "$schema", "$ref", "$defs"})
-
-
-def gemini_live_declarable(tool: Any) -> bool:
-    """Whether Strands' ``GoogleGeminiLiveModel`` can declare this tool's input schema to Gemini Live."""
-    def clean(value: Any) -> bool:
-        if isinstance(value, dict):
-            return not UNDECLARABLE_SCHEMA_KEYS & value.keys() and all(clean(item) for item in value.values())
-        return all(clean(item) for item in value) if isinstance(value, list) else True
-    return clean(tool.tool_spec["inputSchema"]["json"])
 
 #: Installed ``strands_tools`` host tools the text agent also registers (``mcp_client`` excluded).
 LIVE_HOST_TOOLS = ("editor", "shell", "environment", "http_request")
@@ -222,13 +198,15 @@ def create_live_agent(
     the renderer socket sender; when given, the Live Music tools stream ``music_*`` frames through it and
     ``bidi.py`` closes the Lyria session with ``close_live_music`` after ``run``.
     """
-    from agent.api.core.panel_storage import ThreadSessionManager, thread_agent_id
+    from strands.session import SnapshotSessionManager
+
+    from agent.api.core.panel_storage import thread_agent_id
     from agent.api.core.panel_agent import get_user_session_storage
 
     created: dict[str, Any] = {}
     tools = build_live_tools(user_id, agent_scope, resolve_agent=lambda: created.get("agent"))
     music_tools, music_addendum, music = live_music_tools(emit, user_id)
-    client = browser_client_factory(browser, tool_filters={"rejected": [*LIVE_REJECTED_BROWSER_TOOLS]})()
+    client = browser_client_factory(browser)()
     live_id = f"live-{uuid.uuid4().hex}"
     session_kwargs: dict[str, Any] = {}
     hooks: list[Any] = []
@@ -237,7 +215,7 @@ def create_live_agent(
 
         session_kwargs = {
             "agent_id": thread_agent_id(user_id),
-            "session_manager": ThreadSessionManager(session_id, storage=get_user_session_storage(user_id)),
+            "session_manager": SnapshotSessionManager(session_id, storage=get_user_session_storage(user_id)),
         }
         # Same Supabase read model the Chat agent writes; `agent="live"` marks who wrote each row.
         hooks.append(ThreadProjection(user_id=user_id, session_id=session_id, destination=agent_scope, agent="live", browser=browser))
@@ -261,10 +239,12 @@ def create_live_agent(
         session_kwargs = {"agent_id": live_id}
     if hooks:
         session_kwargs["hooks"] = hooks
+    system_prompt = live_system_prompt(browser) + music_addendum + (f"\n\n{context}" if context else "")
     try:
         agent = BidiAgent(model=model, tools=[client, *tools, *music_tools], messages=messages,
-                          system_prompt=live_system_prompt(browser) + music_addendum + (f"\n\n{context}" if context else ""),
-                          **session_kwargs)
+                          system_prompt=system_prompt, **session_kwargs)
+        # The thread's restored snapshot carries the last writer's prompt (BidiAgent.load_snapshot); Live keeps its own.
+        agent.system_prompt = system_prompt
     except BaseException:
         client.stop(None, None, None)
         raise
