@@ -246,7 +246,6 @@ def build_harness_from_config(
     added = [*brave_tools(), *web_tools(), *hosted_web_clients(), installed_http_request(), *loaded_tool, *ptc_tools,
              *extra_tools]
     kwargs["tools"] = [*existing, *(t for t in added if getattr(t, "tool_name", None) not in seen)]
-    kwargs.setdefault("background_tasks", False)
     kwargs.setdefault("load_tools_from_directory", False)
     kwargs.setdefault("sort_tools", True)
 

@@ -138,7 +138,6 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     kwargs["builtin_plugins"] = [name for name in raw_builtin if name not in ("environment", "todos")]
     if resolved_plugins:
         kwargs["plugins"] = resolved_plugins
-    kwargs.setdefault("background_tasks", False)
     kwargs.setdefault("load_tools_from_directory", False)
     kwargs.setdefault("sort_tools", True)
     if plugins:

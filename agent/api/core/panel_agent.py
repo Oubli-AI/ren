@@ -7,7 +7,7 @@ are passed as constructor overrides. Config-file string tools are not loaded.
 
 Composition configuration (read at construction):
 * options: context=auto|agentic|sliding, tool_execution=concurrent|sequential,
-  checkpointing=False, background=False, goal="". ``auto`` is ``ContextOffloader``
+  checkpointing=False, background=True, goal="". ``auto`` is ``ContextOffloader``
   plus ``SummarizingConversationManager`` (a fresh summarizer ``Agent`` on the
   panel model; the summary is written back into this thread's session).
   ``agentic`` is the native context-manager tools. ``sliding`` trims with
@@ -1313,7 +1313,7 @@ def create_panel_agent(
                     system_prompt=(spec.instructions or GENERALIST.instructions or "")
                     + (MEMORY_PROTOCOL if inherited else ""),
                     tools=[*selected, *inherited],
-                    background_tasks=False,
+                    background_tasks=True,
                     callback_handler=None,
                     session_manager=None,
                     checkpointing=False,
@@ -1454,9 +1454,8 @@ def create_panel_agent(
             raise ValueError("Each formation spec requires a nonempty name")
         formation_names = [raw["name"] for raw in raw_formations] \
             if raw_formations is not None else [spec.name for spec in _default_formations()]
-        if options.get("background", False) or kwargs["background_tasks"]:
-            # Opt-in background tasks use Strands' documented agentic policy (never always=['*']),
-            # so instant tools execute in one turn and only long-running work backgrounds on demand.
+        if options.get("background", True) or kwargs["background_tasks"]:
+            # Strands' agentic policy (never always=['*']): the model chooses foreground or background per call.
             background = kwargs["background_tasks"]
             background = dict(background) if isinstance(background, dict) else {}
             background["wait_for_completion"] = True

@@ -969,7 +969,7 @@ async def create_child_agent(
             system_prompt=spec.system_prompt + (MEMORY_PROTOCOL if inherited else ""),
             tools=[*spec.tools, *inherited],
             plugins=list(plugins),
-            background_tasks=False,
+            background_tasks=True,
             callback_handler=None,
             session_manager=None,
             checkpointing=False,

@@ -62,8 +62,8 @@ def _context_kwargs(context: str, side_model_factory: Any, model: Any = None) ->
 
 
 def _background(options: dict[str, Any]) -> Any:
-    """Off by default; opt-in uses Strands' native ``agentic=['*']`` policy."""
-    if not options.get("background", False):
+    """On by default with Strands' native ``agentic=['*']`` policy: the model chooses per call; ``False`` when turned off."""
+    if not options.get("background", True):
         return False
     from agent.api.core.deep_research_tools import DEEP_RESEARCH_TOOL_NAMES
 

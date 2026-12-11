@@ -69,7 +69,7 @@ def create_a2a_agent_factory(
             description=description,
             system_prompt=system_prompt,
             tools=tools,
-            background_tasks=False,
+            background_tasks=True,
             callback_handler=None,
             session_manager=None,
             checkpointing=False,

@@ -149,12 +149,14 @@ def test_real_constructor_defaults_stream_and_complete_cleanup(offline):
     assert manager.summarization_agent is None
     assert any(isinstance(plugin, ContextOffloader) for plugin in kwargs["plugins"])
     assert isinstance(kwargs["tool_executor"], ConcurrentToolExecutor)
-    assert kwargs["background_tasks"] is False
+    # Strands' agentic policy: the model chooses foreground or background per call.
+    assert kwargs["background_tasks"]["agentic"] == ["*"]
+    assert kwargs["background_tasks"]["wait_for_completion"] is True
     assert kwargs["sort_tools"] is True
     assert kwargs["load_tools_from_directory"] is False
     assert kwargs["retry_strategy"]._max_attempts == 6
     names = set(agent.tool_registry.registry)
-    assert "strands_manage_background_task" not in names
+    assert "strands_manage_background_task" in names
     # User-mandated core set is always registered, Brave's while RON_BRAVE_TOOLS=1 (off here).
     from agent.api.core.brave_tools import BRAVE_TOOL_NAMES
     from agent.api.core.panel_tools import CORE_TOOL_NAMES
@@ -254,7 +256,7 @@ def test_default_native_formations_execute_and_release_children(offline, monkeyp
 
     async def create(*args, **kwargs):
         child = await original(*args, **kwargs)
-        assert set(child.tool_registry.registry) == {"search_memory", "memory", "journal"}
+        assert set(child.tool_registry.registry) == {"search_memory", "memory", "journal", "strands_manage_background_task"}
         cleanup = Mock(wraps=child.cleanup)
         child.cleanup = cleanup
         cleanups.append(cleanup)
@@ -486,7 +488,7 @@ def test_assigned_read_tool_cannot_invoke_write_and_consumers_are_independent(of
         first = await create_child_agent(ChildSpec("reader", "Read", assignments), model_factory=lambda _: model)
         second = await create_child_agent(ChildSpec("reader2", "Read", assignments), model_factory=lambda _: OfflineModel())
         try:
-            assert set(first.tool_registry.registry) == {"read_file"}
+            assert set(first.tool_registry.registry) == {"read_file", "strands_manage_background_task"}
             assert len(client._consumers) == 3
             await first.invoke_async("Try both read and write")
             results = [b["toolResult"] for m in first.messages for b in m["content"] if "toolResult" in b]

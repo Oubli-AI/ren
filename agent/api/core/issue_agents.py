@@ -277,8 +277,8 @@ def bind_issue_chat_identity(user_id: str, session_id: str, identity: ProjectIde
 
 
 def _issue_chat_background(options: dict[str, Any]) -> bool | BackgroundTasksConfig:
-    """``background_tasks`` for the ``background`` option (off by default; opt-in uses native ``agentic=['*']``)."""
-    if not options.get("background", False):
+    """``background_tasks`` for the ``background`` option (on by default: native ``agentic=['*']``, the model chooses per call)."""
+    if not options.get("background", True):
         return False
     from agent.api.core.deep_research_tools import DEEP_RESEARCH_TOOL_NAMES
 
@@ -567,7 +567,7 @@ class IssueAgentRuntime:
                         model=self.model_factory(agent_record["provider"], agent_record["model_id"], hosted_tools=False),
                         system_prompt=(spec.instructions or GENERALIST.instructions or ""),
                         tools=chosen,
-                        background_tasks=False,
+                        background_tasks=True,
                         callback_handler=None,
                         session_manager=None,
                         checkpointing=False,
@@ -588,7 +588,7 @@ class IssueAgentRuntime:
                     memory_manager={"stores": [get_teaching_service().get_memory_store(service.identity.user_id, agent_scope),
                                                *agent_memory(service.identity.user_id, agent_scope)],
                                     "injection": INDEX_INJECTION},
-                    background_tasks=False,
+                    background_tasks=True,
                     agent_id=agent_record["id"], session_manager=session, callback_handler=None,
                     checkpointing=False, load_tools_from_directory=False, sort_tools=True, plugins=plugins, hooks=[activity])
                 agents.append(agent)
