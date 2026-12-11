@@ -274,7 +274,7 @@ class RuntimeOptions(BaseModel):
     context: Literal["auto", "agentic", "sliding"] = "auto"
     tool_execution: Literal["concurrent", "sequential"] = "concurrent"
     checkpointing: bool = False
-    background: bool = False
+    background: bool = True
     goal: str = Field(default="", max_length=10000)
 
 
@@ -499,7 +499,7 @@ async def _create_specialist_agent(*, user_id, session_id, agent_id, selection, 
     if not rows:
         raise RuntimeConflict("That specialist agent no longer exists")
     runtime = dict(runtime_options)
-    if not (options or {}).get("background", False):
+    if not (options or {}).get("background", True):
         runtime["background_tasks"] = False
     hooks = [*runtime.pop("hooks", []), ThreadProjection(user_id=user_id, session_id=session_id, destination="panel",
                                                           agent="chat", browser=browser)]

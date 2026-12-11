@@ -201,7 +201,7 @@ def test_issue_chat_streams_its_own_harness_agent_with_the_callers_access(monkey
             assert any(isinstance(plugin, Todos) for plugin in call["plugins"])
             assert call["skills"] is False and call["session"] is False and call["mcp_servers"] is None
             assert isinstance(call["memory"], MemoryManager) and len(call["interventions"]) == 1
-            assert call["background_tasks"] is False and call["checkpointing"] is False
+            assert call["background_tasks"]["agentic"] == ["*"] and call["checkpointing"] is False
             session = await manager.get(user, "issue-chat")
             assert session is not None and session.agent is not None
             agent = session.agent
