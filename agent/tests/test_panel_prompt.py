@@ -70,7 +70,7 @@ def test_invalid_browser_raises(clean_env):
 
 
 def test_backwards_compatible_constant(clean_env):
-    # main.py's A2A server still reads chat.AGENT_SYSTEM_PROMPT (non-perplexity, default browser).
+    # main.py's A2A server still reads chat.AGENT_SYSTEM_PROMPT (default browser).
     assert AGENT_SYSTEM_PROMPT == AGENT_SYSTEM_PROMPT_BASE + browser_prompt_section("user") + WORKSPACE_ADDENDUM
     assert chat.AGENT_SYSTEM_PROMPT is AGENT_SYSTEM_PROMPT
 

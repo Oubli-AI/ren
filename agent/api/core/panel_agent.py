@@ -63,7 +63,6 @@ from strands.types.tools import AgentTool, ToolContext
 
 from agent.api.core import config as app_config
 from agent.api.core.render_ui_tool import render_ui_directive
-from agent.api.core.config import DEFAULT_MEMORY_MODEL
 from agent.api.core.config import (
     GEMINI_DEFAULT_MODEL,
     MISTRAL_DEFAULT_MODEL,
@@ -75,16 +74,12 @@ from agent.api.core.config import (
     PANEL_CONTEXT_COMPRESSION_THRESHOLD,
     PANEL_INTERVENTIONS,
     PANEL_TODOS,
-    PERPLEXITY_API_BASE_URL,
-    PERPLEXITY_DEFAULT_MODEL,
-    PERPLEXITY_MAX_OUTPUT_TOKENS,
     TELNYX_CHAT_COMPLETIONS_MODELS,
     TELNYX_MAX_OUTPUT_TOKENS,
     XAI_COLLECTION_IDS,
     XAI_DEFAULT_MODEL,
     XAI_NATIVE_TOOLS_ENABLED,
 )
-from agent.api.core.perplexity_model import PerplexityResponsesModel
 from agent.api.core.panel_browser import (
     BROWSERS,
     browser_client_factory,
@@ -107,13 +102,12 @@ from agent.api.core.panel_tools import (
 
 logger = logging.getLogger(__name__)
 
-ProviderName = Literal["telnyx", "gemini", "nim", "perplexity", "xai", "mistral", "openai", "anthropic"]
+ProviderName = Literal["telnyx", "gemini", "nim", "xai", "mistral", "openai", "anthropic"]
 #: Order is preference: after ``DEFAULT_PROVIDER``, the first configured provider is the default (``default_selection``).
 PROVIDERS: tuple[ProviderName, ...] = (
     "telnyx",
     "gemini",
     "nim",
-    "perplexity",
     "xai",
     "mistral",
     "openai",
@@ -126,11 +120,6 @@ CONFIG_DIR = Path(__file__).resolve().parent.parent / "configs"
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 #: Project tool library browsed/loaded by tool_catalog (never added to sys.path).
 PROJECT_TOOLS_DIR = PROJECT_ROOT / "agent" / "tools" / "strands_tools"
-
-def memory_aux_model_id() -> str:
-    """The panel Agent's native ``aux_model`` (the SDK's side calls): ``RON_MEMORY_MODEL``, read at
-    construction so tests and operators can change it."""
-    return os.getenv("RON_MEMORY_MODEL", "").strip() or DEFAULT_MEMORY_MODEL
 
 
 from agent.api.core.deep_research_tools import (
@@ -165,25 +154,6 @@ OPENAI_REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh",
 OPENAI_HOSTED_TOOLS = ("web_search", "file_search", "code_interpreter")
 OPENAI_HOSTED_TOOLS_DEFAULT = ("web_search",)
 
-# https://docs.perplexity.ai/docs/agent-api/tools/overview: every static member of the
-# Agent API `Tool` union, always. They execute on Perplexity's side inside the request's
-# own agentic loop; the adapter (PerplexityResponsesModel <- OpenAIResponsesModel) merges
-# params["tools"] with function tools and re-emits their result items
-# (search_results, fetch_url_results, sandbox_results, share_file, ...) as
-# {"perplexity": ...} stream events for the panel. With sandbox enabled the model may
-# also search/fetch from inside sandbox code via the preinstalled Perplexity SDK; those
-# results then arrive as sandbox_results. Both paths are real and both are rendered.
-PERPLEXITY_HOSTED_TOOLS = ("web_search", "image_search", "fetch_url", "people_search", "finance_search", "sandbox")
-PERPLEXITY_HOSTED_TOOLS_DEFAULT = PERPLEXITY_HOSTED_TOOLS
-PERPLEXITY_SEARCH_CONTEXT_SIZES = ("low", "medium", "high")
-# Agent-API-only loop bound (docs: `max_steps`). Rides in extra_body on the wire.
-PERPLEXITY_MAX_STEPS = int(os.getenv("PERPLEXITY_MAX_STEPS", "100"))
-# Built-in Agent API skills attached to every Perplexity request
-# (https://docs.perplexity.ai/docs/agent-api/skills): the `office` umbrella plus its
-# four leaves so sandbox runs can author PDF/DOCX/PPTX/XLSX files with visual QA.
-# A skill needs `max_steps` > 1 to load AND act; PERPLEXITY_MAX_STEPS covers that.
-PERPLEXITY_BUILTIN_SKILLS: tuple[str, ...] = ("office", "office/pdf", "office/docx", "office/pptx", "office/xlsx")
-
 # https://platform.claude.com/docs/en/agents-and-tools/tool-use/{web-search-tool,web-fetch-tool}
 # Basic (non dynamic-filtering) versions: no allowed_callers/programmatic-tool-calling
 # requirement, no beta header. Adapter: strands/models/anthropic.py `anthropic_tools`
@@ -202,22 +172,6 @@ GEMINI_HOSTED_TOOLS = ("google_search", "url_context", "code_execution")
 GEMINI_HOSTED_TOOLS_DEFAULT: tuple[str, ...] = ()
 
 NATIVE_PROVIDER_CAPABILITIES = {
-    "perplexity": {
-        "adapter": "agent.api.core.perplexity_model.PerplexityResponsesModel (OpenAI Responses dialect)",
-        "hosted_tools_configurable": PERPLEXITY_HOSTED_TOOLS,
-        "hosted_tools_default": PERPLEXITY_HOSTED_TOOLS_DEFAULT,
-        "env": "PERPLEXITY_HOSTED_TOOLS, PERPLEXITY_SEARCH_CONTEXT_SIZE",
-        "hosted_tool_support": {
-            "web_search": "sent as params.tools; url_citation annotations surfaced; search_results items ignored",
-            "image_search": "sent as params.tools; image_search_results + response.reasoning.image_search_* streamed as native_tool",
-            "fetch_url": "sent; fetch_url_results items ignored by adapter (model still sees them)",
-            "sandbox": "sent; executed code/stdout not surfaced to the panel",
-            "finance_search": "opt-in; docs require max_steps>=3 without a preset",
-            "people_search": "opt-in",
-            "mcp/connector": "not enabled; use the local mcp_client tool instead",
-        },
-        "stateful": False,
-    },
     "openai": {
         "adapter": "strands.models.openai_responses.OpenAIResponsesModel",
         "hosted_tools_configurable": OPENAI_HOSTED_TOOLS,
@@ -435,8 +389,6 @@ def config_path(provider: ProviderName) -> Path:
 
 
 def provider_api_key(provider: ProviderName) -> str | None:
-    if provider == "perplexity":
-        return app_config.PERPLEXITY_API_KEY if app_config.perplexity_agent_api_enabled() else None
     if provider in ("openai", "anthropic"):
         key_name = f"{provider.upper()}_API_KEY"
         return os.getenv(key_name) or getattr(app_config, key_name, None)
@@ -459,7 +411,6 @@ def provider_default_model(provider: ProviderName) -> str:
         )
     return {
         "nim": NIM_DEFAULT_MODEL,
-        "perplexity": PERPLEXITY_DEFAULT_MODEL,
         "mistral": MISTRAL_DEFAULT_MODEL,
         "xai": XAI_DEFAULT_MODEL,
         "gemini": GEMINI_DEFAULT_MODEL,
@@ -485,11 +436,7 @@ def configured_providers() -> list[ProviderName]:
 
 
 def infer_provider(model_id: str) -> ProviderName | None:
-    """Guess a provider when the client omits ``provider``.
-
-    Perplexity Agent API catalogue ids are ``vendor/model`` (e.g. ``xai/grok-4.5``).
-    Native ids have no slash. Vendor-prefixed ids remain Perplexity catalogue ids.
-    """
+    """Guess a provider when the client omits ``provider``."""
     if not model_id:
         selection = default_selection()
         return selection[0] if selection else None
@@ -500,8 +447,6 @@ def infer_provider(model_id: str) -> ProviderName | None:
         return "telnyx"
     if lowered.startswith("z-ai/"):
         return "nim"
-    if "/" in model_id:
-        return "perplexity"
     if lowered.startswith("claude-"):
         return "anthropic"
     if lowered.startswith(("gpt-", "chatgpt-", "o1", "o3", "o4")):
@@ -627,20 +572,6 @@ def openai_hosted_tools(model_id: str) -> list[dict[str, Any]]:
             tool["vector_store_ids"] = ids
         elif name == "code_interpreter":
             tool["container"] = {"type": "auto"}
-        tools.append(tool)
-    return tools
-
-
-def perplexity_hosted_tools() -> list[dict[str, Any]]:
-    """Perplexity Agent API built-in tools; shapes per docs.perplexity.ai/docs/agent-api/tools."""
-    size = os.getenv("PERPLEXITY_SEARCH_CONTEXT_SIZE", "medium").strip().lower()
-    if size not in PERPLEXITY_SEARCH_CONTEXT_SIZES:
-        raise ValueError("PERPLEXITY_SEARCH_CONTEXT_SIZE must be low, medium or high")
-    tools: list[dict[str, Any]] = []
-    for name in _hosted_tool_names("PERPLEXITY_HOSTED_TOOLS", PERPLEXITY_HOSTED_TOOLS, PERPLEXITY_HOSTED_TOOLS_DEFAULT):
-        tool: dict[str, Any] = {"type": name}
-        if name == "web_search":
-            tool["search_context_size"] = size
         tools.append(tool)
     return tools
 
@@ -820,28 +751,6 @@ def _provider_model(
         if hosted:
             kwargs["anthropic_tools"] = hosted
         return AnthropicModel(**kwargs)
-
-    if provider == "perplexity":
-        api_key = provider_api_key("perplexity")
-        if not api_key:
-            raise ValueError("PERPLEXITY_API_KEY is not configured.")
-        params: dict[str, Any] = {
-            "max_steps": PERPLEXITY_MAX_STEPS,
-            "skills": [{"type": "builtin", "name": name} for name in PERPLEXITY_BUILTIN_SKILLS],
-        }
-        if reasoning_effort:
-            params["reasoning"] = {"effort": reasoning_effort}
-        if model_id.startswith("anthropic/"):
-            params["max_output_tokens"] = PERPLEXITY_MAX_OUTPUT_TOKENS
-        hosted = perplexity_hosted_tools() if hosted_tools else []
-        if hosted:
-            params["tools"] = hosted
-        return PerplexityResponsesModel(
-            client=get_openai_client(api_key=api_key, base_url=PERPLEXITY_API_BASE_URL, max_retries=0),
-            model_id=model_id,
-            stateful=False,
-            **({"params": params} if params else {}),
-        )
 
     if provider == "mistral":
         api_key = provider_api_key("mistral")
@@ -1411,10 +1320,6 @@ def create_panel_agent(
             "tool_executor": ConcurrentToolExecutor() if execution == "concurrent" else SequentialToolExecutor(),
             "retry_strategy": retry, "checkpointing": options.get("checkpointing", False),
             "background_tasks": False,
-            # Native aux_model: the SDK's side calls on a fast model, not the
-            # panel model. Unset, the SDK falls back to the panel model.
-            "aux_model": (build_model("perplexity", memory_aux_model_id(), None, hosted_tools=False)
-                          if provider_api_key("perplexity") else None),
         }
         # strands_harness intervention sugar ("ask" | "smart" | policy | .cedar) onto the
         # native Agent(interventions=...); ask=None parks flagged calls as interrupts.
@@ -1543,9 +1448,6 @@ NIM_MODELS: tuple[str, ...] = (
 
 def list_provider_models(provider: ProviderName) -> list[dict[str, str]]:
     """Live catalogue for one provider. Raises on hard failures; callers log and skip."""
-    if provider == "perplexity":
-        raise RuntimeError("Perplexity catalogue is listed asynchronously in the chat endpoint.")
-
     if provider == "nim":
         if not provider_api_key("nim"):
             return []
@@ -1585,7 +1487,7 @@ def list_provider_models(provider: ProviderName) -> list[dict[str, str]]:
             client = Anthropic(**_native_client_args(provider))
         models = []
         # Both SDK page objects iterate across pages. Never fabricate catalogue
-        # entries on API failure or use the Perplexity catalogue for native keys.
+        # entries on API failure.
         with client:
             for item in client.models.list():
                 model_id = getattr(item, "id", "") or ""

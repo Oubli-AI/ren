@@ -461,10 +461,12 @@ def _slug(text: str, fallback: str) -> str:
 
 async def _project_tool_names(user_id: str, project_id: str) -> list[str]:
     """The project agent's own tools (``project_agent.project_agent_tools``), minus its model-specific media tool."""
+    from agent.api.core.panel_agent import default_selection
     from agent.api.core.project_agent import project_agent_tools
 
+    provider, model_id = default_selection() or ("mistral", "")
     tools = await asyncio.to_thread(project_agent_tools, user_id, "document-skill", project_id,
-                                    provider="perplexity", model_id="")
+                                    provider=provider, model_id=model_id)
     return [value.tool_name for value in tools if value.tool_name not in MEDIA_TOOLS]
 
 

@@ -63,7 +63,7 @@ __all__ = [
 #: Always-registered tool names (user-mandated). `tool_catalog` is appended by
 #: create_tool_catalog; `ask_user` (native interrupt) is composed separately.
 CORE_TOOL_NAMES = (
-    "mcp_client", "read", "write", "edit", "shell", "environment", "load_tool", "http_request", "perplexity_search",
+    "mcp_client", "read", "write", "edit", "shell", "environment", "load_tool", "http_request",
     "brave_answer", "brave_web_search", "brave_news_search", "brave_image_search",
     "brave_video_search", "brave_local_search", "brave_rich_answer",
     "render_ui", "render_workflow", "programmatic_tool_caller", "tool_catalog",
@@ -71,7 +71,7 @@ CORE_TOOL_NAMES = (
 
 #: Scoped research + diagram tool set for the Document Agent (no host shell/editor/MCP/UI tools).
 DOCUMENT_TOOL_NAMES = (
-    "http_request", "perplexity_search",
+    "http_request",
     "brave_answer", "brave_web_search", "brave_news_search",
     "brave_image_search", "brave_video_search", "brave_local_search", "brave_rich_answer",
     "exa_search", "exa_get_contents", "bright_data",
@@ -708,17 +708,12 @@ def load_library_tool(root: Path, path: Path, name: str, revision_file: Path | N
 
 def scan_vendored_tools(root: Path, *, exclude: Sequence[str] = ()) -> list[dict[str, Any]]:
     """AST-scan the vendored tree for @tool functions and TOOL_SPEC dicts (no imports)."""
-    from agent.api.core import config as app_config
-
     root = root.resolve()
     excluded = set(exclude)
-    perplexity_enabled = app_config.perplexity_search_enabled()
     found: list[dict[str, Any]] = []
     for path in sorted(root.rglob("*.py")):
         rel = path.relative_to(root)
         if path.name.startswith("_") or "utils" in rel.parts or "__pycache__" in rel.parts:
-            continue
-        if not perplexity_enabled and path.stem.lower().startswith("perplexity"):
             continue
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -744,7 +739,7 @@ def scan_vendored_tools(root: Path, *, exclude: Sequence[str] = ()) -> list[dict
                     name, description = str(spec["name"]), str(spec.get("description", "")).strip()
                 except (ValueError, TypeError, KeyError):
                     continue
-            if name and name not in excluded and (perplexity_enabled or not name.lower().startswith("perplexity_")):
+            if name and name not in excluded:
                 found.append({
                     "name": name, "category": rel.parts[0] if len(rel.parts) > 1 else "",
                     "path": str(rel), "description": description or "",
@@ -848,7 +843,6 @@ def build_core_tools(project_tools_dir: Path, *, names: Sequence[str] | None = N
     """
     from strands.vended_tools import edit, read, shell, write
     from strands_tools import environment, load_tool, mcp_client
-    from agent.api.core import config as app_config
 
     allowed = set(names) if names is not None else None
     tools: list[AgentTool] = []
@@ -867,13 +861,6 @@ def build_core_tools(project_tools_dir: Path, *, names: Sequence[str] | None = N
         tools.append(loaded[0])
     if allowed is None or "http_request" in allowed:
         tools.append(installed_http_request())
-    if app_config.perplexity_search_enabled() and (allowed is None or "perplexity_search" in allowed):
-        root = project_tools_dir.expanduser().resolve()
-        search_path = root / "research" / "perplexity_search_api.py"
-        search = import_vendored_module(root, search_path).perplexity_search_api
-        renamed = tool(name="perplexity_search")(search.__wrapped__)
-        stamp_source(renamed, search_path)
-        tools.append(renamed)
     # Brave Answers + Brave Search vertical tools for every Ron agent, while RON_BRAVE_TOOLS turns them on.
     from agent.api.core.brave_tools import brave_tools
 

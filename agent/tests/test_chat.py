@@ -22,7 +22,6 @@ CONFIG_DIR = Path(__file__).resolve().parents[1] / "api" / "configs"
 
 
 def _clear_provider_keys(monkeypatch):
-    monkeypatch.setattr(app_config, "PERPLEXITY_API_KEY", "")
     monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "")
     monkeypatch.setattr(app_config, "XAI_API_KEY", "")
     monkeypatch.setattr(app_config, "GEMINI_API_KEY", "")
@@ -52,7 +51,7 @@ def test_chat_route_exists(monkeypatch):
 
 def test_chat_503_when_selected_provider_missing_key(monkeypatch):
     _clear_provider_keys(monkeypatch)
-    monkeypatch.setattr(app_config, "PERPLEXITY_API_KEY", "pplx-test")
+    monkeypatch.setattr(app_config, "XAI_API_KEY", "xai-test")
     res = client.post(
         "/chat",
         json={
@@ -68,7 +67,7 @@ def test_chat_503_when_selected_provider_missing_key(monkeypatch):
 
 
 def test_chat_400_for_unknown_provider(monkeypatch):
-    monkeypatch.setattr(app_config, "PERPLEXITY_API_KEY", "pplx-test")
+    monkeypatch.setattr(app_config, "XAI_API_KEY", "xai-test")
     res = client.post(
         "/chat",
         json={"session_id": "s", "user_id": "u", "message": "hi", "provider": "bedrock"},
@@ -76,96 +75,41 @@ def test_chat_400_for_unknown_provider(monkeypatch):
     assert res.status_code == 400
 
 
-class FakeResponse:
-    status_code = 200
-
-    def __init__(self, payload):
-        self._payload = payload
-
-    def raise_for_status(self):
-        return None
-
-    def json(self):
-        return self._payload
-
-
-class FakeClient:
-    def __init__(self, payload):
-        self._payload = payload
-
-    def __call__(self, *args, **kwargs):
-        return self
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *args):
-        return None
-
-    async def get(self, *args, **kwargs):
-        return FakeResponse(self._payload)
-
-
-def test_models_endpoint_is_pure_catalogue_proxy(monkeypatch):
-    """GET /models returns exactly the Agent API catalogue -- nothing prepended."""
-    catalogue = {
-        "object": "list",
-        "data": [
-            {"id": "anthropic/claude-opus-4-8", "object": "model", "owned_by": "anthropic"},
-            {"id": "xai/grok-4.5", "object": "model", "owned_by": "xai"},
-        ],
-    }
-    _clear_provider_keys(monkeypatch)
-    monkeypatch.setattr(app_config, "PERPLEXITY_API_KEY", "pplx-test")
-    monkeypatch.setattr(chat_endpoint.httpx, "AsyncClient", FakeClient(catalogue))
-
-    res = client.get("/models")
-
-    assert res.status_code == 200
-    body = res.json()
-    assert body["default_model"] == panel_agent.PERPLEXITY_DEFAULT_MODEL
-    assert body["default_provider"] == "perplexity"
-    assert body["data"] == [
-        {"id": "anthropic/claude-opus-4-8", "owned_by": "anthropic", "provider": "perplexity"},
-        {"id": "xai/grok-4.5", "owned_by": "xai", "provider": "perplexity"},
-    ]
-    assert body["errors"] == {}
-
-
-class FailingClient(FakeClient):
-    async def get(self, *args, **kwargs):
-        raise RuntimeError("catalogue offline")
-
-
 def test_models_endpoint_isolates_one_provider_failure(monkeypatch):
-    """A Perplexity catalogue outage still lists the other configured providers."""
+    """One provider's catalogue outage still lists the other configured providers."""
     _clear_provider_keys(monkeypatch)
-    monkeypatch.setattr(app_config, "PERPLEXITY_API_KEY", "pplx-test")
+    monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "mistral-test")
     monkeypatch.setattr(app_config, "XAI_API_KEY", "xai-test")
-    monkeypatch.setattr(chat_endpoint.httpx, "AsyncClient", FailingClient({}))
-    monkeypatch.setattr(
-        chat_endpoint, "list_provider_models",
-        lambda provider: [{"id": "grok-4.3", "owned_by": "xai", "provider": provider}],
-    )
+
+    def catalogue(provider):
+        if provider == "mistral":
+            raise RuntimeError("catalogue offline")
+        return [{"id": "grok-4.3", "owned_by": "xai", "provider": provider}]
+
+    monkeypatch.setattr(chat_endpoint, "list_provider_models", catalogue)
 
     res = client.get("/models")
 
     assert res.status_code == 200
     body = res.json()
     assert body["data"] == [{"id": "grok-4.3", "owned_by": "xai", "provider": "xai"}]
-    assert set(body["errors"]) == {"perplexity"}
-    assert "catalogue offline" in body["errors"]["perplexity"]
+    assert set(body["errors"]) == {"mistral"}
+    assert "catalogue offline" in body["errors"]["mistral"]
 
 
 def test_models_endpoint_502_when_every_provider_fails(monkeypatch):
     _clear_provider_keys(monkeypatch)
-    monkeypatch.setattr(app_config, "PERPLEXITY_API_KEY", "pplx-test")
-    monkeypatch.setattr(chat_endpoint.httpx, "AsyncClient", FailingClient({}))
+    monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "mistral-test")
+
+    def failing(provider):
+        raise RuntimeError("catalogue offline")
+
+    monkeypatch.setattr(chat_endpoint, "list_provider_models", failing)
 
     res = client.get("/models")
 
     assert res.status_code == 502
-    assert "perplexity" in res.json()["detail"]
+    assert "mistral" in res.json()["detail"]
 
 
 def test_models_endpoint_503_without_key(monkeypatch):
@@ -211,52 +155,10 @@ def test_chat_providers_allowlist_limits_picker_catalogue_and_chat(monkeypatch):
         panel_agent.chat_providers()
 
 
-def test_efforts_endpoint_probes_and_caches(monkeypatch):
-    """Efforts come from live validation probes and are cached per model."""
-    probed: list[tuple[str, str]] = []
-
-    async def fake_probe(client_, model_id, effort):
-        probed.append((model_id, effort))
-        return effort in ("low", "medium", "high")
-
-    _clear_provider_keys(monkeypatch)
-    monkeypatch.setattr(app_config, "PERPLEXITY_API_KEY", "pplx-test")
-    monkeypatch.setattr(chat_endpoint, "_probe_effort", fake_probe)
-    chat_endpoint._EFFORTS_CACHE.clear()
-
-    res = client.get("/models/perplexity/sonar/efforts?provider=perplexity")
-    assert res.status_code == 200
-    assert res.json()["efforts"] == ["low", "medium", "high"]
-    assert res.json()["provider"] == "perplexity"
-    assert len(probed) == len(chat_endpoint.REASONING_EFFORTS)
-
-    # Second call is served from cache: no new probes.
-    res2 = client.get("/models/perplexity/sonar/efforts?provider=perplexity")
-    assert res2.status_code == 200
-    assert len(probed) == len(chat_endpoint.REASONING_EFFORTS)
-
-
-def test_efforts_endpoint_does_not_cache_all_failures(monkeypatch):
-    """An all-False probe round (network flake) must not be cached as truth."""
-
-    async def fake_probe(client_, model_id, effort):
-        return False
-
-    _clear_provider_keys(monkeypatch)
-    monkeypatch.setattr(app_config, "PERPLEXITY_API_KEY", "pplx-test")
-    monkeypatch.setattr(chat_endpoint, "_probe_effort", fake_probe)
-    chat_endpoint._EFFORTS_CACHE.clear()
-
-    res = client.get("/models/openai/gpt-5.2/efforts?provider=perplexity")
-    assert res.status_code == 200
-    assert res.json() == {"model": "openai/gpt-5.2", "provider": "perplexity", "efforts": []}
-    assert "openai/gpt-5.2" not in chat_endpoint._EFFORTS_CACHE
-
-
 def test_efforts_endpoint_503_without_key(monkeypatch):
     _clear_provider_keys(monkeypatch)
 
-    res = client.get("/models/perplexity/sonar/efforts?provider=perplexity")
+    res = client.get("/models/grok-4.3/efforts?provider=xai")
 
     assert res.status_code == 503
 
@@ -391,7 +293,6 @@ def test_agent_config_files_match_sdk_schema():
 
 
 def test_infer_provider_distinguishes_catalogue_from_native():
-    assert panel_agent.infer_provider("xai/grok-4.5") == "perplexity"
     assert panel_agent.infer_provider("grok-4.3") == "xai"
     assert panel_agent.infer_provider("gemini-2.5-flash") == "gemini"
     assert panel_agent.infer_provider("mistral-large-latest") == "mistral"
@@ -400,16 +301,12 @@ def test_infer_provider_distinguishes_catalogue_from_native():
 
 
 @pytest.mark.parametrize("provider,model", [("openai", "gpt-5"), ("anthropic", "claude-sonnet-4-5")])
-def test_native_provider_key_guard_and_efforts_never_probe(monkeypatch, provider, model):
+def test_native_provider_key_guard_and_empty_efforts(monkeypatch, provider, model):
     _clear_provider_keys(monkeypatch)
     res = client.post("/chat", json={"session_id": "native", "message": "hi", "provider": provider, "model": model})
     assert res.status_code == 503
     assert f"{provider.upper()}_API_KEY" in res.json()["detail"]
 
-    async def forbidden_probe(*args):
-        pytest.fail("Native model ID was sent to Perplexity")
-
-    monkeypatch.setattr(chat_endpoint, "_probe_effort", forbidden_probe)
     monkeypatch.setenv(f"{provider.upper()}_API_KEY", "offline-test")
     for suffix in (f"?provider={provider}", ""):
         res = client.get(f"/models/{model}/efforts{suffix}")
@@ -426,7 +323,6 @@ def test_config_endpoint_reports_only_panel_providers(monkeypatch):
     assert body["features"]["chat"] is True
     assert body["providers"] == {
         "nim": False,
-        "perplexity": False,
         "mistral": False,
         "xai": True,
         "gemini": False,

@@ -5,7 +5,7 @@ Runs ``strands_evals`` ``Experiment``/``Case`` with ``ToolParameterAccuracyEvalu
 vendored baseline and once on the repaired revision, and stores ``eval.json`` next to the manifest.
 
 Skipped unless ``RON_TOOL_REPAIR_EVAL=1`` **and** ``RON_TOOL_REPAIR_EVAL_USER``/``..._TOOL``/``..._REV``
-point at an existing verified revision; needs ``PERPLEXITY_API_KEY`` (LLM judges) and the
+point at an existing verified revision; runs on the app's default provider and model (LLM judges) and the
 panel storage of the environment (``PANEL_STORAGE``). Never part of the default pytest run.
 
     RON_TOOL_REPAIR_EVAL=1 RON_TOOL_REPAIR_EVAL_USER=<id> RON_TOOL_REPAIR_EVAL_TOOL=<tool> \
@@ -26,11 +26,12 @@ pytestmark = pytest.mark.skipif(os.getenv("RON_TOOL_REPAIR_EVAL") != "1", reason
 def _agent_for(revision_file, tool_name: str, source_path: str):
     from strands import Agent
 
-    from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, build_model
+    from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, build_model, default_selection
     from agent.api.core.panel_tools import load_library_tool
 
     tool = load_library_tool(PROJECT_TOOLS_DIR, PROJECT_TOOLS_DIR / source_path, tool_name, revision_file=revision_file)
-    model = build_model("perplexity", os.getenv("RON_TOOL_REPAIR_EVAL_MODEL", "openai/gpt-5.4-nano"), None, hosted_tools=False)
+    provider, model_id = default_selection()  # type: ignore[misc]
+    model = build_model(provider, model_id, None, hosted_tools=False)
     return Agent(model=model, tools=[tool], callback_handler=None,
                  system_prompt=f"You must call the `{tool_name}` tool with exactly the input the user gives you, then report its result verbatim.")
 
@@ -53,7 +54,10 @@ def test_before_after_proof_writes_eval_json():
     cases = [Case(name=f"{d['kind']}-{i}", input=f"Call {tool_name} with input {json.dumps(d['input'])}.",
                   expected_output=d.get("expected", ""), metadata={"kind": d["kind"], "source": d.get("source")})
              for i, d in enumerate(demonstrations)]
-    judge = build_model("perplexity", os.getenv("RON_TOOL_REPAIR_EVAL_MODEL", "openai/gpt-5.4-nano"), None, hosted_tools=False)
+    from agent.api.core.panel_agent import default_selection
+
+    provider, model_id = default_selection()  # type: ignore[misc]
+    judge = build_model(provider, model_id, None, hosted_tools=False)
     evaluators = [ToolParameterAccuracyEvaluator(model=judge), ToolSelectionAccuracyEvaluator(model=judge)]
 
     def run(revision):

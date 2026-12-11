@@ -43,7 +43,6 @@ VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
 VITE_SUPABASE_PROJECT_ID=your_supabase_project_id
 SUPABASE_URL=your_supabase_url
 SUPABASE_KEY=your_supabase_service_key
-PERPLEXITY_API_KEY=your_perplexity_key
 NVIDIA_NIM_API_KEY=your_nvidia_nim_key
 OPENAI_API_KEY=your_openai_key
 GOOGLE_API_KEY=your_google_key

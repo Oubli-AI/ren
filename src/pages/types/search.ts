@@ -11,7 +11,6 @@
 
 export type SearchProvider =
   | 'brave'
-  | 'perplexity'
   | 'pubmed'
   | 'openfda'
   | 'datacommons'

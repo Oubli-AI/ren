@@ -46,12 +46,9 @@ def test_windows_come_from_each_providers_metadata(monkeypatch):
     assert context_windows.provider_context_window("xai", "grok-4.7-latest") == 500000
     assert context_windows.provider_context_window("mistral", "zai-glm-latest") == 1048576
     assert context_windows.provider_context_window("gemini", "gemini-3.5-flash") == 1048576
-    # Perplexity Agent API ids resolve through the upstream vendor's metadata.
-    assert context_windows.provider_context_window("perplexity", "xai/grok-4.3") == 1000000
     # Unpublished ids and providers without a window field leave the SDK's own resolution.
     assert context_windows.provider_context_window("xai", "grok-unknown") is None
     assert context_windows.provider_context_window("openai", "gpt-6.1") is None
-    assert context_windows.provider_context_window("perplexity", "openai/gpt-6.1-sol") is None
     # One catalogue fetch per provider, one per Gemini model.
     assert sum("api.x.ai" in url for url in seen) == 1
     assert sum("api.mistral.ai" in url for url in seen) == 1

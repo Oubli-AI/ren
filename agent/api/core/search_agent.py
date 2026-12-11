@@ -35,7 +35,6 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote_plus, urlsplit
 
-import httpx
 from strands import Agent
 from strands.memory import MemoryManager
 from strands.memory.types import MemoryStore
@@ -55,7 +54,7 @@ from agent.api.core.brave_answers_tool import answers_client
 from agent.api.core.brave_search import BraveSearchError
 from agent.api.core.dreaming import INDEX_INJECTION, MEMORY_PROTOCOL, agent_memory
 from agent.api.core.panel_agent import (
-    NIM_REASONING_EFFORTS_BY_MODEL, PERPLEXITY_MAX_STEPS, PROVIDERS, build_model, gemini_thinking_levels,
+    NIM_REASONING_EFFORTS_BY_MODEL, PROVIDERS, build_model, gemini_thinking_levels,
     mistral_reasoning_efforts,
     provider_api_key, telnyx_reasoning_efforts, xai_reasoning_efforts,
 )
@@ -67,7 +66,6 @@ RON_SEARCH_SHOPPING_MODEL = app_config.RON_SEARCH_SHOPPING_MODEL
 RON_SEARCH_DEFAULT_LEVEL = app_config.RON_SEARCH_DEFAULT_LEVEL
 RON_SEARCH_SHOPPING_DOMAINS = app_config.RON_SEARCH_SHOPPING_DOMAINS
 DEFAULT_SHOPPING_DOMAINS = getattr(app_config, "_DEFAULT_SHOPPING_DOMAINS", ())
-_UNSET = object()
 
 logger = logging.getLogger(__name__)
 
@@ -91,10 +89,6 @@ MAX_SEARCH_SESSIONS = 64
 SEARCH_PAGE_FOLDER = "search-page"
 SHOPPING_FOLDER = "shopping"
 
-#: Native output-item types that carry source material the results page renders.
-SOURCES_ITEM_TYPES = frozenset({"search_results", "x_search_results"})
-IMAGES_ITEM_TYPES = frozenset({"image_search_results"})
-FETCHED_ITEM_TYPES = frozenset({"fetch_url_results"})
 
 _MARKDOWN_LINK_RE = re.compile(r"\[([^\[\]\n]{2,160})\]\(\s*(https?://[^\s)]+)\s*\)")
 _PRICE_RE = re.compile(r"\$\d[\d,]*(?:\.\d{2})?(?:\s*[–-]\s*\$\d[\d,]*(?:\.\d{2})?)?")
@@ -497,12 +491,6 @@ def get_or_create_search_session(
 
 
 # --- Event & Tool Output Normalization ---------------------------------------
-
-
-def _items(item: dict[str, Any]) -> list[dict[str, Any]]:
-    """A native output item's result list, tolerant of the exact container key."""
-    results = item.get("results") or item.get("items") or item.get("images") or []
-    return [r for r in results if isinstance(r, dict)]
 
 
 def _normalize_image(raw: dict[str, Any]) -> dict[str, Any]:
@@ -1099,12 +1087,6 @@ def build_agent_request(q: str, level: str, *, model: str | None = None) -> dict
         "input": q,
         "instructions": cfg["instructions"],
         "harness_config": cfg,
-        "tools": [
-            {"type": "web_search", "search_context_size": "high"},
-            {"type": "image_search"},
-            {"type": "fetch_url"},
-            {"type": "subagent", "agent_type": "shopping"},
-        ],
         "stream": True,
     }
 
@@ -1119,9 +1101,6 @@ def build_shopping_request(
     cfg = load_search_harness_config("shopping")
     resolved_model = model or app_config.RON_SEARCH_SHOPPING_MODEL
     domain_list = list(domains if domains is not None else app_config.RON_SEARCH_SHOPPING_DOMAINS)
-    web_tool: dict[str, Any] = {"type": "web_search", "search_context_size": "high"}
-    if domain_list:
-        web_tool["filters"] = {"search_domain_filter": domain_list}
     return {
         "model": resolved_model,
         "provider": app_config.RON_SEARCH_PROVIDER,
@@ -1129,99 +1108,13 @@ def build_shopping_request(
         "input": q,
         "instructions": cfg["instructions"],
         "harness_config": cfg,
-        "tools": [
-            web_tool,
-            {"type": "local_search"},
-            {"type": "fetch_url"},
-            {"type": "image_search"},
-        ],
-        "max_steps": PERPLEXITY_MAX_STEPS,
+        "domains": domain_list,
         "stream": True,
     }
 
 
-def _normalize_event(payload: dict[str, Any]) -> dict[str, Any] | None:
-    """One decoded SSE/native-tool payload -> one normalized event, or None when irrelevant."""
-    kind = payload.get("type")
-    if kind == "response.output_text.delta":
-        delta = payload.get("delta")
-        return {"type": "delta", "text": delta} if isinstance(delta, str) and delta else None
-    if kind in ("response.reasoning_text.delta", "response.reasoning_summary_text.delta"):
-        delta = payload.get("delta")
-        return {"type": "reasoning", "text": delta} if isinstance(delta, str) and delta else None
-    if kind == "response.output_text.annotation.added":
-        annotation = payload.get("annotation") or {}
-        if annotation.get("type") == "url_citation" and annotation.get("url"):
-            return {"type": "citation", "url": annotation["url"], "title": annotation.get("title") or ""}
-        return None
-    if kind in ("response.output_item.done", "response.output_item.added"):
-        item = payload.get("item") or {}
-        item_type = item.get("type")
-        if item_type in SOURCES_ITEM_TYPES:
-            raw_items = _items(item)
-            normalized_sources = [s for r in raw_items if (s := _normalize_source_item(r)) is not None]
-            return {"type": "sources", "results": normalized_sources or raw_items} if (normalized_sources or raw_items) else None
-        if item_type in IMAGES_ITEM_TYPES:
-            images = [_normalize_image(r) for r in _items(item)]
-            valid = [i for i in images if i["url"]]
-            return {"type": "images", "results": valid} if valid else None
-        if item_type in FETCHED_ITEM_TYPES:
-            return {"type": "fetched", "results": _items(item)}
-        return None
-    if kind in ("response.completed", "response.incomplete"):
-        response = payload.get("response") or {}
-        return {
-            "type": "done",
-            "usage": response.get("usage"),
-            "model": response.get("model"),
-            "incomplete": kind == "response.incomplete",
-        }
-    if kind in ("response.failed", "error"):
-        error = (payload.get("response") or {}).get("error") or payload
-        raise SearchAgentError("upstream", error.get("message") or "Agent API stream failed")
-    return None
-
-
-async def stream_agent(
-    request: dict[str, Any],
-    *,
-    api_key: str | None | object = _UNSET,
-    url: str = app_config.PERPLEXITY_RESPONSES_URL,
-    transport: httpx.AsyncBaseTransport | None = None,
-) -> AsyncIterator[dict[str, Any]]:
-    """Stream normalized events from an HTTP SSE transport (when ``transport`` or ``api_key`` is provided)
-    or from the Strands Harness Search / Shopping Agent."""
-    if transport is not None or api_key is not _UNSET:
-        if not api_key or not isinstance(api_key, str):
-            raise SearchAgentError("not_configured", "API key is not set", status=503)
-        headers = {"Authorization": f"Bearer {api_key}", "Accept": "text/event-stream"}
-        try:
-            from contextlib import nullcontext
-            from agent.api.core.provider_clients import shared_http_client
-
-            cm = (
-                nullcontext(shared_http_client())
-                if transport is None
-                else httpx.AsyncClient(transport=transport, timeout=None)
-            )
-            async with cm as client:
-                async with client.stream("POST", url, json=request, headers=headers) as response:
-                    if response.status_code != 200:
-                        body = (await response.aread()).decode("utf-8", "replace")
-                        raise _http_error(response.status_code, body)
-                    async for line in response.aiter_lines():
-                        if not line.startswith("data:"):
-                            continue
-                        try:
-                            payload = json.loads(line[len("data:") :])
-                        except ValueError:
-                            continue
-                        if isinstance(payload, dict) and (event := _normalize_event(payload)):
-                            yield event
-        except (httpx.TimeoutException, httpx.TransportError) as error:
-            raise SearchAgentError("network", type(error).__name__) from error
-        return
-
+async def stream_agent(request: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+    """Stream normalized events from the Strands Harness Search / Shopping Agent."""
     q = str(request.get("input") or request.get("q") or "")
     level: SearchLevel = request.get("preset") or request.get("level") or "medium"  # type: ignore[assignment]
     is_shopping = "preset" not in request and "level" not in request
@@ -1260,19 +1153,3 @@ async def stream_agent(
     ):
         if ev_name.startswith("agent."):
             yield {"type": ev_name.removeprefix("agent."), **payload}
-
-
-def _http_error(status: int, body: str) -> SearchAgentError:
-    message = body[:500] or f"HTTP {status}"
-    try:
-        detail = json.loads(body)
-        message = (detail.get("error") or {}).get("message") or detail.get("message") or message
-    except ValueError:
-        pass
-    if status in (401, 403):
-        return SearchAgentError("unauthorized", message, status=status)
-    if status in (400, 404, 422):
-        return SearchAgentError("invalid_request", message, status=status)
-    if status == 429:
-        return SearchAgentError("rate_limited", message, status=status)
-    return SearchAgentError("upstream", message, status=status)

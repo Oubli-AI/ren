@@ -14,8 +14,8 @@ Pipeline (each piece is a public surface that already exists in this repo):
    deduplicated per ``(user, tool)``; cancelled calls, hook retries and the fixer's own tools never
    trigger. No approval is needed to investigate; nothing is applied without approval.
 2. The fixer is one ``create_harness`` agent run in the background by ``RepairService`` (an
-   asyncio task; one per ``(user, tool)``, streamed with ``Agent.stream_async``): the first
-   ``RON_TOOL_REPAIR_MODELS`` model on Perplexity, the harness built-ins ``shell``/``read``/``write``/``edit`` routed through the SDK
+   asyncio task; one per ``(user, tool)``, streamed with ``Agent.stream_async``): the provider
+   and model the user picked for the session where the tool failed, the harness built-ins ``shell``/``read``/``write``/``edit`` routed through the SDK
    ``Agent(sandbox=)`` seam (a per-run ``DockerSandbox`` when Docker works, otherwise the SDK local
    environment with real host paths), ``todos``/``environment``, read-only memory search and the
    application tools ``record_demonstration``/``submit_repair``. Its input is the native Agent SOP
@@ -94,48 +94,6 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-#: The fixer's model: a strong coding model at maximum reasoning effort (not the recall chain).
-DEFAULT_FIXER_MODELS = ("openai/gpt-6.1-sol",)
-DEFAULT_FIXER_EFFORT = "max"
-#: Server-side tool names the fixer may be given (Perplexity Agent API). Built-ins are enabled by
-#: ``type``; ``connector_github`` is the managed GitHub connector (``type: connector``); ``context7`` is
-#: Context7's remote MCP server (``type: mcp``, Streamable HTTP).
-FIXER_HOSTED_BUILTINS = ("web_search", "fetch_url", "image_search", "sandbox", "finance_search", "people_search")
-FIXER_HOSTED_NAMES = (*FIXER_HOSTED_BUILTINS, "connector_github", "context7")
-
-
-def fixer_hosted_tools(names: Sequence[str] | None = None) -> list[dict[str, Any]]:
-    """The ``tools`` array for the fixer's Perplexity request (server-side, on the MODEL params).
-
-    Shapes follow docs.perplexity.ai/docs/agent-api/tools: built-ins ``{"type": <name>}`` (web_search
-    with ``search_context_size``), the GitHub connector ``{"type": "connector", "id":
-    "connector_github", "server_label": "github"}`` and Context7 ``{"type": "mcp", "server_label":
-    "context7", "server_url": CONTEXT7_MCP_URL, "authorization": CONTEXT7_API_KEY}``. Connectors use
-    deferred discovery, which ``PERPLEXITY_MAX_STEPS`` (100) comfortably covers.
-    """
-    raw = list(names) if names is not None else [n.strip() for n in config.RON_TOOL_REPAIR_HOSTED_TOOLS.split(",") if n.strip()]
-    unknown = [n for n in raw if n not in FIXER_HOSTED_NAMES]
-    if unknown:
-        raise ValueError(f"RON_TOOL_REPAIR_HOSTED_TOOLS supports {', '.join(FIXER_HOSTED_NAMES)}; got {', '.join(unknown)}")
-    size = os.getenv("PERPLEXITY_SEARCH_CONTEXT_SIZE", "medium").strip().lower()
-    tools: list[dict[str, Any]] = []
-    for name in dict.fromkeys(raw):
-        if name == "connector_github":
-            tools.append({"type": "connector", "id": "connector_github", "server_label": "github",
-                          "server_description": "GitHub repositories, files, issues and pull requests of the connected account."})
-        elif name == "context7":
-            entry: dict[str, Any] = {"type": "mcp", "server_label": "context7", "server_url": config.CONTEXT7_MCP_URL,
-                                     "defer_loading": False}
-            if config.CONTEXT7_API_KEY:
-                entry["authorization"] = config.CONTEXT7_API_KEY
-            tools.append(entry)
-        elif name == "web_search":
-            tools.append({"type": "web_search", "search_context_size": size})
-        else:
-            tools.append({"type": name})
-    return tools
-
-
 def fixer_a2a_provider(urls: Sequence[str] | None = None) -> Any | None:
     """The installed ``strands_tools`` ``A2AClientToolProvider`` (``a2a_discover_agent``,
     ``a2a_list_discovered_agents``, ``a2a_send_message``) over the fixer's **own** peers only:
@@ -161,27 +119,16 @@ def fixer_a2a_provider(urls: Sequence[str] | None = None) -> Any | None:
 class RepairConfig:
     enabled: bool = True
     threshold: int = 2
-    provider: str | None = None
-    models: tuple[str, ...] = ()
-    effort: str | None = None
     timeout_s: int | None = None
-    hosted_tools: tuple[str, ...] | None = None   # None -> RON_TOOL_REPAIR_HOSTED_TOOLS (when provider == "perplexity")
     a2a_agents: tuple[str, ...] | None = None     # None -> RON_TOOL_REPAIR_A2A_AGENTS (fixer-only peers)
     max_concurrent: int | None = None
 
     @classmethod
     def from_env(cls) -> RepairConfig:
-        raw_provider = (os.getenv("RON_TOOL_REPAIR_PROVIDER", "") or (config.RON_TOOL_REPAIR_PROVIDER or "")).strip().lower() or None
-        raw_models = os.getenv("RON_TOOL_REPAIR_MODELS", "") or config.RON_TOOL_REPAIR_MODELS
-        models = tuple(m.strip() for m in raw_models.split(",") if m.strip())
-        effort = (os.getenv("RON_TOOL_REPAIR_EFFORT", "") or (config.RON_TOOL_REPAIR_EFFORT or "")).strip() or None
         threshold = int(os.getenv("RON_TOOL_REPAIR_THRESHOLD", str(config.RON_TOOL_REPAIR_THRESHOLD)))
         return cls(
             enabled=os.getenv("RON_TOOL_REPAIR", "1") != "0",
             threshold=max(1, threshold),
-            provider=raw_provider,
-            models=models,
-            effort=effort,
         )
 
 
@@ -1017,51 +964,26 @@ class RepairAdapter(HookProvider):
         event.result = await value if asyncio.iscoroutine(value) else value
 
 
-def _with_hosted_tools(model: Any, hosted: list[dict[str, Any]]) -> Any:
-    """Put the fixer's server-side ``tools`` on the Perplexity model's request params (never on
-    ``Agent.tools``); a scripted test model without ``params`` is left alone."""
-    params = dict((getattr(model, "config", None) or {}).get("params") or {})
-    if not hasattr(model, "update_config"):
-        return model
-    params["tools"] = hosted
-    try:
-        model.update_config(params=params)
-    except Exception:  # pragma: no cover - test doubles
-        pass
-    return model
-
-
-def _resolve_fixer_selection(config_: RepairConfig, evidence: RepairEvidence) -> tuple[str, str, str | None]:
-    """Choose ``(provider, model_id, effort)`` for a fixer run: explicit override, else the user's active session model,
-    else the configured default provider."""
+def _resolve_fixer_selection(evidence: RepairEvidence) -> tuple[str, str, str | None]:
+    """``(provider, model_id, effort)`` for a fixer run: the provider and model the user picked for the
+    session where the tool failed, else the app's default selection (as for every other agent)."""
     from agent.api.core import panel_agent
 
-    if config_.provider:
-        default_model = panel_agent.default_model_for(config_.provider)  # type: ignore[arg-type]
-        model_id = config_.models[0] if config_.models else default_model
-        return config_.provider, model_id, config_.effort
     if evidence.provider and evidence.model_id:
-        return evidence.provider, evidence.model_id, config_.effort or evidence.effort
-    if config_.models:
-        candidate = config_.models[0]
-        inferred = panel_agent.infer_provider(candidate)
-        if inferred is None:
-            selection = panel_agent.default_selection()
-            inferred = selection[0] if selection is not None else "perplexity"
-        return inferred, candidate, config_.effort
+        return evidence.provider, evidence.model_id, evidence.effort
     selection = panel_agent.default_selection()
     if selection is None:
         raise RuntimeError("No model provider is configured for the tool fixer.")
-    return selection[0], selection[1], config_.effort
+    return selection[0], selection[1], evidence.effort
 
 
 def build_fixer(run: RepairRun, *, model_id: str, effort: str | None = None,
                 provider: str | None = None,
                 build_model: Callable[..., Any] | None = None,
                 sandbox_factory: Callable[[RepairRun], tuple[Any, str]] | None = None,
-                hosted_tools: Sequence[str] | None = None, a2a_agents: Sequence[str] | None = None,
+                a2a_agents: Sequence[str] | None = None,
                 sandbox: tuple[Any, str] | None = None) -> Agent:
-    """One ``create_harness`` call running on the active user's model provider (or explicit override)."""
+    """One ``create_harness`` call running on the user's chosen model provider."""
     from strands.vended_plugins.todos import Todos
 
     from agent.api.core import panel_agent
@@ -1069,12 +991,8 @@ def build_fixer(run: RepairRun, *, model_id: str, effort: str | None = None,
     builder = build_model or panel_agent.build_model
     resolved_provider = provider or panel_agent.infer_provider(model_id)
     if resolved_provider is None:
-        selection = panel_agent.default_selection()
-        resolved_provider = selection[0] if selection is not None else "perplexity"
-    if resolved_provider == "perplexity":
-        model = _with_hosted_tools(builder("perplexity", model_id, effort, hosted_tools=False), fixer_hosted_tools(hosted_tools))
-    else:
-        model = builder(resolved_provider, model_id, effort, hosted_tools=hosted_tools != ())
+        raise RuntimeError("No model provider is configured for the tool fixer.")
+    model = builder(resolved_provider, model_id, effort, hosted_tools=True)
     run.workspace.mkdir(parents=True, exist_ok=True)
     for folder in ("files", "adapter", "server", "tests"):
         (run.workspace / folder).mkdir(exist_ok=True)
@@ -1404,7 +1322,7 @@ class RepairService:
             await self._notify(investigation, {"investigating": {"kind": run.manifest.get("target_kind"), "count": evidence.count,
                                                                   "exception_class": evidence.exception_class}})
             self._record_state(investigation)
-            fixer_provider, fixer_model_id, fixer_effort = _resolve_fixer_selection(self.config, evidence)
+            fixer_provider, fixer_model_id, fixer_effort = _resolve_fixer_selection(evidence)
             diagnosis = None
             try:
                 from agent.api.core import panel_agent
@@ -1420,7 +1338,7 @@ class RepairService:
             fixer = await asyncio.to_thread(
                 build_fixer, run, provider=fixer_provider, model_id=fixer_model_id, effort=fixer_effort,
                 build_model=self.build_model, sandbox_factory=self.sandbox_factory,
-                hosted_tools=self.config.hosted_tools, a2a_agents=self.config.a2a_agents)
+                a2a_agents=self.config.a2a_agents)
             investigation.fixer = fixer
             logger.warning("tool_name=<%s>, revision=<%s>, provider=<%s>, model=<%s> | fixer started",
                            run.tool_name, run.revision, fixer_provider, fixer_model_id)
@@ -1635,8 +1553,8 @@ def revision_notice(user_id: str) -> ContextInjector:
 
 
 __all__ = [
-    "ADAPTER_HOOKS", "DEFAULT_FIXER_EFFORT", "DEFAULT_FIXER_MODELS", "FIXER_HOSTED_NAMES", "FIX_TYPES",
-    "fixer_a2a_provider", "fixer_hosted_tools", "MCP_SERVER_PACKAGE", "REPAIR_KINDS", "TARGET_KINDS", "active_adapter_file",
+    "ADAPTER_HOOKS", "FIX_TYPES",
+    "fixer_a2a_provider", "MCP_SERVER_PACKAGE", "REPAIR_KINDS", "TARGET_KINDS", "active_adapter_file",
     "active_server_dirs", "browser_server_env", "fixer_sources", "load_adapter", "mcp_server_package_dir",
     "target_kind", "validate_adapter_source", "REPAIR_CONTEXT_STATE_KEY", "REPAIR_COUNTS_STATE_KEY", "REPAIR_HOOK_ORDER", "REPAIR_NOTICES_STATE_KEY",
     "REPAIR_REQUEST_STATE_KEY", "REVISION_STATUSES", "RepairConfig", "RepairRun", "RepairService", "RepairEvidence",

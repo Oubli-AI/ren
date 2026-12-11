@@ -64,15 +64,9 @@ class OfflineModel(Model):
                             "metrics": {"latencyMs": 1}}}
 
 
-class MemoryChainModel(OfflineModel):
-    """The panel Agent's aux_model (memory extraction), kept offline and out of ``models``."""
-
-
 @pytest.fixture
 def offline(monkeypatch, tmp_path):
-    for key in ("PANEL_SKILLS_DIR", "PANEL_SKILLS_DIRS", "PANEL_SKILL_TOOLS", "PANEL_FORMATIONS_FILE",
-
-                "RON_MEMORY_MODEL"):
+    for key in ("PANEL_SKILLS_DIR", "PANEL_SKILLS_DIRS", "PANEL_SKILL_TOOLS", "PANEL_FORMATIONS_FILE"):
         monkeypatch.delenv(key, raising=False)
     models, catalogs, constructed = [], [], []
     storage = InMemoryStorage()
@@ -85,25 +79,12 @@ def offline(monkeypatch, tmp_path):
     # .sessions/teaching): reset per test and pointed at this test's storage.
     monkeypatch.setenv("TEACHING_STORAGE_DIR", str(tmp_path / "teaching"))
     monkeypatch.setattr(teaching, "_service", None)
-    monkeypatch.setenv("RON_MEMORY_MODEL", "offline/memory")
-
-    memory_models = []
-
     def model(*args, hosted_tools=True):
-        if not hosted_tools:
-            # build_model("perplexity", RON_MEMORY_MODEL, None, hosted_tools=False): the panel
-            # Agent's aux_model (memory extraction), never the panel/think/judge/child models.
-            assert args[:2] == ("perplexity", "offline/memory")
-            value = MemoryChainModel()
-            memory_models.append(value)
-            return value
         value = OfflineModel()
         models.append(value)
         return value
 
     monkeypatch.setattr(composition, "build_model", model)
-    from agent.api.core import config as app_config
-    monkeypatch.setattr(app_config, "PERPLEXITY_API_KEY", "offline-not-a-credential")
     native_catalog = composition._OwnedPanelCatalog
 
     def catalog(**kwargs):
@@ -122,11 +103,10 @@ def offline(monkeypatch, tmp_path):
     monkeypatch.setattr(composition, "config_to_agent", config)
 
     def build(**kwargs):
-        return composition.create_panel_agent(provider="perplexity", model_id="offline",
+        return composition.create_panel_agent(provider="mistral", model_id="offline",
             user_id="user", session_id="session", system_prompt="Test composition", extra_tools=kwargs.pop("extra_tools", []),
             **kwargs)
 
-    build.memory_models = memory_models
     yield build, models, catalogs, constructed, storage
     for agent, _ in constructed:
         agent.cleanup()
@@ -176,7 +156,8 @@ def test_real_constructor_defaults_stream_and_complete_cleanup(offline):
     assert {"search_memory", "add_memory", "memory", "journal", "remember_person", "list_learned_skills",
             "use_skill"} <= names
     assert "recall" not in names and "search_memories" not in names
-    assert len(build.memory_models) == 1 and agent.aux_model is build.memory_models[0]
+    # No aux_model of our own: the SDK's side calls follow the user's chosen model.
+    assert agent.aux_model is agent.model
     assert [s.name for s in agent.memory_manager._stores] == [
         "brain/people", "context", "tasks", "learned-skills", "brain", "journal/panel"]
     assert [s.name for s in agent.memory_manager._stores if s.extraction] == ["journal/panel"]

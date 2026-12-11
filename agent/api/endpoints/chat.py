@@ -9,7 +9,7 @@
   POST /sessions/{id}/cancel     -- native cancellation
 
 Tools: the agent always carries the core set (mcp_client, editor, shell,
-environment, http_request, perplexity_search, tool_catalog) plus ask_user;
+environment, http_request, tool_catalog) plus ask_user;
 everything else in agent/tools/strands_tools is discoverable and loadable at
 runtime through tool_catalog. Composition lives in panel_agent.create_panel_agent.
 """
@@ -21,23 +21,16 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-import httpx
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from agent.api.core import config as app_config
 from agent.api.core.articles import ArticleAttachment, article_message
 from agent.api.core.prompt_attachments import (
     ATTACHMENTS_MAX, ATTACHMENTS_TOTAL_MAX, PromptAttachment, message_content as attachment_message_content,
 )
 from agent.api.core.build_agent import build_side_model, create_build_agent
 from agent.api.core.context_agent import context_agent_prompt, context_agent_tools
-from agent.api.core.config import (
-    PERPLEXITY_MODELS_URL,
-    PERPLEXITY_RESPONSES_URL,
-)
-
 from agent.api.core.panel_agent import (
     PROVIDERS,
     ProviderName,
@@ -102,7 +95,6 @@ input when a required decision or permission is genuinely missing.
 - shell: run shell commands on the host.
 - environment: read and manage environment variables.
 - http_request: make HTTP requests (any method, auth, JSON).
-- perplexity_search: search the live web via Perplexity Search.
 - brave_answer: AI-generated web-grounded answer with citations via Brave Answers.
 - brave_web_search: search live web pages and discussions via Brave Search.
 - brave_news_search: search current news articles via Brave Search.
@@ -199,14 +191,7 @@ Write the ledger there at meaningful checkpoints and read it back when resuming.
 
 
 def _compose(browser: str, *, staged: bool = True) -> str:
-    base = (
-        AGENT_SYSTEM_PROMPT_BASE
-        if app_config.perplexity_search_enabled()
-        else AGENT_SYSTEM_PROMPT_BASE.replace(
-            "\n- perplexity_search: search the live web via Perplexity Search.", ""
-        )
-    )
-    return (base + browser_prompt_section(browser) + phone_prompt_section() + local_prompt_section(staged=staged)
+    return (AGENT_SYSTEM_PROMPT_BASE + browser_prompt_section(browser) + phone_prompt_section() + local_prompt_section(staged=staged)
             + WORKSPACE_ADDENDUM)
 
 
@@ -646,7 +631,6 @@ def _require_provider_key(provider: ProviderName) -> None:
         return
     key_name = {
         "nim": "NVIDIA_NIM_API_KEY",
-        "perplexity": "PERPLEXITY_API_KEY",
         "mistral": "MISTRAL_API_KEY",
         "xai": "XAI_API_KEY",
         "gemini": "GEMINI_API_KEY",
@@ -963,13 +947,8 @@ async def cancel_session(session_id: Identifier, control: SessionControl, reques
 
 @router.get("/models")
 async def get_models() -> dict[str, Any]:
-    """Model catalogue for the picker, one entry per configured provider.
-
-    Perplexity ids are the live Agent API catalogue. Native xAI / Gemini / Mistral
-    ids are listed from those providers when their keys are set. ``provider`` is
-    required to disambiguate Perplexity catalogue ids such as ``xai/grok-4.5``
-    from native xAI ids such as ``grok-4.3``.
-    """
+    """Model catalogue for the picker, one entry per configured provider, listed from each
+    provider when its key is set."""
     ready = configured_providers()
     if not ready:
         raise HTTPException(
@@ -981,32 +960,7 @@ async def get_models() -> dict[str, Any]:
     # One provider's catalogue outage must not hide the other providers.
     errors: dict[str, str] = {}
 
-    if "perplexity" in ready:
-        try:
-            from agent.api.core.provider_clients import shared_http_client
-
-            response = await shared_http_client().get(
-                PERPLEXITY_MODELS_URL,
-                headers={"Authorization": f"Bearer {app_config.PERPLEXITY_API_KEY}"},
-            )
-            response.raise_for_status()
-            payload = response.json()
-            models.extend(
-                {
-                    "id": item["id"],
-                    "owned_by": item.get("owned_by") or "perplexity",
-                    "provider": "perplexity",
-                }
-                for item in payload.get("data", [])
-                if isinstance(item, dict) and item.get("id")
-            )
-        except Exception as exc:
-            logger.warning("Perplexity model list failed: %s", exc)
-            errors["perplexity"] = f"Model list failed: {exc}"
-
     for provider in ready:
-        if provider == "perplexity":
-            continue
         try:
             models.extend(await asyncio.to_thread(list_provider_models, provider))
         except Exception as exc:
@@ -1030,77 +984,10 @@ async def get_models() -> dict[str, Any]:
     }
 
 
-#: The Agent API's full ReasoningConfig enum, from the published OpenAPI spec
-#: (POST /v1/responses -> ReasoningConfig.effort). Individual models reject a
-#: subset at request-validation time, which is what the probe detects.
-REASONING_EFFORTS = ("minimal", "low", "medium", "high", "xhigh", "max")
-
-#: model_id -> validated effort list. Process-lifetime cache; effort support is a
-#: property of the deployed model, so it only changes when the catalogue does.
-_EFFORTS_CACHE: dict[str, list[str]] = {}
-_EFFORTS_LOCKS: dict[str, asyncio.Lock] = {}
-
-#: How long to wait for a ``response.failed`` frame after the stream opens.
-#: Validation verdicts are immediate: an unsupported effort fails as an HTTP 400
-#: or as ``response.failed`` right after ``response.in_progress`` (observed
-#: <1s live); a supported effort goes quiet while generation runs, which can
-#: take arbitrarily long, so silence past this window means validation passed.
-_PROBE_VERDICT_WINDOW = 8.0
-
-
-async def _probe_effort(client: httpx.AsyncClient, model_id: str, effort: str) -> bool:
-    """True if the Agent API accepts `effort` for `model_id`.
-
-    Streaming request, closed as soon as validation is decided -- no generated
-    tokens are consumed beyond the validation frames.
-    """
-    try:
-        async with client.stream(
-            "POST",
-            PERPLEXITY_RESPONSES_URL,
-            headers={"Authorization": f"Bearer {app_config.PERPLEXITY_API_KEY}"},
-            json={
-                "model": model_id,
-                "input": "hi",
-                "max_output_tokens": 16,
-                "stream": True,
-                "store": False,
-                "reasoning": {"effort": effort},
-            },
-        ) as response:
-            if response.status_code != 200:
-                return False
-            lines = response.aiter_lines()
-            while True:
-                try:
-                    line = await asyncio.wait_for(
-                        lines.__anext__(), timeout=_PROBE_VERDICT_WINDOW
-                    )
-                except asyncio.TimeoutError:
-                    # Stream open, no failure frame: validation passed and the
-                    # model is generating. Verdict reached.
-                    return True
-                except StopAsyncIteration:
-                    return True
-                if not line.startswith("event:"):
-                    continue
-                event = line.split(":", 1)[1].strip()
-                if event == "response.failed":
-                    return False
-                if event not in ("response.created", "response.in_progress"):
-                    # Generation/reasoning events started: effort accepted.
-                    return True
-    except Exception as exc:
-        logger.warning("Effort probe %s [%s] errored: %s", model_id, effort, exc)
-        return False
-
-
 @router.get("/models/{model_id:path}/efforts")
 async def get_model_efforts(model_id: str, provider: str = "") -> dict[str, Any]:
     """Validated reasoning-effort levels for one catalogue model.
 
-    Perplexity: probes all six ReasoningConfig values live against
-    ``POST /v1/responses`` (once per model per process, then cached).
     xAI: documented per model (``XAI_REASONING_EFFORTS_BY_MODEL``).
     Mistral: documented + live-verified ``reasoning_effort`` per model
     (``MISTRAL_REASONING_EFFORTS_BY_MODEL``; most models take none/high).
@@ -1140,30 +1027,5 @@ async def get_model_efforts(model_id: str, provider: str = "") -> dict[str, Any]
     if provider_name == "gemini":
         return {"model": model_id, "provider": provider_name, "efforts": list(gemini_thinking_levels(model_id))}
 
-    if provider_name != "perplexity":
-        # No native model ID is ever sent to Perplexity generation probes.
-        # Empty means no verified per-model effort list, not no reasoning support.
-        return {"model": model_id, "provider": provider_name, "efforts": []}
-
-    cached = _EFFORTS_CACHE.get(model_id)
-    if cached is not None:
-        return {"model": model_id, "provider": "perplexity", "efforts": cached}
-
-    lock = _EFFORTS_LOCKS.setdefault(model_id, asyncio.Lock())
-    async with lock:
-        cached = _EFFORTS_CACHE.get(model_id)
-        if cached is not None:
-            return {"model": model_id, "provider": "perplexity", "efforts": cached}
-
-        from agent.api.core.provider_clients import shared_http_client
-
-        client = shared_http_client()
-        results = await asyncio.gather(
-            *(_probe_effort(client, model_id, effort) for effort in REASONING_EFFORTS)
-        )
-        efforts = [e for e, ok in zip(REASONING_EFFORTS, results) if ok]
-        # Cache only conclusive results: an empty list on a live model means the
-        # probes failed (network, upstream hiccup), not that no effort exists.
-        if efforts:
-            _EFFORTS_CACHE[model_id] = efforts
-        return {"model": model_id, "provider": "perplexity", "efforts": efforts}
+    # Empty means no verified per-model effort list, not no reasoning support.
+    return {"model": model_id, "provider": provider_name, "efforts": []}

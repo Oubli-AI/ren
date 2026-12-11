@@ -9,8 +9,8 @@
   ``create_harness``: library tools are harness module references
   (``{"module": "./<tool_catalog path>", "export": "<name>"}``, imported by the harness off
   ``sys.path``). A model string whose provider is one of Ron's (``panel_agent.PROVIDERS``:
-  perplexity, mistral, xai, gemini, openai, anthropic) is built by Ron's composition root
-  ``build_model`` (Ron's custom Strands ``Model`` providers, e.g. ``PerplexityResponsesModel``) and
+  mistral, xai, gemini, nim, telnyx, openai, anthropic) is built by Ron's composition root
+  ``build_model`` (each provider's native Strands ``Model``) and
   passed as ``create_harness(model=<Model>)``, which the harness accepts natively; any other harness
   model string (``bedrock/``, ``google/``, ...) is resolved by the harness.
 - At build time Ron sets two harness options per run, never stored: ``session`` off (each A2A
@@ -253,7 +253,7 @@ def create_harness_tools(user_id: str, *, table: Any = None, host: HarnessA2AHos
 
         The config is the harness's own agent definition (camelCase JSON; omitted keys take the harness
         defaults): name, description (its A2A agent card), instructions, model ("<provider>/<model>":
-        Ren's providers perplexity/, xai/, mistral/, gemini/, openai/, anthropic/, or a harness
+        Ren's providers xai/, mistral/, gemini/, openai/, anthropic/, or a harness
         string such as bedrock/... or google/...; omitted = Ren's default provider),
         effort, tools (library tools as {"module": "./<path from tool_catalog describe>",
         "export": "<tool name>"}), skills (Agent Skill paths from list_learned_skills), mcpServers

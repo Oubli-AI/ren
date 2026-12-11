@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -473,10 +472,6 @@ class IssueAgentRuntime:
         selection = default_selection()
         if selection is None:
             raise HTTPException(503, "Configure an agent provider before starting task Ren")
-        if selection[0] == "perplexity":
-            # Verified against the live Agent API catalogue; existing agents keep
-            # their immutable database selection and native conversation.
-            selection = ("perplexity", os.getenv("ISSUE_AGENT_MODEL", "xai/grok-4.6"))
         key = self.key(service, issue_id)
         async with self.lock:
             if self.closed:

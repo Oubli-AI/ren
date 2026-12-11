@@ -112,7 +112,7 @@ def test_documented_capabilities_and_unknown_providers():
     assert not caps.media_capability("gemini", "gemini-3.8-flash-tts").image
     assert not caps.media_capability("gemini", "gemini-flash-latest").known  # an alias without a model page
     assert caps.media_capability("anthropic", "claude-sonnet-5").tool_result_images
-    for provider, model_id in (("perplexity", "xai/grok-4.5"), ("openai", "gpt-5"), ("anthropic", "claude-2")):
+    for provider, model_id in (("openai", "gpt-5"), ("anthropic", "claude-2")):
         capability = caps.media_capability(provider, model_id)
         assert not capability.known and not capability.image and not capability.tool_result_images
 
@@ -142,7 +142,6 @@ def test_media_tools_lets_a_seeing_lead_look_itself():
     assert names("anthropic", "claude-sonnet-5") == ["view_media"]
     assert names("mistral", "zai-glm-5-3") == ["understand_media"]
     assert names("gemini", "gemini-2.5-pro") == ["understand_media"]
-    assert names("perplexity", "openai/gpt-6.1-sol") == ["understand_media"]
     assert "view_media" in media.CONTEXT_READING and "understand_media" in media.CONTEXT_READING
     assert media.media_model() == ("gemini", "gemini-4-hydrogen")
 

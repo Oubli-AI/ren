@@ -34,7 +34,7 @@ agent/                  Python backend and agent stack
       chat.py           Agent Panel HTTP surface (POST /chat, sessions, steer/cancel, /models, efforts)
       articles.py       POST /articles/extract (SSRF-guarded)
       discover.py       Discover homepage: /discover/status, /feed, /pois, /assist/* (Brave Search, key server-side)
-      search.py         Browser search: /search/status, /search/stream (Brave fan-out + Perplexity Agent API SSE)
+      search.py         Browser search: /search/status, /search/stream (Brave fan-out + the Strands search agent)
       projects.py       Projects/issues/comments/documents/members CRUD + move + issue-agent routes
       tool_repairs.py   Loopback-only: POST /tools/repairs, GET list, /{tool}/activate, /{tool}/rollback
       teaching.py / teaching_observe.py   Teach Ron REST + the observe WebSocket (native BidiAgent lesson)
@@ -49,7 +49,6 @@ agent/                  Python backend and agent stack
       tool_repair.py    CAT-50/51: per-user tool fixer (trigger hook, harness child in a DockerSandbox, user-scoped revisions, activate/rollback)
       panel_storage.py  Two-tier native storage: LocalFileStorage + Bm25SearchStrategy on the hot path, HfApi.sync_bucket durable sync for PANEL_STORAGE=huggingface, journal + long-term stores, memory config
       provider_clients.py  Lifespan-owned native SDK client pool (HTTP/2 shared_http_client, OpenAI/Anthropic/Gemini/xAI/Mistral/Supabase pools + async startup metadata warm-up)
-      perplexity_model.py  PerplexityResponsesModel (single-pass native SSE parsing, function-argument recovery, pooled AsyncOpenAI)
       context_windows.py   each model's real context window from startup-warmed provider metadata (cached_context_window in build_model)
       panel_a2a.py      Native Strands A2A server/client (mounted by default at PANEL_A2A_URL)
       a2a_tools.py      A2A client tools for EVERY Ron agent (strands_tools A2AClientToolProvider over the panel server + RON_A2A_AGENTS)
@@ -113,7 +112,7 @@ shellcheck deploy/*.sh deploy/local/*.sh
 - Pyright is not installed in `venv/`; use `npx -y pyright@latest <files>`. `panel_agent.py`, `panel_tools.py`, and `chat.py` carry pre-existing pyright errors — compare error sets against the previous commit rather than requiring zero.
 - Fresh venvs must pin `fastmcp[apps]==3.4.0` (the `apps` extra brings `prefab-ui`, which `electron_playwright_mcp.server` imports via `fastmcp.apps.approval`; without it every browser-tool load fails with "unhandled errors in a TaskGroup") and `mcp==1.26.0` **before** `pip install --no-deps -e ../electron-playwright-mcp`: its unbounded `fastmcp>=3.2.0` resolves to fastmcp 4 / mcp 2.2, which violates Strands' `mcp<2.2` pin and removes `fastmcp.tools.tool`. `deploy/vps-install.sh` does this and runs `pip check`.
 - Core file/shell/HTTP tools use Strands' native `strands.vended_tools` (`read`, `write`, `edit`, `shell`, `make_http_request`); `strands-agents-tools` stays `>=0.8.5,<0.9` for legacy `mcp_client`, `environment`, `load_tool`, and `a2a_client`. `pytest` and `pytest-asyncio` are pinned in `agent/api/requirements.txt`.
-- Key Python pins: Strands source SHA above with `a2a,mistral,openai,anthropic,gemini,bidi-google` extras, `supabase==2.31.0`, `strands-harness==0.1.2`, `strands-agents-evals==1.4.0`, `strands-xai==0.6.1`, `perplexityai==0.43.5`, `mcp==1.26.0`, `openai==2.50.0`, `anthropic==0.76.0`, `google-genai==2.24.0`, `pydantic==2.12.5`, `huggingface_hub==1.20.1`, `playwright==1.57.0`, `a2a-sdk==0.3.22`.
+- Key Python pins: Strands source SHA above with `a2a,mistral,openai,anthropic,gemini,bidi-google` extras, `supabase==2.31.0`, `strands-harness==0.1.2`, `strands-agents-evals==1.4.0`, `strands-xai==0.6.1`, `mcp==1.26.0`, `openai==2.50.0`, `anthropic==0.76.0`, `google-genai==2.24.0`, `pydantic==2.12.5`, `huggingface_hub==1.20.1`, `playwright==1.57.0`, `a2a-sdk==0.3.22`.
 
 ## Runtime architecture and boundaries
 
@@ -140,7 +139,7 @@ tools, Squad, spreadsheets, Build, voice, providers and the browser.
   - `test_search.py` — browser search fan-out: level→preset request builders (model override, shopping frozen config + domain filter), Agent API SSE parser, endpoint fan-out and per-source error isolation, key non-leakage.
   - `test_teaching_observe.py` / `test_teaching_learning.py` / `test_teaching_journal.py` / `test_teaching_approval.py` / `test_native_sop.py` — observe socket (pass-through frames with no synthetic turns, silent prompt, `finish_demo` debrief without a timer, graceful stop, refusals, SOP seed), capability discovery, implementation/questions, demonstration, approval guards.
   - `test_harness_agents.py` — specialist agents: portable config storage via the supabase client, sign-in, construction check, native A2A round trip, a panel session that talks to a stored specialist directly.
-  - `test_perplexity_model.py`, `test_panel_providers.py`, `test_telnyx_model.py`, `test_xai_model.py`, `test_mistral_model.py`, `test_issue_agents.py`, `test_issue_chat.py`, `test_issue_comments.py`, `test_personal_documents.py`, `test_project_members.py`, `test_workspace_tools.py`, `test_guest_projects.py`, `test_projects_api.py`, `test_articles.py`, `test_grid.py`.
+  - `test_panel_providers.py`, `test_telnyx_model.py`, `test_xai_model.py`, `test_mistral_model.py`, `test_issue_agents.py`, `test_issue_chat.py`, `test_issue_comments.py`, `test_personal_documents.py`, `test_project_members.py`, `test_workspace_tools.py`, `test_guest_projects.py`, `test_projects_api.py`, `test_articles.py`, `test_grid.py`.
   - Tests run offline against the real installed Strands SDK; mock provider clients and network I/O.
 - **Renderer**: colocated `node:test` files with TS type stripping, e.g. `node --experimental-strip-types --test src/lib/panel-stream.test.ts` (also `src/lib/articles.test.ts`, `src/lib/discover-profile.test.ts`, `src/lib/discover-feed.test.ts`, `src/lib/search-api.test.ts`, `src/lib/issue-*.test.ts`, `src/lib/project-*.test.ts`, `src/lib/panel-chat.test.ts`, `src/lib/grid.test.ts`, `src/stores/*.test.ts`). `tests/issue-ron/` is a separate standalone harness.
 - **Shell**: `shellcheck deploy/*.sh deploy/local/*.sh`.

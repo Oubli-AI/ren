@@ -20,7 +20,7 @@ def test_live_tools_are_native_and_exclude_tools_bidi_cannot_run():
     tools = build_live_tools("live-test-user", "panel")
     names = {value.tool_name for value in tools}
     for name in (
-        "read", "write", "edit", "shell", "environment", "http_request", "perplexity_search",
+        "read", "write", "edit", "shell", "environment", "http_request",
         "list_learned_skills", "use_skill", "search_memory", "add_memory", "journal",
     ):
         assert name in names, name
@@ -31,7 +31,7 @@ def test_live_tools_are_native_and_exclude_tools_bidi_cannot_run():
     # The Brave tools are off unless RON_BRAVE_TOOLS=1.
     assert not {name for name in names if name.startswith("brave_")}
     host = [value for value in tools if value.tool_name in
-            ("read", "write", "edit", "shell", "environment", "http_request", "perplexity_search")]
+            ("read", "write", "edit", "shell", "environment", "http_request")]
     assert all(isinstance(value, (DecoratedFunctionTool, PythonAgentTool)) for value in host)
 
 
