@@ -37,9 +37,9 @@ class FakeHF:
         assert private is True and exist_ok is True
         self.buckets.append(bucket_id)
 
-    def sync_bucket(self, source=None, dest=None, *, delete=False, exclude=None, quiet=False, token=None, **kwargs):
+    def sync_bucket(self, source=None, dest=None, *, delete=False, include=None, exclude=None, quiet=False, token=None, **kwargs):
         self.check("sync-bucket", token)
-        self.syncs.append((source, dest, list(exclude or [])))
+        self.syncs.append((source, dest, list(include or []), list(exclude or [])))
         if source and source.startswith("hf://buckets/") and dest:
             for key, payload in self.data.items():
                 target = Path(dest) / key
@@ -116,8 +116,17 @@ def test_singleton_and_environment(monkeypatch, tmp_path):
     client_factory.assert_called_once_with(token="synthetic-test-token")
     assert fake.buckets == ["test/bucket"]
     assert len(fake.syncs) == 1 and fake.syncs[0][0] == "hf://buckets/test/bucket"
+    assert fake.syncs[0][2] == panel.HF_SYNC_INCLUDE
     assert panel.get_panel_storage() is storage
     assert [c for c in fake.calls if c[0] == "create-bucket"] == [("create-bucket", threading.get_ident(), "synthetic-test-token")]
+    # hydrate=False validates bucket credentials without blocking startup on sync_bucket.
+    monkeypatch.setattr(panel, "_storage", None)
+    fake_fast = FakeHF()
+    monkeypatch.setattr("huggingface_hub.HfApi", Mock(return_value=fake_fast))
+    fast_storage = panel.get_panel_storage(hydrate=False)
+    assert isinstance(fast_storage, panel.HuggingFaceSyncedStorage)
+    assert fake_fast.buckets == ["test/bucket"]
+    assert fake_fast.syncs == []
     monkeypatch.setattr(panel, "_storage", None)
     monkeypatch.setenv("PANEL_STORAGE", "s3")
     with pytest.raises(ValueError, match="PANEL_STORAGE"):

@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from agent.api.core import public_tunnel
 from agent.api.core.config import CORS_ORIGINS, SESSION_STORAGE_DIR
 from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory, run_dreams
-from agent.api.core.panel_storage import flush_panel_storage, get_panel_storage
+from agent.api.core.panel_storage import flush_panel_storage, get_panel_storage, start_background_hydration
 from agent.api.core.provider_clients import close_all_clients, init_provider_clients
 from agent.api.core.tool_observation import setup_evals_exporter
 from agent.api.endpoints import chat
@@ -46,7 +46,9 @@ async def lifespan(app: FastAPI):
     await init_provider_clients()
     # Storage is the authority: a misconfigured HF bucket/token fails here, at boot,
     # instead of on the first chat request (never a silent in-memory fallback).
-    await asyncio.to_thread(get_panel_storage)
+    # Hydrate remote panel/* files in the background so FastAPI opens its port immediately.
+    await asyncio.to_thread(get_panel_storage, hydrate=False)
+    hydrate_task = start_background_hydration()
     # RON_TOOL_OBSERVATION=1: retain spans in memory (strands_evals) for tool diagnosis.
     setup_evals_exporter()
     # This process is the one dreamer: every user who journaled, here or in another service, gets their dream once
@@ -134,6 +136,8 @@ async def lifespan(app: FastAPI):
     finally:
         try:
             dreams.cancel()
+            if hydrate_task is not None and not hydrate_task.done():
+                hydrate_task.cancel()
             from agent.api.core.articles import close_article_browser
 
             await close_article_browser()

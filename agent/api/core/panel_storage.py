@@ -43,6 +43,8 @@ logger = logging.getLogger(__name__)
 
 #: Exclude local SQLite FTS5 index files when syncing with Hugging Face Buckets.
 HF_SYNC_EXCLUDE: list[str] = [".__strands_*", "**/.__strands_*"]
+#: Only sync panel sessions/memory/journals (never large unrelated workspace/ artifacts).
+HF_SYNC_INCLUDE: list[str] = ["panel/*"]
 DEFAULT_HF_SYNC_DEBOUNCE_SECONDS = 15.0
 
 
@@ -138,17 +140,18 @@ class HuggingFaceSyncedStorage(_NotifyingLocalStorage):
             on_mutate=self._schedule_push,
         )
 
-    def ensure_bucket(self) -> None:
-        """Create the private HF bucket if missing and hydrate local storage via ``sync_bucket``."""
+    def ensure_bucket(self, *, hydrate: bool = True) -> None:
+        """Create the private HF bucket if missing and optionally hydrate local storage via ``sync_bucket``."""
         Path(self._base_dir).mkdir(parents=True, exist_ok=True)
         try:
             self._client.create_bucket(self.bucket_id, private=True, exist_ok=True, token=self._token)
         except Exception as error:
             raise StorageError(f"HF Bucket {self.bucket_id!r} is unavailable") from error
-        self.pull_sync()
+        if hydrate:
+            self.pull_sync()
 
     def pull_sync(self) -> None:
-        """Delta-pull remote bucket contents into local storage (non-destructive, excludes FTS5 DBs)."""
+        """Delta-pull remote bucket contents into local storage (non-destructive, panel/ only, excludes FTS5 DBs)."""
         Path(self._base_dir).mkdir(parents=True, exist_ok=True)
         try:
             with self._sync_thread_lock:
@@ -156,6 +159,7 @@ class HuggingFaceSyncedStorage(_NotifyingLocalStorage):
                     self.bucket_uri,
                     self._base_dir,
                     delete=False,
+                    include=HF_SYNC_INCLUDE,
                     exclude=HF_SYNC_EXCLUDE,
                     quiet=True,
                     token=self._token,
@@ -204,13 +208,14 @@ class HuggingFaceSyncedStorage(_NotifyingLocalStorage):
                 pool.submit(asyncio.run, _index_all()).result()
 
     def push_sync(self) -> None:
-        """Delta-push local storage changes to the HF Bucket via Xet chunk deduplication."""
+        """Delta-push local storage changes to the HF Bucket via Xet chunk deduplication (panel/ only)."""
         with self._sync_thread_lock:
             self._dirty = False
             self._client.sync_bucket(
                 self._base_dir,
                 self.bucket_uri,
                 delete=False,
+                include=HF_SYNC_INCLUDE,
                 exclude=HF_SYNC_EXCLUDE,
                 quiet=True,
                 token=self._token,
@@ -302,7 +307,7 @@ def _default_local_dir(suffix: str = "") -> str:
     return str(root / suffix) if suffix else str(root)
 
 
-def get_panel_storage() -> Storage:
+def get_panel_storage(*, hydrate: bool = True) -> Storage:
     """Return the process singleton; environment changes require a restart.
 
     - ``PANEL_STORAGE=huggingface``: two-tier native ``HuggingFaceSyncedStorage`` (local NVMe
@@ -326,11 +331,23 @@ def get_panel_storage() -> Storage:
                 bucket_id = os.environ.get("HF_BUCKET_ID", "")
                 local_dir = _default_local_dir(f"hf-{hashlib.sha256(bucket_id.encode()).hexdigest()[:12]}")
                 synced = HuggingFaceSyncedStorage(bucket_id, local_dir, token=token)
-                synced.ensure_bucket()
+                synced.ensure_bucket(hydrate=hydrate)
                 _storage = synced
             else:
                 raise ValueError("PANEL_STORAGE must be 'memory', 'local', or 'huggingface'")
         return _storage
+
+
+def start_background_hydration() -> asyncio.Task[None] | None:
+    """Pull remote HF bucket ``panel/*`` files in the background so server boot never blocks."""
+    storage = _storage
+    if not isinstance(storage, HuggingFaceSyncedStorage):
+        return None
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+    return loop.create_task(asyncio.to_thread(storage.pull_sync), name="hf-bucket-hydrate")
 
 
 async def flush_panel_storage() -> None:
