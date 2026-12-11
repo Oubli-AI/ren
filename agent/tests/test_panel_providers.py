@@ -154,7 +154,7 @@ def test_anthropic_required_fields_and_preserved_function_tools(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_MAX_RETRIES", "3")
     model = panel_agent.build_model("anthropic", "claude-sonnet-4-5")
     assert type(model) is AnthropicModel
-    client.assert_called_once_with(api_key="test-key", max_retries=3, timeout=120.0)
+    client.assert_called_once_with(api_key="test-key", max_retries=3)
     # Defaults per platform.claude.com web-search-tool / web-fetch-tool docs (basic versions).
     assert model.config == {
         "model_id": "claude-sonnet-4-5", "max_tokens": 4096,

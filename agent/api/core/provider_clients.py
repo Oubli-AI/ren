@@ -5,10 +5,12 @@ across turns instead of opening and tearing down a fresh client on every ``strea
 
 - OpenAI, Perplexity, Telnyx, NVIDIA NIM: ``openai.AsyncOpenAI(http_client=shared_http, max_retries=0)``
 - Anthropic: ``anthropic.AsyncAnthropic(max_retries=0)`` (owns its internal ``httpx2`` pool)
-- Google Gemini: ``google.genai.Client(http_options=HttpOptions(httpx_async_client=shared_http, timeout=120_000))``
-- xAI: ``xai_sdk.AsyncClient(timeout=120.0)`` (gRPC channel initialized on the event loop; ``XAI_SDK_DISABLE_TRACING=1``)
-- Mistral: ``client_args={"async_client": shared_http, "timeout_ms": 120_000, "retry_config": ...}``
+- Google Gemini: ``google.genai.Client(http_options=HttpOptions(httpx_async_client=shared_http))``
+- xAI: ``xai_sdk.AsyncClient()`` (gRPC channel initialized on the event loop; ``XAI_SDK_DISABLE_TRACING=1``)
+- Mistral: ``client_args={"async_client": shared_http, "retry_config": ...}``
   (``mistralai.Mistral.__aexit__`` preserves caller-supplied ``async_client`` without closing it)
+
+No timeout is set here: every SDK keeps its own default timeout.
 
 Retries belong exclusively to Strands' ``ModelRetryStrategy`` (``max_retries=0`` / ``strategy="none"``
 on the HTTP clients) so transient failures are never double-retried.
@@ -29,19 +31,10 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_TIMEOUT_SECONDS = 120.0
-DEFAULT_TIMEOUT_MS = int(DEFAULT_TIMEOUT_SECONDS * 1000)
-
 DEFAULT_HTTP_LIMITS = httpx.Limits(
     max_connections=200,
     max_keepalive_connections=50,
     keepalive_expiry=60.0,
-)
-DEFAULT_HTTP_TIMEOUT = httpx.Timeout(
-    connect=10.0,
-    read=DEFAULT_TIMEOUT_SECONDS,
-    write=30.0,
-    pool=10.0,
 )
 
 _lock = threading.RLock()
@@ -70,7 +63,6 @@ def _make_http_client(*, follow_redirects: bool = False, trust_env: bool = True)
         follow_redirects=follow_redirects,
         trust_env=trust_env,
         limits=DEFAULT_HTTP_LIMITS,
-        timeout=DEFAULT_HTTP_TIMEOUT,
     )
 
 
@@ -196,7 +188,6 @@ def get_openai_client(
             "api_key": api_key,
             "http_client": http,
             "max_retries": retries,
-            "timeout": DEFAULT_HTTP_TIMEOUT,
         }
         if base_url:
             kwargs["base_url"] = base_url
@@ -224,7 +215,6 @@ def get_anthropic_client(
         client = anthropic.AsyncAnthropic(
             api_key=api_key,
             max_retries=retries,
-            timeout=DEFAULT_TIMEOUT_SECONDS,
         )
         if loop is not None:
             cache[key] = client
@@ -243,10 +233,7 @@ def get_gemini_client(*, api_key: str) -> Any:
             return client
         client = genai.Client(
             api_key=api_key,
-            http_options=genai.types.HttpOptions(
-                httpx_async_client=http,
-                timeout=DEFAULT_TIMEOUT_MS,
-            ),
+            http_options=genai.types.HttpOptions(httpx_async_client=http),
         )
         if loop is not None:
             cache[key] = client
@@ -273,7 +260,7 @@ def get_xai_client(*, api_key: str) -> Any | None:
         current = _running_loop()
         if current is None:
             return None
-        client = xai_sdk.AsyncClient(api_key=api_key, timeout=DEFAULT_TIMEOUT_SECONDS)
+        client = xai_sdk.AsyncClient(api_key=api_key)
         if loop is current:
             cache[key] = client
         return client
@@ -286,7 +273,6 @@ def get_mistral_client_args(*, api_key: str) -> dict[str, Any]:
     return {
         "api_key": api_key,
         "async_client": shared_http_client(),
-        "timeout_ms": DEFAULT_TIMEOUT_MS,
         "retry_config": RetryConfig(
             strategy="none",
             backoff=BackoffStrategy(1, 1, 1.0, 1),
