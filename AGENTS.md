@@ -47,9 +47,10 @@ agent/                  Python backend and agent stack
       tool_observation.py  CAT-49: AfterToolCallEvent -> span event + agent.state failure flag; provenance + redaction; evals exporter flag
       harness_agents.py Specialist agents: create_harness from the harness portable config, Supabase harness_agents, A2A at /a2a/agents/<id>
       tool_repair.py    CAT-50/51: per-user tool fixer (trigger hook, harness child in a DockerSandbox, user-scoped revisions, activate/rollback)
-      panel_storage.py  HuggingFace Buckets storage (SearchStrategy, xet-hash cache, ensure_bucket), journal + long-term stores, memory config
-      perplexity_model.py  PerplexityResponsesModel (function-argument recovery)
-      context_windows.py   each model's real context window from its provider's model metadata (set by build_model)
+      panel_storage.py  Two-tier native storage: LocalFileStorage + Bm25SearchStrategy on the hot path, HfApi.sync_bucket durable sync for PANEL_STORAGE=huggingface, journal + long-term stores, memory config
+      provider_clients.py  Lifespan-owned native SDK client pool (HTTP/2 shared_http_client, OpenAI/Anthropic/Gemini/xAI/Mistral/Supabase pools + async startup metadata warm-up)
+      perplexity_model.py  PerplexityResponsesModel (single-pass native SSE parsing, function-argument recovery, pooled AsyncOpenAI)
+      context_windows.py   each model's real context window from startup-warmed provider metadata (cached_context_window in build_model)
       panel_a2a.py      Native Strands A2A server/client (mounted by default at PANEL_A2A_URL)
       a2a_tools.py      A2A client tools for EVERY Ron agent (strands_tools A2AClientToolProvider over the panel server + RON_A2A_AGENTS)
       brave_search.py   BraveClient (shared token bucket, typed BraveSearchError), DiscoverItem normalizers, build_feed

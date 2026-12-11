@@ -68,19 +68,6 @@ def storage(monkeypatch: pytest.MonkeyPatch) -> InMemoryStorage:
     return backend
 
 
-@pytest.fixture(autouse=True)
-def embedded(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Embeddings as counts of :data:`WORDS`; returns every text that was embedded."""
-    texts: list[str] = []
-
-    async def embed(batch: list[str]) -> list[array[float]]:
-        texts.extend(batch)
-        return [array("f", [float(text.lower().count(word)) for word in WORDS]) for text in batch]
-
-    monkeypatch.setattr(dreaming, "embed", embed)
-    return texts
-
-
 def _dreams_with(monkeypatch: pytest.MonkeyPatch, *steps: Any) -> Scripted:
     model = Scripted(*steps)
     monkeypatch.setattr(dreaming, "dream_model", lambda: model)
@@ -149,7 +136,7 @@ def test_the_memory_tool_works_as_anthropics_docs_specify() -> None:
     asyncio.run(run())
 
 
-def test_every_model_call_carries_the_index_and_each_turn_is_journaled(embedded: list[str]) -> None:
+def test_every_model_call_carries_the_index_and_each_turn_is_journaled() -> None:
     main, aux = Scripted("Sure.", "Again."), Scripted()
     agent = Agent(model=main, aux_model=aux, memory_manager=dreaming.brain_memory("u1", "panel"), callback_handler=None)
 
@@ -168,7 +155,6 @@ def test_every_model_call_carries_the_index_and_each_turn_is_journaled(embedded:
     assert aux.calls == 0 and main.calls == 2
     assert "<memory_index>" in main.seen[1] and "- /memories/shared/mom.md" in main.seen[1]
     assert "dolphin art" not in main.seen[1] and "airports" not in main.seen[1]
-    assert embedded == []  # the index costs no embedding
 
 
 def test_the_index_is_capped_like_claude_codes_memory_md() -> None:
@@ -183,38 +169,27 @@ def test_the_index_is_capped_like_claude_codes_memory_md() -> None:
     asyncio.run(run())
 
 
-def test_brain_is_searched_by_meaning_and_embeds_a_topic_once(embedded: list[str]) -> None:
+def test_brain_is_searched_natively_without_external_embeddings() -> None:
     async def run() -> None:
         storage = panel_storage.get_user_session_storage("u1")
         await storage.write("memory/brain/shared/mom.md", b"# Mom\nMom loves dolphin art. Birthday on 2026-11-20.")
         await storage.write("memory/brain/build/css.md", b"# CSS\nThe user wants plain CSS, no frameworks.")
         brain = dreaming.agent_memory("u1", "trip-planner")[0]
         found = await brain.search("a gift with a dolphin on it")
-        assert found[0].content.startswith("# Mom") and found[0].metadata == {"path": "shared/mom.md", "score": 1.0}
+        assert found[0].content.startswith("# Mom") and found[0].metadata["path"] == "shared/mom.md"
         assert (await brain.search("css"))[0].content.startswith("# CSS")
-        assert len(embedded) == 4  # two topics once, two queries
         await storage.write("memory/brain/build/css.md", b"# CSS\nThe user now wants a flight tracker in css.")
         await storage.delete("memory/brain/shared/mom.md")
         assert [entry.metadata["path"] for entry in await brain.search("flight")] == ["build/css.md"]
-        assert len(embedded) == 6  # the edited topic and the query
-        index = json.loads(await storage.read("memory/brain/vectors.json") or b"{}")
-        assert len(index) == 1
+        assert await storage.read("memory/brain/vectors.json") is None
 
     asyncio.run(run())
 
 
-def test_an_empty_brain_or_a_failed_embedding_never_reaches_the_conversation(monkeypatch: pytest.MonkeyPatch,
-                                                                              embedded: list[str]) -> None:
+def test_an_empty_brain_returns_no_results() -> None:
     async def run() -> None:
         manager = MemoryManager(**memory_manager_config("u1"))
-        assert await manager.search("dolphin") == [] and embedded == []
-
-        async def down(batch: list[str]) -> list[array[float]]:
-            raise TimeoutError("mistral is down")
-
-        monkeypatch.setattr(dreaming, "embed", down)
-        await panel_storage.get_user_session_storage("u1").write("memory/brain/shared/mom.md", b"# Mom\ndolphin")
-        assert await manager.search("dolphin") == []  # the manager logs the failed store and carries on
+        assert await manager.search("dolphin") == []
 
     asyncio.run(run())
 
@@ -242,8 +217,9 @@ def test_a_dream_waits_for_approval_and_keeps_the_journal_as_transcripts(monkeyp
         assert await _review(version) == ["memory/brain/shared/mom.md", "memory/brain/panel/gift-ideas.md"]
         await asyncio.gather(*dreaming._tasks)  # the approved topics are embedded in the background
         assert await dreaming.pending_dream("u1") is None
-        found = await dreaming.agent_memory("u1", "A brand new agent")[0].search("dolphin gift for mom")
+        found = await dreaming.agent_memory("u1", "A brand new agent")[0].search("dolphins gift for mom")
         assert found[0].content.startswith("# Mom")
+        assert any(entry.content.startswith("# Gift ideas") for entry in found)
 
     asyncio.run(run())
     sent = json.loads(model.seen[0])[0]["content"][0]["text"]

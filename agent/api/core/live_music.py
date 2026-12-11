@@ -449,14 +449,13 @@ def owner_uuid(user_id: str) -> str:
 
 
 async def supabase_client() -> Any:
-    """The official async Supabase client (service-role key), like ``harness_agents``."""
-    import httpx
-    from supabase import AsyncClientOptions, acreate_client
+    """The pooled official async Supabase client (service-role key), shared across the lifespan."""
+    from agent.api.core.provider_clients import get_supabase_service_client
 
     url, key = os.getenv("SUPABASE_URL", ""), os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
     if not url or not key:
         raise RuntimeError("Saving music needs SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY on the Ren API host.")
-    return await acreate_client(url, key, AsyncClientOptions(httpx_client=httpx.AsyncClient(timeout=None)))
+    return await get_supabase_service_client(url=url, key=key)
 
 
 def _is_not_found(error: Exception) -> bool:

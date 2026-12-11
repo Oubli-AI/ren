@@ -236,8 +236,6 @@ def build_harness_from_config(
     from agent.api.core.panel_tools import installed_http_request
     from agent.api.core.web_tools import hosted_web_clients, web_tools
 
-    (REPO_ROOT / "tools").mkdir(exist_ok=True)
-    (Path.cwd() / "tools").mkdir(exist_ok=True)
     loaded_tool = [t for t in load_tools_from_module(load_tool_mod, "load_tool") if t.tool_name == "load_tool"]
     builtin_cfg = kwargs.get("builtin_tools")
     has_builtin_ptc = (
@@ -251,15 +249,9 @@ def build_harness_from_config(
     added = [*brave_tools(), *web_tools(), *hosted_web_clients(), installed_http_request(), *loaded_tool, *ptc_tools,
              *extra_tools]
     kwargs["tools"] = [*existing, *(t for t in added if getattr(t, "tool_name", None) not in seen)]
-    kwargs.setdefault(
-        "background_tasks",
-        {
-            "always": ["*"],
-            "never": ["load_tool", "todo_write", *sorted(DEEP_RESEARCH_TOOL_NAMES)],
-            "wait_for_completion": True,
-        },
-    )
-    kwargs.setdefault("load_tools_from_directory", True)
+    kwargs.setdefault("background_tasks", False)
+    kwargs.setdefault("load_tools_from_directory", False)
+    kwargs.setdefault("sort_tools", True)
 
     if memory:
         kwargs["memory"] = MemoryManager(stores=list(memory), injection=INDEX_INJECTION)
@@ -1020,18 +1012,27 @@ async def _shopping_events(
     q: str, *, provider: str, model_id: str, location: Any | None, country: str, user_id: str = "default",
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     """The ``create_harness()`` Shopping agent for ``q`` as ``shopping.*`` events."""
+    import asyncio
+
     if not search_provider_configured(provider):
         raise SearchAgentError("not_configured", f"The {provider} API key is not set", status=503)
-    shopping_agent = build_shopping_harness(provider=provider, model_id=model_id, location=location, country=country,
-                                            memory=agent_memory(user_id, SHOPPING_FOLDER))
+    shopping_agent = await asyncio.to_thread(
+        build_shopping_harness,
+        provider=provider, model_id=model_id, location=location, country=country,
+        memory=agent_memory(user_id, SHOPPING_FOLDER),
+    )
     text: list[str] = []
-    async for raw_event in shopping_agent.stream_async(q):
-        if not isinstance(raw_event, Mapping):
-            continue
-        for event in normalize_strands_chunk(raw_event):
-            if event["type"] == "delta":
-                text.append(event["text"])
-            yield f"shopping.{event['type']}", {k: v for k, v in event.items() if k != "type"}
+    try:
+        async for raw_event in shopping_agent.stream_async(q):
+            if not isinstance(raw_event, Mapping):
+                continue
+            for event in normalize_strands_chunk(raw_event):
+                if event["type"] == "delta":
+                    text.append(event["text"])
+                yield f"shopping.{event['type']}", {k: v for k, v in event.items() if k != "type"}
+    finally:
+        if callable(cleanup := getattr(shopping_agent, "cleanup", None)):
+            await asyncio.to_thread(cleanup)
     sources = extract_markdown_sources("".join(text), default_kind="online")
     if sources:
         yield "shopping.sources", {"results": sources}
@@ -1209,7 +1210,15 @@ async def stream_agent(
             raise SearchAgentError("not_configured", "API key is not set", status=503)
         headers = {"Authorization": f"Bearer {api_key}", "Accept": "text/event-stream"}
         try:
-            async with httpx.AsyncClient(transport=transport, timeout=None) as client:
+            from contextlib import nullcontext
+            from agent.api.core.provider_clients import shared_http_client
+
+            cm = (
+                nullcontext(shared_http_client())
+                if transport is None
+                else httpx.AsyncClient(transport=transport, timeout=None)
+            )
+            async with cm as client:
                 async with client.stream("POST", url, json=request, headers=headers) as response:
                     if response.status_code != 200:
                         body = (await response.aread()).decode("utf-8", "replace")
@@ -1231,17 +1240,26 @@ async def stream_agent(
     level: SearchLevel = request.get("preset") or request.get("level") or "medium"  # type: ignore[assignment]
     is_shopping = "preset" not in request and "level" not in request
     if is_shopping:
+        import asyncio
+
         if not search_provider_configured():
             raise SearchAgentError("not_configured", "Search model provider API key is not set", status=503)
-        shop_agent = build_shopping_harness(model_id=str(request.get("model") or app_config.RON_SEARCH_SHOPPING_MODEL))
+        shop_agent = await asyncio.to_thread(
+            build_shopping_harness,
+            model_id=str(request.get("model") or app_config.RON_SEARCH_SHOPPING_MODEL),
+        )
         text_parts: list[str] = []
-        async for raw_ev in shop_agent.stream_async(q):
-            if not isinstance(raw_ev, Mapping):
-                continue
-            for ev in normalize_strands_chunk(raw_ev):
-                if ev["type"] == "delta":
-                    text_parts.append(ev["text"])
-                yield ev
+        try:
+            async for raw_ev in shop_agent.stream_async(q):
+                if not isinstance(raw_ev, Mapping):
+                    continue
+                for ev in normalize_strands_chunk(raw_ev):
+                    if ev["type"] == "delta":
+                        text_parts.append(ev["text"])
+                    yield ev
+        finally:
+            if callable(cleanup := getattr(shop_agent, "cleanup", None)):
+                await asyncio.to_thread(cleanup)
         md_sources = extract_markdown_sources("".join(text_parts), default_kind="online")
         if md_sources:
             yield {"type": "sources", "results": md_sources}

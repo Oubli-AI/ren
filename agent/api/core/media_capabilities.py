@@ -50,6 +50,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -142,10 +143,13 @@ class MediaCapability:
 _catalogues: dict[str, dict[str, frozenset[str]]] = {}
 _lock = threading.Lock()
 _logged: set[tuple[str, str]] = set()
+_warm_inflight: set[str] = set()
+_warm_failed_at: dict[str, float] = {}
+_WARM_COOLDOWN_SECONDS = 60.0
 
 
 def _client() -> httpx.Client:
-    return httpx.Client(timeout=None, transport=HTTP_TRANSPORT)
+    return httpx.Client(timeout=5.0, transport=HTTP_TRANSPORT)
 
 
 def _api_key(provider: str) -> str | None:
@@ -274,6 +278,81 @@ def accepted_mime_types(provider: str, model_id: str) -> tuple[str, ...]:
     # One list covers messages and tool results, so pictures count only where they reach the model in a tool result.
     kinds = sorted(capability.inputs - (set() if capability.tool_result_images else {"image"}))
     return tuple(mime for kind in kinds for mime in _MIME_FAMILIES.get(kind, ()))
+
+
+def _schedule_warm(provider: str) -> None:
+    """Kick off a non-blocking single-flight warm-up on cache miss if an event loop is running."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    now = time.monotonic()
+    with _lock:
+        if provider in _catalogues or provider in _warm_inflight:
+            return
+        if now - _warm_failed_at.get(provider, -_WARM_COOLDOWN_SECONDS) < _WARM_COOLDOWN_SECONDS:
+            return
+        _warm_inflight.add(provider)
+
+    async def _run() -> None:
+        try:
+            await warm_media_capabilities(providers=(provider,))
+        finally:
+            with _lock:
+                _warm_inflight.discard(provider)
+
+    loop.create_task(_run())
+
+
+def cached_accepted_mime_types(provider: str, model_id: str) -> tuple[str, ...] | None:
+    """Non-blocking ``accepted_mime_types`` lookup for ``build_model()``.
+
+    Returns immediately from static tables (``nim``, ``gemini``, ``anthropic``, ``openai``,
+    ``perplexity``) or the already-warmed in-memory catalogue; returns ``None`` if a dynamic
+    provider catalogue has not finished warming yet so ``build_model()`` never blocks on HTTP.
+    """
+    if provider not in _FETCHERS or HTTP_TRANSPORT is not None:
+        return accepted_mime_types(provider, model_id)
+    with _lock:
+        catalogue = _catalogues.get(provider)
+    if catalogue is None:
+        _schedule_warm(provider)
+        return None
+    inputs = catalogue.get(model_id, frozenset())
+    # Dynamic fetchers mark tool_result_images="image" in inputs; reuse the same MIME mapping.
+    kinds = sorted(inputs)
+    return tuple(mime for kind in kinds for mime in _MIME_FAMILIES.get(kind, ()))
+
+
+async def warm_media_capabilities(*, providers: tuple[str, ...] | None = None) -> None:
+    """Asynchronously populate dynamic provider modality catalogues once at startup."""
+    from agent.api.core.provider_clients import shared_http_client
+
+    wanted = set(providers) if providers is not None else set(_FETCHERS)
+    client = shared_http_client()
+
+    async def _fetch_one(provider: str, url: str, parse: Any) -> None:
+        with _lock:
+            if provider in _catalogues:
+                return
+        key = _api_key(provider)
+        if not key:
+            return
+        try:
+            response = await client.get(url, headers={"Authorization": f"Bearer {key}"}, timeout=5.0)
+            response.raise_for_status()
+            catalogue = parse(response.json())
+            with _lock:
+                _catalogues[provider] = catalogue
+                _warm_failed_at.pop(provider, None)
+        except Exception as error:
+            with _lock:
+                _warm_failed_at[provider] = time.monotonic()
+            logger.debug("provider=<%s>, error=<%s> | startup media-capability warm-up skipped", provider, error)
+
+    tasks = [_fetch_one(p, url, parse) for p, (url, parse) in _FETCHERS.items() if p in wanted]
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def cached_tool_result_images(provider: str, model_id: str) -> bool | None:

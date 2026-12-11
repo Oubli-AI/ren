@@ -50,31 +50,26 @@ def _context_kwargs(context: str, side_model_factory: Any, model: Any = None) ->
     agent itself deadlocks on its invocation lock), ``SlidingWindowConversationManager`` for ``sliding`` and the native
     agentic ``ContextManager`` for ``agentic`` (which ignores a conversation manager).
     """
-    from strands import Agent
     from strands.agent.conversation_manager import SlidingWindowConversationManager, SummarizingConversationManager
-    from strands.agent.conversation_manager.summarizing_conversation_manager import DEFAULT_SUMMARIZATION_PROMPT
 
     if context == "agentic":
         return {"context_manager": "agentic"}
     if context == "sliding":
         return {"context_manager": False, "conversation_manager": SlidingWindowConversationManager()}
-    summarizer = Agent(model=side_model_factory("summarizer"), system_prompt=DEFAULT_SUMMARIZATION_PROMPT,
-                       callback_handler=None, load_tools_from_directory=False)
     return {"context_manager": False, "conversation_manager": SummarizingConversationManager(
-        summarization_agent=summarizer,
         preserve_recent_messages=4,
         proactive_compression={"compression_threshold": compression_threshold(model)},
     )}
 
 
 def _background(options: dict[str, Any]) -> Any:
-    """Enabled by default with native ``always=['*']`` and ``wait_for_completion``; ``False`` only when turned off."""
-    if not options.get("background", True):
+    """Off by default; opt-in uses Strands' native ``agentic=['*']`` policy."""
+    if not options.get("background", False):
         return False
     from agent.api.core.deep_research_tools import DEEP_RESEARCH_TOOL_NAMES
 
     return {
-        "always": ["*"],
+        "agentic": ["*"],
         "wait_for_completion": True,
         "never": ["load_tool", "todo_write", *sorted(DEEP_RESEARCH_TOOL_NAMES)],
     }
@@ -114,8 +109,6 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
     if context not in ("auto", "agentic", "sliding"):
         raise ValueError("context must be auto, agentic or sliding")
     workspace = ensure_workspace(user_id, session_id)
-    (Path(workspace) / "tools").mkdir(exist_ok=True)
-    (Path.cwd() / "tools").mkdir(exist_ok=True)
     storage = get_user_session_storage(user_id)
     consumer_plugins: list[Any] = [*plugins, Todos(), BuildWorkspaceGuard(workspace)]
     context_kwargs = _context_kwargs(context, side_model_factory, model)
@@ -161,7 +154,8 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
         tool_executor=SequentialToolExecutor() if options.get("tool_execution") == "sequential" else ConcurrentToolExecutor(),
         checkpointing=bool(options.get("checkpointing", False)),
         trace_attributes=trace_attributes(session_id=session_id, user_id=user_id),
-        load_tools_from_directory=True,
+        load_tools_from_directory=False,
+        sort_tools=True,
         **context_kwargs,
         **agent_kwargs,
     )

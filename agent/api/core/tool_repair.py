@@ -42,6 +42,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -557,14 +558,26 @@ async def materialize_revision(user_id: str, tool_name: str, rev: str) -> Path:
     return server_dir
 
 
+_MARKER_CACHE_LOCK = threading.Lock()
+_MARKER_CACHE: dict[tuple[str, str, str], dict[str, Any] | None] = {}
+
+
 def _read_marker(user_id: str, tool_name: str) -> dict[str, Any] | None:
+    cache_key = (str(config.SESSION_STORAGE_DIR), user_id, tool_name)
+    with _MARKER_CACHE_LOCK:
+        if cache_key in _MARKER_CACHE:
+            cached = _MARKER_CACHE[cache_key]
+            return dict(cached) if cached is not None else None
     marker = _active_dir(user_id) / tool_name / "active.json"
-    if not marker.is_file():
-        return None
-    try:
-        return json.loads(marker.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    result: dict[str, Any] | None = None
+    if marker.is_file():
+        try:
+            result = json.loads(marker.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            result = None
+    with _MARKER_CACHE_LOCK:
+        _MARKER_CACHE[cache_key] = result
+    return dict(result) if result is not None else None
 
 
 def active_revision_file(user_id: str, tool_name: str, vendored_path: Path) -> Path | None:
@@ -623,6 +636,8 @@ def _write_active_marker(user_id: str, tool_name: str, active: dict[str, Any] | 
         marker.unlink(missing_ok=True)
     else:
         marker.write_text(json.dumps(active), encoding="utf-8")
+    with _MARKER_CACHE_LOCK:
+        _MARKER_CACHE[(str(config.SESSION_STORAGE_DIR), user_id, tool_name)] = dict(active) if active is not None else None
 
 
 # --- Diagnosis --------------------------------------------------------------------------------

@@ -1075,6 +1075,7 @@ def test_fixer_model_carries_perplexity_server_side_tools_and_a2a_provider(monke
     from agent.api.core import panel_agent
 
     monkeypatch.setenv("PERPLEXITY_API_KEY", "offline-key")
+    monkeypatch.setattr(panel_agent.app_config, "PERPLEXITY_API_KEY", "offline-key")
     monkeypatch.setenv("CONTEXT7_API_KEY", "ctx7-secret")
     monkeypatch.setattr(tool_repair.config, "CONTEXT7_API_KEY", "ctx7-secret")
     hosted = tool_repair.fixer_hosted_tools(["web_search", "fetch_url", "image_search", "sandbox", "connector_github", "context7"])

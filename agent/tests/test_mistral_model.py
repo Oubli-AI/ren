@@ -6,6 +6,7 @@ import pytest
 from strands.models.mistral import MistralModel
 from strands.models.openai_responses import OpenAIResponsesModel
 
+from agent.api.core import config as app_config
 from agent.api.core.panel_agent import build_model
 
 
@@ -13,6 +14,7 @@ from agent.api.core.panel_agent import build_model
 @pytest.mark.parametrize("inline_context", [False, True])
 @pytest.mark.parametrize("context", [None, "Browser context for this request", "User steering note"])
 def test_tool_results_precede_injected_user_text(monkeypatch, tool_count, inline_context, context):
+    monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "offline-test-key")
     monkeypatch.setenv("MISTRAL_API_KEY", "offline-test-key")
     model = build_model("mistral", "mistral-vibe-cli-latest", "high")
     ids = [f"call0000{i}" for i in range(tool_count)]
@@ -54,6 +56,7 @@ def test_tool_results_precede_injected_user_text(monkeypatch, tool_count, inline
 @pytest.mark.parametrize("provider", ["openai", "perplexity"])
 @pytest.mark.parametrize("tool_count", [1, 2])
 def test_responses_function_outputs_precede_injected_context(monkeypatch, provider, tool_count):
+    monkeypatch.setattr(app_config, f"{provider.upper()}_API_KEY", "offline-test-key", raising=False)
     monkeypatch.setenv(f"{provider.upper()}_API_KEY", "offline-test-key")
     model = build_model(provider, "gpt-5" if provider == "openai" else "xai/grok-4.5")
     messages = [
@@ -128,6 +131,7 @@ class _FakeClient:
 
 
 def test_reasoning_effort_rides_on_the_chat_completion_request(monkeypatch):
+    monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "offline-test-key")
     monkeypatch.setenv("MISTRAL_API_KEY", "offline-test-key")
     model = build_model("mistral", "mistral-small-latest", "high")
     request = model.format_request([{"role": "user", "content": [{"text": "hi"}]}])
@@ -140,6 +144,7 @@ def test_reasoning_effort_rides_on_the_chat_completion_request(monkeypatch):
 def test_stored_reasoning_is_replayed_as_thinking_chunks(monkeypatch):
     # https://docs.mistral.ai/studio/conversations/reasoning: replay the full assistant
     # message including ThinkChunk; dropping it degrades the next turn.
+    monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "offline-test-key")
     monkeypatch.setenv("MISTRAL_API_KEY", "offline-test-key")
     model = build_model("mistral", "mistral-medium-3-5", "high")
     request = model.format_request([
@@ -161,6 +166,7 @@ def test_stored_reasoning_is_replayed_as_thinking_chunks(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_think_chunks_stream_as_reasoning_content(monkeypatch):
+    monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "offline-test-key")
     monkeypatch.setenv("MISTRAL_API_KEY", "offline-test-key")
     from agent.api.core import mistral_model
 

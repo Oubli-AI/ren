@@ -1017,7 +1017,6 @@ async def create_child_agent(
         model = model_factory(spec.name)
         if not isinstance(model, Model):
             raise TypeError("model_factory must return an explicit Strands Model instance")
-        (Path.cwd() / "tools").mkdir(exist_ok=True)
         return Agent(
             name=spec.name,
             description=spec.description,
@@ -1025,15 +1024,12 @@ async def create_child_agent(
             system_prompt=spec.system_prompt + (MEMORY_PROTOCOL if inherited else ""),
             tools=[*spec.tools, *inherited],
             plugins=list(plugins),
-            background_tasks={
-                "always": ["*"],
-                "never": ["load_tool", "subagent", "todo_write"],
-                "wait_for_completion": True,
-            },
+            background_tasks=False,
             callback_handler=None,
             session_manager=None,
             checkpointing=False,
-            load_tools_from_directory=True,
+            load_tools_from_directory=False,
+            sort_tools=True,
         )
 
     # Constructors may synchronously initialize plugins and managed MCP clients.

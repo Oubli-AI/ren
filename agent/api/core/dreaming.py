@@ -24,25 +24,23 @@ Layout, under the user's storage scope (``panel/users/<sha256(user_id)>/``):
 
 ren's API is the one dreamer (:func:`run_dreams`): a dream runs once a user has journaled nothing for
 ``RON_MEMORY_IDLE_SECONDS`` and no earlier dream waits for review. Any process that journals marks the user under
-``panel/dreams-pending/``. The brain is searched by meaning with Mistral embeddings (:class:`_Embedded`).
+``panel/dreams-pending/``. The brain is searched locally via Strands' native ``FileMemoryStore`` + ``Bm25SearchStrategy``
+(SQLite FTS5, zero external embedding calls on the hot path).
 """
 
 from __future__ import annotations
 
 import asyncio
-import base64
 import hashlib
 import json
 import logging
 import posixpath
 import re
 import time
-from array import array
 from collections import defaultdict
 from collections.abc import Coroutine, Mapping
 from datetime import UTC, datetime
 from itertools import groupby
-from operator import mul
 from typing import Final, Literal, TypedDict
 
 from strands import Agent, tool
@@ -62,22 +60,18 @@ from strands.memory.types import (
 )
 from strands.models import Model
 from strands.storage import Storage
-from strands.storage.storage import _NAMESPACED, StorageSearchResult
 from strands.types.content import Message
 from strands.types.tools import AgentTool
 from strands.vended_memory_stores.file_memory_store import FileMemoryStore
 from strands.vended_memory_stores.file_memory_store.store import _slugify
 
 from agent.api.core import config
-from agent.api.core.panel_storage import _ScopedStorage, get_panel_storage, get_user_session_storage
+from agent.api.core.panel_storage import get_panel_storage, get_user_session_storage
 
 logger = logging.getLogger(__name__)
 
 #: The dream's model: the first of the owner's list (2026-11-15), with no fallback.
 DREAM_MODEL: Final[tuple[Literal["nim"], str]] = ("nim", "minimaxai/minimax-m3.1-flash")
-EMBEDDING_MODEL: Final = "mistral-embed"
-#: Bytes of a text that are embedded. A token is at least one byte, so this many bytes is at most this many tokens.
-EMBEDDING_BYTES: Final = 8000
 #: Journal characters per dream call: about 50,000 tokens, inside the 200,000-token window the SDK assumes for a
 #: model whose window it does not know.
 DREAM_BATCH_CHARS: Final = 200_000
@@ -118,28 +112,12 @@ MEMORY_TOOL: Final = (
     "delete (path) and rename (old_path, new_path)."
 )
 
-#: Appended to the system prompt of every agent that carries :func:`agent_memory`: the protocol the memory tool's API
-#: adds to Claude's prompt (https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool), its note on
-#: keeping memory organized, and what memory is for (https://www.anthropic.com/research/components-of-agent-memory).
+#: Appended to agents that carry :func:`agent_memory`. Relevant memory is already injected on
+#: ``userTurn`` by Strands' native ``MemoryManager``; never force an upfront tool call before answering.
 MEMORY_PROTOCOL: Final = """
 
 ## Memory
-IMPORTANT: ALWAYS VIEW YOUR MEMORY DIRECTORY BEFORE DOING ANYTHING ELSE.
-MEMORY PROTOCOL:
-1. Use the `view` command of your `memory` tool to check for earlier progress.
-2. ... (work on the task) ...
-     - As you make progress, record status / progress / thoughts etc in your memory.
-ASSUME INTERRUPTION: Your context window might be reset at any moment, so you risk losing any progress that is not \
-recorded in your memory directory.
-
-Note: when editing your memory folder, always try to keep its content up-to-date, coherent and organized. You can \
-rename or delete files that are no longer relevant. Do not create new files unless necessary.
-
-Memory is for what will help you or another of the user's agents in a later conversation. The index of every topic \
-arrives in a <memory_index> block; search_memory finds a topic by meaning. End each fact you write with its date, \
-your name and whether the user confirmed it, like "(2026-11-20, panel, confirmed)". Jot passing notes with the \
-journal tool; while the user is away a dream files them into memory, once the user approves. Don't tell the user \
-you are reading or writing memory or the journal: just use what you know."""
+Relevant topics arrive in a <memory_index> block; call `search_memory` or `memory` only when you actually need earlier context—never browse your memory directory upfront before answering. Keep your memory folder concise and accurate when recording durable facts worth reusing in a later conversation. End each fact you write with its date, your name and whether the user confirmed it, like "(2026-11-20, panel, confirmed)". Jot passing notes with the `journal` tool only when useful; don't announce memory or journal reads/writes to the user."""
 
 DREAM_PROMPT: Final = """You are the long-term memory of Ren, a personal browser with several AI agents. \
 While the user is away you file one agent's journal into memory. Nobody reads your reply: only your add_memory \
@@ -216,60 +194,9 @@ def folder(agent: str) -> str:
     return name
 
 
-async def embed(texts: list[str]) -> list[array[float]]:
-    """Mistral embeddings, one request per text. Mistral's vectors have norm 1, so a dot product is the cosine."""
-    from mistralai.client import Mistral
-
-    vectors: list[array[float]] = []
-    async with Mistral(api_key=config.MISTRAL_API_KEY) as client:
-        for text in texts:
-            cut = text.encode("utf-8")[:EMBEDDING_BYTES].decode("utf-8", errors="ignore")
-            response = await client.embeddings.create_async(model=EMBEDDING_MODEL, inputs=[cut])
-            vectors.append(array("f", response.data[0].embedding or []))
-    return vectors
-
-
-class _Embedded(_ScopedStorage):
-    """A storage folder searched by meaning, used by ``FileMemoryStore`` as given.
-
-    ``vectors.json`` in the folder maps each file's content hash to its embedding. A search brings it up to date
-    with the files first, so a topic written by an agent, a dream, the Memory panel or an undo is embedded once,
-    the next time anything searches.
-    """
-
-    _namespaced = _NAMESPACED
-    INDEX: Final = "vectors.json"
-
-    async def vectors(self) -> dict[str, array[float]]:
-        """Every topic file's embedding by key, embedding only the files whose content has no vector yet."""
-        keys = [key for key in await self.list("") if key.endswith(".md")]
-        texts = [data or b"" for data in await asyncio.gather(*(self.read(key) for key in keys))]
-        digests = [hashlib.sha256(text).hexdigest() for text in texts]
-        saved: dict[str, str] = json.loads(await self.read(self.INDEX) or b"{}")
-        new = {digest: text for digest, text in zip(digests, texts, strict=True) if digest not in saved}
-        if new:
-            for digest, vector in zip(new, await embed([text.decode("utf-8", "replace") for text in new.values()]),
-                                      strict=True):
-                saved[digest] = base64.b64encode(vector.tobytes()).decode("ascii")
-        if new or saved.keys() - set(digests):
-            await self.write(self.INDEX, json.dumps({digest: saved[digest] for digest in digests}).encode("ascii"))
-        found: dict[str, array[float]] = {}
-        for key, digest in zip(keys, digests, strict=True):
-            found[key] = array("f")
-            found[key].frombytes(base64.b64decode(saved[digest]))
-        return found
-
-    async def search(self, query: str) -> list[StorageSearchResult]:
-        vectors = await self.vectors() if query.strip() else {}
-        if not vectors:
-            return []
-        wanted = (await embed([query]))[0]
-        scores = {key: sum(map(mul, vector, wanted)) for key, vector in vectors.items()}
-        return [StorageSearchResult(key=key, score=scores[key]) for key in sorted(scores, key=scores.__getitem__, reverse=True)]
-
-
-def _brain(user_id: str) -> _Embedded:
-    return _Embedded(get_user_session_storage(user_id), "memory/brain")
+def _brain(user_id: str) -> Storage:
+    """Native storage namespace for the user's brain (``LocalFileStorage`` + ``Bm25SearchStrategy`` in production)."""
+    return get_user_session_storage(user_id).namespace("memory/brain")
 
 
 async def _topics(storage: Storage) -> list[str]:
@@ -439,11 +366,11 @@ def memory_tool(user_id: str, agent: str) -> AgentTool:
 
 
 class Brain(FileMemoryStore):
-    """The whole brain for one agent: searched by meaning, answering the injection with the index, and carrying
-    the agent's memory tool."""
+    """The whole brain for one agent: searched natively via local BM25/keyword storage, answering the injection with
+    the index, and carrying the agent's memory tool."""
 
     def __init__(self, user_id: str, agent: str) -> None:
-        super().__init__(name="brain", description=BRAIN_DESCRIPTION, storage=_brain(user_id), writable=False)
+        super().__init__(name="brain", description=BRAIN_DESCRIPTION, storage=get_user_session_storage(user_id), writable=False)
         self._user_id, self._agent = user_id, agent
 
     async def search(self, query: str, options: SearchOptions | None = None) -> list[MemoryEntry]:
@@ -590,7 +517,7 @@ async def _file(user_id: str, agent: str, journal: str, stores: list[Proposal]) 
     lessons = [text.decode("utf-8", "replace") for text in await asyncio.gather(
         *(own.read(key) for key in sorted(await own.list("")) if key.endswith(".md"))) if text]
     readable: list[MemoryStore] = [
-        FileMemoryStore(name="brain", description=BRAIN_DESCRIPTION, storage=_brain(user_id), writable=False),
+        FileMemoryStore(name="brain", description=BRAIN_DESCRIPTION, storage=get_user_session_storage(user_id), writable=False),
         FileMemoryStore(name="transcripts", description="Every earlier conversation of the user's agents.",
                         storage=get_user_session_storage(user_id), writable=False)]
     dreamer = Agent(model=dream_model(), system_prompt=DREAM_PROMPT, callback_handler=None,
@@ -672,10 +599,12 @@ async def dream(user_id: str) -> str | None:
 
 
 async def _set(storage: Storage, key: str, text: str | None) -> None:
+    target = storage.namespace("memory/brain") if key.startswith("memory/brain/") else storage
+    rel = key.removeprefix("memory/brain/") if key.startswith("memory/brain/") else key
     if text is None:
-        await storage.delete(key)
+        await target.delete(rel)
     else:
-        await storage.write(key, text.encode("utf-8"))
+        await target.write(rel, text.encode("utf-8"))
 
 
 async def apply_dream(user_id: str, version: str, review: list[tuple[str, bool, str]]) -> list[str]:
@@ -705,8 +634,6 @@ async def apply_dream(user_id: str, version: str, review: list[tuple[str, bool, 
         items = "\n".join(f"- {key}: wrong" + (f". {comment.strip()}" if comment.strip() else "") for key, comment in wrong)
         items += "".join(f"\n- {key}: right" for key in record["applied"])
         await Journal(user_id, DREAMING).add(FEEDBACK_PROMPT.format(version=version, items=items))
-    if record["applied"]:
-        _background(_brain(user_id).vectors())  # embed what changed now, not in the user's next turn
     return record["applied"]
 
 

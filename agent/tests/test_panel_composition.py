@@ -145,21 +145,16 @@ def test_real_constructor_defaults_stream_and_complete_cleanup(offline):
     manager = kwargs["conversation_manager"]
     assert isinstance(manager, SummarizingConversationManager)
     assert manager._compression_threshold == 0.87
-    summarizer = manager.summarization_agent
-    assert isinstance(summarizer, Agent) and summarizer is not agent
-    assert summarizer.model is kwargs["model"]
-    assert summarizer._session_manager is None
+    # Strands v1.68.0 natively summarizes via generate_summary(messages, agent.aux_model) without an eager second Agent.
+    assert manager.summarization_agent is None
     assert any(isinstance(plugin, ContextOffloader) for plugin in kwargs["plugins"])
     assert isinstance(kwargs["tool_executor"], ConcurrentToolExecutor)
-    assert kwargs["background_tasks"]["always"] == ["*"]
-    assert kwargs["background_tasks"]["wait_for_completion"] is True
-    assert {"tool_catalog", "load_tool", "mcp_client", "ask_user", "todo_write"} <= set(
-        kwargs["background_tasks"]["never"]
-    )
-    assert "subagent" not in kwargs["background_tasks"]["never"]
+    assert kwargs["background_tasks"] is False
+    assert kwargs["sort_tools"] is True
+    assert kwargs["load_tools_from_directory"] is False
     assert kwargs["retry_strategy"]._max_attempts == 6
     names = set(agent.tool_registry.registry)
-    assert "strands_manage_background_task" in names
+    assert "strands_manage_background_task" not in names
     # User-mandated core set is always registered, Brave's while RON_BRAVE_TOOLS=1 (off here).
     from agent.api.core.brave_tools import BRAVE_TOOL_NAMES
     from agent.api.core.panel_tools import CORE_TOOL_NAMES
@@ -245,8 +240,8 @@ def test_sync_extra_tool_is_adapted(offline, monkeypatch):
     result = asyncio.run(agent.invoke_async("use tools"))
     assert result.stop_reason == "end_turn"
     results = [b["toolResult"] for m in agent.messages for b in m["content"] if "toolResult" in b]
-    # blocking runs in `always: ["*"]` (a dispatch ack + a strands_manage_background_task settlement).
-    assert len(results) == 2 and all(r["status"] == "success" for r in results)
+    # Foreground execution: one direct toolResult in a single round-trip (no background stub dance).
+    assert len(results) == 1 and results[0]["status"] == "success" and results[0]["content"] == [{"text": "adapted"}]
 
 
 @pytest.mark.parametrize("formation", ["research_review", "reasoning_swarm", "nested_research_review"])
@@ -259,7 +254,7 @@ def test_default_native_formations_execute_and_release_children(offline, monkeyp
 
     async def create(*args, **kwargs):
         child = await original(*args, **kwargs)
-        assert set(child.tool_registry.registry) == {"search_memory", "memory", "journal", "strands_manage_background_task"}
+        assert set(child.tool_registry.registry) == {"search_memory", "memory", "journal"}
         cleanup = Mock(wraps=child.cleanup)
         child.cleanup = cleanup
         cleanups.append(cleanup)
@@ -351,7 +346,7 @@ def test_goal_judge_fresh_and_background_delegation_foreground_only(offline):
     assert goal._max_attempts == float("inf") and goal._timeout == float("inf") and goal._preserve_context
     assert len(models) == 2  # parent + fresh judge
     background = kwargs["background_tasks"]
-    assert background["always"] == ["*"] and background["wait_for_completion"] is True
+    assert background["agentic"] == ["*"] and background["wait_for_completion"] is True
     assert {"tool_catalog", "load_tool", "mcp_client", "ask_user", "todo_write"} <= set(background["never"])
     assert "subagent" not in background["never"]
 
@@ -406,9 +401,8 @@ def test_bind_failure_and_postconstruction_failure_cleanup(offline, monkeypatch)
     monkeypatch.setattr(composition.PanelToolCatalog, "bind", Mock(side_effect=ValueError("bind failure")))
     with pytest.raises(ValueError, match="bind failure"):
         build()
-    # Parent plus the summarizer built for context=auto. Nothing else stays open.
-    assert len(cleanup_calls) == 2
-    assert sum(agent._session_manager is None for agent in cleanup_calls) == 1
+    # Only the parent agent was constructed; no eager summarizer Agent exists to leak.
+    assert len(cleanup_calls) == 1
     assert not catalogs[0].consumers
 
 
@@ -425,9 +419,8 @@ def test_constructor_failure_also_releases_catalog_children(offline, monkeypatch
     monkeypatch.setattr(Agent, "cleanup", cleanup)
     with pytest.raises(ValueError, match="constructor failure"):
         build()
-    # The panel agent never existed. The summarizer built for context=auto is released.
-    assert len(cleanups) == 1
-    assert cleanups[0]._session_manager is None
+    # The panel agent never existed and no eager summarizer Agent was constructed.
+    assert len(cleanups) == 0
 
 
 def test_explicit_skill_assignments_and_unknown_tool_rejected(offline, monkeypatch, tmp_path):
@@ -509,11 +502,11 @@ def test_assigned_read_tool_cannot_invoke_write_and_consumers_are_independent(of
         first = await create_child_agent(ChildSpec("reader", "Read", assignments), model_factory=lambda _: model)
         second = await create_child_agent(ChildSpec("reader2", "Read", assignments), model_factory=lambda _: OfflineModel())
         try:
-            assert set(first.tool_registry.registry) == {"read_file", "strands_manage_background_task"}
+            assert set(first.tool_registry.registry) == {"read_file"}
             assert len(client._consumers) == 3
             await first.invoke_async("Try both read and write")
             results = [b["toolResult"] for m in first.messages for b in m["content"] if "toolResult" in b]
-            assert [result["status"] for result in results] == ["success", "error", "success"]
+            assert [result["status"] for result in results] == ["success", "error"]
             assert [call.kwargs["name"] for call in client.call_tool_async.call_args_list] == ["read_file"]
             # New server tools do not broaden the grant on a later child load.
             tools.append(MCPAgentTool(Tool(name="delete_file", inputSchema={"type": "object"}), client))
@@ -593,10 +586,8 @@ def test_real_constructor_partial_mcp_startup_failure_releases_every_owner(offli
     with pytest.raises(ValueError, match="startup failed"):
         build(extra_tools=[first, second])
     assert not first._consumers and not second._consumers
-    # Panel construction failed before the panel agent existed. The summarizer was
-    # already built for context=auto and is released with it.
-    assert len(cleaned) == 1
-    assert cleaned[0]._session_manager is None
+    # Panel construction failed before the panel agent existed; no extra Agents were constructed.
+    assert len(cleaned) == 0
 
 
 def test_unassigned_skill_never_inherits_parent_tools(offline, monkeypatch, tmp_path):
@@ -609,9 +600,9 @@ def test_unassigned_skill_never_inherits_parent_tools(offline, monkeypatch, tmp_
     models[-1].uses = [("run_skill", {"skill_name": "example", "prompt": "task"})]
     asyncio.run(agent.invoke_async("run skill"))
     results = [b["toolResult"] for m in agent.messages for b in m["content"] if "toolResult" in b]
-    assert len(results) == 2
-    assert results[1]["content"][0]["json"]["status"] == "failed"
-    assert "explicit tool assignment" in json.dumps(results[1])
+    assert len(results) == 1
+    assert results[0]["status"] == "error"
+    assert "explicit tool assignment" in json.dumps(results[0])
     assert len(models) == 1  # No child model was even constructed.
 
 
@@ -624,7 +615,7 @@ def test_runtime_background_config_cannot_detach_or_background_children(offline)
     assert {"custom", "think", "tool_catalog", "load_tool", "mcp_client", "ask_user", "todo_write"} <= set(
         actual["never"]
     )
-    assert actual["always"] == ["*"] and "think" in actual["never"]
+    assert actual["agentic"] == ["*"] and "think" in actual["never"]
     assert background == {"wait_for_completion": False, "never": ["custom", "think"]}
 
 
@@ -650,7 +641,7 @@ def test_configured_graph_actual_topology_and_explicit_child_tools(offline, monk
     monkeypatch.setenv("PANEL_FORMATIONS_FILE", str(file))
     agent = build(options={"background": True})
     assert "research_review" not in agent.tool_registry.registry
-    assert constructed[-1][1]["background_tasks"]["always"] == ["*"]
+    assert constructed[-1][1]["background_tasks"]["agentic"] == ["*"]
     assert "custom_graph" not in constructed[-1][1]["background_tasks"]["never"]
     models[-1].uses = [("custom_graph", {"prompt": "task"})]
     result = asyncio.run(agent.invoke_async("run graph"))

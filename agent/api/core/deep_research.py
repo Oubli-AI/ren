@@ -317,14 +317,15 @@ def build_squad_agent(
         # The graph, swarm and subagent children share the lead's handlers, so the user can message any of them.
         interventions=None if steering is None else [steering],
         session=SnapshotSessionManager(
-            session_id=session_id, storage=get_user_session_storage(user_id), save_latest_on="message"
+            session_id=session_id, storage=get_user_session_storage(user_id)
         ),
         memory=brain_memory(user_id, "deep-research"),
         # A tool streams into ``stream_async`` only in the foreground; a backgrounded call's stream reaches the
         # callback handler (``ToolExecutor._execute_background``). The page draws the graphs and swarms from it.
         background_tasks={"agentic": ["*"], "never": [graph, swarm]},
         **_context_kwargs("auto", lambda _role: model),
-        load_tools_from_directory=True,
+        load_tools_from_directory=False,
+        sort_tools=True,
         callback_handler=None,
         retry_strategy=TimeoutRetryStrategy(),
     )
@@ -473,7 +474,7 @@ async def _execute(run: _Run, lead: Agent, task: str, respawn: Callable[[], Agen
                 logger.warning("session_id=<%s>, recovery=<%d>, error=<%s> | respawning the squad lead",
                                run.meta["session_id"], recoveries, error)
                 await asyncio.to_thread(lead.cleanup)
-                lead, prompt = respawn(), []
+                lead, prompt = await asyncio.to_thread(respawn), []
         _finish(run, "completed", None)
     except asyncio.CancelledError:
         _finish(run, "cancelled", None)
@@ -560,7 +561,7 @@ async def start_run(
         run.steering.root = lead
         return lead
 
-    lead = lead_agent()
+    lead = await asyncio.to_thread(lead_agent)
     _RUNS[(user_id, session_id)] = run
     await _save(run)
     run.task = asyncio.create_task(_execute(run, lead, _task_text(query, context), lead_agent))

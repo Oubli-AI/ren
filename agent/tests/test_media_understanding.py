@@ -238,7 +238,7 @@ def test_an_xai_lead_gets_tool_result_images_as_the_next_user_message(png):
 
 @needs_ffmpeg
 def test_every_gemini_lead_gets_the_sdks_function_response_parts(png):
-    from agent.api.core.gemini_model import RonGeminiModel
+    from strands.models.gemini import GeminiModel
 
     messages = [
         {"role": "assistant", "content": [{"toolUse": {"toolUseId": "call-1", "name": "view_media", "input": {}}}]},
@@ -246,7 +246,7 @@ def test_every_gemini_lead_gets_the_sdks_function_response_parts(png):
             {"text": "header"}, {"image": {"format": "png", "source": {"bytes": png}}}]}}]},
     ]
     for model_id in ("gemini-3.5-flash", "gemini-2.5-flash"):
-        formatted = RonGeminiModel(client_args={"api_key": "offline"}, model_id=model_id)._format_request_content(messages)
+        formatted = GeminiModel(client_args={"api_key": "offline"}, model_id=model_id)._format_request_content(messages)
         response = formatted[1].parts[0].function_response
         assert response.name == "view_media" and response.response == {"output": [{"text": "header"}, {"$ref": "image.png"}]}
         assert response.parts[0].inline_data.mime_type == "image/png" and response.parts[0].inline_data.data == png

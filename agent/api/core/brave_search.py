@@ -456,8 +456,15 @@ class BraveClient:
         headers = {"Accept": "application/json", "Accept-Encoding": "gzip", "X-Subscription-Token": key, **(headers or {})}
         await (limiter or self.limiter).acquire()
         try:
-            async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout) as client:
-                response = await client.get(f"{self.base_url}{path}", params=clean, headers=headers)
+            if self._transport is None:
+                from agent.api.core.provider_clients import shared_http_client
+
+                response = await shared_http_client().get(
+                    f"{self.base_url}{path}", params=clean, headers=headers, timeout=self._timeout
+                )
+            else:
+                async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout) as client:
+                    response = await client.get(f"{self.base_url}{path}", params=clean, headers=headers)
         except httpx.HTTPError as error:
             raise BraveSearchError("network", type(error).__name__) from error
         if response.status_code == 200:
@@ -702,8 +709,18 @@ class BraveAnswersClient:
         headers = {"Content-Type": "application/json", "Accept": "text/event-stream", "x-subscription-token": self.api_key}
         await self.limiter.acquire()
         try:
-            async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout) as client:
-                async with client.stream("POST", f"{self.base_url}/chat/completions", json=payload, headers=headers) as response:
+            from contextlib import nullcontext
+            from agent.api.core.provider_clients import shared_http_client
+
+            cm = (
+                nullcontext(shared_http_client())
+                if self._transport is None
+                else httpx.AsyncClient(transport=self._transport, timeout=self._timeout)
+            )
+            async with cm as client:
+                async with client.stream(
+                    "POST", f"{self.base_url}/chat/completions", json=payload, headers=headers, timeout=self._timeout
+                ) as response:
                     if response.status_code != 200:
                         await response.aread()
                         raise self._error(response)

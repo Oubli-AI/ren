@@ -1,17 +1,44 @@
 """Account RLS persistence and isolated, durable account-free workspaces."""
 from __future__ import annotations
 
-import os
+import base64
 import hashlib
 import inspect
 import json
+import os
 import re
+import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, NAMESPACE_URL, uuid5
 
 import httpx
 from fastapi import HTTPException, Request
+
+#: Bounded TTL cache for verified Supabase bearer tokens (avoids blocking GET /auth/v1/user on every request).
+_TOKEN_CACHE_TTL_SECONDS = 60.0
+_TOKEN_CACHE_MAX_ENTRIES = 1024
+_token_cache: OrderedDict[tuple[str, str], tuple[str, float]] = OrderedDict()
+
+
+def _jwt_expiry(token: str) -> float | None:
+    """Extract numeric ``exp`` claim from a JWT payload without mutating verification authority."""
+    parts = token.split(".")
+    if len(parts) != 3:
+        return None
+    try:
+        padded = parts[1] + "=" * (-len(parts[1]) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded))
+        exp = payload.get("exp")
+        return float(exp) if isinstance(exp, (int, float)) else None
+    except Exception:
+        return None
+
+
+def clear_identity_cache() -> None:
+    """Clear the verified bearer-token cache (used by tests)."""
+    _token_cache.clear()
 
 
 # Ron, the built-in agent, as an assignee. Mirrors RON_ASSIGNEE in src/types/projects.ts.
@@ -43,15 +70,35 @@ async def project_identity(request: Request) -> ProjectIdentity:
     if not url or not key:
         raise HTTPException(503, "Supabase is not configured")
     token = authorization[7:]
+    cache_key = (url, hashlib.sha256(token.encode("utf-8")).hexdigest())
+    now = time.time()
+    cached = _token_cache.get(cache_key)
+    if cached is not None:
+        cached_uid, expires_at = cached
+        if now < expires_at:
+            _token_cache.move_to_end(cache_key)
+            return ProjectIdentity(cached_uid, token, url, key)
+        _token_cache.pop(cache_key, None)
+
+    from agent.api.core.provider_clients import shared_http_client
+
     try:
-        async with httpx.AsyncClient(timeout=None) as client:
-            response = await client.get(f"{url}/auth/v1/user", headers={"apikey": key, "Authorization": authorization})
+        response = await shared_http_client().get(
+            f"{url}/auth/v1/user",
+            headers={"apikey": key, "Authorization": authorization},
+        )
         if response.status_code in (401, 403):
             raise HTTPException(401, "Session expired; sign in again")
         response.raise_for_status()
         user_id = str(UUID(response.json()["id"]))
     except (httpx.HTTPError, KeyError, ValueError) as error:
         raise HTTPException(503, "Unable to verify project access") from error
+    jwt_exp = _jwt_expiry(token)
+    expires_at = min(now + _TOKEN_CACHE_TTL_SECONDS, jwt_exp) if jwt_exp is not None else now + _TOKEN_CACHE_TTL_SECONDS
+    if expires_at > now:
+        _token_cache[cache_key] = (user_id, expires_at)
+        while len(_token_cache) > _TOKEN_CACHE_MAX_ENTRIES:
+            _token_cache.popitem(last=False)
     return ProjectIdentity(user_id, token, url, key)
 
 
@@ -69,11 +116,17 @@ class ProjectService:
         if not self.identity.token:
             raise PermissionError(
                 "Project access has not been verified for this conversation. Ask the user to send the message again from the issue's Ren tab.")
+        from agent.api.core.provider_clients import shared_http_client
+
         try:
-            async with httpx.AsyncClient(timeout=None) as client:
-                response = await client.request(method, f"{self.identity.url}/rest/v1/{resource}",
-                    headers={"apikey": self.identity.key, "Authorization": f"Bearer {self.identity.token}",
-                             "Prefer": "return=representation"}, params=params, json=body)
+            response = await shared_http_client().request(
+                method,
+                f"{self.identity.url}/rest/v1/{resource}",
+                headers={"apikey": self.identity.key, "Authorization": f"Bearer {self.identity.token}",
+                         "Prefer": "return=representation"},
+                params=params,
+                json=body,
+            )
         except httpx.HTTPError as error:
             raise HTTPException(503, "Project database is unavailable; no save was confirmed") from error
         if response.is_error:

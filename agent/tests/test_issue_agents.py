@@ -197,7 +197,7 @@ def test_native_a2a_durable_restart_task_and_user_isolation(monkeypatch):
             ISSUE_AGENT_TOOLS
             | set(DEEP_RESEARCH_TOOL_NAMES)
             | set(A2A_TOOL_NAMES)
-            | {"journal", "programmatic_tool_caller", "subagent", "strands_manage_background_task"}
+            | {"journal", "programmatic_tool_caller", "subagent"}
         )
         await runtime.shutdown()
 

@@ -195,3 +195,52 @@ def test_project_history_pages_newest_first_and_returns_oldest_first_transitions
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             assert (await client.get(f'/projects/{project_id}/history')).status_code == 404
     asyncio.run(scenario())
+
+
+def test_project_identity_caches_verified_tokens_and_respects_jwt_exp(monkeypatch):
+    import base64
+    import json as jsonlib
+    import time
+    from starlette.requests import Request
+    from agent.api.core import projects as projects_core
+    from agent.api.core import provider_clients
+
+    def _jwt_with_exp(exp: float) -> str:
+        header = base64.urlsafe_b64encode(b'{"alg":"HS256","typ":"JWT"}').decode().rstrip("=")
+        payload = base64.urlsafe_b64encode(jsonlib.dumps({"sub": "u-1", "exp": int(exp)}).encode()).decode().rstrip("=")
+        return f"{header}.{payload}.sig"
+
+    def _req(token: str) -> Request:
+        return Request({"type": "http", "headers": [(b"authorization", f"Bearer {token}".encode())]})
+
+    expected_uid = str(uuid4())
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        assert request.url.path == "/auth/v1/user"
+        return httpx.Response(200, json={"id": expected_uid})
+
+    async def scenario():
+        nonlocal calls
+        projects_core.clear_identity_cache()
+        monkeypatch.setenv("SUPABASE_URL", "https://supabase.offline.invalid")
+        monkeypatch.setenv("SUPABASE_ANON_KEY", "pub-key")
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as fake_http:
+            monkeypatch.setattr(provider_clients, "shared_http_client", lambda: fake_http)
+            valid_token = _jwt_with_exp(time.time() + 3600)
+            first = await projects_core.project_identity(_req(valid_token))
+            second = await projects_core.project_identity(_req(valid_token))
+            assert first.user_id == expected_uid and second.user_id == expected_uid
+            assert calls == 1  # second call hits TTL cache with zero HTTP calls
+
+            # An already-expired JWT must never be served from cache.
+            expired_token = _jwt_with_exp(time.time() - 10)
+            await projects_core.project_identity(_req(expired_token))
+            await projects_core.project_identity(_req(expired_token))
+            assert calls == 3
+        projects_core.clear_identity_cache()
+
+    asyncio.run(scenario())

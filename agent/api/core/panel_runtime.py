@@ -97,6 +97,11 @@ _BACKGROUND_STATE = "strands.background_tasks"
 _ACTIVE = {"starting", "running", "finishing"}
 _DURABLE_EVENTS = {"run_started", "steering_accepted", "steering_applied", "steering_expired", "checkpoint", "interrupt", "run_finished", "error",
                    "tool_repair_proposed", "tool_repair_investigating", "tool_repair_approval", "tool_repair_ready"}
+_SSE_STATUS = {"failed": "error", "starting": "running", "finishing": "running"}
+_DELTA_SKIP_KEYS = frozenset({
+    "multiagent_node_stream", "tool_stream_event", "tool_interrupt_event",
+    "current_tool_use", "tool_result", "message", "event_loop_throttled_delay", "result",
+})
 _LOGGER = logging.getLogger(__name__)
 
 #: Name of the runtime's ContextInjector. The SDK stores the block it writes in the latest user
@@ -179,7 +184,7 @@ class SessionRun:
     ) -> None:
         self.user_id, self.session_id = user_id, session_id
         self.storage = storage
-        self.session_manager = ThreadSessionManager(session_id, storage=storage, save_latest_on="message")
+        self.session_manager = ThreadSessionManager(session_id, storage=storage)
         self.agent_id = thread_agent_id(user_id)
         self.key = f"panel-runtime/{hashlib.sha256(session_id.encode()).hexdigest()}.json"
         self.factory = factory
@@ -208,11 +213,15 @@ class SessionRun:
         self._user_steering = UserSteering(self._steering_delivered)
         self.recovery_required = False
         self._history: deque[dict[str, Any]] = deque()
+        self._encoded_history: deque[str] = deque()
         self._event_sizes: deque[int] = deque()
         self._retained_bytes = 0
         self._history_limit, self._history_bytes = history_limit, history_bytes
         self._lock = asyncio.Lock()
         self._changed = asyncio.Event()
+        self._sse_subscribers: set[asyncio.Queue[tuple[int, str, str | None, str] | None]] = set()
+        self._persist_task: asyncio.Task[None] | None = None
+        self._pending_persist: dict[str, Any] | None = None
         self._loop = asyncio.get_running_loop()
         self._thread = threading.get_ident()
         self._cancel = threading.Event()
@@ -258,22 +267,47 @@ class SessionRun:
             "session_manager": self.session_manager,
             # Native ephemeral per-call context (browser context and the recovery note), on every
             # model call of the tool loop, like strands_harness's Todos injector.
-            "plugins": [ContextInjector(self._render_context, trigger="everyTurn", name=REQUEST_CONTEXT_INJECTOR)],
+            "plugins": [ContextInjector(self._render_context, trigger="userTurn", name=REQUEST_CONTEXT_INJECTOR)],
             "interventions": [self._user_steering],
             "hooks": [self],
             "callback_handler": self._callback,
         }
 
     def _metadata(self) -> dict[str, Any]:
-        return {name: copy.deepcopy(getattr(self, name)) for name in (
+        # json.dumps does not mutate inputs; shallow copy of the event deque avoids copy.deepcopy overhead.
+        return {name: getattr(self, name) for name in (
             "selection", "options", "run_id", "status", "sequence", "replay_after",
             "messages", "input", "checkpoint", "interrupts", "result", "snapshot_id",
             "steering", "recovery_required", "error", "recoveries",
         )} | {"version": 1, "events": list(self._history)}
 
+    def _schedule_persist_locked(self) -> None:
+        """Capture a shallow metadata snapshot and serialize/write asynchronously without blocking streaming."""
+        self._pending_persist = self._metadata()
+        if self._persist_task is None or self._persist_task.done():
+            self._persist_task = self._loop.create_task(self._run_persist())
+            self._persist_task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+
+    async def _run_persist(self) -> None:
+        while self._pending_persist is not None:
+            snapshot = self._pending_persist
+            self._pending_persist = None
+            try:
+                payload = json.dumps(snapshot, ensure_ascii=False).encode()
+                await self.storage.write(self.key, payload)
+            except Exception:
+                _LOGGER.exception("session_id=<%s> | background journal persist failed", self.session_id)
+
+    async def _flush_persist(self) -> None:
+        task = self._persist_task
+        if task is not None and not task.done():
+            await asyncio.shield(task)
+
     async def _persist(self) -> None:
-        """Called under _lock; writes serialize on the owning loop."""
-        await self.storage.write(self.key, json.dumps(self._metadata(), ensure_ascii=False).encode())
+        """Immediate journal write (used on shutdown/explicit flush)."""
+        payload = json.dumps(self._metadata(), ensure_ascii=False).encode()
+        self._pending_persist = None
+        await self.storage.write(self.key, payload)
 
     async def _load(self) -> bool:
         data = await self.storage.read(self.key)
@@ -293,12 +327,13 @@ class SessionRun:
             else:
                 # The agent it named ran in the previous process.
                 record["status"] = "expired"
-        self._history = deque(metadata["events"])
-        self._event_sizes = deque(len(json.dumps(event).encode()) for event in self._history)
+        self._history = deque(metadata.get("events") or ())
+        self._encoded_history = deque(self._format_sse_frame(event) for event in self._history)
+        self._event_sizes = deque(len(frame.encode("utf-8")) for frame in self._encoded_history)
         self._retained_bytes = sum(self._event_sizes)
         if self.status in _ACTIVE or self.recovery_required:
-            # The native snapshot_latest (saved after every message) is ahead of the journal's
-            # immutable snapshot: the next agent restores it on construction.
+            # The native snapshot_latest is ahead of any earlier immutable snapshot:
+            # the next agent restores it natively on construction.
             self._interrupted = self.status in _ACTIVE
             self.recovery_required = False
             self.snapshot_id = None
@@ -420,29 +455,80 @@ class SessionRun:
             return text
         return text[:int(len(text) * RECOVERY_CONTEXT_SHARE / used)] + "\n[reference context shortened to fit]"
 
+    @staticmethod
+    def _format_sse_frame(event: Mapping[str, Any]) -> str:
+        wire = {**event, "status": _SSE_STATUS.get(event["status"], event["status"])} if "status" in event else event
+        return f"id: {event['sequence']}\ndata: {json.dumps(wire, ensure_ascii=False)}\n\n"
+
     async def _emit(self, event_type: str, *, node_path: tuple[str, ...] = (), **payload: Any) -> dict[str, Any]:
         async with self._lock:
             return await self._emit_locked(event_type, node_path=node_path, **payload)
+
+    async def _emit_delta(self, event_type: str, data: Any, node_path: tuple[str, ...] = ()) -> None:
+        """Fast path for high-frequency text/reasoning deltas: skips recursive _wire() and double copies."""
+        text = data if isinstance(data, str) else _wire(data)
+        async with self._lock:
+            self.sequence += 1
+            seq = self.sequence
+            event: dict[str, Any] = {
+                "version": 1,
+                "sequence": seq,
+                "session_id": self.session_id,
+                "run_id": self.run_id,
+                "type": event_type,
+                "node_path": list(node_path),
+                "data": text,
+            }
+            if not node_path:
+                event["cycle"] = self._cycle
+                event["model_attempt"] = self._model_attempt
+            frame = f"id: {seq}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
+            size = len(frame.encode("utf-8"))
+            self._history.append(event)
+            self._encoded_history.append(frame)
+            self._event_sizes.append(size)
+            self._retained_bytes += size
+            while self._history and (len(self._history) > self._history_limit or self._retained_bytes > self._history_bytes):
+                self._history.popleft()
+                self._encoded_history.popleft()
+                self._retained_bytes -= self._event_sizes.popleft()
+            if self._sse_subscribers:
+                item = (seq, event_type, self.run_id, frame)
+                for queue in tuple(self._sse_subscribers):
+                    queue.put_nowait(item)
+            self._changed.set()
 
     async def _emit_locked(self, event_type: str, *, node_path: tuple[str, ...] = (), **payload: Any) -> dict[str, Any]:
         if event_type == "error" and not node_path:
             self.error = _wire(payload.get("error"))
         self.sequence += 1
-        event = {"version": 1, "sequence": self.sequence, "session_id": self.session_id,
+        seq = self.sequence
+        event = {"version": 1, "sequence": seq, "session_id": self.session_id,
                  "run_id": self.run_id, "type": event_type, "node_path": list(node_path), **_wire(payload)}
+        frame = self._format_sse_frame(event)
+        size = len(frame.encode("utf-8"))
         self._history.append(event)
-        size = len(json.dumps(event).encode())
+        self._encoded_history.append(frame)
         self._event_sizes.append(size)
         self._retained_bytes += size
         # Even a single oversized event can be evicted. Consumers get overflow,
         # rather than a truncated result that looks like a successful replay.
         while self._history and (len(self._history) > self._history_limit or self._retained_bytes > self._history_bytes):
             self._history.popleft()
+            self._encoded_history.popleft()
             self._retained_bytes -= self._event_sizes.popleft()
+        if self._sse_subscribers:
+            item = (seq, event_type, self.run_id, frame)
+            for queue in tuple(self._sse_subscribers):
+                queue.put_nowait(item)
         if event_type in _DURABLE_EVENTS:
-            await self._persist()
+            self._schedule_persist_locked()
         self._changed.set()
-        return copy.deepcopy(event)
+        return event
+
+    def validate_cursor(self, after: int) -> None:
+        """Synchronously validate a replay cursor before HTTP response headers are sent."""
+        self._check_cursor(after)
 
     def _check_cursor(self, after: int) -> None:
         earliest = self._history[0]["sequence"] if self._history else self.sequence + 1
@@ -451,12 +537,21 @@ class SessionRun:
         if after > self.sequence or after < 0:
             raise ValueError("Replay cursor must be between zero and the latest session sequence")
 
+    def _slice_start(self, after: int) -> int:
+        if not self._history:
+            return 0
+        earliest = self._history[0]["sequence"]
+        return max(0, after - earliest + 1)
+
     async def events(self, after: int = 0, *, run_id: str | None = None) -> AsyncIterator[dict[str, Any]]:
         """Replay then follow; optionally stop at the selected run's terminal event."""
+        from itertools import islice
+
         while True:
             async with self._lock:
                 self._check_cursor(after)
-                batch = [copy.deepcopy(event) for event in self._history if event["sequence"] > after]
+                start = self._slice_start(after)
+                batch = [copy.deepcopy(event) for event in islice(self._history, start, None)]
                 ended = not self.active
                 self._changed.clear()
             for event in batch:
@@ -469,8 +564,49 @@ class SessionRun:
             await self._changed.wait()
 
     async def sse(self, after: int = 0, *, run_id: str | None = None) -> AsyncIterator[str]:
-        async for event in self.events(after, run_id=run_id):
-            yield f"id: {event['sequence']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
+        """Direct push SSE stream: zero per-token lock contention, zero deep-copies, zero double JSON encoding."""
+        from itertools import islice
+
+        queue: asyncio.Queue[tuple[int, str, str | None, str] | None] | None = None
+        async with self._lock:
+            self._check_cursor(after)
+            start = self._slice_start(after)
+            missed = [
+                (event["sequence"], event["type"], event["run_id"], frame)
+                for event, frame in zip(
+                    islice(self._history, start, None),
+                    islice(self._encoded_history, start, None),
+                )
+            ]
+            already_terminal = any(
+                ev_type == "run_finished" and (run_id is None or ev_run_id == run_id)
+                for _, ev_type, ev_run_id, _ in missed
+            )
+            if not already_terminal and self.active:
+                queue = asyncio.Queue()
+                self._sse_subscribers.add(queue)
+        try:
+            for seq, ev_type, ev_run_id, frame in missed:
+                after = seq
+                yield frame
+                if ev_type == "run_finished" and (run_id is None or ev_run_id == run_id):
+                    return
+            if queue is None:
+                return
+            while True:
+                item = await queue.get()
+                if item is None:
+                    return
+                seq, ev_type, ev_run_id, frame = item
+                if seq <= after:
+                    continue
+                after = seq
+                yield frame
+                if ev_type == "run_finished" and (run_id is None or ev_run_id == run_id):
+                    return
+        finally:
+            if queue is not None:
+                self._sse_subscribers.discard(queue)
 
     async def wait(self) -> None:
         # Follow separately admitted idle-steering work, never drive SDK cycles.
@@ -478,7 +614,8 @@ class SessionRun:
             task = self.task
             await asyncio.shield(task)
             if self.task is task:
-                return
+                break
+        await self._flush_persist()
 
     async def snapshot(self) -> dict[str, Any]:
         async with self._lock:
@@ -724,7 +861,20 @@ class SessionRun:
         await self._emit("tool_input", node_path=path, id=key[1], name=use.get("name", ""), input=use.get("input", {}))
 
     async def _translate(self, event: Mapping[str, Any], path: tuple[str, ...] = ()) -> None:
+        # Fast path for the 99% streaming case: plain text or reasoning token delta.
         kind = event.get("type", "")
+        if not kind and not (_DELTA_SKIP_KEYS & event.keys()):
+            raw = event.get("event")
+            has_native = isinstance(raw, Mapping) and bool(raw.get("perplexity") or raw.get("xai"))
+            if not has_native:
+                has_data = "data" in event
+                has_reasoning = event.get("reasoningText") is not None
+                if has_data and not has_reasoning:
+                    await self._emit_delta("text_delta", event["data"], path)
+                    return
+                if has_reasoning and not has_data:
+                    await self._emit_delta("reasoning_delta", event["reasoningText"], path)
+                    return
         if kind == "multiagent_node_stream":
             await self._translate(event["event"], (*path, str(event["node_id"])))
             return
@@ -824,8 +974,6 @@ class SessionRun:
 
     async def _execute(self, restart: bool = False) -> None:
         try:
-            async with self._lock:
-                await self._persist()
             recovery: tuple[str, Any] | None = None
             if restart:
                 recovery = ("restart", "The server restarted while the previous attempt was running.")
@@ -834,9 +982,6 @@ class SessionRun:
             else:
                 await self._ensure_agent()
                 assert self.agent is not None
-                if self.snapshot_id is None:
-                    self.snapshot_id = await self.session_manager.save_snapshot(self.agent, is_latest=False)
-                    await self.session_manager.save_snapshot(self.agent, is_latest=True)
                 async with self._lock:
                     self.messages = _wire(self.agent.messages)
                     self.status = "running"
@@ -873,12 +1018,15 @@ class SessionRun:
             if stop not in ("checkpoint", "interrupt", "cancelled", "end_turn", "stop_sequence"):
                 status = "failed"
             await self._drain_callbacks()
-            # Snapshot first, then one journal commit pairs it with pause metadata.
+            # Strands' native SnapshotSessionManager(save_latest_on="invocation") already persisted
+            # snapshot_latest on AfterInvocationEvent; only write an extra immutable snapshot when
+            # checkpointing/pausing requires an addressed checkpoint id.
             async with self._lock:
                 self.agent.state.set(STEERING_STATE_KEY, self.steering)
-                snapshot_id = await self.session_manager.save_snapshot(self.agent, is_latest=False)
-                await self.session_manager.save_snapshot(self.agent, is_latest=True)
-                self.snapshot_id = snapshot_id
+                if self.options.get("checkpointing") or status in ("checkpointed", "interrupted"):
+                    self.snapshot_id = await self.session_manager.save_snapshot(self.agent, is_latest=False)
+                else:
+                    self.snapshot_id = None
                 self.messages = _wire(self.agent.messages)
                 self.checkpoint = _wire(final.checkpoint) if final else None
                 self.interrupts = _wire(final.interrupts or []) if final else []
@@ -899,11 +1047,15 @@ class SessionRun:
             # This is admission of accepted user input after stream_async has
             # exited, not a replacement execution/retry loop. During native
             # execution AfterInvocationEvent.resume handles all continuations.
+            current_task = asyncio.current_task()
             async with self._lock:
                 # Request context is scoped to the run that carried it; a steering
                 # follow-up run must not inherit stale browser state.
                 self.request_context = None
                 await self._settle_steering()
+                if self.task is current_task and self._sse_subscribers:
+                    for queue in tuple(self._sse_subscribers):
+                        queue.put_nowait(None)
             self._changed.set()
 
     def _reserve(self, prompt: Any, *, request_context: str | None = None, restart: bool = False) -> None:
@@ -980,9 +1132,8 @@ class SessionRun:
                 self.messages = _wire(agent.messages)
                 agent.state.set(STEERING_STATE_KEY, self.steering)
                 try:
-                    snapshot_id = await self.session_manager.save_snapshot(agent, is_latest=False)
                     await self.session_manager.save_snapshot(agent, is_latest=True)
-                    self.snapshot_id = snapshot_id
+                    self.snapshot_id = None
                 except Exception:
                     _LOGGER.exception("session_id=<%s> | saving the failed run's history failed", self.session_id)
                     self.snapshot_id, drop = None, True
@@ -1002,6 +1153,10 @@ class SessionRun:
         errors: list[Exception] = []
         try:
             if self.agent is not None:
+                if self.status in _ACTIVE:
+                    # Save mid-run messages before shutdown so a restarted process continues where this left off.
+                    with suppress(Exception):
+                        await self.session_manager.save_snapshot(self.agent, is_latest=True)
                 try:
                     await asyncio.to_thread(self.agent.cancel, cancel_background_tasks=True)
                 except Exception as error:
@@ -1030,6 +1185,9 @@ class SessionRun:
                 with self._callback_lock:
                     self._callback_closed = True
                 await self._drain_callbacks()
+                await self._flush_persist()
+                for queue in tuple(self._sse_subscribers):
+                    queue.put_nowait(None)
         if errors:
             raise ExceptionGroup("Native background cancellation failed", errors)
 

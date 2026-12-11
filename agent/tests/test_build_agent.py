@@ -59,8 +59,7 @@ def test_build_destination_is_a_harness_agent_in_its_workspace(providers):
     # The panel composition's context modes, so Build threads saved by it restore (see the restore test).
     manager = agent.conversation_manager
     assert type(manager) is SummarizingConversationManager and manager.preserve_recent_messages == 4
-    assert manager.summarization_agent._model_router is None
-    assert manager.summarization_agent.model.config["model_id"] == GLM_NIM
+    assert manager.summarization_agent is None
     assert any(isinstance(plugin, ContextOffloader) for plugin in plugins)
 
 

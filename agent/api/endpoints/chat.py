@@ -274,7 +274,7 @@ class RuntimeOptions(BaseModel):
     context: Literal["auto", "agentic", "sliding"] = "auto"
     tool_execution: Literal["concurrent", "sequential"] = "concurrent"
     checkpointing: bool = False
-    background: bool = True
+    background: bool = False
     goal: str = Field(default="", max_length=10000)
 
 
@@ -499,12 +499,12 @@ async def _create_specialist_agent(*, user_id, session_id, agent_id, selection, 
     if not rows:
         raise RuntimeConflict("That specialist agent no longer exists")
     runtime = dict(runtime_options)
-    if not (options or {}).get("background", True):
+    if not (options or {}).get("background", False):
         runtime["background_tasks"] = False
     hooks = [*runtime.pop("hooks", []), ThreadProjection(user_id=user_id, session_id=session_id, destination="panel",
                                                           agent="chat", browser=browser)]
     plugins = runtime.pop("plugins", [])
-    model = build_model(selection["provider"], selection["model_id"], selection.get("reasoning_effort"))
+    model = await asyncio.to_thread(build_model, selection["provider"], selection["model_id"], selection.get("reasoning_effort"), session_id=session_id)
     agent = await asyncio.to_thread(build_specialist, rows[0]["config"], owner, model=model, plugins=plugins, **runtime)
     for hook in hooks:
         agent.hooks.add_hook(hook)
@@ -531,7 +531,7 @@ async def _create_issue_agent(*, user_id, session_id, selection, options, runtim
     runtime = dict(runtime_options)
     hooks = runtime.pop("hooks", [])
     plugins = runtime.pop("plugins", [])
-    model = build_model(provider, model_id, effort)
+    model = await asyncio.to_thread(build_model, provider, model_id, effort, session_id=session_id)
     agent = await asyncio.to_thread(
         create_issue_chat_agent,
         user_id=user_id, session_id=session_id, issue_id=selection["issue_id"], project_id=selection["project_id"],
@@ -559,7 +559,7 @@ async def _create_build_agent(*, user_id, session_id, selection, options, runtim
     hooks = runtime.pop("hooks", [])
     plugins = runtime.pop("plugins", [])
     # Provider metadata (context windows) is network I/O: built off the event loop like the agent.
-    model = await asyncio.to_thread(build_model, provider, model_id, effort)
+    model = await asyncio.to_thread(build_model, provider, model_id, effort, session_id=session_id)
     return await asyncio.to_thread(
         create_build_agent,
         user_id=user_id, session_id=session_id, model=model, browser=browser,
@@ -598,34 +598,26 @@ def _status(status: str) -> str:
 
 
 async def _event_response(session: SessionRun, after: int, run_id: str | None) -> StreamingResponse:
-    # Prime before StreamingResponse sends headers: an expired cursor is HTTP 409.
-    events = session.events(after, run_id=run_id)
+    # Validate cursor synchronously before headers so expired/out-of-range cursors still return HTTP 409/422,
+    # without blocking HTTP 200 headers on agent construction or first-event emission.
     try:
-        first = await anext(events, None)
+        session.validate_cursor(after)
     except (ReplayOverflow, ValueError) as error:
-        await events.aclose()
         raise _runtime_error(error) from error
 
-    def frame(event):
-        if "status" in event:
-            event = {**event, "status": _status(event["status"])}
-        return f"id: {event['sequence']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
-
     async def generate():
+        stream = session.sse(after, run_id=run_id)
         try:
-            if first is not None:
-                yield frame(first)
-            async for event in events:
-                yield frame(event)
+            async for frame in stream:
+                yield frame
         except ReplayOverflow as error:
-            # A slow live consumer may overflow after headers; explicitly signal
-            # resync rather than pretending the run completed.
+            # A slow consumer may overflow after headers; explicitly signal resync.
             yield "event: replay_overflow\ndata: " + json.dumps({
                 "code": "replay_overflow", "earliest": error.earliest,
                 "latest": error.latest, "resync_required": True,
             }) + "\n\n"
         finally:
-            await events.aclose()
+            await stream.aclose()
 
     return StreamingResponse(generate(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -991,13 +983,14 @@ async def get_models() -> dict[str, Any]:
 
     if "perplexity" in ready:
         try:
-            async with httpx.AsyncClient(timeout=None) as client:
-                response = await client.get(
-                    PERPLEXITY_MODELS_URL,
-                    headers={"Authorization": f"Bearer {app_config.PERPLEXITY_API_KEY}"},
-                )
-                response.raise_for_status()
-                payload = response.json()
+            from agent.api.core.provider_clients import shared_http_client
+
+            response = await shared_http_client().get(
+                PERPLEXITY_MODELS_URL,
+                headers={"Authorization": f"Bearer {app_config.PERPLEXITY_API_KEY}"},
+            )
+            response.raise_for_status()
+            payload = response.json()
             models.extend(
                 {
                     "id": item["id"],
@@ -1162,10 +1155,12 @@ async def get_model_efforts(model_id: str, provider: str = "") -> dict[str, Any]
         if cached is not None:
             return {"model": model_id, "provider": "perplexity", "efforts": cached}
 
-        async with httpx.AsyncClient(timeout=None) as client:
-            results = await asyncio.gather(
-                *(_probe_effort(client, model_id, effort) for effort in REASONING_EFFORTS)
-            )
+        from agent.api.core.provider_clients import shared_http_client
+
+        client = shared_http_client()
+        results = await asyncio.gather(
+            *(_probe_effort(client, model_id, effort) for effort in REASONING_EFFORTS)
+        )
         efforts = [e for e, ok in zip(REASONING_EFFORTS, results) if ok]
         # Cache only conclusive results: an empty list on a live model means the
         # probes failed (network, upstream hiccup), not that no effort exists.

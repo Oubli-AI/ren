@@ -82,9 +82,12 @@ def test_missing_key_does_not_import_native_sdk(monkeypatch, provider):
 
 def test_openai_builds_native_stateless_model_and_merges_tools(monkeypatch):
     import openai
+    from strands.models.model import CacheConfig
     from strands.models.openai_responses import OpenAIResponsesModel
 
-    monkeypatch.setattr(openai, "AsyncOpenAI", Mock())
+    mock_client = Mock()
+    constructor = Mock(return_value=mock_client)
+    monkeypatch.setattr(openai, "AsyncOpenAI", constructor)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.setenv("OPENAI_MAX_RETRIES", "0")
     monkeypatch.setenv("OPENAI_HOSTED_TOOLS", "web_search,file_search,code_interpreter,web_search")
@@ -92,7 +95,12 @@ def test_openai_builds_native_stateless_model_and_merges_tools(monkeypatch):
     model = panel_agent.build_model("openai", "gpt-4o")
     assert type(model) is OpenAIResponsesModel
     assert model.stateful is False
-    assert model.client_args == {"api_key": "test-key", "max_retries": 0}
+    assert model._custom_client is mock_client
+    assert model.config["cache_config"] == CacheConfig()
+    call_kwargs = constructor.call_args.kwargs
+    assert call_kwargs["api_key"] == "test-key"
+    assert call_kwargs["max_retries"] == 0
+    assert call_kwargs["http_client"] is not None
     expected = [
         {"type": "web_search"},
         {"type": "file_search", "vector_store_ids": ["vs_test_a", "vs_test_b"]},
@@ -114,7 +122,7 @@ def test_openai_reasoning_and_default_tools(monkeypatch):
     model = panel_agent.build_model("openai", "gpt-5", "high")
     # Unset OPENAI_HOSTED_TOOLS -> documented default web_search on current models.
     assert model.config["params"] == {"reasoning": {"effort": "high"}, "tools": [{"type": "web_search"}]}
-    assert "max_retries" not in model.client_args
+    assert model._custom_client.max_retries == 0
     monkeypatch.setenv("OPENAI_HOSTED_TOOLS", "")  # explicit empty disables
     assert "tools" not in panel_agent.build_model("openai", "gpt-5").config.get("params", {})
     with pytest.raises(ValueError, match="requires a gpt-5"):
@@ -137,6 +145,7 @@ def test_hosted_tools_reject_unsupported_configuration(monkeypatch, tools, model
 def test_anthropic_required_fields_and_preserved_function_tools(monkeypatch):
     import anthropic
     from strands.models.anthropic import AnthropicModel
+    from strands.models.model import CacheConfig
 
     client = Mock()
     monkeypatch.setattr(anthropic, "AsyncAnthropic", client)
@@ -145,10 +154,11 @@ def test_anthropic_required_fields_and_preserved_function_tools(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_MAX_RETRIES", "3")
     model = panel_agent.build_model("anthropic", "claude-sonnet-4-5")
     assert type(model) is AnthropicModel
-    client.assert_called_once_with(api_key="test-key", max_retries=3)
+    client.assert_called_once_with(api_key="test-key", max_retries=3, timeout=120.0)
     # Defaults per platform.claude.com web-search-tool / web-fetch-tool docs (basic versions).
     assert model.config == {
         "model_id": "claude-sonnet-4-5", "max_tokens": 4096,
+        "cache_config": CacheConfig(strategy="auto", system_prompt_ttl=True, tools_ttl=True, messages_ttl=True),
         "anthropic_tools": [
             {"type": "web_search_20250305", "name": "web_search"},
             {"type": "web_fetch_20250910", "name": "web_fetch"},
@@ -357,11 +367,9 @@ def test_mistral_is_the_default_provider_and_nim_builds_the_sdk_openai_model(mon
 
     model = panel_agent.build_model("nim", "z-ai/glm-5.3-flash", "max")
     assert type(model) is RonNIMModel and isinstance(model, OpenAIModel)
-    assert model.client_args == {
-        "api_key": "nvapi-test",
-        "base_url": "https://integrate.api.nvidia.com/v1",
-        "max_retries": 0,
-    }
+    assert model._custom_client.api_key == "nvapi-test"
+    assert str(model._custom_client.base_url).rstrip("/") == "https://integrate.api.nvidia.com/v1"
+    assert model._custom_client.max_retries == 0
     config = model.get_config()
     assert config["model_id"] == "z-ai/glm-5.3-flash" and config["params"] == {"reasoning_effort": "max"}
     assert config["context_window_limit"] == 1_048_576
@@ -371,8 +379,8 @@ def test_mistral_is_the_default_provider_and_nim_builds_the_sdk_openai_model(mon
 
 
 def test_gemini_4_hydrogen_is_gemini_default_text_model_and_live_stays_3_8_live(monkeypatch):
+    from strands.models.gemini import GeminiModel
     from agent.api.core import config as app_config
-    from agent.api.core.gemini_model import RonGeminiModel
     from agent.api.endpoints import bidi
 
     monkeypatch.setattr(app_config, "GEMINI_API_KEY", "gemini-free-tier-test")
@@ -383,7 +391,7 @@ def test_gemini_4_hydrogen_is_gemini_default_text_model_and_live_stays_3_8_live(
     assert bidi.DEFAULT_MODEL == "gemini-4-live"
 
     model = panel_agent.build_model("gemini", "gemini-4-hydrogen", "high")
-    assert type(model) is RonGeminiModel
+    assert type(model) is GeminiModel
     assert model.config["model_id"] == "gemini-4-hydrogen"
     assert "gemini_tools" not in model.config
     assert model.config["params"]["thinking_config"].thinking_level == "HIGH"

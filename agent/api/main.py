@@ -14,7 +14,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from agent.api.core import public_tunnel
 from agent.api.core.config import CORS_ORIGINS, SESSION_STORAGE_DIR
 from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory, run_dreams
-from agent.api.core.panel_storage import get_panel_storage
+from agent.api.core.panel_storage import flush_panel_storage, get_panel_storage
+from agent.api.core.provider_clients import close_all_clients, init_provider_clients
 from agent.api.core.tool_observation import setup_evals_exporter
 from agent.api.endpoints import chat
 from agent.api.endpoints import articles
@@ -42,6 +43,7 @@ async def lifespan(app: FastAPI):
     import logging
     logging.basicConfig(level=logging.INFO)
     SESSION_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+    await init_provider_clients()
     # Storage is the authority: a misconfigured HF bucket/token fails here, at boot,
     # instead of on the first chat request (never a silent in-memory fallback).
     await asyncio.to_thread(get_panel_storage)
@@ -143,6 +145,10 @@ async def lifespan(app: FastAPI):
             # Before the runtime: a run still active is kept in its journal and continues on the next start.
             await schedules.shutdown()
             await manager.shutdown()
+            from agent.api.core.threads import flush_all_projections
+
+            await flush_all_projections()
+            await flush_panel_storage()
         finally:
             chat.bind_repair_service(None)
             try:
@@ -154,6 +160,10 @@ async def lifespan(app: FastAPI):
                     app.routes.remove(route)
                 app.state.panel_runtime = None
                 app.state.panel_a2a = None
+                from agent.api.core.web_tools import close_pooled_web_clients
+
+                await asyncio.to_thread(close_pooled_web_clients)
+                await close_all_clients()
 
 
 app = FastAPI(title="Ron Browser API", version="4.0.0", lifespan=lifespan)

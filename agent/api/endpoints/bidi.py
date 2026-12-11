@@ -9,6 +9,7 @@ passed in ``tools``.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any, Literal
@@ -128,10 +129,12 @@ async def bidi(
     end_reason = "the Live socket closed"
     try:
         context, pending = await _handshake(websocket)
-        agent, prefix = create_live_agent(
+        full_context = "\n\n".join(part for part in (context, await index_block(user_id or "default")) if part)
+        agent, prefix = await asyncio.to_thread(
+            create_live_agent,
             live_model(model, voice), user_id or "default", agent_scope or "panel", browser,
             emit=_music_emitter(websocket), session_id=thread_id or None,
-            context="\n\n".join(part for part in (context, await index_block(user_id or "default")) if part),
+            context=full_context,
         )
         restored = len(agent.messages)
         names = list(agent.tool_names)
@@ -174,13 +177,17 @@ async def bidi(
                 recoveries += 1
                 logger.warning("session=<%s>, recovery=<%d>, error=<%s> | respawning the Live agent",
                                thread_id, recoveries, error)
+                if recoveries > 1:
+                    await asyncio.sleep(min(0.25 * (2 ** min(recoveries - 2, 4)), 4.0))
                 messages = None if thread_id else agent.messages
                 await close_live_music(agent)
-                agent.tool_registry.cleanup()
-                agent, prefix = create_live_agent(
+                await asyncio.to_thread(agent.tool_registry.cleanup)
+                full_context = "\n\n".join(part for part in (context, await index_block(user_id or "default")) if part)
+                agent, prefix = await asyncio.to_thread(
+                    create_live_agent,
                     live_model(model, voice), user_id or "default", agent_scope or "panel", browser,
                     emit=_music_emitter(websocket), session_id=thread_id or None, messages=messages,
-                    context="\n\n".join(part for part in (context, await index_block(user_id or "default")) if part),
+                    context=full_context,
                 )
                 pending = []
     except WebSocketDisconnect:

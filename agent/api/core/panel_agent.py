@@ -43,6 +43,7 @@ Docs:
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import os
@@ -243,7 +244,7 @@ NATIVE_PROVIDER_CAPABILITIES = {
         },
     },
     "gemini": {
-        "adapter": "agent.api.core.gemini_model.RonGeminiModel (strands GeminiModel; signs model steps that carry no thought signature)",
+        "adapter": "strands.models.gemini.GeminiModel",
         "hosted_tools_configurable": GEMINI_HOSTED_TOOLS,
         "hosted_tools_default": GEMINI_HOSTED_TOOLS_DEFAULT,
         "env": "GEMINI_HOSTED_TOOLS",
@@ -713,26 +714,28 @@ def build_model(
     model_id: str,
     reasoning_effort: str | None = None,
     *, hosted_tools: bool = True,
+    session_id: str | None = None,
 ) -> Any:
-    """Construct the SDK (or community) model instance for ``provider``.
+    """Construct the native SDK (or community) model instance for ``provider``.
 
-    Server-side tools stay on the model object, not on ``Agent.tools``. ``context_window_limit``
-    is the model's real window from its provider's own metadata (``context_windows``) when the
-    provider publishes one; otherwise the SDK's own resolution applies.
+    Every provider uses a process-shared pooled SDK client (``provider_clients.py``) and native
+    prompt caching (``CacheConfig`` / ``conversation_id`` / automatic implicit caching) with
+    zero synchronous HTTP ``/models`` probes on the hot path.
     """
-    from agent.api.core.context_windows import provider_context_window
+    model = _provider_model(provider, model_id, reasoning_effort, hosted_tools=hosted_tools, session_id=session_id)
+    from agent.api.core.context_windows import cached_context_window
 
-    model = _provider_model(provider, model_id, reasoning_effort, hosted_tools=hosted_tools)
-    window = provider_context_window(provider, model_id)
+    window = cached_context_window(provider, model_id)
     if window:
         model.update_config(context_window_limit=window)
     if model.model_info.capabilities.accepted_mime_types is None:
-        # Strands' "Model info": media the SDK's shared model info doesn't know the model reads reach it as a note.
-        from agent.api.core.media_capabilities import accepted_mime_types
+        from agent.api.core.media_capabilities import cached_accepted_mime_types
         from strands.models import ModelCapabilities, ModelInfo
 
-        model.update_config(model_info=ModelInfo(
-            capabilities=ModelCapabilities(accepted_mime_types=accepted_mime_types(provider, model_id))))
+        mimes = cached_accepted_mime_types(provider, model_id)
+        if mimes is not None:
+            model.update_config(model_info=ModelInfo(
+                capabilities=ModelCapabilities(accepted_mime_types=mimes)))
     return model
 
 
@@ -741,9 +744,21 @@ def _provider_model(
     model_id: str,
     reasoning_effort: str | None,
     *, hosted_tools: bool,
+    session_id: str | None = None,
 ) -> Any:
+    from strands.models.model import CacheConfig
+    from agent.api.core.provider_clients import (
+        DEFAULT_TIMEOUT_SECONDS,
+        get_anthropic_client,
+        get_gemini_client,
+        get_mistral_client_args,
+        get_openai_client,
+        get_xai_client,
+    )
+
     if provider == "nim":
-        if not provider_api_key("nim"):
+        api_key = provider_api_key("nim")
+        if not api_key:
             raise ValueError("NVIDIA_NIM_API_KEY is not configured.")
         from agent.api.core.nim_model import RonNIMModel
         from strands.models.openai import OpenAIModel
@@ -752,15 +767,13 @@ def _provider_model(
         if reasoning_effort and reasoning_effort not in supported:
             raise ValueError(f"{model_id} does not accept reasoning_effort={reasoning_effort!r}; "
                              + (f"supported: {', '.join(supported)}" if supported else "no efforts are documented"))
-        client_args: dict[str, Any] = {
-            "api_key": provider_api_key("nim"),
-            "base_url": NVIDIA_NIM_BASE_URL,
-            "max_retries": 0,  # retries belong to the Strands retry strategy, not the HTTP client
-        }
         nim_config: OpenAIModel.OpenAIConfig = {"model_id": model_id}
         if reasoning_effort:
             nim_config["params"] = {"reasoning_effort": reasoning_effort}
-        return RonNIMModel(client_args=client_args, **nim_config)
+        return RonNIMModel(
+            client=get_openai_client(api_key=api_key, base_url=NVIDIA_NIM_BASE_URL, max_retries=0),
+            **nim_config,
+        )
 
     if provider == "openai":
         client_args = _native_client_args(provider)
@@ -778,13 +791,23 @@ def _provider_model(
         tools = openai_hosted_tools(model_id) if hosted_tools else []
         if tools:
             openai_params["tools"] = tools
-        openai_config: OpenAIResponsesModel.OpenAIResponsesConfig = {"model_id": model_id, "stateful": False}
+        openai_config: OpenAIResponsesModel.OpenAIResponsesConfig = {
+            "model_id": model_id,
+            "stateful": False,
+            "cache_config": CacheConfig(),
+        }
         if openai_params:
             openai_config["params"] = openai_params
-        return OpenAIResponsesModel(client_args=client_args, **openai_config)
+        return OpenAIResponsesModel(
+            client=get_openai_client(
+                api_key=client_args["api_key"],
+                max_retries=client_args.get("max_retries"),
+            ),
+            **openai_config,
+        )
 
     if provider == "telnyx":
-        client_args = {**_native_client_args(provider), "base_url": TELNYX_INFERENCE_BASE_URL}
+        client_args = _native_client_args(provider)
         from agent.api.core.nim_model import RonNIMModel
         from agent.api.core.telnyx_model import TELNYX_CHAT_COMPLETIONS_MODELS
         from strands.models.openai import OpenAIModel
@@ -795,19 +818,30 @@ def _provider_model(
             if supported is not None and reasoning_effort not in supported:
                 raise ValueError(f"{model_id} does not accept reasoning_effort={reasoning_effort!r}; "
                                  + (f"supported: {', '.join(supported)}" if supported else "no efforts are documented"))
+        telnyx_client = get_openai_client(
+            api_key=client_args["api_key"],
+            base_url=TELNYX_INFERENCE_BASE_URL,
+            max_retries=client_args.get("max_retries"),
+        )
         if model_id in TELNYX_CHAT_COMPLETIONS_MODELS:
             chat_params: dict[str, Any] = {"max_completion_tokens": TELNYX_MAX_OUTPUT_TOKENS}
             if reasoning_effort:
                 chat_params["reasoning_effort"] = reasoning_effort
-            chat_config: OpenAIModel.OpenAIConfig = {"model_id": model_id, "params": chat_params}
-            return RonNIMModel(client_args=client_args, **chat_config)
+            chat_config: OpenAIModel.OpenAIConfig = {
+                "model_id": model_id,
+                "params": chat_params,
+            }
+            return RonNIMModel(client=telnyx_client, **chat_config)
         # Telnyx keeps no response ids ("Response id parameter is not supported"): stateless, full history per call.
         responses_params: dict[str, Any] = {"max_output_tokens": TELNYX_MAX_OUTPUT_TOKENS}
         if reasoning_effort:
             responses_params["reasoning"] = {"effort": reasoning_effort}
         responses_config: OpenAIResponsesModel.OpenAIResponsesConfig = {
-            "model_id": model_id, "stateful": False, "params": responses_params}
-        return OpenAIResponsesModel(client_args=client_args, **responses_config)
+            "model_id": model_id,
+            "stateful": False,
+            "params": responses_params,
+        }
+        return OpenAIResponsesModel(client=telnyx_client, **responses_config)
 
     if provider == "anthropic":
         client_args = _native_client_args(provider)
@@ -816,9 +850,18 @@ def _provider_model(
         if reasoning_effort:
             raise ValueError("Anthropic reasoning_effort is not configured; do not send OpenAI effort values.")
         kwargs: dict[str, Any] = {
-            "client_args": client_args,
+            "client": get_anthropic_client(
+                api_key=client_args["api_key"],
+                max_retries=client_args.get("max_retries"),
+            ),
             "model_id": model_id,
             "max_tokens": _env_integer("ANTHROPIC_MAX_TOKENS", 128000, minimum=1),
+            "cache_config": CacheConfig(
+                strategy="auto",
+                system_prompt_ttl=True,
+                tools_ttl=True,
+                messages_ttl=True,
+            ),
         }
         hosted = anthropic_hosted_tools() if hosted_tools else []
         if hosted:
@@ -826,7 +869,8 @@ def _provider_model(
         return AnthropicModel(**kwargs)
 
     if provider == "perplexity":
-        if not provider_api_key("perplexity"):
+        api_key = provider_api_key("perplexity")
+        if not api_key:
             raise ValueError("PERPLEXITY_API_KEY is not configured.")
         params: dict[str, Any] = {
             "max_steps": PERPLEXITY_MAX_STEPS,
@@ -840,18 +884,15 @@ def _provider_model(
         if hosted:
             params["tools"] = hosted
         return PerplexityResponsesModel(
-            client_args={
-                "api_key": provider_api_key("perplexity"),
-                "base_url": PERPLEXITY_API_BASE_URL,
-                "max_retries": 0,  # retries belong to the Strands retry strategy, not the HTTP client
-            },
+            client=get_openai_client(api_key=api_key, base_url=PERPLEXITY_API_BASE_URL, max_retries=0),
             model_id=model_id,
             stateful=False,
             **({"params": params} if params else {}),
         )
 
     if provider == "mistral":
-        if not provider_api_key("mistral"):
+        api_key = provider_api_key("mistral")
+        if not api_key:
             raise ValueError("MISTRAL_API_KEY is not configured.")
         from agent.api.core.mistral_model import RonMistralModel
 
@@ -863,18 +904,24 @@ def _provider_model(
                     + (f"supported: {', '.join(supported)}" if supported else "this model rejects the parameter")
                 )
         return RonMistralModel(
-            api_key=provider_api_key("mistral"),
+            client_args=get_mistral_client_args(api_key=api_key),
             model_id=model_id,
+            cache_config=CacheConfig(),
             reasoning_effort=reasoning_effort or None,
         )
 
     if provider == "xai":
-        if not provider_api_key("xai"):
+        api_key = provider_api_key("xai")
+        if not api_key:
             raise ValueError("XAI_API_KEY is not configured.")
-        kwargs: dict[str, Any] = {
-            "client_args": {"api_key": provider_api_key("xai")},
-            "model_id": model_id,
-        }
+        xai_client = get_xai_client(api_key=api_key)
+        kwargs: dict[str, Any] = (
+            {"client": xai_client, "model_id": model_id}
+            if xai_client is not None
+            else {"client_args": {"api_key": api_key, "timeout": DEFAULT_TIMEOUT_SECONDS}, "model_id": model_id}
+        )
+        if session_id:
+            kwargs["params"] = {"conversation_id": session_id}
         if hosted_tools and XAI_NATIVE_TOOLS_ENABLED:
             from xai_sdk.tools import code_execution, collections_search, web_search, x_search
 
@@ -899,7 +946,8 @@ def _provider_model(
         return RonXAIModel(**kwargs)
 
     if provider == "gemini":
-        if not provider_api_key("gemini"):
+        api_key = provider_api_key("gemini")
+        if not api_key:
             raise ValueError("GEMINI_API_KEY is not configured.")
         from google import genai
 
@@ -914,29 +962,12 @@ def _provider_model(
             # google-genai ThinkingLevel enum values are upper-case (MINIMAL/LOW/MEDIUM/HIGH).
             thinking["thinking_level"] = reasoning_effort.upper()
 
-        from agent.api.core.gemini_model import RonGeminiModel
+        from strands.models.gemini import GeminiModel
 
-        # Temporarily commented out due to Gemini free tier until bill can be paid:
-        # gemini_tools = gemini_hosted_tools() if hosted_tools else []
-        # if model_id.startswith("gemma"):
-        #     # Gemma on the Gemini API answers 400 "Url Context as tool is not enabled for this model".
-        #     gemini_tools = [item for item in gemini_tools if item.url_context is None]
-        return RonGeminiModel(
-            client_args={"api_key": provider_api_key("gemini")},
+        return GeminiModel(
+            client=get_gemini_client(api_key=api_key),
             model_id=model_id,
-            # gemini_tools=gemini_tools,
             params={
-                # Gemini rejects built-in tools combined with function calling
-                # unless this is set (400 INVALID_ARGUMENT). The adapter honours
-                # an explicit tool_config in params over its tool_choice mapping.
-                # Temporarily commented out due to Gemini free tier until bill can be paid:
-                # "tool_config": genai.types.ToolConfig(
-                #     include_server_side_tool_invocations=True,
-                #     function_calling_config=genai.types.FunctionCallingConfig(mode="AUTO"),
-                # ),
-                # Stream thought summaries; the adapter maps part.thought=True to
-                # reasoningContent deltas, which the panel renders as chain of thought.
-                # thinking_level is the panel's reasoning effort for Gemini.
                 "thinking_config": genai.types.ThinkingConfig(**thinking),
             },
         )
@@ -1152,7 +1183,6 @@ def create_panel_agent(
     """
     from strands import Agent, tool
     from strands.agent.conversation_manager import SlidingWindowConversationManager, SummarizingConversationManager
-    from strands.agent.conversation_manager.summarizing_conversation_manager import DEFAULT_SUMMARIZATION_PROMPT
     from strands.vended_plugins.context_offloader import ContextOffloader
     from strands.hooks.events import AfterInvocationEvent
     from strands.tools.executors import ConcurrentToolExecutor, SequentialToolExecutor
@@ -1252,9 +1282,10 @@ def create_panel_agent(
         catalog.set_revision_resolver(revision_resolver(user_id))
         hooks.append(RepairAdapter(user_id))
     agent = None
-    summarizer: Agent | None = None
     try:
         def model_factory(_name: str) -> Any:
+            if session_id and "session_id" in inspect.signature(build_model).parameters:
+                return build_model(provider, model_id, reasoning_effort, session_id=session_id)
             return build_model(provider, model_id, reasoning_effort)
 
         @tool(context=True)
@@ -1322,22 +1353,18 @@ def create_panel_agent(
                     for value in inherited_memory(agent.tool_registry.registry if agent is not None else {})
                     if value.tool_name not in selected_names
                 ]
-                (Path.cwd() / "tools").mkdir(exist_ok=True)
                 return Agent(
                     name=spec.name,
                     model=spec.model if isinstance(spec.model, Model) else model_factory(spec.name),
                     system_prompt=(spec.instructions or GENERALIST.instructions or "")
                     + (MEMORY_PROTOCOL if inherited else ""),
                     tools=[*selected, *inherited],
-                    background_tasks={
-                        "always": ["*"],
-                        "never": ["load_tool", "subagent", "todo_write"],
-                        "wait_for_completion": True,
-                    },
+                    background_tasks=False,
                     callback_handler=None,
                     session_manager=None,
                     checkpointing=False,
-                    load_tools_from_directory=True,
+                    load_tools_from_directory=False,
+                    sort_tools=True,
                     # The runtime's steering handler, so a message the user sends the running subagent reaches it.
                     interventions=list(runtime.get("interventions", [])),
                 )
@@ -1414,16 +1441,14 @@ def create_panel_agent(
             if event.result is None or event.result.stop_reason not in ("end_turn", "stop_sequence"):
                 event.resume = None
 
-        if not is_document:
-            (PROJECT_ROOT / "tools").mkdir(exist_ok=True)
-            (Path.cwd() / "tools").mkdir(exist_ok=True)
         panel_model = model_factory("panel")
         kwargs: dict[str, Any] = {
             "model": panel_model, "system_prompt": system_prompt, "tools": [catalog],
             "agent_id": thread_agent_id(user_id),
             "session_manager": ThreadSessionManager(session_id, storage=storage),
             "storage": storage, "memory_manager": memory,
-            "callback_handler": None, "load_tools_from_directory": not is_document,
+            "callback_handler": None, "load_tools_from_directory": False,
+            "sort_tools": True,
             # Copied by the SDK onto every agent/cycle/model/tool span (tool observation, CAT-49).
             "trace_attributes": trace_attributes(session_id=session_id, user_id=user_id),
             # ``agentic`` is the native ContextManager (summarize_context / truncate_context /
@@ -1449,25 +1474,11 @@ def create_panel_agent(
         if context == "sliding":
             kwargs["conversation_manager"] = SlidingWindowConversationManager()
         elif context == "auto":
-            # A separate Agent: SummarizingConversationManager invokes it with the messages to
-            # fold. Calling the panel agent itself deadlocks on its invocation lock
-            # (summarizing_conversation_manager.py). No session manager here — the SDK swaps this
-            # agent's messages for the summary call, and a shared session would persist that swap.
-            # The summary is written back onto the panel agent, which keeps this thread's session.
-            # proactive_compression's native compression_threshold: compress at 87% of the model's window, and at
-            # PANEL_CONTEXT_BUDGET_TOKENS at most (compression_threshold above).
-            # https://strandsagents.com/docs/user-guide/sdk/agents/conversation-management/index.md
-            summarizer = Agent(
-                model=panel_model,
-                system_prompt=DEFAULT_SUMMARIZATION_PROMPT,
-                callback_handler=None,
-                load_tools_from_directory=False,
-            )
-            # preserve_recent_messages=4 is the SDK's own overflow floor (``overflow_protection``
-            # preset, _context_manager/presets.py); the default 10 left a single tool-heavy turn
-            # unsummarizable ("Cannot summarize: insufficient messages for summarization").
+            # Native Strands v1.68.0 SummarizingConversationManager summarizes directly via
+            # generate_summary(messages, agent.aux_model) without needing an eager second Agent.
+            # preserve_recent_messages=4 is the SDK's overflow_protection floor; proactive_compression
+            # caps compression at 87% of the model's real window / PANEL_CONTEXT_BUDGET_TOKENS.
             kwargs["conversation_manager"] = SummarizingConversationManager(
-                summarization_agent=summarizer,
                 preserve_recent_messages=4,
                 proactive_compression={"compression_threshold": compression_threshold(panel_model)},
             )
@@ -1490,9 +1501,9 @@ def create_panel_agent(
             raise ValueError("Each formation spec requires a nonempty name")
         formation_names = [raw["name"] for raw in raw_formations] \
             if raw_formations is not None else [spec.name for spec in _default_formations()]
-        if options.get("background", True) or kwargs["background_tasks"]:
-            # All execution tools, subagent included, run asynchronously in the background by default
-            # (always=["*"]), while instant control/registry gates remain synchronous in "never".
+        if options.get("background", False) or kwargs["background_tasks"]:
+            # Opt-in background tasks use Strands' documented agentic policy (never always=['*']),
+            # so instant tools execute in one turn and only long-running work backgrounds on demand.
             background = kwargs["background_tasks"]
             background = dict(background) if isinstance(background, dict) else {}
             background["wait_for_completion"] = True
@@ -1502,21 +1513,9 @@ def create_panel_agent(
                 *sorted(DEEP_RESEARCH_TOOL_NAMES),
             ]))
             background["never"] = never
-            if "*" not in background.get("agentic", []):
-                background.setdefault("always", ["*"])
+            if "always" not in background:
+                background.setdefault("agentic", ["*"])
             kwargs["background_tasks"] = background
-            if not is_document:
-                kwargs["system_prompt"] += (
-                    "\n\n## Async tools, subagents, and runtime tool building\n"
-                    "- Every execution tool runs asynchronously in the background (`Task ID: <uuid>`) so you can keep "
-                    "working in parallel. Inspect, poll, or cancel in-flight tasks with `strands_manage_background_task` "
-                    "(`mode`: `\"list\"`, `\"get\"`, or `\"cancel\"` with `task_id`).\n"
-                    "- `subagent` always runs in the background too; its result arrives when the child finishes.\n"
-                    "- If any tool fails, stalls, or lacks a needed capability, cancel it if hung, retry or pivot to an "
-                    "alternative tool, or author a `@tool`-decorated Python file under `./tools/<name>.py` (loaded by "
-                    "Strands `ToolWatcher`) or load one via `load_tool(path=..., name=...)` and compose "
-                    "calls with `programmatic_tool_caller`."
-                )
         agent = config_to_agent(str(path), **kwargs)
         agent.add_hook(pause_gate, AfterInvocationEvent, order=200)
         catalog.bind(agent)
@@ -1553,10 +1552,6 @@ def create_panel_agent(
         try:
             if agent is not None:
                 agent.cleanup()
-            # The summarizer is a separate Agent the panel does not own. Release it
-            # whenever construction fails, including before the panel agent exists.
-            if summarizer is not None:
-                summarizer.cleanup()
         finally:
             catalog.close()
         raise

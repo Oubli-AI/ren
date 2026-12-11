@@ -70,19 +70,6 @@ def storage(monkeypatch: pytest.MonkeyPatch) -> InMemoryStorage:
     return backend
 
 
-@pytest.fixture(autouse=True)
-def embedded(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Embeddings as counts of :data:`WORDS`; returns every text that was embedded."""
-    texts: list[str] = []
-
-    async def embed(batch: list[str]) -> list[array[float]]:
-        texts.extend(batch)
-        return [array("f", [float(text.lower().count(word)) for word in WORDS]) for text in batch]
-
-    monkeypatch.setattr(dreaming, "embed", embed)
-    return texts
-
-
 def _by_name(config: Any) -> dict[str, FileMemoryStore]:
     return {store.name: store for store in config["stores"]}
 
@@ -190,7 +177,7 @@ def test_add_memory_writes_the_store_the_model_names() -> None:
     asyncio.run(run())
 
 
-def test_injection_is_the_index_alone_with_no_embedding(embedded: list[str]) -> None:
+def test_injection_is_the_index_alone_with_no_embedding() -> None:
     async def seed() -> None:
         await dreaming.memory_command("u1", "panel", "create", "/memories/panel/flights.md",
                                       file_text="# Flights\nPrefers aisle seats on flights")
@@ -203,7 +190,6 @@ def test_injection_is_the_index_alone_with_no_embedding(embedded: list[str]) -> 
     asyncio.run(agent.invoke_async("Find me flights"))
     sent = _first_user_text(model.seen[0])
     assert "- /memories/panel/flights.md" in sent and "aisle seats" not in sent and "Lisbon" not in sent
-    assert embedded == []
     # Injection is ephemeral: nothing is written into the durable conversation.
     assert "<memory_index>" not in json.dumps(agent.messages)
 

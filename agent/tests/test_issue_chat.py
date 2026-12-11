@@ -186,18 +186,9 @@ def test_issue_chat_streams_its_own_harness_agent_with_the_callers_access(monkey
             assert first[-1]["type"] == "run_finished" and first[-1]["status"] == "completed", first
             inputs = [event for event in first if event["type"] == "tool_input" and event["name"] == "read_issue"]
             assert inputs
-            dispatched = [event for event in first if event["type"] == "tool_result" and event["id"] == inputs[0]["id"]]
-            assert dispatched and dispatched[0]["status"] == "success"
-            assert dispatched[0]["content"][0]["text"].startswith("Background task dispatched.")
-            bg_reads = [
-                event["event"]["tool_result"]
-                for event in first
-                if event["type"] == "background_event"
-                and event["event"].get("tool_use", {}).get("name") == "read_issue"
-                and "tool_result" in event["event"]
-            ]
-            assert bg_reads and bg_reads[0]["status"] == "success"
-            assert json.loads(bg_reads[0]["content"][0]["text"])["id"] == issue["id"]
+            direct = [event for event in first if event["type"] == "tool_result" and event["id"] == inputs[0]["id"]]
+            assert direct and direct[0]["status"] == "success"
+            assert json.loads(direct[0]["content"][0]["text"])["id"] == issue["id"]
             assert "Issue: Ship the beta" in "".join(event["data"] for event in first if event["type"] == "text_delta")
 
             # Its own harness agent, not the panel composition.
@@ -210,11 +201,7 @@ def test_issue_chat_streams_its_own_harness_agent_with_the_callers_access(monkey
             assert any(isinstance(plugin, Todos) for plugin in call["plugins"])
             assert call["skills"] is False and call["session"] is False and call["mcp_servers"] is None
             assert isinstance(call["memory"], MemoryManager) and len(call["interventions"]) == 1
-            assert call["background_tasks"] == {
-                "always": ["*"],
-                "wait_for_completion": True,
-                "never": ["todo_write", "deep_research_cancel", "deep_research_start", "deep_research_status"],
-            } and call["checkpointing"] is False
+            assert call["background_tasks"] is False and call["checkpointing"] is False
             session = await manager.get(user, "issue-chat")
             assert session is not None and session.agent is not None
             agent = session.agent
@@ -224,7 +211,7 @@ def test_issue_chat_streams_its_own_harness_agent_with_the_callers_access(monkey
                     "save_work_product", "add_workflow_to_description", "read_comments", "add_comment",
                     "http_request", "understand_media",
                     "render_ui", "render_workflow", "list_learned_skills",
-                    "use_skill", "search_memory", "todo_write", "manage_background_task"} <= registered
+                    "use_skill", "search_memory", "todo_write"} <= registered
             assert not registered & FORBIDDEN_TOOLS, registered & FORBIDDEN_TOOLS
             from strands_harness import HARNESS_CONTRACT
 
@@ -269,7 +256,7 @@ def test_options_reach_the_harness_agent(harness_calls):
     assert isinstance(call["tool_executor"], SequentialToolExecutor) and isinstance(agent.tool_executor, SequentialToolExecutor)
     assert call["checkpointing"] is True and call["context_manager"] is False
     assert call["background_tasks"] == {
-        "always": ["*"],
+        "agentic": ["*"],
         "wait_for_completion": True,
         "never": ["todo_write", "deep_research_cancel", "deep_research_start", "deep_research_status"],
     }

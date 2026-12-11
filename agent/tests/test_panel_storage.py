@@ -26,6 +26,7 @@ class FakeHF:
         self.fail = {}
         self.skip_download = False
         self.buckets = []
+        self.syncs = []
 
     def check(self, operation, token):
         self.calls.append((operation, threading.get_ident(), token))
@@ -41,6 +42,21 @@ class FakeHF:
         self.check("create-bucket", token)
         assert private is True and exist_ok is True
         self.buckets.append(bucket_id)
+
+    def sync_bucket(self, source=None, dest=None, *, delete=False, exclude=None, quiet=False, token=None, **kwargs):
+        self.check("sync-bucket", token)
+        self.syncs.append((source, dest, list(exclude or [])))
+        if source and source.startswith("hf://buckets/") and dest:
+            for key, payload in self.data.items():
+                target = Path(dest) / key
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(payload)
+        elif dest and dest.startswith("hf://buckets/") and source:
+            root = Path(source)
+            if root.exists():
+                for path in root.rglob("*"):
+                    if path.is_file() and not any(part.startswith(".__strands_") for part in path.relative_to(root).parts):
+                        self.data[path.relative_to(root).as_posix()] = path.read_bytes()
 
     def batch_bucket_files(self, bucket_id, *, add=None, delete=None, token=None):
         self.check("write" if add else "delete", token)
@@ -188,12 +204,13 @@ def test_invalid_hf_keys(hf, key):
     assert hf[1].calls == []
 
 
-def test_singleton_and_environment(monkeypatch):
+def test_singleton_and_environment(monkeypatch, tmp_path):
     with ThreadPoolExecutor(max_workers=8) as pool:
         backends = list(pool.map(lambda _: panel.get_panel_storage(), range(32)))
     assert isinstance(backends[0], InMemoryStorage)
     assert all(backend is backends[0] for backend in backends)
     monkeypatch.setenv("PANEL_STORAGE", "huggingface")
+    monkeypatch.setenv("PANEL_STORAGE_DIR", str(tmp_path / "hf-local"))
     assert panel.get_panel_storage() is backends[0]
     monkeypatch.setattr(panel, "_storage", None)
     # HF is the authority: no token -> refuse (never an in-memory fallback).
@@ -208,10 +225,12 @@ def test_singleton_and_environment(monkeypatch):
     client_factory = Mock(return_value=fake)
     monkeypatch.setattr("huggingface_hub.HfApi", client_factory)
     storage = panel.get_panel_storage()
-    assert isinstance(storage, panel.HuggingFaceBucketStorage)
+    assert isinstance(storage, panel.HuggingFaceSyncedStorage)
+    assert isinstance(storage, panel.LocalFileStorage)
     client_factory.assert_called_once_with(token="synthetic-test-token")
-    # create_bucket(private, exist_ok) exactly once per process, on first use.
+    # create_bucket(private, exist_ok) and initial pull sync exactly once per process, on first use.
     assert fake.buckets == ["test/bucket"]
+    assert len(fake.syncs) == 1 and fake.syncs[0][0] == "hf://buckets/test/bucket"
     assert panel.get_panel_storage() is storage
     assert [c for c in fake.calls if c[0] == "create-bucket"] == [("create-bucket", threading.get_ident(), "synthetic-test-token")]
     monkeypatch.setattr(panel, "_storage", None)
@@ -376,6 +395,43 @@ def test_local_file_storage_with_bm25_and_user_isolation(monkeypatch, tmp_path):
         bob_hits = await bob.search("matcha")
         assert [r.key for r in bob_hits] == ["memory/facts/prefs.md"]
         assert await bob.search("espresso") == []
+
+    asyncio.run(run())
+
+
+def test_two_tier_hf_synced_storage_hydrates_searches_locally_and_flushes(monkeypatch, tmp_path):
+    """Two-tier storage serves reads/writes/BM25 locally (<1 ms) and syncs via native HfApi.sync_bucket."""
+    fake = FakeHF()
+    user_scope = panel._user_scope("alice")
+    fake.data[f"{user_scope}/memory/brain/shared/coffee.md"] = b"# Coffee\nAlice loves single origin Ethiopian pour-over."
+    monkeypatch.setenv("PANEL_STORAGE", "huggingface")
+    monkeypatch.setenv("PANEL_STORAGE_DIR", str(tmp_path / "synced"))
+    monkeypatch.setenv("HF_TOKEN", "synthetic-test-token")
+    monkeypatch.setenv("HF_BUCKET_ID", "test/bucket")
+    monkeypatch.setenv("HF_SYNC_DEBOUNCE_SECONDS", "60")
+    monkeypatch.setattr("huggingface_hub.HfApi", Mock(return_value=fake))
+
+    root = panel.get_panel_storage()
+    assert isinstance(root, panel.HuggingFaceSyncedStorage)
+    assert len(fake.syncs) == 1  # initial hydrate pull
+
+    async def run():
+        alice_brain = panel.get_user_session_storage("alice").namespace("memory/brain")
+        # Hydrated file is immediately searchable via local SQLite FTS5 BM25 with zero HF network calls.
+        hits = await alice_brain.search("Ethiopian")
+        assert [h.key for h in hits] == ["shared/coffee.md"]
+        assert len(fake.syncs) == 1
+
+        # Writes land on local disk immediately without blocking on HF upload.
+        await alice_brain.write("panel/flights.md", b"# Flights\nPrefers window seats.")
+        assert len(fake.syncs) == 1
+        assert [h.key for h in await alice_brain.search("window")] == ["panel/flights.md"]
+
+        # Shutdown flush pushes local state to HF bucket, excluding .__strands_* SQLite index files.
+        await panel.flush_panel_storage()
+        assert len(fake.syncs) == 2 and fake.syncs[1][1] == "hf://buckets/test/bucket"
+        assert f"{user_scope}/memory/brain/panel/flights.md" in fake.data
+        assert not any(".__strands_" in k for k in fake.data)
 
     asyncio.run(run())
 

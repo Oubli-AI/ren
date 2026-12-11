@@ -70,11 +70,12 @@ def configured() -> bool:
 
 
 async def _post(url: str, headers: dict[str, str], body: dict[str, Any], params: dict[str, str] | None = None) -> Any:
-    async with httpx.AsyncClient(timeout=None) as client:
-        try:
-            response = await client.post(url, headers=headers, json=body, params=params)
-        except httpx.HTTPError as error:
-            raise WebSearchError("upstream", f"{hostname(url)}: {error}", status=502) from error
+    from agent.api.core.provider_clients import shared_http_client
+
+    try:
+        response = await shared_http_client().post(url, headers=headers, json=body, params=params)
+    except httpx.HTTPError as error:
+        raise WebSearchError("upstream", f"{hostname(url)}: {error}", status=502) from error
     if response.status_code >= 400:
         code = "rate_limited" if response.status_code == 429 else "upstream"
         raise WebSearchError(code, f"{hostname(url)} answered {response.status_code}: {response.text[:300]}",
@@ -189,35 +190,37 @@ async def build_feed(client: BraveClient, request: FeedRequest) -> list[FeedSect
 
 async def exa_answer(q: str, country: str) -> AsyncIterator[tuple[str, Any]]:
     """Exa's streamed answer: ``("text", str)`` deltas, ``("citations", list[dict])`` and ``("cost", dict)``."""
+    from agent.api.core.provider_clients import shared_http_client
+
     body = {"query": q, "stream": True, "userLocation": country}
     headers = {"x-api-key": str(app_config.EXA_API_KEY), "Accept": "text/event-stream"}
-    async with httpx.AsyncClient(timeout=None) as client:
-        try:
-            async with client.stream("POST", EXA_ANSWER_URL, headers=headers, json=body) as response:
-                if response.status_code >= 400:
-                    text = (await response.aread()).decode(errors="replace")
-                    raise WebSearchError("rate_limited" if response.status_code == 429 else "upstream",
-                                         f"api.exa.ai answered {response.status_code}: {text[:300]}",
-                                         status=response.status_code)
-                async for line in response.aiter_lines():
-                    if not line.startswith("data:"):
-                        continue
-                    data = line[5:].strip()
-                    if not data or data == "[DONE]":
-                        continue
-                    chunk = json.loads(data)
-                    if not isinstance(chunk, dict):
-                        continue
-                    if "tag" in chunk and "payload" in chunk:
-                        raise WebSearchError("upstream", f"Exa: {chunk['tag']}: {chunk['payload']}", status=502)
-                    for choice in chunk.get("choices") or []:
-                        content = ((choice or {}).get("delta") or {}).get("content")
-                        if content:
-                            yield "text", content
-                    citations = chunk.get("citations")
-                    if isinstance(citations, list) and citations:
-                        yield "citations", [c for c in citations if isinstance(c, dict)]
-                    if "costDollars" in chunk:
-                        yield "cost", {"costDollars": chunk["costDollars"], "requestId": chunk.get("requestId")}
-        except httpx.HTTPError as error:
-            raise WebSearchError("upstream", f"api.exa.ai: {error}", status=502) from error
+    client = shared_http_client()
+    try:
+        async with client.stream("POST", EXA_ANSWER_URL, headers=headers, json=body) as response:
+            if response.status_code >= 400:
+                text = (await response.aread()).decode(errors="replace")
+                raise WebSearchError("rate_limited" if response.status_code == 429 else "upstream",
+                                     f"api.exa.ai answered {response.status_code}: {text[:300]}",
+                                     status=response.status_code)
+            async for line in response.aiter_lines():
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if not data or data == "[DONE]":
+                    continue
+                chunk = json.loads(data)
+                if not isinstance(chunk, dict):
+                    continue
+                if "tag" in chunk and "payload" in chunk:
+                    raise WebSearchError("upstream", f"Exa: {chunk['tag']}: {chunk['payload']}", status=502)
+                for choice in chunk.get("choices") or []:
+                    content = ((choice or {}).get("delta") or {}).get("content")
+                    if content:
+                        yield "text", content
+                citations = chunk.get("citations")
+                if isinstance(citations, list) and citations:
+                    yield "citations", [c for c in citations if isinstance(c, dict)]
+                if "costDollars" in chunk:
+                    yield "cost", {"costDollars": chunk["costDollars"], "requestId": chunk.get("requestId")}
+    except httpx.HTTPError as error:
+        raise WebSearchError("upstream", f"api.exa.ai: {error}", status=502) from error

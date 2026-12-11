@@ -33,11 +33,9 @@ def test_nim_model_subclasses_sdk_openai_model_with_client_default_timeouts(monk
     model = panel_agent.build_model("nim", "minimaxai/minimax-m3.1-flash")
     assert type(model) is RonNIMModel
     assert isinstance(model, OpenAIModel)
-    assert model.client_args == {
-        "api_key": "nvapi-offline-test",
-        "base_url": app_config.NVIDIA_NIM_BASE_URL,
-        "max_retries": 0,
-    }
+    assert model._custom_client.api_key == "nvapi-offline-test"
+    assert str(model._custom_client.base_url).rstrip("/") == app_config.NVIDIA_NIM_BASE_URL
+    assert model._custom_client.max_retries == 0
 
 
 def test_pictures_go_through_strands_model_info(monkeypatch):

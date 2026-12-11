@@ -227,8 +227,8 @@ def test_build_model_keeps_perplexity_client_default_timeouts(monkeypatch):
 
     monkeypatch.setattr(app_config, "PERPLEXITY_API_KEY", "test-key")
     model = panel_agent.build_model("perplexity", "xai/grok-4.5")
-    assert "timeout" not in model.client_args
-    assert model.client_args["max_retries"] == 0  # retries are owned by ModelRetryStrategy
+    assert model._custom_client is not None
+    assert model._custom_client.max_retries == 0  # retries are owned by ModelRetryStrategy
 
 
 # --- Perplexity-only native tool events (server-side tools) -----------------------------------

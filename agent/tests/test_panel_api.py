@@ -190,7 +190,7 @@ def test_native_chat_snapshot_replay_context_and_configuration(monkeypatch):
             assert "Browser context" not in json.dumps([b for m in agents[0].messages for b in m["content"] if "injected" not in b])
             assert len(builds) == len(agents) == 1
             assert builds[0]["options"] == {"context": "auto", "tool_execution": "concurrent",
-                                            "checkpointing": False, "background": True, "goal": ""}
+                                            "checkpointing": False, "background": False, "goal": ""}
             assert builds[0]["runtime_options"]["session_manager"] is (await manager.get("alice", "chat")).session_manager
             assert threads == [threads[0]] and threads[0] != threading.get_ident()
             replay = events(await client.get("/sessions/chat/events?user_id=alice&after=0"))

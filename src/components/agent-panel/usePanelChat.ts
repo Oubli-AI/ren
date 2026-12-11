@@ -73,8 +73,29 @@ export function usePanelChat(selection: Selection) {
   const controlPending = useRef(false)
   const ready = useRef(false)
   const owner = useRef(sessionKey)
-  const commit = useCallback((next: PanelState) => {
+  const rafId = useRef<number | null>(null)
+  const flushScheduledCommit = useCallback(() => {
+    if (rafId.current !== null) {
+      cancelAnimationFrame(rafId.current)
+      rafId.current = null
+    }
+    setState(current.current)
+  }, [])
+  const commit = useCallback((next: PanelState, opts?: { deltaOnly?: boolean }) => {
     current.current = next
+    if (opts?.deltaOnly && typeof requestAnimationFrame === 'function') {
+      if (rafId.current === null) {
+        rafId.current = requestAnimationFrame(() => {
+          rafId.current = null
+          setState(current.current)
+        })
+      }
+      return
+    }
+    if (rafId.current !== null) {
+      cancelAnimationFrame(rafId.current)
+      rafId.current = null
+    }
     setState(next)
     notePanelTools(next.sessionId, next.messages)
   }, [])
@@ -108,7 +129,8 @@ export function usePanelChat(selection: Selection) {
         const response = await fetch(`${sessionUrl(id)}/events?user_id=${encodeURIComponent(userId)}&after=${current.current.sequence}`, { signal })
         const terminal = await readPanelStream(response, (event: PanelEvent) => {
           if (signal.aborted || token !== generation.current || event.session_id !== id || event.sequence <= current.current.sequence) return false
-          commit(reducePanelEvent(current.current, event))
+          const isDelta = event.type === 'text_delta' || event.type === 'reasoning_delta'
+          commit(reducePanelEvent(current.current, event), { deltaOnly: isDelta })
           if (isTerminalEvent(event)) { ready.current = false; setConnection('reconnecting') }
           if (current.current.status === 'running' && event.sequence >= (current.current.latestSequence ?? 0)) {
             ready.current = true
@@ -116,6 +138,7 @@ export function usePanelChat(selection: Selection) {
           }
           return undefined
         })
+        flushScheduledCommit()
         if (signal.aborted || token !== generation.current) return
         if (terminal || current.current.status !== 'running') {
           await refreshCanonical(id, token, signal)
@@ -160,7 +183,7 @@ export function usePanelChat(selection: Selection) {
     if (signal.aborted || token !== generation.current) return
     setConnection('detached')
     setTransportError(lastError instanceof Error ? lastError.message : 'Unable to reconnect to the run')
-  }, [commit, refreshCanonical, sessionUrl, userId])
+  }, [commit, flushScheduledCommit, refreshCanonical, sessionUrl, userId])
 
   useEffect(() => {
     if (owner.current !== sessionKey) {
@@ -210,7 +233,13 @@ export function usePanelChat(selection: Selection) {
         setTransportError(error instanceof Error ? error.message : 'Unable to restore session')
       }
     })()
-    return () => { ++generation.current; ready.current = false; abort.abort(); controller.current?.abort() }
+    return () => {
+      ++generation.current
+      ready.current = false
+      if (rafId.current !== null) { cancelAnimationFrame(rafId.current); rafId.current = null }
+      abort.abort()
+      controller.current?.abort()
+    }
   }, [sessionId, sessionKey, userId, destination, commit, replay, sessionUrl, syncBrowser, restoreVersion])
 
   /** Switch this agent to a thread: a brand-new id (`newChat`) or an existing one from the Threads list. */
@@ -352,25 +381,46 @@ export function usePanelChat(selection: Selection) {
       accepted = true
       onAccepted?.()
       if (token !== generation.current) return false
+      let stampedRunId = false
       const terminal = await readPanelStream(response, (event) => {
         if (abort.signal.aborted || token !== generation.current || event.session_id !== id || event.sequence <= current.current.sequence) return false
         observed = true
+        const isDelta = event.type === 'text_delta' || event.type === 'reasoning_delta'
         let next = reducePanelEvent(current.current, event)
-        if (!event.node_path.length && action === 'message') {
+        if (!stampedRunId && !event.node_path.length && action === 'message' && event.run_id) {
+          stampedRunId = true
           next = { ...next, messages: next.messages.map((message, index) => index === previous.messages.length && message.role === 'user'
             ? { ...message, runId: event.run_id } : message) }
         }
-        commit(next)
-        if (isTerminalEvent(event)) { ready.current = false; setConnection('reconnecting') }
+        commit(next, { deltaOnly: isDelta })
+        if (isTerminalEvent(event)) {
+          const cleanComplete = next.status === 'completed'
+            && !next.historyIncomplete
+            && !next.steering?.some((item) => item.status === 'queued')
+          if (!cleanComplete) {
+            ready.current = false
+            setConnection('reconnecting')
+          }
+        }
         return undefined
       })
+      flushScheduledCommit()
       if (token !== generation.current || abort.signal.aborted) return accepted
       if (!terminal) await replay(id, token, abort.signal)
       else {
-        await refreshCanonical(id, token, abort.signal)
-        if (token !== generation.current || abort.signal.aborted) return accepted
-        if (shouldFollowPanel(current.current)) await replay(id, token, abort.signal)
-        else { setConnection('connected'); setTransportError(undefined) }
+        const cleanComplete = current.current.status === 'completed'
+          && !current.current.historyIncomplete
+          && !current.current.steering?.some((item) => item.status === 'queued')
+        if (cleanComplete) {
+          ready.current = true
+          setConnection('connected')
+          setTransportError(undefined)
+        } else {
+          await refreshCanonical(id, token, abort.signal)
+          if (token !== generation.current || abort.signal.aborted) return accepted
+          if (shouldFollowPanel(current.current)) await replay(id, token, abort.signal)
+          else { setConnection('connected'); setTransportError(undefined) }
+        }
       }
       const userSaid = action === 'message'
         ? text.trim()
@@ -386,7 +436,7 @@ export function usePanelChat(selection: Selection) {
     } finally {
       if (token === generation.current) posting.current = false
     }
-  }, [browser, browserHydrated, commit, refreshCanonical, replay, selection, sendControl, userId, destination, issueId])
+  }, [browser, browserHydrated, commit, flushScheduledCommit, refreshCanonical, replay, selection, sendControl, userId, destination, issueId])
 
   const reconnect = useCallback(() => {
     const token = ++generation.current

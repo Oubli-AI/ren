@@ -64,14 +64,14 @@ def owner_uuid(user_id: str) -> str:
 
 
 async def harness_table(httpx_client: httpx.AsyncClient | None = None) -> Any:
-    """The ``harness_agents`` table on the official async Supabase client (service-role key)."""
-    from supabase import AsyncClientOptions, acreate_client
+    """The ``harness_agents`` table on the pooled official async Supabase client (service-role key)."""
+    from agent.api.core.provider_clients import get_supabase_service_client
 
     url, key = os.getenv("SUPABASE_URL", ""), os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
     if not url or not key:
         raise RuntimeError("Stored agents need SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY on the Ren API host.")
-    options = AsyncClientOptions(httpx_client=httpx_client) if httpx_client is not None else None
-    return (await acreate_client(url, key, options)).table(TABLE)
+    client = await get_supabase_service_client(url=url, key=key, httpx_client=httpx_client)
+    return client.table(TABLE)
 
 
 def agent_url(agent_id: str) -> str:
@@ -105,7 +105,6 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, PROVIDERS, build_model
     from agent.api.core.panel_browser import BROWSERS, browser_client_factory, server_name
 
-    (Path.cwd() / "tools").mkdir(exist_ok=True)
     browsers = {server_name(browser): browser for browser in BROWSERS}
     servers = config.get("mcpServers") or {}
     run = {**config, "session": False, "memory": False,
@@ -138,15 +137,9 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     kwargs["builtin_plugins"] = [name for name in raw_builtin if name not in ("environment", "todos")]
     if resolved_plugins:
         kwargs["plugins"] = resolved_plugins
-    kwargs.setdefault(
-        "background_tasks",
-        {
-            "always": ["*"],
-            "never": ["subagent", "load_tool", "todo_write", *sorted(DEEP_RESEARCH_TOOL_NAMES)],
-            "wait_for_completion": True,
-        },
-    )
-    kwargs.setdefault("load_tools_from_directory", True)
+    kwargs.setdefault("background_tasks", False)
+    kwargs.setdefault("load_tools_from_directory", False)
+    kwargs.setdefault("sort_tools", True)
     if plugins:
         kwargs["plugins"] = [*(kwargs.get("plugins") or []), *plugins]
     if "interventions" in agent_kwargs:

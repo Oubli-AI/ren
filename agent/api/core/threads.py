@@ -1,19 +1,16 @@
 """Threads: the Supabase read model of a user's native Strands sessions.
 
-The source of truth is the SDK snapshot (``ThreadSessionManager`` under the user's HF storage). This
-module projects ``agent.messages`` into ``public.threads`` / ``public.thread_messages``
-(``supabase/migrations/014_threads.sql``) so the renderer can list threads and read them in order,
-and both agent kinds -- the Chat ``Agent`` and the Live ``BidiAgent`` -- land in the same thread.
-
-``ThreadProjection`` is a native ``HookProvider``: it listens to ``MessageAddedEvent`` and
-``MessageUpdatedEvent`` (the same events the session manager saves on) and ``AfterInvocationEvent`` /
-``BidiAgentStopEvent``, coalescing writes so a long tool loop produces one upsert at a time. Guests
-(non-UUID ``user_id``) are never projected: Supabase RLS keys rows by ``auth.users``.
+The source of truth is the SDK snapshot (``ThreadSessionManager``). This module projects
+``agent.messages`` into ``public.threads`` / ``public.thread_messages`` asynchronously off the
+chat hot path, using incremental append-only inserts when earlier messages are unchanged and
+falling back to a writer-preserving full sync after compaction or takeover.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import uuid
 from typing import Any, Literal
@@ -27,6 +24,15 @@ logger = logging.getLogger(__name__)
 
 AgentKind = Literal["chat", "live"]
 MessageKind = Literal["user_prompt", "assistant_output", "reasoning", "tool_call", "tool_result"]
+
+_inflight_projections: set[asyncio.Task[None]] = set()
+
+
+async def flush_all_projections() -> None:
+    """Await any in-flight background thread projection tasks before server shutdown."""
+    pending = tuple(_inflight_projections)
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
 
 
 def owner_uuid(user_id: str) -> str | None:
@@ -60,18 +66,23 @@ def message_rows(messages: list[dict[str, Any]], agent: AgentKind) -> list[dict[
                 continue
             by_kind.setdefault(kind, []).append(block)
         for kind, blocks in by_kind.items():
-            # Same JSON-safe form the panel SSE uses: binary blocks (screenshots, documents) become
-            # {encoding: base64, data}; Supabase's jsonb column takes nothing else.
             rows.append({"seq": seq, "role": role, "kind": kind, "agent": agent, "content": serializable_event(blocks)})
     return rows
 
 
-def thread_title(messages: list[dict[str, Any]]) -> str:
-    """First user text line, trimmed to the column limit.
+def _row_digests(rows: list[dict[str, Any]]) -> list[tuple[int, str, str]]:
+    return [
+        (
+            int(row["seq"]),
+            str(row["kind"]),
+            hashlib.sha256(json.dumps(row["content"], sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest(),
+        )
+        for row in rows
+    ]
 
-    A pasted prompt (the panel's fixed instruction, then the paste as an attachment) is titled by the
-    attachment's card name instead of the instruction.
-    """
+
+def thread_title(messages: list[dict[str, Any]]) -> str:
+    """First user text line, trimmed to the column limit."""
     from agent.api.core.prompt_attachments import PASTED_PROMPT_INSTRUCTION, parse_attachment_title
 
     for message in messages:
@@ -90,27 +101,53 @@ def thread_title(messages: list[dict[str, Any]]) -> str:
     return ""
 
 
-async def project_thread(client: Any, *, owner: str, session_id: str, destination: str, agent: AgentKind,
-                         browser: str, messages: list[dict[str, Any]]) -> None:
-    """Upsert the thread row and replace its messages with the current native list."""
+async def project_thread(
+    client: Any,
+    *,
+    owner: str,
+    session_id: str,
+    destination: str,
+    agent: AgentKind,
+    browser: str,
+    messages: list[dict[str, Any]],
+    cached_thread_id: str | None = None,
+    cached_digests: list[tuple[int, str, str]] | None = None,
+) -> tuple[str, list[tuple[int, str, str]]]:
+    """Upsert the thread row and incrementally append (or full-sync on rewrite) its message rows."""
     rows = message_rows(messages, agent)
+    digests = _row_digests(rows)
+
     thread = (await client.table("threads").upsert({
         "owner_id": owner, "session_id": session_id, "destination": destination, "title": thread_title(messages),
         "last_agent": agent, "browser": browser, "message_count": len(messages), "updated_at": "now()",
     }, on_conflict="owner_id,session_id").execute()).data[0]
     thread_id = thread["id"]
-    # Keep each row's original writer: a Chat takeover re-projects rows Live wrote, and those must stay
-    # tagged `live`. Only rows beyond what is already stored take the current agent.
+
+    # Fast incremental path: when every previously projected row is unchanged, insert only the newly appended rows.
+    if (
+        cached_thread_id == thread_id
+        and cached_digests is not None
+        and len(digests) >= len(cached_digests)
+        and digests[: len(cached_digests)] == cached_digests
+    ):
+        new_rows = rows[len(cached_digests) :]
+        if new_rows:
+            await client.table("thread_messages").insert(
+                [{"thread_id": thread_id, "owner_id": owner, **row} for row in new_rows]
+            ).execute()
+        return thread_id, digests
+
+    # Full sync path (initial projection, compaction, or Live->Chat takeover): preserve each row's original writer.
     existing = (await client.table("thread_messages").select("seq,kind,agent").eq("thread_id", thread_id).execute()).data
     writers = {(row["seq"], row["kind"]): row["agent"] for row in existing}
     for row in rows:
         row["agent"] = writers.get((row["seq"], row["kind"]), agent)
-    # The whole list is re-projected (bidi edits pending placeholders in place; conversation
-    # management can rewrite the head), bounded by the agent's context management.
     await client.table("thread_messages").delete().eq("thread_id", thread_id).execute()
     if rows:
         await client.table("thread_messages").insert(
-            [{"thread_id": thread_id, "owner_id": owner, **row} for row in rows]).execute()
+            [{"thread_id": thread_id, "owner_id": owner, **row} for row in rows]
+        ).execute()
+    return thread_id, digests
 
 
 async def list_threads(client: Any, owner: str, *, destination: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
@@ -132,12 +169,7 @@ async def read_thread(client: Any, owner: str, session_id: str) -> dict[str, Any
 
 
 class ThreadProjection:
-    """Native hook: mirror this agent's thread into Supabase whenever its messages change.
-
-    Registered on the Chat ``Agent`` (``hooks=[...]``) and the Live ``BidiAgent`` (same ``hooks``
-    parameter). Writes are coalesced: a change schedules one projection after ``debounce`` seconds;
-    ``AfterInvocationEvent`` (Chat) and the Live stop flush immediately.
-    """
+    """Native hook: asynchronously mirror this agent's thread into Supabase off the chat hot path."""
 
     def __init__(self, *, user_id: str, session_id: str, destination: str, agent: AgentKind, browser: str,
                  client_factory: Any = None, debounce: float = 1.0) -> None:
@@ -146,7 +178,10 @@ class ThreadProjection:
         self._client_factory = client_factory
         self._debounce = debounce
         self._pending: asyncio.Task[None] | None = None
+        self._flush_lock = asyncio.Lock()
         self._messages: list[dict[str, Any]] | None = None
+        self._last_thread_id: str | None = None
+        self._last_digests: list[tuple[int, str, str]] | None = None
 
     @property
     def enabled(self) -> bool:
@@ -172,32 +207,53 @@ class ThreadProjection:
 
         return await supabase_client()
 
+    def _spawn(self, coro: Any) -> asyncio.Task[None] | None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            coro.close()
+            return None
+        task = loop.create_task(coro)
+        _inflight_projections.add(task)
+        task.add_done_callback(_inflight_projections.discard)
+        return task
+
     def _on_change(self, event: Any) -> None:
         self._messages = list(event.agent.messages)
         if self._pending is None or self._pending.done():
-            try:
-                loop = asyncio.get_running_loop()
-            except RuntimeError:
-                return
-            self._pending = loop.create_task(self._later())
+            self._pending = self._spawn(self._later())
 
     async def _later(self) -> None:
         await asyncio.sleep(self._debounce)
         await self.flush()
 
     async def _flush_now(self, event: Any) -> None:
+        """Schedule an immediate background projection without blocking ``AfterInvocationEvent``."""
         self._messages = list(event.agent.messages)
         if self._pending is not None and not self._pending.done():
             self._pending.cancel()
-        await self.flush()
+        self._spawn(self.flush())
 
     async def flush(self) -> None:
         if not self.enabled or self._messages is None:
             return
-        messages, self._messages = self._messages, None
-        try:
-            client = await self._client()
-            await project_thread(client, owner=self.owner or "", session_id=self.session_id, destination=self.destination,
-                                 agent=self.agent, browser=self.browser, messages=messages)
-        except Exception:
-            logger.exception("session=<%s> | thread projection failed", self.session_id)
+        async with self._flush_lock:
+            while self._messages is not None:
+                messages, self._messages = self._messages, None
+                try:
+                    client = await self._client()
+                    self._last_thread_id, self._last_digests = await project_thread(
+                        client,
+                        owner=self.owner or "",
+                        session_id=self.session_id,
+                        destination=self.destination,
+                        agent=self.agent,
+                        browser=self.browser,
+                        messages=messages,
+                        cached_thread_id=self._last_thread_id,
+                        cached_digests=self._last_digests,
+                    )
+                except Exception:
+                    self._last_thread_id = None
+                    self._last_digests = None
+                    logger.exception("session=<%s> | thread projection failed", self.session_id)

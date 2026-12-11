@@ -137,7 +137,7 @@ class _StubFunction:
 
 
 class _StubToolCall:
-    def __init__(self, call_id: str, tool_type: str, name: str, arguments: str, status: str = "") -> None:
+    def __init__(self, call_id: str, tool_type: int, name: str, arguments: str, status: str = "") -> None:
         self.id = call_id
         self.type = tool_type
         self.function = _StubFunction(name, arguments)
@@ -204,53 +204,23 @@ async def test_native_web_search_x_search_and_image_results_stream_without_text_
         _StubChunk(reasoning_content="**Searching** Checking sources. "),
         _StubChunk(
             tool_calls=[
-                _StubToolCall("call-web-1", "web_search_tool", "web_search", '{"query": "SpaceX Starship launch"}'),
-                _StubToolCall("call-x-1", "x_search_tool", "x_keyword_search", '{"query": "Starship from:elonmusk"}'),
+                _StubToolCall(
+                    "call-web-1",
+                    _xai.xai_chat_pb2.TOOL_CALL_TYPE_WEB_SEARCH_TOOL,
+                    "web_search",
+                    '{"query": "SpaceX Starship launch"}',
+                ),
+                _StubToolCall(
+                    "call-x-1",
+                    _xai.xai_chat_pb2.TOOL_CALL_TYPE_X_SEARCH_TOOL,
+                    "x_keyword_search",
+                    '{"query": "Starship from:elonmusk"}',
+                ),
                 _StubToolCall(
                     "call-img-1",
-                    "web_search_tool",
+                    _xai.xai_chat_pb2.TOOL_CALL_TYPE_WEB_SEARCH_TOOL,
                     "search_images",
                     '{"image_description": "SpaceX Starship rocket", "number_of_images": 1}',
-                ),
-            ]
-        ),
-        _StubChunk(
-            tool_outputs=[
-                _StubToolOutputChunk(
-                    [
-                        _StubToolCall(
-                            "call-web-1",
-                            "web_search_tool",
-                            "web_search",
-                            '{"query": "SpaceX Starship launch"}',
-                            status="TOOL_CALL_STATUS_COMPLETED",
-                        )
-                    ],
-                    [_StubCitation("1", web_url="https://www.spacex.com/vehicles/starship")],
-                ),
-                _StubToolOutputChunk(
-                    [
-                        _StubToolCall(
-                            "call-x-1",
-                            "x_search_tool",
-                            "x_keyword_search",
-                            '{"query": "Starship from:elonmusk"}',
-                            status="TOOL_CALL_STATUS_COMPLETED",
-                        )
-                    ],
-                    [_StubCitation("2", x_url="https://x.com/i/status/2115634093949911506")],
-                ),
-                _StubToolOutputChunk(
-                    [
-                        _StubToolCall(
-                            "call-img-1",
-                            "web_search_tool",
-                            "search_images",
-                            '{"image_description": "SpaceX Starship rocket", "number_of_images": 1}',
-                            status="TOOL_CALL_STATUS_COMPLETED",
-                        )
-                    ],
-                    [],
                 ),
             ]
         ),
@@ -317,45 +287,25 @@ async def test_native_web_search_x_search_and_image_results_stream_without_text_
     ]
     assert "".join(reasoning_deltas) == "**Searching** Checking sources. Synthesizing findings."
 
-    # 3. Native tool events are emitted for web_search, x_search, and image_search_results.
+    # 3. Native tool events are emitted directly via _format_chunk for web_search, x_search, and image_search_results,
+    #    and Strands native citations flow straight from strands_xai.xAIModel.stream().
     native_events = [e["xai"] for e in events if "xai" in e]
     by_type: dict[str, list[dict[str, Any]]] = {}
     for payload in native_events:
         item = payload["item"]
         by_type.setdefault(item["type"], []).append(item)
 
-    assert "search_results" in by_type
-    assert by_type["search_results"][0]["status"] == "in_progress"
-    assert by_type["search_results"][-1]["status"] == "completed"
-    assert by_type["search_results"][-1]["queries"] == ["SpaceX Starship launch"]
-    assert by_type["search_results"][-1]["results"] == [
-        {"url": "https://www.spacex.com/vehicles/starship", "title": "spacex.com · starship", "source": "web"}
-    ]
+    assert by_type["search_results"][0]["queries"] == ["SpaceX Starship launch"]
+    assert by_type["x_search_results"][0]["queries"] == ["Starship from:elonmusk"]
+    assert by_type["image_search_results"][0]["queries"] == ["SpaceX Starship rocket"]
 
-    assert "x_search_results" in by_type
-    assert by_type["x_search_results"][0]["status"] == "in_progress"
-    assert by_type["x_search_results"][-1]["status"] == "completed"
-    assert by_type["x_search_results"][-1]["queries"] == ["Starship from:elonmusk"]
-    # /i/status/<id> is enriched in-place with @elonmusk when the assistant inline citation arrives.
-    assert by_type["x_search_results"][-1]["results"] == [
-        {
-            "url": "https://x.com/elonmusk/status/2115634093949911506",
-            "title": "@elonmusk · 2115634093949911506",
-            "source": "x",
-        }
+    citation_urls = [
+        e["contentBlockDelta"]["delta"]["citation"]["location"]["web"]["url"]
+        for e in events
+        if "contentBlockDelta" in e and "citation" in e["contentBlockDelta"]["delta"]
     ]
-
-    assert "image_search_results" in by_type
-    assert by_type["image_search_results"][0]["status"] == "in_progress"
-    assert by_type["image_search_results"][-1]["status"] == "completed"
-    assert by_type["image_search_results"][-1]["queries"] == ["SpaceX Starship rocket"]
-    assert by_type["image_search_results"][-1]["results"] == [
-        {
-            "image_url": "https://img.example.com/starship.jpg",
-            "origin_url": "https://img.example.com/starship.jpg",
-            "title": "SpaceX Starship on pad",
-        }
-    ]
+    assert "https://www.spacex.com/vehicles/starship" in citation_urls
+    assert "https://x.com/elonmusk/status/2115634093949911506" in citation_urls
 
 
 @pytest.mark.asyncio
@@ -384,7 +334,7 @@ async def test_state_blob_excludes_the_per_call_context_the_model_saw(monkeypatc
     monkeypatch.setattr(model, "_get_client", lambda: object())
     monkeypatch.setattr(model, "_build_chat", lambda client, tool_specs=None, tool_choice=None: _Chat())
     monkeypatch.setattr(model, "_append_messages_to_chat", append)
-    monkeypatch.setattr(model, "_capture_xai_state", lambda chat, response: [*chat.messages, response.content])
+    monkeypatch.setattr(_xai.xAIModel, "_capture_xai_state", lambda self, chat, response: [*chat.messages, response.content])
 
     messages = [{"role": "user", "content": [{"text": "question"}, {"text": "BROWSER CONTEXT"}]}]
     events = [e async for e in model.stream(messages, dynamic_trailing_blocks=1)]

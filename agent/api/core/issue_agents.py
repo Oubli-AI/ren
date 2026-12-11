@@ -277,17 +277,13 @@ def bind_issue_chat_identity(user_id: str, session_id: str, identity: ProjectIde
 
 
 def _issue_chat_background(options: dict[str, Any]) -> bool | BackgroundTasksConfig:
-    """``background_tasks`` for the ``background`` option, as ``create_panel_agent`` does.
-
-    Enabled by default: native ``always=["*"]`` + ``wait_for_completion=True`` so every issue/network/skill/A2A tool
-    runs asynchronously while instant control gates stay foreground.
-    """
-    if not options.get("background", True):
+    """``background_tasks`` for the ``background`` option (off by default; opt-in uses native ``agentic=['*']``)."""
+    if not options.get("background", False):
         return False
     from agent.api.core.deep_research_tools import DEEP_RESEARCH_TOOL_NAMES
 
     return {
-        "always": ["*"],
+        "agentic": ["*"],
         "never": ["todo_write", *sorted(DEEP_RESEARCH_TOOL_NAMES)],
         "wait_for_completion": True,
     }
@@ -412,6 +408,7 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
         checkpointing=bool(options.get("checkpointing", False)),
         trace_attributes=trace_attributes(session_id=session_id, user_id=user_id),
         load_tools_from_directory=False,
+        sort_tools=True,
         hooks=issue_hooks,
         **agent_kwargs,
     )
@@ -570,11 +567,12 @@ class IssueAgentRuntime:
                         model=self.model_factory(agent_record["provider"], agent_record["model_id"], hosted_tools=False),
                         system_prompt=(spec.instructions or GENERALIST.instructions or ""),
                         tools=chosen,
-                        background_tasks={"always": ["*"], "never": ["subagent", "todo_write"], "wait_for_completion": True},
+                        background_tasks=False,
                         callback_handler=None,
                         session_manager=None,
                         checkpointing=False,
                         load_tools_from_directory=False,
+                        sort_tools=True,
                         hooks=[activity],
                     )
 
@@ -590,9 +588,9 @@ class IssueAgentRuntime:
                     memory_manager={"stores": [get_teaching_service().get_memory_store(service.identity.user_id, agent_scope),
                                                *agent_memory(service.identity.user_id, agent_scope)],
                                     "injection": INDEX_INJECTION},
-                    background_tasks={"always": ["*"], "never": ["todo_write", *sorted(DEEP_RESEARCH_TOOL_NAMES)], "wait_for_completion": True},
+                    background_tasks=False,
                     agent_id=agent_record["id"], session_manager=session, callback_handler=None,
-                    checkpointing=False, load_tools_from_directory=False, plugins=plugins, hooks=[activity])
+                    checkpointing=False, load_tools_from_directory=False, sort_tools=True, plugins=plugins, hooks=[activity])
                 agents.append(agent)
 
                 def factory(context_id: str) -> Agent:
@@ -623,28 +621,40 @@ class IssueAgentRuntime:
                     parts=[Part(root=TextPart(text=prompt_text))]))
                 # Use the native A2A request handler/executor, not a replacement SDK loop.
                 last_flush = 0.0
-                async for event in active.server.request_handler.on_message_send_stream(params):
-                    if isinstance(event, Task):
-                        active.native_id = event.id
-                        if active.cancel_requested:
-                            await active.server.request_handler.on_cancel_task(TaskIdParams(id=event.id))
-                    if isinstance(event, TaskArtifactUpdateEvent):
-                        text = "".join(part.root.text for part in event.artifact.parts if isinstance(part.root, TextPart))
-                        aid = event.artifact.artifact_id
-                        artifacts[aid] = artifacts.get(aid, "") + text if event.append else text
-                        output = "\n\n".join(artifacts.values())
-                        now = asyncio.get_running_loop().time()
-                        if now - last_flush >= 0.15:
-                            await self._save(active, {"output": output})
-                            last_flush = now
-                    if isinstance(event, TaskStatusUpdateEvent):
-                        native_state = event.status.state.value
-                        if native_state in {"completed", "canceled", "failed"}:
-                            state = native_state
-                        elif event.final:
-                            state = "failed"
-                        if state == "failed" and event.final:
-                            error = "Agent execution failed or requires unsupported input. Review the issue before retrying."
+                flush_task: asyncio.Task[None] | None = None
+
+                async def _flush_progress(snapshot_output: str) -> None:
+                    try:
+                        await self._save(active, {"output": snapshot_output})
+                    except Exception:
+                        logger.debug("Task run progress write skipped", exc_info=True)
+
+                try:
+                    async for event in active.server.request_handler.on_message_send_stream(params):
+                        if isinstance(event, Task):
+                            active.native_id = event.id
+                            if active.cancel_requested:
+                                await active.server.request_handler.on_cancel_task(TaskIdParams(id=event.id))
+                        if isinstance(event, TaskArtifactUpdateEvent):
+                            text = "".join(part.root.text for part in event.artifact.parts if isinstance(part.root, TextPart))
+                            aid = event.artifact.artifact_id
+                            artifacts[aid] = artifacts.get(aid, "") + text if event.append else text
+                            output = "\n\n".join(artifacts.values())
+                            now = asyncio.get_running_loop().time()
+                            if now - last_flush >= 1.5 and (flush_task is None or flush_task.done()):
+                                flush_task = asyncio.create_task(_flush_progress(output))
+                                last_flush = now
+                        if isinstance(event, TaskStatusUpdateEvent):
+                            native_state = event.status.state.value
+                            if native_state in {"completed", "canceled", "failed"}:
+                                state = native_state
+                            elif event.final:
+                                state = "failed"
+                            if state == "failed" and event.final:
+                                error = "Agent execution failed or requires unsupported input. Review the issue before retrying."
+                finally:
+                    if flush_task is not None and not flush_task.done():
+                        await asyncio.gather(flush_task, return_exceptions=True)
                 if state != "failed" or active.cancel_requested:
                     break
                 recovery += 1

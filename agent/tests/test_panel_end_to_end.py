@@ -230,6 +230,9 @@ def test_message_foreground_progress_results_and_reload(offline, background):
 
     async def scenario():
         async with connect() as (client, manager):
+            if background:
+                # Opt-in agentic background mode: the model chooses _background_execution=True explicitly on long tools.
+                script.uses = [("offline_shell", {"value": "payload", "_background_execution": True})]
             body = request(options={"context": "sliding", "background": background},
                            browser_context={"url": "https://offline.invalid/first"})
             events = sse(await client.post("/chat", json=body))
@@ -249,7 +252,7 @@ def test_message_foreground_progress_results_and_reload(offline, background):
             assert "https://offline.invalid/first" in json.dumps(agent.model.calls[0]["messages"])
             inputs = of_type(events, "tool_input")
             shell_inputs = [i for i in inputs if i["name"] == "offline_shell"]
-            assert shell_inputs[-1]["input"] == {"value": "payload"}
+            assert shell_inputs[-1]["input"]["value"] == "payload"
             if not background:
                 progress = of_type(events, "tool_progress")
                 # Foreground mode: progress streams directly on tool_progress and never as background_event.
@@ -449,7 +452,7 @@ def test_root_retry_scope_retains_previous_cycle(offline):
             assert reasoning and reasoning[0]["cycle"] == retry["cycle"]
             assert reasoning[0]["model_attempt"] == 2
             assert script.executions == ["payload"]
-            assert of_type(events, "background_event")
+            assert not of_type(events, "background_event")
             session = await manager.get("alice", "e2e")
             assert len(session.agent.model.calls) == 3 + len(post_settle)
             assert "discard draft" not in json.dumps((await snapshot(client))["messages"])
@@ -479,22 +482,18 @@ def test_live_native_formation_results_serialize_through_http(offline, formation
     async def scenario():
         async with connect() as (client, _):
             events = sse(await client.post("/chat", json=request()))
-            bg_events = of_type(events, "background_event")
-            assert bg_events
-            completions = [e["event"] for e in bg_events if "tool_result" in e["event"]]
-            assert len(completions) == 1
-            assert completions[0]["tool_use"]["name"] == formation
-            assert completions[0]["tool_result"]["status"] == "success"
-            payload = completions[0]["tool_result"]["content"][0]["json"]
+            results = [e for e in of_type(events, "tool_result") if e["name"] == formation]
+            assert len(results) == 1
+            assert results[0]["status"] == "success"
+            payload = results[0]["content"][0]["json"]
             assert payload["error"] is None
             assert payload["result"]["type"] == "multiagent_result"
-            streamed = [
-                e["event"]["tool_stream_event"]["data"]
-                for e in bg_events
-                if "tool_stream_event" in e["event"]
+            node_events = [e for e in of_type(events, "node_event") if formation in e["node_path"]]
+            assert node_events
+            child_deltas = [
+                e for e in of_type(events, "text_delta")
+                if formation in e["node_path"] and e["data"] == "child answer"
             ]
-            assert any(isinstance(d, dict) and d.get("formation") == formation for d in streamed)
-            child_deltas = _collect_formation_deltas(streamed)
             assert len(child_deltas) == children
             assert not of_type(events, "error")
             saved = await snapshot(client)
@@ -522,14 +521,10 @@ def test_native_failures_are_json_events_and_terminal_snapshots(offline, tool_er
             assert session.task.done() and session.task.exception() is None
             assert not before["active"]
             if tool_error:
-                bg_completions = [
-                    e["event"]["tool_result"]
-                    for e in of_type(events, "background_event")
-                    if "tool_result" in e["event"]
-                ]
-                assert len(bg_completions) == 1
-                assert bg_completions[0]["status"] == "error"
-                assert "offline tool failed" in json.dumps(bg_completions[0]["content"])
+                results = of_type(events, "tool_result")
+                assert len(results) == 1
+                assert results[0]["status"] == "error"
+                assert "offline tool failed" in json.dumps(results[0]["content"])
                 assert "offline tool failed" in json.dumps(before["messages"])
                 assert not of_type(events, "error") and not before["recovery_required"]
             else:

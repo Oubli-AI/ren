@@ -150,3 +150,26 @@ def test_compression_starts_at_the_token_budget_on_large_windows(monkeypatch: py
     assert panel_agent.compression_threshold(router) == 128_000 / 1_048_576
     monkeypatch.setattr(panel_agent, "PANEL_CONTEXT_BUDGET_TOKENS", 0)
     assert panel_agent.compression_threshold(model(1_048_576)) == 0.87
+
+
+def test_hosted_web_clients_are_pooled_and_released_on_shutdown(keys: pytest.MonkeyPatch) -> None:
+    keys.setattr(app_config, "APIFY_TOKEN", "apify-pool-token")
+    keys.setattr(app_config, "APIFY_MCP_URL", "https://mcp.apify.invalid")
+    web.close_pooled_web_clients()
+    try:
+        [first] = web.hosted_web_clients()
+        [second] = web.hosted_web_clients()
+        assert first is second
+        assert web._WEB_MCP_POOL_CONSUMER in first._consumers
+        # Removing an individual agent's consumer must not tear down the pooled client.
+        first.add_consumer("agent-1")
+        first.remove_consumer("agent-1")
+        assert web._WEB_MCP_POOL_CONSUMER in first._consumers
+        # If startup failed once, the next call replaces the dead entry so outages recover.
+        first._connection_failed = True
+        [recovered] = web.hosted_web_clients()
+        assert recovered is not first
+        assert web._WEB_MCP_POOL_CONSUMER in recovered._consumers
+    finally:
+        web.close_pooled_web_clients()
+    assert web._WEB_MCP_POOL == {}
