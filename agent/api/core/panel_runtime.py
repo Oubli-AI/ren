@@ -867,7 +867,7 @@ class SessionRun:
         kind = event.get("type", "")
         if not kind and not (_DELTA_SKIP_KEYS & event.keys()):
             raw = event.get("event")
-            has_native = isinstance(raw, Mapping) and bool(raw.get("perplexity") or raw.get("xai"))
+            has_native = isinstance(raw, Mapping) and bool(raw.get("perplexity"))
             if not has_native:
                 has_data = "data" in event
                 has_reasoning = event.get("reasoningText") is not None
