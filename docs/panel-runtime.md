@@ -16,7 +16,7 @@ npm run electron:dev
 ```
 
 `npm install` needs the sibling `../electron-playwright-mcp` package. Put provider
-credentials in the root `.env`: `PERPLEXITY_API_KEY`, `OPENAI_API_KEY`,
+credentials in the root `.env`: `OPENAI_API_KEY`,
 `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, or `MISTRAL_API_KEY` as needed.
 The API runs on port 8765; Electron automation, Playwright MCP and CDP use
 3000/8931/9222. The Vite renderer port may drift. For manual Electron launches,
@@ -144,8 +144,8 @@ real window (the SDK's `proactive_compression={"compression_threshold": …}`).
 
 Model context windows are real: `build_model` sets `context_window_limit` from the provider's
 own metadata (`core/context_windows.py`: xAI `GET /v1/models` `context_length`, Mistral
-`GET /v1/models` `max_context_length`, Gemini `GET /v1beta/models/<id>` `inputTokenLimit`,
-Perplexity `<vendor>/<model>` ids through that vendor). OpenAI and Anthropic publish no window
+`GET /v1/models` `max_context_length`, Gemini `GET /v1beta/models/<id>` `inputTokenLimit`).
+OpenAI and Anthropic publish no window
 field, so the SDK's own table resolves them. A failed fetch is logged and not cached.
 
 Browser context and queued steering are delivered by the SDK's
@@ -280,7 +280,7 @@ Recall is the `recall` tool (`core/memory_agent.py`), a native strands_harness
 fresh `create_harness()` child with every built-in off over
 `resolve_memory(stores, writable=False)` read-only views (the harness's `_ReadOnlyStore`:
 no `add`, no extraction, no `get_tools`, so the stores' `search_memories` is passed
-explicitly), on a native `ModelRouter(FallbackStrategy)` of fast Perplexity Agent API
+explicitly), on a native `ModelRouter(FallbackStrategy)` of fast
 models with `retry_strategy=None`. The child's events arrive as native `ToolStreamEvent`s;
 `_translate` re-emits them under `node_path=[<recall toolUseId>]` and the panel groups them
 into an AI Elements `ChainOfThought` block ("Memory" / "Task" / "Recalled";
@@ -318,7 +318,6 @@ vendored Strands `@tool`:
 | `load_tool` | `strands_tools.load_tool` | load a Python `@tool` module into `agent.tool_registry` at runtime |
 | `programmatic_tool_caller` | `strands_harness.tools.programmatic_tool_caller` | Monty sandboxed Python orchestrating the registered tools |
 | `subagent` | `strands.vended_tools.subagent.make_subagent` (`background=True`) | non-blocking background subagent (`spawn` / `status` / `steer` / `recover` / `cancel`) |
-| `perplexity_search` | `agent/tools/strands_tools/research/perplexity_search_api.py` (async `@tool`, official `perplexityai` SDK, exposed under this name) | live web search |
 | `tool_catalog` | `panel_tools.create_tool_catalog` | `list` / `search` / `describe` / `load` over the project library, and `load` of a configured MCP server by name (`user_browser` / `cloud_browser`) |
 | `ask_user` | native `ToolContext.interrupt` | pause for user input |
 
@@ -390,19 +389,6 @@ never execute library code) and hides names that collide with core tools.
 at the `AfterTools` boundary: the tool is callable in the model's next step.
 Import failures (missing optional dependencies) are returned as tool errors.
 
-### `think` (Perplexity Agent API configuration only)
-
-With `provider=perplexity` the agent also gets `think`: the vendored strands_tools
-`research/think.py`, loaded unchanged through the native loader (`load_vendored_think`).
-It runs `cycle_count` cycles, each a child `Agent` over the parent's model and tools
-with the model-chosen `system_prompt`; it reports to the parent's `callback_handler`
-(none in the panel), so its steps do not stream and the panel shows the call and its
-conclusion. `ThinkToolsGuard` (native `BeforeToolCallEvent`) rewrites the call's
-`tools` argument to the parent's registry minus parent-only tools (`think`, `ask_user`,
-`tool_catalog`, `strands_*`, browser tools). The child inherits `recall`, so memory
-reaches think through the same tool. Other providers render provider reasoning deltas
-(Gemini thoughts, xAI) in the same component.
-
 ### Tool telemetry and tool repair (CAT-50 / CAT-51)
 
 Strands' native `ToolExecutor` records OpenTelemetry spans and `agent.event_loop_metrics.tool_metrics`
@@ -420,8 +406,8 @@ background → the user approves.**
    as Strands documents; at `RON_TOOL_REPAIR_THRESHOLD` (2) identical failures of any tool it
    captures the evidence and calls `service.investigate()`, which starts the run as an asyncio task
    and returns at once. Nothing is injected into the agent's turns.
-2. **Fixer.** `build_fixer` = one `create_harness` (the first `RON_TOOL_REPAIR_MODELS` model,
-   hosted Perplexity tools, built-in `shell`/`read`/`write`/`edit` through `Agent(sandbox=)`,
+2. **Fixer.** `build_fixer` = one `create_harness` (the provider and model the user picked
+   for the session where the tool failed, built-in `shell`/`read`/`write`/`edit` through `Agent(sandbox=)`,
    `todos`/`environment`, read-only memory search, `record_demonstration`/`submit_repair`).
    `RepairService._run` streams `fixer.stream_async(sop_task(...))` in the API process (no A2A hop);
    events render as the "Repair" chain under `repair:<rev>`, and a model error is stored by name. Sandbox: a bounded `DockerSandbox` when Docker works, otherwise the
@@ -509,13 +495,11 @@ Incomplete/checkpointed child results are reported as errors rather than complet
 
 ## Provider and A2A boundaries
 
-Provider construction supports Perplexity, OpenAI, Anthropic, Gemini, xAI and
-Mistral. Configured credentials indicate availability, not successful live model
+Provider construction supports OpenAI, Anthropic, Gemini, xAI, Mistral, NVIDIA NIM
+and Telnyx. Configured credentials indicate availability, not successful live model
 validation. Provider-hosted tools belong on model configuration, not `Agent.tools`.
 Hosted tools are enabled by default where the installed adapter supports them and
-the provider documents them (see `NATIVE_PROVIDER_CAPABILITIES`): Perplexity
-`web_search`/`fetch_url`/`sandbox` (`PERPLEXITY_HOSTED_TOOLS`,
-`PERPLEXITY_SEARCH_CONTEXT_SIZE`), OpenAI `web_search` (`OPENAI_HOSTED_TOOLS`,
+the provider documents them (see `NATIVE_PROVIDER_CAPABILITIES`): OpenAI `web_search` (`OPENAI_HOSTED_TOOLS`,
 `OPENAI_VECTOR_STORE_IDS` for file_search), Anthropic `web_search_20250305` +
 `web_fetch_20250910` via `anthropic_tools` (`ANTHROPIC_HOSTED_TOOLS`), Gemini
 `google_search`/`url_context`/`code_execution` (`GEMINI_HOSTED_TOOLS`), xAI

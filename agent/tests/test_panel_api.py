@@ -387,7 +387,7 @@ def test_opt_in_a2a_native_factory_mount_and_cleanup(monkeypatch):
 
         def model_factory(*args, hosted_tools=True):
             model = OfflineModel()
-            if hosted_tools:  # the fixer builds its Perplexity models with hosted_tools=False
+            if hosted_tools:  # side models (diagnosis) are built with hosted_tools=False
                 models.append(model)
             return model
 

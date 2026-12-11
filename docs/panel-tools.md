@@ -75,9 +75,6 @@ ThinkToolsGuard()         # Plugin: BeforeToolCallEvent rewrite of think.py's `t
 `editor`, `shell`, `environment`, `http_request`) **as the native tool objects their
 modules export**. `DecoratedFunctionTool` and `PythonAgentTool` already offload
 synchronous bodies with `asyncio.to_thread`, so there are no async or rename facades.
-`perplexity_search` is the vendored `research/perplexity_search_api.py` function
-re-declared with `@tool(name="perplexity_search")` over its `__wrapped__`, stamped
-with its source (`stamp_source`) for CAT-49 provenance.
 
 `mcp_client` idempotency is `MCPConnectionGuard`: a native `BeforeToolCallEvent`
 callback that sets `cancel_tool` when `connect` targets an already-active connection,

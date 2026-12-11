@@ -3,7 +3,7 @@
 Every provider keeps its official SDK and reuses long-lived pooled HTTP/2 or gRPC connections
 across turns instead of opening and tearing down a fresh client on every ``stream()`` call:
 
-- OpenAI, Perplexity, Telnyx, NVIDIA NIM: ``openai.AsyncOpenAI(http_client=shared_http, max_retries=0)``
+- OpenAI, Telnyx, NVIDIA NIM: ``openai.AsyncOpenAI(http_client=shared_http, max_retries=0)``
 - Anthropic: ``anthropic.AsyncAnthropic(max_retries=0)`` (owns its internal ``httpx2`` pool)
 - Google Gemini: ``google.genai.Client(http_options=HttpOptions(httpx_async_client=shared_http))``
 - xAI: ``xai_sdk.AsyncClient()`` (gRPC channel initialized on the event loop; ``XAI_SDK_DISABLE_TRACING=1``)

@@ -866,17 +866,14 @@ class SessionRun:
         # Fast path for the 99% streaming case: plain text or reasoning token delta.
         kind = event.get("type", "")
         if not kind and not (_DELTA_SKIP_KEYS & event.keys()):
-            raw = event.get("event")
-            has_native = isinstance(raw, Mapping) and bool(raw.get("perplexity"))
-            if not has_native:
-                has_data = "data" in event
-                has_reasoning = event.get("reasoningText") is not None
-                if has_data and not has_reasoning:
-                    await self._emit_delta("text_delta", event["data"], path)
-                    return
-                if has_reasoning and not has_data:
-                    await self._emit_delta("reasoning_delta", event["reasoningText"], path)
-                    return
+            has_data = "data" in event
+            has_reasoning = event.get("reasoningText") is not None
+            if has_data and not has_reasoning:
+                await self._emit_delta("text_delta", event["data"], path)
+                return
+            if has_reasoning and not has_data:
+                await self._emit_delta("reasoning_delta", event["reasoningText"], path)
+                return
         if kind == "multiagent_node_stream":
             await self._translate(event["event"], (*path, str(event["node_id"])))
             return
@@ -913,14 +910,6 @@ class SessionRun:
             if path:
                 await self._emit("interrupt", node_path=path, interrupts=interrupt["interrupts"],
                                  id=interrupt["tool_use"]["toolUseId"])
-        # Native provider server-side tool events (PerplexityResponsesModel yields
-        # {"perplexity": payload}; Strands wraps every raw chunk as {"event": chunk}).
-        # Forwarded verbatim for the panel's tool cards; never part of durable message history.
-        raw = event.get("event")
-        if isinstance(raw, Mapping) and isinstance(native := raw.get("perplexity"), Mapping):
-            item = native.get("item") if isinstance(native.get("item"), Mapping) else None
-            await self._emit("native_tool", node_path=path, event=str(native.get("type", "")),
-                             item_type=item.get("type") if item else None, payload=native)
         # Raw provider chunks under 'event' duplicate SDK data/reasoningText.
         if "data" in event:
             await self._emit("text_delta", node_path=path, data=event["data"], **(self._model_scope() if not path else {}))

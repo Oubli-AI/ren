@@ -26,7 +26,7 @@ search store (`ron-search` localStorage, level only).
 
 ## HTTP surface
 
-- `GET /search/status` → `{configured: {brave, xai, perplexity, agent}, provider, levels, level_efforts, default_level, models: {agent, shopping}, shopping_domains}`.
+- `GET /search/status` → `{configured: {brave, xai, agent}, provider, levels, level_efforts, default_level, models: {agent, shopping}, shopping_domains}`.
 - `POST /search/stream` — body `{q (1..400), level?, country?, location?: FeedLocation, shopping?, session_id?, follow_up?}`.
   Invalid level → 422 `{code: "invalid_level"}`; no search/agent key set → 503 `{code: "not_configured"}`.
   When `follow_up: true` and `session_id` is supplied, static Brave section fan-out is skipped and the `create_harness` Search Agent (GLM-5.3-Flash) continues the conversation from the answered turn.
@@ -71,7 +71,7 @@ search store (`ron-search` localStorage, level only).
 `RON_SEARCH_PROVIDER` (default `nim`), `RON_SEARCH_AGENT_MODEL` (default `z-ai/glm-5.3-flash`),
 `RON_SEARCH_SHOPPING_MODEL` (default `z-ai/glm-5.3-flash`), `RON_SEARCH_DEFAULT_LEVEL` (default `low`),
 `RON_SEARCH_SHOPPING_DOMAINS` (default `[]` — unrestricted across online and brick-and-mortar stores) — see
-`agent/api/core/config.py`. `BRAVE_SEARCH_API_KEY`, `XAI_API_KEY`, and `PERPLEXITY_API_KEY` stay
+`agent/api/core/config.py`. `BRAVE_SEARCH_API_KEY` and `XAI_API_KEY` stay
 server-side; `/search/*` responses never carry them.
 
 ## Tests

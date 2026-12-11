@@ -55,8 +55,7 @@ def test_native_defaults(monkeypatch, provider, default):
 @pytest.mark.parametrize("model_id,provider", [
     ("gpt-4o", "openai"), ("gpt-5.2", "openai"), ("o3", "openai"),
     ("claude-sonnet-4-5", "anthropic"),
-    ("openai/gpt-5.2", "perplexity"), ("anthropic/claude-sonnet-4-5", "perplexity"),
-    ("xai/grok-4.5", "perplexity"), ("grok-4.3", "xai"),
+    ("grok-4.3", "xai"),
     ("moonshotai/Kimi-K3.1-Pro", "telnyx"), ("zai-org/GLM-5.3-Flash", "telnyx"),
     ("z-ai/glm-5.3-flash", "nim"),
     ("gemini-2.5-flash", "gemini"), ("mistral-large-latest", "mistral"),
@@ -241,66 +240,6 @@ def test_native_catalogue_propagates_failure_and_closes(monkeypatch):
     with pytest.raises(RuntimeError, match="catalogue unavailable"):
         panel_agent.list_provider_models("openai")
     client.__exit__.assert_called_once()
-
-
-def test_perplexity_keeps_argument_recovery_adapter(monkeypatch):
-    from agent.api.core.perplexity_model import PerplexityResponsesModel
-
-    monkeypatch.setattr(app_config, "PERPLEXITY_API_KEY", "test-key")
-    # Native provider configuration must not affect Perplexity catalogue models.
-    monkeypatch.setenv("OPENAI_HOSTED_TOOLS", "web_search")
-    model = panel_agent.build_model("perplexity", "anthropic/claude-sonnet-4-5", "high")
-    assert type(model) is PerplexityResponsesModel
-    assert model.config["stateful"] is False
-    assert model.config["params"] == {
-        "reasoning": {"effort": "high"},
-        "max_output_tokens": panel_agent.PERPLEXITY_MAX_OUTPUT_TOKENS,
-        # Every static member of the Agent API Tool union, always (docs.perplexity.ai/docs/agent-api/tools/overview).
-        "tools": [
-            {"type": "web_search", "search_context_size": "medium"},
-            {"type": "image_search"},
-            {"type": "fetch_url"},
-            {"type": "people_search"},
-            {"type": "finance_search"},
-            {"type": "sandbox"},
-        ],
-        # Agent-API-only loop bound; the adapter moves it into extra_body on the wire.
-        "max_steps": panel_agent.PERPLEXITY_MAX_STEPS,
-        # Built-in Agent API skills (docs.perplexity.ai/docs/agent-api/skills): the office
-        # umbrella plus its four leaves, so sandbox runs can produce PDF/DOCX/PPTX/XLSX files.
-        "skills": [{"type": "builtin", "name": name}
-                   for name in ("office", "office/pdf", "office/docx", "office/pptx", "office/xlsx")],
-    }
-
-
-def test_perplexity_keeps_the_clients_default_timeouts(monkeypatch):
-    monkeypatch.setattr(app_config, "PERPLEXITY_API_KEY", "test-key")
-    model = panel_agent.build_model("perplexity", "openai/gpt-5")
-    assert "timeout" not in model.client_args
-
-
-def test_perplexity_default_hosted_tools_include_image_search(monkeypatch):
-    monkeypatch.setattr(app_config, "PERPLEXITY_API_KEY", "test-key")
-    monkeypatch.delenv("PERPLEXITY_HOSTED_TOOLS", raising=False)
-    types = [t["type"] for t in panel_agent.build_model("perplexity", "openai/gpt-5").config["params"]["tools"]]
-    assert "image_search" in types
-
-
-def test_perplexity_hosted_tools_env_override(monkeypatch):
-    monkeypatch.setattr(app_config, "PERPLEXITY_API_KEY", "test-key")
-    monkeypatch.setenv("PERPLEXITY_HOSTED_TOOLS", "web_search,finance_search")
-    monkeypatch.setenv("PERPLEXITY_SEARCH_CONTEXT_SIZE", "high")
-    tools = panel_agent.build_model("perplexity", "openai/gpt-5").config["params"]["tools"]
-    assert tools == [{"type": "web_search", "search_context_size": "high"}, {"type": "finance_search"}]
-    monkeypatch.setenv("PERPLEXITY_HOSTED_TOOLS", "")
-    assert "tools" not in panel_agent.build_model("perplexity", "openai/gpt-5").config["params"]
-    monkeypatch.setenv("PERPLEXITY_HOSTED_TOOLS", "web_search,bogus")
-    with pytest.raises(ValueError, match="bogus"):
-        panel_agent.build_model("perplexity", "openai/gpt-5")
-    monkeypatch.setenv("PERPLEXITY_HOSTED_TOOLS", "web_search")
-    monkeypatch.setenv("PERPLEXITY_SEARCH_CONTEXT_SIZE", "huge")
-    with pytest.raises(ValueError, match="low, medium or high"):
-        panel_agent.build_model("perplexity", "openai/gpt-5")
 
 
 def test_gemini_xai_mistral_hosted_tools(monkeypatch):

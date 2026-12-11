@@ -511,13 +511,13 @@ test('think tool nested events group into a chain-of-thought block; other nested
   let state = emptyPanelState('session')
   const feed = (...events: PanelEvent[]) => { for (const e of events) state = reducePanelEvent(state, e) }
   feed(
-    event(1, 'run_started', { model_id: 'm', provider: 'perplexity' }),
+    event(1, 'run_started', { model_id: 'm', provider: 'mistral' }),
     event(2, 'text_delta', { data: 'Let me think.' }),
     event(3, 'tool_input', { id: 'think-1', name: 'think', input: { thought: 'weigh the evidence' } }),
     // child agent events under node_path=[think-1]
     { ...event(4, 'text_delta', { data: 'First, ' }), node_path: ['think-1'] },
     { ...event(5, 'text_delta', { data: 'search.' }), node_path: ['think-1'] },
-    { ...event(6, 'tool_input', { id: 'c-1', name: 'perplexity_search', input: { query: 'q' } }), node_path: ['think-1'] },
+    { ...event(6, 'tool_input', { id: 'c-1', name: 'brave_web_search', input: { query: 'q' } }), node_path: ['think-1'] },
     { ...event(7, 'tool_result', { id: 'c-1', status: 'success', content: [{ text: 'hits' }] }), node_path: ['think-1'] },
     { ...event(8, 'text_delta', { data: 'Conclusion.' }), node_path: ['think-1'] },
     // a different (non-think) tool with its own nested child output
@@ -534,7 +534,7 @@ test('think tool nested events group into a chain-of-thought block; other nested
   assert.equal(think.tool.id, 'think-1')
   assert.deepEqual(think.steps.map((s) => s.kind), ['text', 'tool', 'text'])
   assert.equal((think.steps[0] as { text: string }).text, 'First, search.')
-  assert.equal((think.steps[1] as { tool: { name: string; finished: boolean } }).tool.name, 'perplexity_search')
+  assert.equal((think.steps[1] as { tool: { name: string; finished: boolean } }).tool.name, 'brave_web_search')
   // Nothing under think-1 leaks out as a flat part.
   const flat = running.filter((i) => i.kind === 'part').map((i) => (i as { part: PanelPart }).part)
   assert.ok(flat.every((p) => !(p.path.length && String(p.path[0]) === 'think-1')))
@@ -557,7 +557,7 @@ test('think child nested events group into a chain; non-chain tools stay flat', 
   let state = emptyPanelState('session')
   const feed = (...events: PanelEvent[]) => { for (const e of events) state = reducePanelEvent(state, e) }
   feed(
-    event(1, 'run_started', { model_id: 'm', provider: 'perplexity' }),
+    event(1, 'run_started', { model_id: 'm', provider: 'mistral' }),
     event(2, 'tool_input', { id: 'think-1', name: 'think', input: { thought: 'what food does the user like' } }),
     { ...event(3, 'tool_input', { id: 's-1', name: 'search_memory', input: { query: 'food' } }), node_path: ['think-1'] },
     { ...event(4, 'tool_result', { id: 's-1', status: 'success', content: [{ json: [{ content: 'Prefers Thai food' }] }] }), node_path: ['think-1'] },
@@ -742,22 +742,22 @@ test('tool_repair_investigating / approval / ready reduce into one investigation
   let state = reducePanelEvent(emptyPanelState('session'), event(1, 'run_started', { model_id: 'm', provider: 'p' }))
   // Stored sessions may still carry the former proposal event; it is parsed, never acted on.
   state = reducePanelEvent(state, event(2, 'tool_repair_proposed', {
-    id: 'prop1', tool: 'perplexity_search', exception_class: 'KeyError', count: 2, observation: false, outcome: { arg_types: { query: 'str' } },
+    id: 'prop1', tool: 'brave_web_search', exception_class: 'KeyError', count: 2, observation: false, outcome: { arg_types: { query: 'str' } },
   }))
-  assert.deepEqual(state.repairProposal, { id: 'prop1', tool: 'perplexity_search', kind: 'library', exceptionClass: 'KeyError', count: 2, observation: false })
+  assert.deepEqual(state.repairProposal, { id: 'prop1', tool: 'brave_web_search', kind: 'library', exceptionClass: 'KeyError', count: 2, observation: false })
 
   // The investigation starts on its own (server hook), inside the failing run.
   state = reducePanelEvent(state, event(3, 'tool_repair_investigating', {
-    tool: 'perplexity_search', rev: 'r1', kind: 'library', exception_class: 'KeyError', count: 2, context_id: 'repair-r1',
+    tool: 'brave_web_search', rev: 'r1', kind: 'library', exception_class: 'KeyError', count: 2, context_id: 'repair-r1',
   }))
   assert.equal(state.repairProposal, undefined)
-  assert.deepEqual(state.repair, { tool: 'perplexity_search', rev: 'r1', state: 'investigating', kind: 'library', exceptionClass: 'KeyError', count: 2, demonstrations: [] })
+  assert.deepEqual(state.repair, { tool: 'brave_web_search', rev: 'r1', state: 'investigating', kind: 'library', exceptionClass: 'KeyError', count: 2, demonstrations: [] })
   const assistant = state.messages.find((m) => m.role === 'assistant')
   assert.ok(assistant)
-  assert.ok(assistant.parts.some((p) => p.kind === 'activity' && p.text.startsWith('Investigating · perplexity_search failed (2× KeyError)')))
+  assert.ok(assistant.parts.some((p) => p.kind === 'activity' && p.text.startsWith('Investigating · brave_web_search failed (2× KeyError)')))
 
   // The fixer's A2A progress streams under the synthetic root tool `repair:<rev>`.
-  state = reducePanelEvent(state, event(4, 'tool_input', { id: 'repair:r1', name: 'repair', input: { tool: 'perplexity_search' } }))
+  state = reducePanelEvent(state, event(4, 'tool_input', { id: 'repair:r1', name: 'repair', input: { tool: 'brave_web_search' } }))
   state = reducePanelEvent(state, event(5, 'tool_progress', { id: 'repair:r1', name: 'repair', data: { kind: 'artifact', text: 'reproducing…' } }))
   state = reducePanelEvent(state, { ...event(6, 'text_delta', { data: 'reproducing…' }), node_path: ['repair:r1'] })
   state = reducePanelEvent(state, event(7, 'tool_result', { id: 'repair:r1', name: 'repair', status: 'success', content: [] }))
@@ -770,7 +770,7 @@ test('tool_repair_investigating / approval / ready reduce into one investigation
   // Verified artifact waiting for the user: the approval token and the parked native interrupt travel with it.
   const token = 'a'.repeat(64)
   state = reducePanelEvent(state, event(8, 'tool_repair_approval', {
-    tool: 'perplexity_search', rev: 'r1', status: 'verified', summary: 'Guarded the missing key.', sandbox: 'docker', route: 'repair',
+    tool: 'brave_web_search', rev: 'r1', status: 'verified', summary: 'Guarded the missing key.', sandbox: 'docker', route: 'repair',
     repair_kind: 'file', diff: '-a\n+b', approval_token: token,
     interrupt: { interruptId: 'v1:before_tool_call:u1:x', name: 'strands:human-in-the-loop', reason: 'Approve "apply_repair"?' },
     demonstrations: [
@@ -787,11 +787,11 @@ test('tool_repair_investigating / approval / ready reduce into one investigation
   assert.equal(state.repair?.demonstrations.length, 2)
   assert.ok(state.repair?.demonstrations[1])
   assert.equal(state.repair.demonstrations[1].source, 'synthetic')
-  assert.ok(state.messages.find((m) => m.role === 'assistant')!.parts.some((p) => p.kind === 'activity' && p.text.startsWith('Repair ready for your approval · perplexity_search revision r1')))
+  assert.ok(state.messages.find((m) => m.role === 'assistant')!.parts.some((p) => p.kind === 'activity' && p.text.startsWith('Repair ready for your approval · brave_web_search revision r1')))
 
   // Terminal: applied. The token is gone (nothing left to approve); demonstrations/diff carry over.
   state = reducePanelEvent(state, event(9, 'tool_repair_ready', {
-    tool: 'perplexity_search', rev: 'r1', status: 'active', summary: 'Guarded the missing key.', sandbox: 'docker', route: 'repair',
+    tool: 'brave_web_search', rev: 'r1', status: 'active', summary: 'Guarded the missing key.', sandbox: 'docker', route: 'repair',
     repair_kind: 'file', applied: { revision: 'r1', live_sessions_reloaded: ['session'] },
   }))
   assert.equal(state.repair?.state, 'done')
@@ -799,13 +799,13 @@ test('tool_repair_investigating / approval / ready reduce into one investigation
   assert.equal(state.repair?.applied, true)
   assert.equal(state.repair?.approvalToken, undefined)
   assert.equal(state.repair?.demonstrations.length, 2)
-  assert.ok(state.messages.find((m) => m.role === 'assistant')!.parts.some((p) => p.kind === 'activity' && p.text.startsWith('Repair active · perplexity_search revision r1')))
+  assert.ok(state.messages.find((m) => m.role === 'assistant')!.parts.some((p) => p.kind === 'activity' && p.text.startsWith('Repair active · brave_web_search revision r1')))
 
   // A new investigation of another revision starts fresh; a declined outcome is terminal too.
-  state = reducePanelEvent(state, event(10, 'tool_repair_investigating', { tool: 'perplexity_search', rev: 'r2', kind: 'library', count: 1 }))
+  state = reducePanelEvent(state, event(10, 'tool_repair_investigating', { tool: 'brave_web_search', rev: 'r2', kind: 'library', count: 1 }))
   assert.equal(state.repair?.rev, 'r2')
   assert.equal(state.repair?.demonstrations.length, 0)
-  state = reducePanelEvent(state, event(11, 'tool_repair_ready', { tool: 'perplexity_search', rev: 'r2', status: 'declined', declined: true }))
+  state = reducePanelEvent(state, event(11, 'tool_repair_ready', { tool: 'brave_web_search', rev: 'r2', status: 'declined', declined: true }))
   assert.equal(state.repair?.state, 'done')
   assert.equal(state.repair?.declined, true)
 

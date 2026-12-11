@@ -12,9 +12,6 @@ value from these sources instead (an explicit ``context_window_limit`` always wi
   ``id`` and ``aliases`` (``zai-glm-5-3`` 1048576, ``codestral-latest`` 256000).
 - **gemini**: ``GET https://generativelanguage.googleapis.com/v1beta/models/<id>`` ``inputTokenLimit``
   (``gemini-3.5-flash`` 1048576).
-- **perplexity**: the Agent API's ``/v1/models`` lists ids only, so a ``<vendor>/<model>`` id resolves
-  through that vendor's own metadata above (``xai/``, ``mistral/``, ``google/``). NOT VERIFIED: whether
-  Perplexity's proxy enforces a smaller window than the upstream model; an overflow is still recovered.
 - **nim**: ``GET https://integrate.api.nvidia.com/v1/models`` lists ``id``/``owned_by`` only, so
   ``NIM_CONTEXT_WINDOWS`` holds the window each model card documents (``z-ai/glm-5.3-flash``:
   "Context Length: 1,048,576 tokens", https://build.nvidia.com/z-ai/glm-5-3-flash).
@@ -57,9 +54,6 @@ NIM_CONTEXT_WINDOWS = {
 #: Transport for metadata requests; ``None`` is the network. Tests set an ``httpx.MockTransport``.
 HTTP_TRANSPORT: httpx.BaseTransport | None = None
 
-#: Perplexity Agent API vendor prefix -> the provider whose metadata publishes that model's window.
-PERPLEXITY_VENDORS = {"xai": "xai", "mistral": "mistral", "google": "gemini"}
-
 _lock = threading.Lock()
 _catalogues: dict[str, dict[str, int]] = {}
 _warm_inflight: set[str] = set()
@@ -101,10 +95,6 @@ def _catalogue(provider: str, field: str, url: str) -> dict[str, int]:
 
 def provider_context_window(provider: str, model_id: str) -> int | None:
     """The model's context window in tokens from its provider's metadata, or None when unpublished."""
-    if provider == "perplexity":
-        vendor, _, bare = model_id.partition("/")
-        upstream = PERPLEXITY_VENDORS.get(vendor)
-        return provider_context_window(upstream, bare) if upstream and bare else None
     if provider == "nim":
         return NIM_CONTEXT_WINDOWS.get(model_id)
     if provider not in ("xai", "mistral", "gemini", "telnyx") or not _key(provider):
@@ -166,10 +156,6 @@ def cached_context_window(provider: str, model_id: str) -> int | None:
     in-memory catalogue populated asynchronously at startup. If an offline test installs
     ``HTTP_TRANSPORT``, runs through it synchronously so unit tests stay deterministic.
     """
-    if provider == "perplexity":
-        vendor, _, bare = model_id.partition("/")
-        upstream = PERPLEXITY_VENDORS.get(vendor)
-        return cached_context_window(upstream, bare) if upstream and bare else None
     if provider == "nim":
         return NIM_CONTEXT_WINDOWS.get(model_id)
     if HTTP_TRANSPORT is not None:

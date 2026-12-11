@@ -96,25 +96,23 @@ def test_tool_outcome_shape():
 
 
 def test_provenance_reports_vendored_source(tmp_path):
-    """A catalog-loaded library tool reports its file (relative to the library) + sha; the renamed
-    ``perplexity_search`` built by ``build_core_tools`` is stamped with the same source."""
+    """A catalog-loaded library tool reports its file (relative to the library) + sha."""
     from strands.hooks import AfterToolCallEvent
 
     from agent.api.core import panel_tools
     from agent.api.core.panel_agent import PROJECT_TOOLS_DIR
 
-    path = PROJECT_TOOLS_DIR / "research" / "perplexity_search_api.py"
-    loaded = panel_tools.load_library_tool(PROJECT_TOOLS_DIR, path, "perplexity_search_api")
-    assert tool_observation.tool_source(loaded)["path"] == "research/perplexity_search_api.py"
-    renamed = next(t for t in panel_tools.build_core_tools(PROJECT_TOOLS_DIR) if t.tool_name == "perplexity_search")
-    event = AfterToolCallEvent(agent=None, selected_tool=renamed, tool_use={"toolUseId": "t", "name": "perplexity_search", "input": {"query": "SECRETVALUE", "n": 2}},
+    path = PROJECT_TOOLS_DIR / "research" / "exa.py"
+    loaded = panel_tools.load_library_tool(PROJECT_TOOLS_DIR, path, "exa_search")
+    assert tool_observation.tool_source(loaded)["path"] == "research/exa.py"
+    event = AfterToolCallEvent(agent=None, selected_tool=loaded, tool_use={"toolUseId": "t", "name": "exa_search", "input": {"query": "SECRETVALUE", "n": 2}},
                                invocation_state={}, result={"toolUseId": "t", "status": "success", "content": []}, exception=None, duration=0.1)
     outcome = tool_observation.tool_outcome(event)
     assert outcome["implementation"] == "DecoratedFunctionTool"
     assert outcome["wrapped"] == []
-    assert outcome["source"]["path"] == "research/perplexity_search_api.py"
+    assert outcome["source"]["path"] == "research/exa.py"
     assert outcome["source"]["sha256"] == tool_observation.file_sha256(path)
-    assert tool_observation.is_library_tool(renamed)
+    assert tool_observation.is_library_tool(loaded)
     # A tool outside the library (here: a test-local @tool) is not repairable.
     assert not tool_observation.is_library_tool(ok_tool)
 
@@ -149,12 +147,12 @@ def test_revision_import_binds_vendored_module_name(tmp_path):
     from agent.api.core import panel_tools
     from agent.api.core.panel_agent import PROJECT_TOOLS_DIR
 
-    path = PROJECT_TOOLS_DIR / "research" / "perplexity_search_api.py"
-    copy = tmp_path / "perplexity_search_api.py"
+    path = PROJECT_TOOLS_DIR / "research" / "exa.py"
+    copy = tmp_path / "exa.py"
     copy.write_text(path.read_text(encoding="utf-8").replace("import asyncio\n", "import asyncio\nREVISED = True\n", 1), encoding="utf-8")
     module = panel_tools.import_vendored_revision(PROJECT_TOOLS_DIR, path, copy)
-    assert module.__name__ == "ron_vendored_tools.research.perplexity_search_api" and module.REVISED is True
-    revised = panel_tools.load_library_tool(PROJECT_TOOLS_DIR, path, "perplexity_search_api", revision_file=copy)
+    assert module.__name__ == "ron_vendored_tools.research.exa" and module.REVISED is True
+    revised = panel_tools.load_library_tool(PROJECT_TOOLS_DIR, path, "exa_search", revision_file=copy)
     assert tool_observation.tool_source(revised)["path"] == str(copy.resolve())
     restored = panel_tools.import_vendored_module(PROJECT_TOOLS_DIR, path)
     assert not hasattr(restored, "REVISED") and restored.__file__ == str(path)

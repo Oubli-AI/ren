@@ -36,9 +36,6 @@ Sources, per provider (never guessed; anything not covered is "unknown" = text-o
   are native ``function_call_output`` arrays (``strands/models/openai_responses.py:805-817``): live 2026-11-13,
   ``zai-org/GLM-5.3-Flash`` and ``deepseek-ai/DeepSeek-V4.1-Flash`` read them; ``RonTelnyxModel`` drops them for a
   model without vision (``openai/gpt-oss-120b`` fails the response on them).
-- **perplexity**: ``GET /v1/models`` returns ids only and the model docs (https://docs.perplexity.ai/docs/agent-api/models)
-  state no per-model input modalities ("Check model documentation for specific capabilities"); images in
-  ``function_call_output`` are undocumented: unknown.
 
 Catalogues are fetched once per process and provider (a failed fetch is logged and retried on the next call).
 """
@@ -63,7 +60,6 @@ TELNYX_MODELS_URL = f"{app_config.TELNYX_INFERENCE_BASE_URL}/models"
 GEMINI_MODEL_DOCS = "https://aistudio.google.com/docs/models/"
 GEMINI_MULTIMODAL_FUNCTION_RESPONSES = "https://aistudio.google.com/docs/function-calling?generate-content=true#multimodal"
 ANTHROPIC_VISION_DOCS = "https://platform.claude.com/docs/en/build-with-claude/vision"
-PERPLEXITY_MODEL_DOCS = "https://docs.perplexity.ai/docs/agent-api/models"
 
 #: Transport for catalogue requests; ``None`` is the network. Tests set an ``httpx.MockTransport``.
 HTTP_TRANSPORT: httpx.BaseTransport | None = None
@@ -250,8 +246,6 @@ def media_capability(provider: str, model_id: str) -> MediaCapability:
         if model_id not in ANTHROPIC_VISION_MODELS:
             return _unknown(provider, model_id, f"not in supportedModels of {ANTHROPIC_VISION_DOCS}")
         return MediaCapability(provider, model_id, frozenset({"image"}), tool_result_images=True, source=ANTHROPIC_VISION_DOCS)
-    if provider == "perplexity":
-        return _unknown(provider, model_id, f"Perplexity documents no per-model input modalities ({PERPLEXITY_MODEL_DOCS})")
     if provider == "openai":
         return _unknown(provider, model_id, "the OpenAI models endpoint exposes no input modalities")
     if provider == "nim":
@@ -312,8 +306,7 @@ def _schedule_warm(provider: str) -> None:
 def cached_accepted_mime_types(provider: str, model_id: str) -> tuple[str, ...] | None:
     """Non-blocking ``accepted_mime_types`` lookup for ``build_model()``.
 
-    Returns immediately from static tables (``nim``, ``gemini``, ``anthropic``, ``openai``,
-    ``perplexity``) or the already-warmed in-memory catalogue; returns ``None`` if a dynamic
+    Returns immediately from static tables (``nim``, ``gemini``, ``anthropic``, ``openai``) or the already-warmed in-memory catalogue; returns ``None`` if a dynamic
     provider catalogue has not finished warming yet so ``build_model()`` never blocks on HTTP.
     """
     if provider not in _FETCHERS or HTTP_TRANSPORT is not None:

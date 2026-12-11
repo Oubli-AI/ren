@@ -30,7 +30,6 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from strands import tool
 from strands.bidi import BidiAgent
 from strands.tools.loader import load_tools_from_module
 from strands.types.content import Messages
@@ -50,7 +49,6 @@ from agent.api.core.panel_tools import (
     ChildSpec,
     create_formation_tool,
     create_skill_tool,
-    import_vendored_module,
     skills_from_env,
 )
 
@@ -74,12 +72,10 @@ def child_model(_name: str) -> Any:
 
 
 def live_host_tools(tools_dir: Path) -> list[AgentTool]:
-    """The installed host tools and the vendored Perplexity search, as native SDK tools.
+    """The installed host tools, as native SDK tools.
 
     ``DecoratedFunctionTool`` and ``PythonAgentTool`` offload synchronous bodies to a thread
-    themselves. Perplexity search keeps the text agent's name ``perplexity_search`` through
-    ``@tool(name=...)`` over the original function, which ``DecoratedFunctionTool`` exposes
-    as ``__wrapped__``.
+    themselves.
     """
     from strands.vended_tools import edit, read, shell, write
     from agent.api.core.panel_tools import installed_http_request
@@ -101,10 +97,6 @@ def live_host_tools(tools_dir: Path) -> list[AgentTool]:
         if not loaded:
             raise RuntimeError(f"strands_tools.{name} did not export a tool named {name!r}")
         tools.append(loaded[0])
-    if config.perplexity_search_enabled():
-        root = tools_dir.expanduser().resolve()
-        search = import_vendored_module(root, root / "research" / "perplexity_search_api.py").perplexity_search_api
-        tools.append(tool(name="perplexity_search")(search.__wrapped__))
     # Brave (while RON_BRAVE_TOOLS turns it on), Exa and Bright Data, as the text agent carries them.
     from agent.api.core.brave_tools import brave_tools
     from agent.api.core.web_tools import web_tools

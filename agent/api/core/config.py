@@ -14,7 +14,7 @@ SESSION_STORAGE_DIR = Path(
     os.getenv("SESSION_STORAGE_DIR", str(REPO_ROOT / ".sessions"))
 )
 
-# Model keys for the Agent Panel providers: Perplexity, Mistral, xAI, Gemini.
+# Model keys for the Agent Panel providers.
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or GOOGLE_API_KEY
@@ -29,7 +29,6 @@ TELNYX_API_KEY = os.getenv("TELNYX_API_KEY")
 # https://developers.telnyx.com/api-reference/openai-chat/create-an-openai-compatible-response
 TELNYX_INFERENCE_BASE_URL = os.getenv("TELNYX_INFERENCE_BASE_URL") or "https://api.telnyx.com/v2/ai/openai"
 TELNYX_DEFAULT_MODEL = os.getenv("TELNYX_MODEL") or "moonshotai/Kimi-K3.1-Pro"
-PERPLEXITY_API_KEY = os.getenv("PERPLEXITY_API_KEY")
 MISTRAL_API_KEY = os.getenv("MISTRAL_API_KEY")
 
 # Brave Search API (Discover homepage feed: web/news/images/videos/places,
@@ -99,23 +98,6 @@ TELNYX_MCP_AUTHORIZATION = os.getenv("TELNYX_MCP_AUTHORIZATION", "").strip()
 TELNYX_FROM_NUMBER = os.getenv("RON_TELNYX_FROM_NUMBER", "+17608769757").strip()
 TELNYX_TEXML_APP_ID = os.getenv("RON_TELNYX_TEXML_APP_ID", "3110772920528405758").strip()
 
-# Perplexity Agent API. GET /v1/models is the model catalogue that backs the
-# picker; POST /v1/responses runs a turn (OpenAI Responses wire format).
-# Verified live 2026-08-09: /v1/models returns 39 ids. This is PINNED, not
-# env-driven: the /router Gateway host is NOT the Agent API (it 403s /v1/models
-# and serves a reduced catalogue), and an inherited shell export of
-# PERPLEXITY_BASE_URL=<...>/router previously poisoned this value at runtime.
-PERPLEXITY_BASE_URL = "https://api.perplexity.ai"
-PERPLEXITY_MODELS_URL = f"{PERPLEXITY_BASE_URL}/v1/models"
-
-# OpenAI-SDK style base_url: the SDK appends "/responses", so this must end at
-# "/v1" to resolve to POST /v1/responses.
-PERPLEXITY_API_BASE_URL = f"{PERPLEXITY_BASE_URL}/v1"
-
-# Direct Responses endpoint, used by the reasoning-effort validation probes.
-PERPLEXITY_RESPONSES_URL = f"{PERPLEXITY_BASE_URL}/v1/responses"
-
-PERPLEXITY_MAX_OUTPUT_TOKENS = int(os.getenv("PERPLEXITY_MAX_OUTPUT_TOKENS", "128000"))
 #: Every Telnyx model's output limit (Tim, 2026-12-08: "make them all 64k"). Telnyx caps an omitted limit at 8,192
 #: tokens, reasoning included (https://developers.telnyx.com/docs/inference/llm-token-gateway/inference-api).
 TELNYX_MAX_OUTPUT_TOKENS = 64000
@@ -123,22 +105,7 @@ TELNYX_MAX_OUTPUT_TOKENS = 64000
 #: they run on the SDK's ``OpenAIModel``, the rest on ``OpenAIResponsesModel``.
 TELNYX_CHAT_COMPLETIONS_MODELS: frozenset[str] = frozenset({"moonshotai/Kimi-K3.1-Pro"})
 
-# Default catalogue model for the Agent Panel picker. Must be a full
-# provider/model id from GET /v1/models.
-PERPLEXITY_DEFAULT_MODEL = os.getenv("PERPLEXITY_MODEL") or "xai/grok-4.5"
-
-
-def perplexity_agent_api_enabled() -> bool:
-    """True unless RON_PERPLEXITY_AGENT_API is set to '0'."""
-    return os.getenv("RON_PERPLEXITY_AGENT_API", "1") != "0"
-
-
-def perplexity_search_enabled() -> bool:
-    """True unless RON_PERPLEXITY_SEARCH is set to '0'."""
-    return os.getenv("RON_PERPLEXITY_SEARCH", "1") != "0"
-
-# xAI native provider (strands-xai). Distinct from Perplexity catalogue ids
-# such as "xai/grok-4.5", which still route through the Agent API.
+# xAI native provider (strands-xai).
 XAI_API_KEY = os.getenv("XAI_API_KEY")
 XAI_MODEL = os.getenv("XAI_MODEL", "grok-4.5")
 XAI_DEFAULT_MODEL = XAI_MODEL
@@ -224,9 +191,6 @@ if os.getenv("RON_TOOL_CONSENT", "bypass").lower() != "prompt":
     # Agents read output; nothing in their shells pages, edits or prompts.
     os.environ.update({"PAGER": "cat", "GIT_PAGER": "cat", "GIT_EDITOR": "true", "GIT_TERMINAL_PROMPT": "0"})
 
-# Model overrides
-PERPLEXITY_MODEL = os.getenv("PERPLEXITY_MODEL")
-
 # Bedrock Knowledge Base memory.
 # strands_tools.memory reads STRANDS_KNOWLEDGE_BASE_ID and strands_tools.retrieve reads
 # KNOWLEDGE_BASE_ID directly from os.environ, so both are exported back into the process
@@ -248,8 +212,6 @@ AGENT_SANDBOX_ROOT = Path(os.getenv("RON_AGENT_SANDBOX_ROOT", str(Path.home() / 
 AGENT_SANDBOX_ROOT.mkdir(parents=True, exist_ok=True)
 
 # --- Memory (core/memory.py): native FileMemoryStores, search_memory/add_memory, userTurn injection ---
-#: Perplexity Agent API model for the panel Agent's native aux_model (verified in GET /v1/models 2026-10-26).
-DEFAULT_MEMORY_MODEL = "google/gemini-3.5-flash-lite"
 #: Seconds a user journals nothing before their dream files the journals into the brain (core/dreaming.py).
 RON_MEMORY_IDLE_SECONDS = float(os.getenv("RON_MEMORY_IDLE_SECONDS", "300"))
 
@@ -272,18 +234,6 @@ RON_ATTACHMENT_TITLE_EFFORT = os.getenv("RON_ATTACHMENT_TITLE_EFFORT", "low") or
 RON_TOOL_REPAIR = os.getenv("RON_TOOL_REPAIR", "1") != "0"
 #: Same (tool, exception class) failures in one live session before a repair is proposed.
 RON_TOOL_REPAIR_THRESHOLD = int(os.getenv("RON_TOOL_REPAIR_THRESHOLD", "2"))
-#: Optional provider/model override for the tool repair fixer (unset uses the active session's model provider).
-RON_TOOL_REPAIR_PROVIDER = os.getenv("RON_TOOL_REPAIR_PROVIDER", "").strip().lower() or None
-RON_TOOL_REPAIR_MODELS = os.getenv("RON_TOOL_REPAIR_MODELS", "").strip()
-RON_TOOL_REPAIR_EFFORT = os.getenv("RON_TOOL_REPAIR_EFFORT", "").strip() or None
-#: Perplexity Agent API server-side tools on the fixer's model (docs.perplexity.ai/docs/agent-api/tools):
-#: built-ins by `type`, plus the managed GitHub connector (`{"type": "connector", "id": "connector_github"}`,
-#: must be connected on the Perplexity Project connectors page) and Context7's remote MCP server
-#: (`{"type": "mcp", "server_url": ...}`, Streamable HTTP; `CONTEXT7_API_KEY` is sent as `authorization`).
-RON_TOOL_REPAIR_HOSTED_TOOLS = os.getenv("RON_TOOL_REPAIR_HOSTED_TOOLS",
-                                         "web_search,fetch_url,image_search,sandbox,connector_github,context7")
-CONTEXT7_MCP_URL = os.getenv("CONTEXT7_MCP_URL", "https://mcp.context7.com/mcp")
-CONTEXT7_API_KEY = os.getenv("CONTEXT7_API_KEY", "")
 #: Extra A2A peers for the fixer only (every agent already gets a2a_tools.a2a_agent_urls()).
 RON_TOOL_REPAIR_A2A_AGENTS = os.getenv("RON_TOOL_REPAIR_A2A_AGENTS", "")
 

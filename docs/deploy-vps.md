@@ -23,7 +23,7 @@ an SSH `-L` forward, so the renderer's `http://localhost:8765` is unchanged.
 * The Mac key at `~/.ssh/ronbrowser_ionos_ed25519` (override with `RON_SSH_KEY`).
 * The sibling `../electron-playwright-mcp` checkout next to this repo (it is rsynced too).
 * A Hugging Face account/org that can own a private bucket, and a write token.
-* Provider API keys you want the server to use (Perplexity, xAI, Mistral, OpenAI, Anthropic, Gemini).
+* Provider API keys you want the server to use (xAI, Mistral, OpenAI, Anthropic, Gemini).
 * Locally: `shellcheck` (`brew install shellcheck`) if you edit the scripts.
 
 Everything below takes the server address from the environment (`RON_VPS_HOST`);

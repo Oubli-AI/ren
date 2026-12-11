@@ -12,12 +12,6 @@ import agent.api.core.config  # noqa: E402, F401
 
 
 @pytest.fixture(autouse=True)
-def _default_enable_perplexity_for_tests(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("RON_PERPLEXITY_AGENT_API", raising=False)
-    monkeypatch.delenv("RON_PERPLEXITY_SEARCH", raising=False)
-
-
-@pytest.fixture(autouse=True)
 def _isolated_build_root(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
     """Build Agent workspaces (core/build_workspace.py) never land in the developer's ~/.ron/build."""
     from agent.api.core import config as app_config

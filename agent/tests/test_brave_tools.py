@@ -1,4 +1,4 @@
-"""Offline tests for the native Brave Search agent tools and Perplexity Search gating."""
+"""Offline tests for the native Brave Search agent tools."""
 
 from __future__ import annotations
 
@@ -187,20 +187,9 @@ def test_brave_tools_surface_brave_search_errors_cleanly():
         assert f"{name} not_configured:" in text
 
 
-def test_perplexity_search_flag_gates_core_and_live_tools(monkeypatch):
+def test_brave_tools_join_core_and_live_tools(monkeypatch):
     monkeypatch.setenv("RON_BRAVE_TOOLS", "1")
-    monkeypatch.setenv("RON_PERPLEXITY_SEARCH", "0")
-    core_disabled = {t.tool_name for t in build_core_tools(PROJECT_TOOLS_DIR)}
-    live_disabled = {t.tool_name for t in live_host_tools(PROJECT_TOOLS_DIR)}
-    assert "perplexity_search" not in core_disabled
-    assert "perplexity_search" not in live_disabled
-    assert set(BRAVE_TOOL_NAMES) <= core_disabled
-    assert set(BRAVE_TOOL_NAMES) <= live_disabled
-
-    monkeypatch.setenv("RON_PERPLEXITY_SEARCH", "1")
-    core_enabled = {t.tool_name for t in build_core_tools(PROJECT_TOOLS_DIR)}
-    live_enabled = {t.tool_name for t in live_host_tools(PROJECT_TOOLS_DIR)}
-    assert "perplexity_search" in core_enabled
-    assert "perplexity_search" in live_enabled
-    assert set(BRAVE_TOOL_NAMES) <= core_enabled
-    assert set(BRAVE_TOOL_NAMES) <= live_enabled
+    core = {t.tool_name for t in build_core_tools(PROJECT_TOOLS_DIR)}
+    live = {t.tool_name for t in live_host_tools(PROJECT_TOOLS_DIR)}
+    assert set(BRAVE_TOOL_NAMES) <= core and set(BRAVE_TOOL_NAMES) <= live
+    assert not any(name.startswith("perplexity") for name in core | live)

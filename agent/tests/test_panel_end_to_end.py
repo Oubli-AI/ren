@@ -92,34 +92,12 @@ class PanelModel(Model):
                             "metrics": {"latencyMs": 1}}}
 
 
-class MemoryChainModel(Model):
-    """The aux_model (memory extraction): never extracts anything ("[]")."""
-
-    def get_config(self):
-        return {"model_id": "offline-memory", "stateful": False}
-
-    def update_config(self, **kwargs):
-        pass
-
-    async def structured_output(self, *args, **kwargs):
-        raise NotImplementedError
-        yield
-
-    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
-        yield {"messageStart": {"role": "assistant"}}
-        yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "[]"}}}
-        yield {"contentBlockStop": {"contentBlockIndex": 0}}
-        yield {"messageStop": {"stopReason": "end_turn"}}
-
-
 @pytest.fixture
 def offline(monkeypatch, tmp_path):
     # No dotenv, real MCP configuration, saved credentials, skill config or disk
     # sessions. These are configuration/data isolation, not runtime mocks.
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
     monkeypatch.setenv("OPENAI_API_KEY", "offline-not-a-credential")
-    from agent.api.core import config as app_config
-    monkeypatch.setattr(app_config, "PERPLEXITY_API_KEY", "offline-not-a-credential")
     monkeypatch.setenv("PANEL_STORAGE", "memory")
     monkeypatch.setenv("PANEL_A2A_ENABLED", "false")
     monkeypatch.setenv("PANEL_RETRY_MAX_ATTEMPTS", "2")
@@ -138,10 +116,7 @@ def offline(monkeypatch, tmp_path):
     script = Script()
 
     def build_model(*args, hosted_tools=True):
-        assert args[0] in ("openai", "perplexity")
-        if args[1:] != ("offline-panel", None):
-            # The panel Agent's aux_model (memory extraction, RON_MEMORY_MODEL).
-            return MemoryChainModel()
+        assert args[0] == "openai"
         model = PanelModel(script)
         script.models.append(model)
         return model
@@ -161,7 +136,7 @@ def offline(monkeypatch, tmp_path):
         return offline_shell
 
     monkeypatch.setattr(panel_agent, "build_model", build_model)
-    # Real create_panel_agent (core tools, tool_catalog, think for perplexity...)
+    # Real create_panel_agent (core tools, tool_catalog...)
     # plus the injected offline tool the scripted model calls. No subprocesses.
     native_create = chat.create_panel_agent
 
@@ -246,9 +221,8 @@ def test_message_foreground_progress_results_and_reload(offline, background):
             assert script.executions == ["payload"]
             names = {spec["name"] for spec in agent.model.calls[0]["tools"]}
             assert {"offline_shell", "ask_user", "load_tool", "subagent", "add_memory", "search_memory",
-                    "tool_catalog", "mcp_client", "read", "write", "edit", "shell", "environment", "http_request",
-                    "perplexity_search"} <= names
-            assert "think" not in names and "review" not in names  # think is Perplexity-only
+                    "tool_catalog", "mcp_client", "read", "write", "edit", "shell", "environment", "http_request"} <= names
+            assert "think" not in names and "review" not in names
             assert "https://offline.invalid/first" in json.dumps(agent.model.calls[0]["messages"])
             inputs = of_type(events, "tool_input")
             shell_inputs = [i for i in inputs if i["name"] == "offline_shell"]
@@ -432,7 +406,7 @@ def test_root_retry_scope_retains_previous_cycle(offline):
 
     async def scenario():
         async with connect() as (client, manager):
-            events = sse(await client.post("/chat", json=request(provider="perplexity")))
+            events = sse(await client.post("/chat", json=request(provider="openai")))
             retry, = of_type(events, "retry")  # Native hook + compatibility throttle deduplicated.
             assert retry["node_path"] == [] and retry["model_attempt"] == 1 and retry["attempt"] == 2
             assert "id" not in retry

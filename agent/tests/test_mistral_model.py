@@ -51,12 +51,12 @@ def test_tool_results_precede_injected_user_text(monkeypatch, tool_count, inline
     assert messages == original
 
 
-@pytest.mark.parametrize("provider", ["openai", "perplexity"])
+@pytest.mark.parametrize("provider", ["openai"])
 @pytest.mark.parametrize("tool_count", [1, 2])
 def test_responses_function_outputs_precede_injected_context(monkeypatch, provider, tool_count):
     monkeypatch.setattr(app_config, f"{provider.upper()}_API_KEY", "offline-test-key", raising=False)
     monkeypatch.setenv(f"{provider.upper()}_API_KEY", "offline-test-key")
-    model = build_model(provider, "gpt-5" if provider == "openai" else "xai/grok-4.5")
+    model = build_model(provider, "gpt-5")
     messages = [
         {"role": "user", "content": [{"text": "Check"}]},
         {"role": "assistant", "content": [
@@ -70,10 +70,7 @@ def test_responses_function_outputs_precede_injected_context(monkeypatch, provid
         {"role": "user", "content": [{"text": "Browser context and steering"}]},
     ]
     original = copy.deepcopy(messages)
-    if provider == "openai":
-        assert type(model) is OpenAIResponsesModel
-    else:
-        assert type(model).__bases__ == (OpenAIResponsesModel,)
+    assert type(model) is OpenAIResponsesModel
     formatted = model._format_request_messages(messages)
     assert [m.get("type", m.get("role")) for m in formatted] == [
         "user", *(["function_call"] * tool_count), *(["function_call_output"] * tool_count), "user",

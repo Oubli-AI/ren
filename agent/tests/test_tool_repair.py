@@ -98,7 +98,7 @@ def _agent(root: Path, uses, *, user_id="alice", session_id="s1", revision=None,
     path = root / "demo" / "flaky.py"
     flaky_tool = panel_tools.load_library_tool(root, path, "flaky", revision_file=revision)
     return Agent(model=ScriptedModel(uses), tools=[flaky_tool],
-                 hooks=[ToolRepairTrigger(RepairConfig(threshold=2, models=("m",))), *extra_hooks],
+                 hooks=[ToolRepairTrigger(RepairConfig(threshold=2)), *extra_hooks],
                  callback_handler=None, trace_attributes=trace_attributes(session_id=session_id, user_id=user_id))
 
 
@@ -182,7 +182,7 @@ def test_trigger_starts_one_investigation_with_full_evidence(library):
     starts an investigation with the evidence the fixer needs; the request is redacted, the
     evidence keeps the exact failing input and the user's current request."""
     started: list = []
-    trigger = ToolRepairTrigger(RepairConfig(threshold=2, models=("m",)), start=started.append, browser="user")
+    trigger = ToolRepairTrigger(RepairConfig(threshold=2), start=started.append, browser="user")
     path = library / "demo" / "flaky.py"
     flaky_tool = panel_tools.load_library_tool(library, path, "flaky")
     agent = Agent(model=ScriptedModel([("flaky", {"record": {"secret": "SENSITIVE"}}), ("flaky", {"record": {"label": "ok"}}), ("flaky", {"record": {}})]),
@@ -228,7 +228,7 @@ def test_trigger_starts_on_the_second_identical_failure_for_every_tool(library):
         raise RuntimeError("no element")
 
     live = Agent(model=ScriptedModel([("user_browser_browser_click", {"selector": "#a"})]), tools=[click],
-                 hooks=[ToolRepairTrigger(RepairConfig(threshold=2, models=("m",)), start=started.append, browser="user")],
+                 hooks=[ToolRepairTrigger(RepairConfig(threshold=2), start=started.append, browser="user")],
                  callback_handler=None, trace_attributes=trace_attributes(session_id="s1", user_id="alice"))
     asyncio.run(live.invoke_async("click it"))
     assert started == [] and pending_proposal(live) is None
@@ -253,7 +253,7 @@ def test_input_validation_failure_is_a_call_defect_not_a_tool_defect(library):
 
     uses = [("shell", {}), ("shell", {"work_dir": "/tmp"}), ("shell", {"command": 42, "bogus": True})]
     agent = Agent(model=ScriptedModel(uses), tools=[shell],
-                  hooks=[ToolRepairTrigger(RepairConfig(threshold=2, models=("m",)), start=started.append, browser="user")],
+                  hooks=[ToolRepairTrigger(RepairConfig(threshold=2), start=started.append, browser="user")],
                   callback_handler=None, trace_attributes=trace_attributes(session_id="s1", user_id="alice"))
     asyncio.run(agent.invoke_async("list the directory"))
     results = [b["toolResult"] for m in agent.messages for b in m["content"] if "toolResult" in b]
@@ -271,7 +271,7 @@ def test_input_validation_failure_is_a_call_defect_not_a_tool_defect(library):
         raise RuntimeError("pty failed")
 
     live = Agent(model=ScriptedModel([("shell", {"command": "ls"}), ("shell", {"command": "ls"})]), tools=[shell_body_fails],
-                 hooks=[ToolRepairTrigger(RepairConfig(threshold=2, models=("m",)), start=started.append, browser="user")],
+                 hooks=[ToolRepairTrigger(RepairConfig(threshold=2), start=started.append, browser="user")],
                  callback_handler=None, trace_attributes=trace_attributes(session_id="s1", user_id="alice"))
     asyncio.run(live.invoke_async("go"))
     assert [e.tool_name for e in started] == ["shell"] and started[0].side_effecting is True
@@ -359,7 +359,7 @@ def _fixer_script(status="verified", fix_type="OTHERS", demos=5):
 
 
 def _service(script, *, timeout_s=60, sandbox=None) -> RepairService:
-    service = RepairService(RepairConfig(threshold=2, models=("m1",), timeout_s=timeout_s, max_concurrent=2))
+    service = RepairService(RepairConfig(threshold=2, timeout_s=timeout_s, max_concurrent=2))
     service.build_model = _fixer_builder(script)
     service.sandbox_factory = sandbox or _fake_sandbox
     service.sop_prompt = "SOP: repair carefully."
@@ -370,7 +370,7 @@ def _fail_twice(library, *, user_id="alice", session_id="s1", service: RepairSer
     """A live agent whose `flaky` fails twice -> the service's trigger starts the fixer."""
     path = library / "demo" / "flaky.py"
     flaky_tool = panel_tools.load_library_tool(library, path, "flaky")
-    hooks = [service.trigger(browser="user") if service else ToolRepairTrigger(RepairConfig(threshold=2))]
+    hooks = [service.trigger(browser="user", provider="mistral", model_id="m1") if service else ToolRepairTrigger(RepairConfig(threshold=2))]
     return Agent(model=ScriptedModel([("flaky", {"record": {}}), ("flaky", {"record": {}})]), tools=[flaky_tool], hooks=hooks,
                  callback_handler=None, trace_attributes=trace_attributes(session_id=session_id, user_id=user_id))
 
@@ -653,7 +653,7 @@ def test_restart_recovery_rematerializes_active_revisions(library):
     assert tool_repair.active_revision_file("alice", "flaky", library / "demo" / "flaky.py") is None
     assert asyncio.run(tool_repair.restore_active_markers("alice")) == 1
     assert tool_repair.active_revision_file("alice", "flaky", library / "demo" / "flaky.py") == Path(active["revision_file"])
-    fresh = RepairService(RepairConfig(threshold=2, models=("m1",)))
+    fresh = RepairService(RepairConfig(threshold=2))
     assert fresh.status("alice", "flaky") == {"state": "idle", "last": None}
 
 
@@ -676,7 +676,7 @@ def test_fixer_repairs_a_core_tool_with_a_user_scoped_adapter(library):
 
     async def scenario():
         agent = Agent(model=ScriptedModel([("host_tool", {"record": {"value": "a"}}), ("host_tool", {"record": {"value": "b"}})]), tools=[host_tool],
-                      hooks=[service.trigger(browser="user")], callback_handler=None,
+                      hooks=[service.trigger(browser="user", provider="mistral", model_id="m1")], callback_handler=None,
                       trace_attributes=trace_attributes(session_id="s1", user_id="alice"))
         await agent.invoke_async("go")
         assert service._by_key[("alice", "host_tool")].evidence.kind == "core"
@@ -762,7 +762,7 @@ def test_fixer_repairs_an_mcp_browser_tool_with_an_adapter_and_server_revision(l
         assert tool_repair.target_kind(mcp_tool) == "mcp"
         agent = Agent(model=ScriptedModel([("user_browser_browser_click", {"element": "#go"}), ("user_browser_browser_click", {"element": "#go"})]),
                       tools=[mcp_tool],
-                      hooks=[service.trigger(browser="user")], callback_handler=None,
+                      hooks=[service.trigger(browser="user", provider="mistral", model_id="m1")], callback_handler=None,
                       trace_attributes=trace_attributes(session_id="s1", user_id="alice"))
         await agent.invoke_async("go")
         inv = service._by_key[("alice", "user_browser_browser_click")]
@@ -819,11 +819,9 @@ def test_fixer_repairs_an_mcp_browser_tool_with_an_adapter_and_server_revision(l
 
 
 def test_fixer_defaults_to_active_provider_with_harness_builtins(monkeypatch):
-    monkeypatch.delenv("RON_TOOL_REPAIR_PROVIDER", raising=False)
-    monkeypatch.delenv("RON_TOOL_REPAIR_MODELS", raising=False)
-    monkeypatch.delenv("RON_TOOL_REPAIR_EFFORT", raising=False)
     cfg = RepairConfig.from_env()
-    assert cfg.enabled is True and cfg.provider is None and cfg.models == () and cfg.effort is None and cfg.timeout_s is None
+    assert cfg.enabled is True and cfg.timeout_s is None
+    assert not hasattr(cfg, "models") and not hasattr(cfg, "provider")  # no model of its own
     seen = []
 
     def build(provider, model_id, effort=None, *, hosted_tools=True):
@@ -890,7 +888,7 @@ def test_http_repair_loop_end_to_end(library, monkeypatch):
 
     def patched_init(self, *args, **kwargs):
         original_init(self, *args, **kwargs)
-        self.config = RepairConfig(threshold=2, models=("m1",), timeout_s=60)
+        self.config = RepairConfig(threshold=2, timeout_s=60)
         self.build_model = _fixer_builder(_fixer_script())
         self.sandbox_factory = _fake_sandbox
         self.sop_prompt = "SOP"
@@ -1068,41 +1066,19 @@ def test_server_revision_restarts_the_users_browser_mcp_server_in_a_live_session
 
 
 
-def test_fixer_model_carries_perplexity_server_side_tools_and_a2a_provider(monkeypatch, tmp_path):
-    """The fixer's Perplexity request carries the hosted tools (built-ins, GitHub connector, Context7 MCP)
-    on the MODEL params — never in Agent.tools — and the installed strands_tools A2AClientToolProvider
-    gives it a2a_discover_agent / a2a_list_discovered_agents / a2a_send_message over Ron's agents."""
-    from agent.api.core import panel_agent
-
-    monkeypatch.setenv("PERPLEXITY_API_KEY", "offline-key")
-    monkeypatch.setattr(panel_agent.app_config, "PERPLEXITY_API_KEY", "offline-key")
-    monkeypatch.setenv("CONTEXT7_API_KEY", "ctx7-secret")
-    monkeypatch.setattr(tool_repair.config, "CONTEXT7_API_KEY", "ctx7-secret")
-    hosted = tool_repair.fixer_hosted_tools(["web_search", "fetch_url", "image_search", "sandbox", "connector_github", "context7"])
-    assert [t["type"] for t in hosted] == ["web_search", "fetch_url", "image_search", "sandbox", "connector", "mcp"]
-    assert hosted[4] == {"type": "connector", "id": "connector_github", "server_label": "github",
-                         "server_description": hosted[4]["server_description"]}
-    assert hosted[5]["server_url"] == "https://mcp.context7.com/mcp" and hosted[5]["authorization"] == "ctx7-secret"
-    with pytest.raises(ValueError):
-        tool_repair.fixer_hosted_tools(["nope"])
-
+def test_fixer_carries_the_native_a2a_provider(monkeypatch, tmp_path):
+    """The installed strands_tools A2AClientToolProvider gives the fixer a2a_discover_agent /
+    a2a_list_discovered_agents / a2a_send_message over its own peers."""
     run = tool_repair.RepairRun(user_id="alice", session_id="s1", tool_name="flaky", revision="r1",
                                 workspace=tmp_path / "ws", manifest={"target_kind": "library"})
-    fixer = tool_repair.build_fixer(run, model_id="openai/gpt-6.1-sol", effort="max", build_model=panel_agent.build_model,
-                                    sandbox_factory=_fake_sandbox,
-                                    hosted_tools=["web_search", "fetch_url", "image_search", "sandbox", "connector_github", "context7"],
-                                    a2a_agents=["http://localhost:9999/a2a"])
+    fixer = tool_repair.build_fixer(run, provider="mistral", model_id="mistral-large-latest", effort="high",
+                                    build_model=lambda *args, **kwargs: ScriptedModel([]),
+                                    sandbox_factory=_fake_sandbox, a2a_agents=["http://localhost:9999/a2a"])
     try:
-        model = fixer.model.candidates[0] if hasattr(fixer.model, "candidates") else fixer.model
-        params = model.config["params"]
-        assert params["reasoning"] == {"effort": "max"} and model.config["model_id"] == "openai/gpt-6.1-sol"
-        assert [t["type"] for t in params["tools"]] == ["web_search", "fetch_url", "image_search", "sandbox", "connector", "mcp"]
         names = set(fixer.tool_registry.registry)
         assert {"a2a_discover_agent", "a2a_list_discovered_agents", "a2a_send_message"} <= names
-        assert not any(name in names for name in ("web_search", "fetch_url", "image_search", "sandbox", "connector_github", "context7"))
     finally:
         fixer.cleanup()
-
 
 
 def test_every_ron_agent_carries_native_a2a_tools(monkeypatch, tmp_path):
@@ -1121,9 +1097,8 @@ def test_every_ron_agent_carries_native_a2a_tools(monkeypatch, tmp_path):
     assert a.a2a_tools() == [] and tool_repair.fixer_a2a_provider() is None
 
 
-def test_fixer_runs_on_active_provider_even_when_perplexity_is_disabled(library, monkeypatch):
-    """RepairConfig stays enabled when Perplexity is off, and the fixer uses the user's active session provider."""
-    monkeypatch.setenv("RON_PERPLEXITY_AGENT_API", "0")
+def test_fixer_runs_on_the_users_chosen_provider(library, monkeypatch):
+    """The fixer uses the provider and model the user picked for the session where the tool failed."""
     cfg = tool_repair.RepairConfig.from_env()
     assert cfg.enabled is True
 

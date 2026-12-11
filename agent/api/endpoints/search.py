@@ -38,7 +38,6 @@ from agent.api.core.brave_search import (
     SectionRequest,
 )
 from agent.api.core.config import (
-    PERPLEXITY_API_KEY,
     RON_SEARCH_AGENT_MODEL,
     RON_SEARCH_DEFAULT_LEVEL,
     RON_SEARCH_PROVIDER,
@@ -46,7 +45,6 @@ from agent.api.core.config import (
     RON_SEARCH_SHOPPING_MODEL,
     XAI_API_KEY,
     brave_tools_enabled,
-    perplexity_agent_api_enabled,
 )
 from agent.api.endpoints.chat import Identifier
 from agent.api.core.prompt_attachments import ATTACHMENTS_MAX, ATTACHMENTS_TOTAL_MAX, PromptAttachment
@@ -120,16 +118,8 @@ def _search_agent_configured() -> bool:
     return _answer_configured() or search_provider_configured()
 
 
-def _perplexity_configured() -> bool:
-    if not perplexity_agent_api_enabled():
-        return False
-    return bool(PERPLEXITY_API_KEY)
-
-
 def _agent_configured() -> bool:
-    if stream_agent is not _sa_module.stream_agent:
-        return _perplexity_configured()
-    return _search_agent_configured() or _perplexity_configured()
+    return _search_agent_configured()
 
 
 @router.get("/search/status")
@@ -141,7 +131,6 @@ async def search_status(request: Request):
             "xai": _xai_configured(),
             "answers": _answer_configured(),
             "search_provider": search_provider_configured(),
-            "perplexity": _perplexity_configured(),
         },
         "provider": RON_SEARCH_PROVIDER,
         "engine": "brave" if brave_tools_enabled() else "web",

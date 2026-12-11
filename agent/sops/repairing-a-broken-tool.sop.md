@@ -50,7 +50,7 @@ Determine whether the defect is in the tool or in one of Ren's wrapper layers ar
 
 Answer each question explicitly; the answers are stored as `reflection`, keyed `"1"` through `"7"`.
 
-1. Is the failure in the tool, a Ren wrapper, the provider's argument shape (see `/sources/core/perplexity_model.py` argument recovery), or the environment (missing dependency, credential, network)?
+1. Is the failure in the tool, a Ren wrapper, the provider's argument shape, or the environment (missing dependency, credential, network)?
 2. Does the recorded exception reproduce with the exact recorded input?
 3. Is the fix a code change (`OTHERS`), a `TOOL_DESCRIPTION_FIX` (schema or docstring so the model stops mis-calling the tool), or a `SYSTEM_PROMPT_FIX` (provider prompt, maintainer-only)?
 4. Does the change alter any external side effect?

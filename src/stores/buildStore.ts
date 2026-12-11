@@ -222,8 +222,8 @@ const DEFAULT_AGENTS: AgentProfile[] = [
   {
     id: 'search-agent',
     name: 'Search Agent',
-    description: 'Deep research and synthesis using Perplexity & MCPs',
-    tools: ['perplexity_deep_research', 'mcp-client', 'swarm'],
+    description: 'Deep research and synthesis using web search & MCPs',
+    tools: ['brave_web_search', 'mcp-client', 'swarm'],
     avatar: '', // Icons handled by UI
   },
   {

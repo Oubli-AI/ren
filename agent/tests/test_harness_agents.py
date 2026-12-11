@@ -102,12 +102,12 @@ def test_guests_must_sign_in_and_the_service_key_is_required(monkeypatch):
 @pytest.mark.asyncio
 async def test_create_harness_stores_the_portable_config_and_upserts_by_name(table, postgrest, echo_config):
     create, listing = create_harness_tools(OWNER, table=table, host=HarnessA2AHost(table))
-    config = {**echo_config, "tools": [{"module": "./research/perplexity_search_api.py", "export": "perplexity_search_api"}],
+    config = {**echo_config, "tools": [{"module": "./research/exa.py", "export": "exa_search"}],
               "mcpServers": {"user_browser": {"command": "electron-playwright-mcp"}}}
     first = await create(config=config)
-    assert {"perplexity_search_api", "a2a_send_message"} <= set(first["registered_tools"])
+    assert {"exa_search", "a2a_send_message"} <= set(first["registered_tools"])
     stored = postgrest.rows[first["id"]]["config"]
-    assert stored["tools"] == [{"kind": "tool", "module": "./research/perplexity_search_api.py", "export": "perplexity_search_api"}]
+    assert stored["tools"] == [{"kind": "tool", "module": "./research/exa.py", "export": "exa_search"}]
     assert stored["mcpServers"] == {"user_browser": {"command": "electron-playwright-mcp"}}
     assert stored["session"] is True, "the stored config is the author's; session/memory are run-time options"
     assert first["a2a_url"].endswith(f"/a2a/agents/{first['id']}")
@@ -150,13 +150,13 @@ async def test_ron_providers_are_built_by_build_model_and_passed_as_the_model_in
         return RonModel()
 
     monkeypatch.setattr(panel_agent, "build_model", build_model)
-    monkeypatch.setattr(panel_agent, "default_selection", lambda: ("perplexity", "openai/gpt-6.1-sol"))
+    monkeypatch.setattr(panel_agent, "default_selection", lambda: ("mistral", "mistral-large-latest"))
     config = {key: value for key, value in echo_config.items() if key != "modelModule"}
-    agent = build_specialist({**config, "model": "perplexity/openai/gpt-6.1-sol"}, OWNER, connect_mcp=False)
-    assert isinstance(agent.model, RonModel) and built == [("perplexity", "openai/gpt-6.1-sol")]
+    agent = build_specialist({**config, "model": "mistral/mistral-large-latest"}, OWNER, connect_mcp=False)
+    assert isinstance(agent.model, RonModel) and built == [("mistral", "mistral-large-latest")]
     agent.cleanup()
     stored = await create_harness_tools(OWNER, table=table, host=HarnessA2AHost(table))[0](config=config)
-    assert stored["config"]["model"] == "perplexity/openai/gpt-6.1-sol", "an omitted model is Ron's default provider"
+    assert stored["config"]["model"] == "mistral/mistral-large-latest", "an omitted model is Ron's default provider"
 
 
 def test_stored_specialist_answers_over_native_a2a(table, echo_config, monkeypatch):

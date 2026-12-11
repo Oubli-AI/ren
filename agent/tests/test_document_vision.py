@@ -139,7 +139,6 @@ def test_document_agent_scope_excludes_host_shell_editor_and_repo_environment(mo
     monkeypatch.setattr(composition, "configured_providers", lambda: ["nim", "mistral"])
     monkeypatch.setattr(composition, "build_model", fake_build_model)
     monkeypatch.setattr(composition, "get_user_session_storage", lambda _u: InMemoryStorage())
-    monkeypatch.setattr("agent.api.core.config.PERPLEXITY_API_KEY", "")
 
     agent = composition.create_panel_agent(
         provider="nim",
