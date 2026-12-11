@@ -119,6 +119,9 @@ PERPLEXITY_MAX_OUTPUT_TOKENS = int(os.getenv("PERPLEXITY_MAX_OUTPUT_TOKENS", "12
 #: Every Telnyx model's output limit (Tim, 2026-12-08: "make them all 64k"). Telnyx caps an omitted limit at 8,192
 #: tokens, reasoning included (https://developers.telnyx.com/docs/inference/llm-token-gateway/inference-api).
 TELNYX_MAX_OUTPUT_TOKENS = 64000
+#: Telnyx models served on ``POST /chat/completions`` only (``POST /responses`` answers 422, verified live 2026-11-14);
+#: they run on the SDK's ``OpenAIModel``, the rest on ``OpenAIResponsesModel``.
+TELNYX_CHAT_COMPLETIONS_MODELS: frozenset[str] = frozenset({"moonshotai/Kimi-K3.1-Pro"})
 
 # Default catalogue model for the Agent Panel picker. Must be a full
 # provider/model id from GET /v1/models.
@@ -192,11 +195,6 @@ ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY") or os.getenv("XI_API_KEY")
 #: RON_MUSIC_GENERATION=0 removes the batch generation tools from every agent.
 MUSIC_GENERATION_ENABLED = os.getenv("RON_MUSIC_GENERATION", "1") != "0"
 MISTRAL_DEFAULT_MODEL = os.getenv("MISTRAL_MODEL") or "mistral-large-latest"
-
-XAI_CONTEXT_WINDOW_LIMIT = int(os.getenv("XAI_CONTEXT_WINDOW_LIMIT", "500000"))
-
-# "none" | "low" | "medium" | "high"
-XAI_REASONING_EFFORT = os.getenv("XAI_REASONING_EFFORT", "high")
 
 XAI_NATIVE_TOOLS_ENABLED = os.getenv("XAI_NATIVE_TOOLS_ENABLED", "true").lower() == "true"
 

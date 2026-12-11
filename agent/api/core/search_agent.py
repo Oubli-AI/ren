@@ -694,16 +694,7 @@ def normalize_strands_chunk(chunk: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Convert one Strands ``Agent.stream_async`` event chunk into normalized search events."""
     events: list[dict[str, Any]] = []
 
-    # 1. xAI native server-side tool event: top-level {"xai": ...} or ModelStreamChunkEvent {"event": {"xai": ...}}
-    inner_event = chunk.get("event") if isinstance(chunk.get("event"), Mapping) else None
-    xai_payload = chunk.get("xai") or (inner_event.get("xai") if inner_event else None)
-    if isinstance(xai_payload, Mapping):
-        ev = _normalize_event(dict(xai_payload))
-        if ev is not None:
-            events.append(ev)
-        return events
-
-    # 2. Strands TextStreamEvent / ReasoningTextStreamEvent / CitationStreamEvent
+    # 1. Strands TextStreamEvent / ReasoningTextStreamEvent / CitationStreamEvent
     data_text = chunk.get("data")
     if isinstance(data_text, str) and data_text:
         events.append({"type": "delta", "text": data_text})
@@ -720,7 +711,7 @@ def normalize_strands_chunk(chunk: Mapping[str, Any]) -> list[dict[str, Any]]:
     if events:
         return events
 
-    # 3. Raw ContentBlockDelta (when streaming directly from a model without Agent wrapper)
+    # 2. Raw ContentBlockDelta (when streaming directly from a model without Agent wrapper)
     cbd = chunk.get("contentBlockDelta")
     if isinstance(cbd, Mapping):
         delta = cbd.get("delta")
@@ -742,12 +733,12 @@ def normalize_strands_chunk(chunk: Mapping[str, Any]) -> list[dict[str, Any]]:
                 })
         return events
 
-    # 4. Direct ToolResultEvent({"type": "tool_result", "tool_result": ...})
+    # 3. Direct ToolResultEvent({"type": "tool_result", "tool_result": ...})
     if chunk.get("type") == "tool_result" and isinstance(chunk.get("tool_result"), Mapping):
         events.extend(_extract_tool_result_events(chunk["tool_result"]))
         return events
 
-    # 5. Message added event carrying toolResult blocks
+    # 4. Message added event carrying toolResult blocks
     msg = chunk.get("message")
     if isinstance(msg, Mapping) and msg.get("role") == "user":
         for block in msg.get("content") or []:

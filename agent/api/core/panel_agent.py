@@ -78,6 +78,7 @@ from agent.api.core.config import (
     PERPLEXITY_API_BASE_URL,
     PERPLEXITY_DEFAULT_MODEL,
     PERPLEXITY_MAX_OUTPUT_TOKENS,
+    TELNYX_CHAT_COMPLETIONS_MODELS,
     TELNYX_MAX_OUTPUT_TOKENS,
     XAI_COLLECTION_IDS,
     XAI_DEFAULT_MODEL,
@@ -762,7 +763,6 @@ def _provider_model(
 
     if provider == "telnyx":
         client_args = _native_client_args(provider)
-        from agent.api.core.telnyx_model import TELNYX_CHAT_COMPLETIONS_MODELS
         from strands.models.openai import OpenAIModel
         from strands.models.openai_responses import OpenAIResponsesModel
 
