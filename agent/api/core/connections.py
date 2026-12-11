@@ -113,6 +113,7 @@ class FileStorage(TokenStorage):
     """One user's tokens and registered client for one provider, in a file only this server's user can read."""
 
     def __init__(self, user_id: str, name: str) -> None:
+        self._user_id = user_id
         folder = app_config.CONNECTIONS_DIR / "".join(c for c in user_id if c.isalnum() or c in "-_")
         self.path = folder / f"{name}.json"
 
@@ -123,6 +124,7 @@ class FileStorage(TokenStorage):
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.path.touch(mode=0o600)
         self.path.write_text(stored.model_dump_json(exclude_none=True))
+        _evict_user_connection_clients(self._user_id)
 
     async def get_tokens(self) -> OAuthToken | None:
         return self.read().tokens
@@ -244,22 +246,35 @@ async def approved(action: Approval, details: str) -> bool:
 
 # --- for ren's own agents -----------------------------------------------------------------------
 
+def _evict_user_connection_clients(user_id: str) -> None:
+    from agent.api.core.provider_clients import evict_mcp_clients
+
+    evict_mcp_clients(lambda key: len(key) >= 4 and key[0] == "connections" and key[3] == user_id)
+
+
 def has_connections(user_id: str) -> bool:
     """True when ``user_id`` has signed in to at least one connected provider."""
     return any(FileStorage(user_id, name).read().tokens is not None for name in PROVIDERS)
 
 
 def connection_clients(user_id: str, left_out: Any = None) -> list[MCPClient]:
-    """Unstarted native ``MCPClient`` for ``user_id``'s connected accounts, or ``[]`` when none are connected."""
+    """Lifespan-owned native ``MCPClient`` for ``user_id``'s connected accounts, or ``[]`` when none are connected."""
     if not has_connections(user_id):
         return []
+    from agent.api.core.provider_clients import get_mcp_client
+
+    port = app_config.API_PORT
+    key = ("connections", port, str(app_config.CONNECTIONS_DIR), user_id, str(left_out))
     return [
-        MCPClient(
-            url=f"http://127.0.0.1:{app_config.API_PORT}/connections/mcp/",
-            headers={"X-Ren-User": user_id},
-            continue_on_error=True,
-            auto_reconnect=True,
-            tool_filters=left_out,
+        get_mcp_client(
+            key,
+            lambda: MCPClient(
+                url=f"http://127.0.0.1:{port}/connections/mcp/",
+                headers={"X-Ren-User": user_id},
+                continue_on_error=True,
+                auto_reconnect=True,
+                tool_filters=left_out,
+            ),
         )
     ]
 
@@ -360,3 +375,4 @@ async def save_token(name: str, user_id: str, body: TokenBody) -> Connection:
 async def disconnect(name: str, user_id: str) -> None:
     """Forgets the user's sign-in at [name] on this server."""
     FileStorage(user_id, provider(name).name).path.unlink(missing_ok=True)
+    _evict_user_connection_clients(user_id)

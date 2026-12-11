@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import re
 
-import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
 
 from agent.api.core import ren_mcp
+from agent.api.core.provider_clients import shared_http_client
 
 router = APIRouter()
 
@@ -23,8 +23,7 @@ async def page(conversation: str, name: str, request: Request) -> Response:
     url = ren_mcp.hub_url()
     if url is None:
         raise HTTPException(503, "ren desktop isn't joined to Ren's hub (REN_HUB_URL).")
-    async with httpx.AsyncClient() as client:
-        answer = await client.request(
-            request.method, f"{re.sub(r'^ws', 'http', url, count=1)}/pages/{conversation}/{name}", content=await request.body(),
-            headers={"Authorization": f"Bearer {ren_mcp.hub_token()}"})
+    answer = await shared_http_client().request(
+        request.method, f"{re.sub(r'^ws', 'http', url, count=1)}/pages/{conversation}/{name}", content=await request.body(),
+        headers={"Authorization": f"Bearer {ren_mcp.hub_token()}"})
     return Response(status_code=answer.status_code)

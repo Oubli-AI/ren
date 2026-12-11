@@ -6,7 +6,7 @@ the vendored library file. There is no global activation and no maintainer promo
 
 Pipeline (each piece is a public surface that already exists in this repo):
 
-1. ``ToolRepairTrigger`` (``AfterToolCallEvent``, order 310, after ``ToolObservation``) counts
+1. ``ToolRepairTrigger`` (``AfterToolCallEvent``, order 310) fast-paths on success and counts
    ``(tool_name, exception class)`` failures of **every** tool in one live session. At
    ``RON_TOOL_REPAIR_THRESHOLD`` identical failures it captures the evidence (tool spec, exact arguments, error, the user's
    current request, the surrounding messages, browser target) and **starts one bounded
@@ -59,9 +59,9 @@ from strands_harness import create_harness
 from agent.api.core import config
 from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
 from agent.api.core.native_sop import native_sop_prompt
-from agent.api.core.panel_storage import _ScopedStorage, _user_scope, get_panel_storage
+from agent.api.core.panel_storage import _user_scope, get_user_session_storage
 from agent.api.core.tool_observation import (
-    OBSERVATION_HOOK_ORDER, file_sha256, is_library_tool, redact_outcome, tool_outcome, tool_source,
+    file_sha256, is_library_tool, redact_outcome, tool_outcome, tool_source,
 )
 
 logger = logging.getLogger(__name__)
@@ -71,7 +71,7 @@ REPAIR_COUNTS_STATE_KEY = "panel.tool_repair.counts"      # {"<tool>|<ExceptionC
 REPAIR_REQUEST_STATE_KEY = "panel.tool_repair.request"     # the latest proposal (one at a time)
 REPAIR_CONTEXT_STATE_KEY = "panel.tool_repair.context"     # per-tool recorded tool_use blocks
 REPAIR_NOTICES_STATE_KEY = "panel.tool_repair.notices"     # revisions already announced to this session
-REPAIR_HOOK_ORDER = OBSERVATION_HOOK_ORDER + 10
+REPAIR_HOOK_ORDER = 310
 SOP_NAME = "repairing-a-broken-tool"
 SOPS_DIR = Path(__file__).resolve().parents[2] / "sops"
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -80,7 +80,7 @@ STORAGE_PREFIX = "tool-repairs"
 MAX_CONTEXT_EXAMPLES = 4
 MAX_CONTEXT_RECORDED = 12
 #: Tools whose demonstrations must be dry runs (they change the outside world).
-SIDE_EFFECT_TOOLS = frozenset({"shell", "editor", "environment", "mcp_client", "http_request", "use_skill"})
+SIDE_EFFECT_TOOLS = frozenset({"shell", "write", "edit", "editor", "environment", "mcp_client", "http_request", "use_skill"})
 #: Native evals fix types plus Ron's own classification layered on top.
 FIX_TYPES = ("SYSTEM_PROMPT_FIX", "TOOL_DESCRIPTION_FIX", "OTHERS", "WRAPPER_FIX")
 #: ``submit_repair`` statuses plus the lifecycle statuses the service/activation write.
@@ -345,10 +345,16 @@ class ToolRepairTrigger(HookProvider):
     def after_tool_call(self, event: AfterToolCallEvent) -> None:
         if not self.config.enabled:
             return
+        result = event.result if isinstance(event.result, dict) else {}
+        status = str(result.get("status", "error" if event.exception is not None else ""))
+        failed = status != "success" or event.exception is not None
+        if not failed:
+            # Fast path on success: record call inputs without provenance/source disk I/O.
+            _record_context(event.agent, dict(event.tool_use), {"status": status, "exception": None})
+            return
         outcome = tool_outcome(event)
         _record_context(event.agent, dict(event.tool_use), outcome)
-        failed = outcome["status"] != "success" or outcome["exception"] is not None
-        if not failed or outcome["cancelled"] or outcome["retry"]:
+        if outcome["cancelled"] or outcome["retry"]:
             return
         name = outcome["tool_name"]
         if name in NON_REPAIRABLE_TOOLS:
@@ -450,8 +456,8 @@ def is_side_effecting(tool_name: str, tool_input: Any) -> bool:
 # --- Storage layout ---------------------------------------------------------------------------
 
 def repair_storage(user_id: str) -> Any:
-    """``_ScopedStorage`` rooted at the user's ``tool-repairs/`` namespace (HF in production)."""
-    return _ScopedStorage(get_panel_storage(), f"{_user_scope(user_id)}/{STORAGE_PREFIX}")
+    """Native user-scoped ``Storage`` namespaced under ``tool-repairs/``."""
+    return get_user_session_storage(user_id).namespace(STORAGE_PREFIX)
 
 
 def _tool_key(tool_name: str) -> str:

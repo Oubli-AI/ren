@@ -10,16 +10,13 @@ Sources, per provider (never guessed; anything not covered is "unknown" = text-o
 
 - **mistral**: ``GET https://api.mistral.ai/v1/models`` ``capabilities.vision`` / ``capabilities.audio``
   (installed ``mistralai/client/models/modelcapabilities.py:47,55``), matched on ``id`` and ``aliases``.
-  Tool-result images: the chat-completions ``ToolMessage.content`` is ``str | List[ContentChunk]``
-  (``mistralai/client/models/toolmessage.py:21-26``); a vision model reads an ``image_url`` chunk in a ``tool``
-  message (live 2026-11-07: ``zai-glm-5-3-flash`` and ``mistral-medium-latest`` both read it; ``zai-glm-5-3``
-  answers ``400 Image input is not enabled for this model``). The vended formatter drops tool-result images
-  (``strands/models/mistral.py:218-222``), so ``RonMistralModel`` adds them for vision models.
+  Tool-result images: Strands' native ``MistralModel`` formatter drops tool-result images
+  (``strands/models/mistral.py:218-222``), so ``tool_result_images`` is ``False`` (images go via
+  ``understand_media`` as user-message chunks).
 - **xai**: ``GET https://api.x.ai/v1/language-models`` ``input_modalities`` (the gRPC ``LanguageModel.input_modalities``
   in the installed ``xai_sdk/proto/v5/models_pb2.pyi:46``), matched on ``id`` and ``aliases``. Tool-result images:
-  ``strands_xai`` keeps only text/json of a tool result (``strands_xai/xai.py:661-670``) and ``xai_sdk.chat.tool_result``
-  takes a string (``xai_sdk/chat.py:682``); ``RonXAIModel`` sends the images as the next user message, the
-  SDK's own pattern for OpenAI chat (``strands/models/openai.py:280-330``), live-verified on ``grok-4.7``.
+  native ``strands_xai.xAIModel`` keeps only text/json of a tool result (``strands_xai/xai.py:661-670``), so
+  ``tool_result_images`` is ``False`` (images go via ``understand_media``).
 - **gemini**: the models list has no modality field (``supportedGenerationMethods`` etc. only; google-genai
   ``types.Model``), so the per-model "Supported data types → Inputs" of the official model pages
   (``https://aistudio.google.com/docs/models/<id>``, read 2026-11-07) are tabled below by exact id. Aliases
@@ -233,7 +230,15 @@ def media_capability(provider: str, model_id: str) -> MediaCapability:
         if model_id not in catalogue:
             return _unknown(provider, model_id, f"not listed by {url}")
         inputs = catalogue[model_id]
-        return MediaCapability(provider, model_id, inputs, tool_result_images="image" in inputs, source=url)
+        # Native Strands OpenAIResponsesModel (telnyx) carries tool-result images; native MistralModel and
+        # strands_xai.xAIModel carry images in user messages only (understand_media).
+        return MediaCapability(
+            provider,
+            model_id,
+            inputs,
+            tool_result_images=(provider == "telnyx" and "image" in inputs),
+            source=url,
+        )
     if provider == "gemini":
         if model_id not in GEMINI_INPUTS:
             return _unknown(provider, model_id, f"no model page under {GEMINI_MODEL_DOCS}")
@@ -319,8 +324,7 @@ def cached_accepted_mime_types(provider: str, model_id: str) -> tuple[str, ...] 
         _schedule_warm(provider)
         return None
     inputs = catalogue.get(model_id, frozenset())
-    # Dynamic fetchers mark tool_result_images="image" in inputs; reuse the same MIME mapping.
-    kinds = sorted(inputs)
+    kinds = sorted(inputs - (set() if provider == "telnyx" else {"image"}))
     return tuple(mime for kind in kinds for mime in _MIME_FAMILIES.get(kind, ()))
 
 
@@ -358,6 +362,8 @@ async def warm_media_capabilities(*, providers: tuple[str, ...] | None = None) -
 def cached_tool_result_images(provider: str, model_id: str) -> bool | None:
     """Non-blocking read for model adapters: ``None`` until the provider's listing has been fetched."""
     if provider in _FETCHERS:
+        if provider != "telnyx":
+            return False
         with _lock:
             catalogue = _catalogues.get(provider)
         if catalogue is None:

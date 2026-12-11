@@ -216,13 +216,18 @@ async def elevenlabs_compose(*, prompt: str | None = None, composition_plan: dic
     if seed is not None:
         body["seed"] = seed
     params = {"output_format": output_format} if output_format else None
-    own = http is None
-    http = http or httpx.AsyncClient(base_url=ELEVENLABS_BASE_URL, timeout=timeout)
-    try:
-        response = await http.post("/v1/music/detailed", json=body, params=params, headers=_elevenlabs_headers())
-    finally:
-        if own:
-            await http.aclose()
+    from agent.api.core.provider_clients import shared_http_client
+
+    if http is not None:
+        response = await http.post("/v1/music/detailed", json=body, params=params, headers=_elevenlabs_headers(), timeout=timeout)
+    else:
+        response = await shared_http_client().post(
+            f"{ELEVENLABS_BASE_URL}/v1/music/detailed",
+            json=body,
+            params=params,
+            headers=_elevenlabs_headers(),
+            timeout=timeout,
+        )
     if response.status_code >= 400:
         raise RuntimeError(f"ElevenLabs {response.status_code}: {response.text[:600]}")
     content_type = response.headers.get("content-type", "")
@@ -246,13 +251,17 @@ async def elevenlabs_plan(*, prompt: str, music_length_ms: int | None = None, mo
         body["music_length_ms"] = music_length_ms
     if source_plan:
         body["composition_plan"] = source_plan
-    own = http is None
-    http = http or httpx.AsyncClient(base_url=ELEVENLABS_BASE_URL, timeout=None)
-    try:
-        response = await http.post("/v1/music/plan", json=body, headers=_elevenlabs_headers())
-    finally:
-        if own:
-            await http.aclose()
+    from agent.api.core.provider_clients import shared_http_client
+
+    if http is not None:
+        response = await http.post("/v1/music/plan", json=body, headers=_elevenlabs_headers(), timeout=None)
+    else:
+        response = await shared_http_client().post(
+            f"{ELEVENLABS_BASE_URL}/v1/music/plan",
+            json=body,
+            headers=_elevenlabs_headers(),
+            timeout=None,
+        )
     if response.status_code >= 400:
         raise RuntimeError(f"ElevenLabs {response.status_code}: {response.text[:600]}")
     return response.json()

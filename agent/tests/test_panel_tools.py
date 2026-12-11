@@ -551,7 +551,7 @@ def generated(value: str) -> str:
             index = len(self.calls)
             self.calls.append({"tools": tool_specs, "messages": list(messages)})
             steps = [
-                ("editor", {"command": "create", "path": str(library / "generated" / "generated.py"), "file_text": source}),
+                ("write", {"path": str(library / "generated" / "generated.py"), "content": source}),
                 ("tool_catalog", {"action": "search", "query": "generated"}),
                 ("tool_catalog", {"action": "load", "name": "generated"}),
                 ("generated", {"value": "hello"}),
@@ -578,7 +578,7 @@ def generated(value: str) -> str:
         catalog.add_tools([*core, create_tool_catalog(catalog, library)])
         model = CreationModel()
         agent = Agent(model=model, tools=[catalog], callback_handler=None,
-                      background_tasks={"agentic": ["*"], "never": ["editor", "tool_catalog", "mcp_client"], "wait_for_completion": True})
+                      background_tasks={"agentic": ["*"], "never": ["write", "tool_catalog", "mcp_client"], "wait_for_completion": True})
         catalog.bind(agent)
         from agent.api.core.brave_tools import BRAVE_TOOL_NAMES
 
@@ -734,33 +734,23 @@ def test_child_rejects_unowned_mcp_tool():
         ChildSpec("child", "Help", (value,))
 
 
-def test_installed_mcp_client_gets_elicitation_capable_factory_once():
-    """Browser MCP is reached through strands_tools.mcp_client; composition swaps
-    that module's MCPClient for an elicitation-capable factory exactly once so
-    approval-gated servers (electron-playwright-mcp) don't fail."""
-    from strands.tools.mcp import MCPClient
-    from strands_tools import mcp_client as module
+def test_core_file_and_shell_tools_are_native_strands_vended_tools(tmp_path):
+    """File and shell tools come directly from strands.vended_tools with zero module monkey-patching."""
+    from strands.vended_tools import edit, read, shell, write
     import agent.api.core.panel_tools as tools_module
 
-    tools_module._install_mcp_client_elicitation()
-    first = module.MCPClient
-    tools_module._install_mcp_client_elicitation()
-    assert module.MCPClient is first  # idempotent
-    assert getattr(first, "__ron_elicitation__", False) is True
-    captured = {}
-
-    class Probe(MCPClient):
-        def __init__(self, *args, **kwargs):
-            captured.update(kwargs)
-
-    real = tools_module.MCPClient
-    tools_module.MCPClient = Probe
-    try:
-        module.MCPClient(lambda: None)
-        module.MCPClient(lambda: None, elicitation_callback="custom")
-    finally:
-        tools_module.MCPClient = real
-    assert captured["elicitation_callback"] == "custom"  # explicit callers win; default otherwise
+    assert not hasattr(tools_module, "MCPConnectionGuard")
+    assert not hasattr(tools_module, "_install_mcp_client_elicitation")
+    library = tmp_path / "lib"
+    library.mkdir()
+    core = {
+        t.tool_name: t
+        for t in build_core_tools(library, names=("read", "write", "edit", "shell", "http_request"))
+    }
+    assert core["read"] is read
+    assert core["write"] is write
+    assert core["edit"] is edit
+    assert core["shell"] is shell
 
 
 def test_tool_catalog_loads_configured_mcp_servers_by_name(tmp_path):

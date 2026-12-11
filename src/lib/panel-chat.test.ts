@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chatScopeFields, DEFAULT_RUNTIME_OPTIONS, panelSessionKey, panelStatusText, sendsProjectCredential } from './panel-chat.ts'
+import { chatScopeFields, DEFAULT_RUNTIME_OPTIONS, panelSessionKey, panelStatusText, sendsProjectCredential, shouldReloadAfterSteer } from './panel-chat.ts'
 import { AGENT_LABELS, ARTICLE_DESTINATIONS } from './articles.ts'
 import { hydratePanelSession } from './panel-stream.ts'
 
@@ -79,4 +79,13 @@ test('issue is a chat destination, not an "Attach to" target for articles', () =
   assert.ok(!ARTICLE_DESTINATIONS.includes('issue'))
   // The attach menu keeps exactly its previous destinations, in order.
   assert.deepEqual([...ARTICLE_DESTINATIONS], ['panel', 'search', 'build', 'voice'])
+})
+
+test('mid-run steer keeps the open SSE stream instead of aborting and reloading', () => {
+  assert.equal(shouldReloadAfterSteer({ status: 'running', streamOpen: true, currentRunId: 'r1', acceptedRunId: 'r1' }), false)
+  assert.equal(shouldReloadAfterSteer({ status: 'running', streamOpen: true, currentRunId: undefined, acceptedRunId: 'r1' }), false)
+  // Different run_id (follow-up steering run) or closed/idle stream must still reload/attach.
+  assert.equal(shouldReloadAfterSteer({ status: 'running', streamOpen: true, currentRunId: 'r1', acceptedRunId: 'r2' }), true)
+  assert.equal(shouldReloadAfterSteer({ status: 'running', streamOpen: false, currentRunId: 'r1', acceptedRunId: 'r1' }), true)
+  assert.equal(shouldReloadAfterSteer({ status: 'completed', streamOpen: false, currentRunId: 'r1', acceptedRunId: 'r2' }), true)
 })

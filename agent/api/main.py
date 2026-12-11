@@ -160,9 +160,9 @@ async def lifespan(app: FastAPI):
                     app.routes.remove(route)
                 app.state.panel_runtime = None
                 app.state.panel_a2a = None
-                from agent.api.core.web_tools import close_pooled_web_clients
+                from agent.api.core.provider_clients import close_mcp_clients
 
-                await asyncio.to_thread(close_pooled_web_clients)
+                await asyncio.to_thread(close_mcp_clients)
                 await close_all_clients()
 
 

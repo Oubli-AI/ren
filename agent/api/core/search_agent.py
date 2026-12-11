@@ -18,8 +18,7 @@ Built exclusively on the native ``strands_harness`` configuration system:
   builder calls ``create_harness()`` to find both online retailer product links and local
   brick-and-mortar store links.
 - Multi-turn conversational follow-up is backed by ``create_harness(session={"id": ..., "dir": ...})``
-  (``SnapshotSessionManager`` + ``ContextOffloader``) and ``XAIStatePruner`` so Grok's encrypted
-  protobuf conversation state (``<!--XAI_STATE:...-->``) carries seamlessly across turns.
+  (``SnapshotSessionManager`` + ``ContextOffloader``).
 """
 
 from __future__ import annotations
@@ -60,7 +59,6 @@ from agent.api.core.panel_agent import (
     mistral_reasoning_efforts,
     provider_api_key, telnyx_reasoning_efforts, xai_reasoning_efforts,
 )
-from agent.api.core.xai_model import XAIStatePruner
 
 REPO_ROOT = app_config.REPO_ROOT
 RON_SEARCH_PROVIDER = app_config.RON_SEARCH_PROVIDER
@@ -191,9 +189,8 @@ def build_harness_from_config(
     2. ``harness_agent_kwargs_from_config`` resolves module-referenced tools and converts camelCase
        options to ``create_harness`` snake_case keyword arguments.
     3. Models under Ron's providers (e.g. ``xai/grok-4.7``) are built via ``panel_agent.build_model``
-       into a ``RonXAIModel`` instance with the level's ``reasoning_effort`` applied on the instance
-       and ``effort="auto"`` passed to ``create_harness`` (since ``create_harness`` ignores ``effort``
-       on pre-built ``Model`` instances).
+       into native SDK model instances with ``effort="auto"`` passed to ``create_harness`` (since
+       ``create_harness`` ignores ``effort`` on pre-built ``Model`` instances).
     4. ``memory`` (``dreaming.agent_memory``) is the user's second brain and the agent's journal, with
        ``MEMORY_PROTOCOL`` on its instructions; the config's own ``memory`` stays off.
     """
@@ -255,8 +252,7 @@ def build_harness_from_config(
 
     if memory:
         kwargs["memory"] = MemoryManager(stores=list(memory), injection=INDEX_INJECTION)
-    hooks = [XAIStatePruner()] if resolved_provider == "xai" else []
-    return create_harness(callback_handler=None, hooks=hooks, **kwargs)
+    return create_harness(callback_handler=None, **kwargs)
 
 
 def _location_context_note(location: Any | None, country: str = "US") -> str:

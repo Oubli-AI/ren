@@ -87,24 +87,39 @@ def test_fetch_pins_ip_and_revalidates_redirect(monkeypatch):
         assert request.headers['host'] == 'example.com'
         assert request.extensions['sni_hostname'] == 'example.com'
         return httpx.Response(302, headers={'location': 'https://internal/secret'})
-    client = httpx.AsyncClient
+    from agent.api.core import provider_clients
+
+    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(respond), trust_env=False, follow_redirects=False)
     monkeypatch.setattr(articles, 'public_address', address)
-    monkeypatch.setattr(articles.httpx, 'AsyncClient', lambda **kwargs: client(transport=httpx.MockTransport(respond), **kwargs))
-    with pytest.raises(ValueError):
-        asyncio.run(articles.extract_article('https://example.com/story'))
+    monkeypatch.setattr(provider_clients, 'shared_ssrf_http_client', lambda: mock_client)
+    try:
+        with pytest.raises(ValueError):
+            asyncio.run(articles.extract_article('https://example.com/story'))
+    finally:
+        asyncio.run(mock_client.aclose())
     assert seen == ['https://example.com/story', 'https://internal/secret']
 
 
 @pytest.mark.parametrize('content,content_type', [(b'x' * (articles.MAX_BYTES + 1), 'text/html'), (b'pdf', 'application/pdf')])
 def test_fetch_enforces_type_and_size(monkeypatch, content, content_type):
+    from agent.api.core import provider_clients
+
     async def address(url):
         return 'example.com', '93.184.216.34'
-    client = httpx.AsyncClient
+    mock_client = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, content=content, headers={'content-type': content_type})
+        ),
+        trust_env=False,
+        follow_redirects=False,
+    )
     monkeypatch.setattr(articles, 'public_address', address)
-    monkeypatch.setattr(articles.httpx, 'AsyncClient', lambda **kwargs: client(transport=httpx.MockTransport(
-        lambda request: httpx.Response(200, content=content, headers={'content-type': content_type})), **kwargs))
-    with pytest.raises(ValueError):
-        asyncio.run(articles.extract_article('https://example.com/story'))
+    monkeypatch.setattr(provider_clients, 'shared_ssrf_http_client', lambda: mock_client)
+    try:
+        with pytest.raises(ValueError):
+            asyncio.run(articles.extract_article('https://example.com/story'))
+    finally:
+        asyncio.run(mock_client.aclose())
 
 
 def test_attachment_validation_and_native_blocks():

@@ -681,29 +681,31 @@ after the debrief in `questions`.""" + MEMORY_PROTOCOL)
             if len(assets) >= 30:
                 raise ValueError("Maximum 30 downloaded assets")
             original = url
-            async with httpx.AsyncClient(timeout=None, trust_env=False) as client:
-                for _ in range(5):
-                    hostname, address = await public_address(url)
-                    async with client.stream("GET", httpx.URL(url).copy_with(host=address),
-                            headers={"Host": hostname, "User-Agent": "RonSkillCompiler/1.0"},
-                            extensions={"sni_hostname": hostname}) as response:
-                        if response.is_redirect:
-                            url = urljoin(url, response.headers.get("location", ""))
-                            continue
-                        response.raise_for_status()
-                        body = bytearray()
-                        async for chunk in response.aiter_bytes():
-                            body.extend(chunk)
-                            if len(body) > 500000:
-                                raise ValueError("Reference exceeds 500 KB")
-                        content = body.decode("utf-8")
-                        if not content.strip():
-                            raise ValueError("Reference is empty")
-                        assets[path] = content
-                        provenance.append(dict(path=path, url=original, resolved_url=url,
-                            sha256=hashlib.sha256(body).hexdigest(), retrieved_at=_now()))
-                        return dict(path=path, content=content[:60000], sha256=hashlib.sha256(body).hexdigest())
-                raise ValueError("Too many redirects")
+            from agent.api.core.provider_clients import shared_ssrf_http_client
+
+            client = shared_ssrf_http_client()
+            for _ in range(5):
+                hostname, address = await public_address(url)
+                async with client.stream("GET", httpx.URL(url).copy_with(host=address),
+                        headers={"Host": hostname, "User-Agent": "RonSkillCompiler/1.0"},
+                        extensions={"sni_hostname": hostname}, timeout=None) as response:
+                    if response.is_redirect:
+                        url = urljoin(url, response.headers.get("location", ""))
+                        continue
+                    response.raise_for_status()
+                    body = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        body.extend(chunk)
+                        if len(body) > 500000:
+                            raise ValueError("Reference exceeds 500 KB")
+                    content = body.decode("utf-8")
+                    if not content.strip():
+                        raise ValueError("Reference is empty")
+                    assets[path] = content
+                    provenance.append(dict(path=path, url=original, resolved_url=url,
+                        sha256=hashlib.sha256(body).hexdigest(), retrieved_at=_now()))
+                    return dict(path=path, content=content[:60000], sha256=hashlib.sha256(body).hexdigest())
+            raise ValueError("Too many redirects")
 
         registered = self._assigned_tools.get(_scope(session["user_id"], session["agent_id"]))
         if registered is None and not session["agent_id"].startswith("issue:"):

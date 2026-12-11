@@ -673,7 +673,7 @@ class SessionRun:
 
     async def _after_model(self, event: AfterModelCallEvent) -> None:
         if event.retry:
-            # A hook that recovered an overflow (XAIStatePruner) is invisible like a respawn.
+            # A hook that recovered an overflow is invisible like a respawn.
             await self._model_retry(_wire(event.exception) or "model hook retry",
                                     silent=isinstance(event.exception, ContextWindowOverflowException))
 
@@ -914,11 +914,10 @@ class SessionRun:
                 await self._emit("interrupt", node_path=path, interrupts=interrupt["interrupts"],
                                  id=interrupt["tool_use"]["toolUseId"])
         # Native provider server-side tool events (PerplexityResponsesModel yields
-        # {"perplexity": payload} and RonXAIModel yields {"xai": payload} chunks; Strands wraps
-        # every raw chunk as {"event": chunk}). Forwarded verbatim for the panel's tool
-        # cards; never part of the durable message history.
+        # {"perplexity": payload}; Strands wraps every raw chunk as {"event": chunk}).
+        # Forwarded verbatim for the panel's tool cards; never part of durable message history.
         raw = event.get("event")
-        if isinstance(raw, Mapping) and isinstance(native := (raw.get("perplexity") or raw.get("xai")), Mapping):
+        if isinstance(raw, Mapping) and isinstance(native := raw.get("perplexity"), Mapping):
             item = native.get("item") if isinstance(native.get("item"), Mapping) else None
             await self._emit("native_tool", node_path=path, event=str(native.get("type", "")),
                              item_type=item.get("type") if item else None, payload=native)

@@ -23,7 +23,7 @@ from strands.sandbox import ExecutionResult
 from strands.sandbox.not_a_sandbox_local_environment import NotASandboxLocalEnvironment
 
 from agent.api.core import panel_agent, panel_storage, panel_tools, tool_repair
-from agent.api.core.tool_observation import TOOL_FAILURES_STATE_KEY, ToolObservation, trace_attributes
+from agent.api.core.tool_observation import trace_attributes
 from agent.api.core.tool_repair import (
     REPAIR_REQUEST_STATE_KEY, RepairConfig, RepairService, ToolRepairTrigger, pending_proposal,
     select_context_examples,
@@ -98,7 +98,7 @@ def _agent(root: Path, uses, *, user_id="alice", session_id="s1", revision=None,
     path = root / "demo" / "flaky.py"
     flaky_tool = panel_tools.load_library_tool(root, path, "flaky", revision_file=revision)
     return Agent(model=ScriptedModel(uses), tools=[flaky_tool],
-                 hooks=[ToolObservation(), ToolRepairTrigger(RepairConfig(threshold=2, models=("m",))), *extra_hooks],
+                 hooks=[ToolRepairTrigger(RepairConfig(threshold=2, models=("m",))), *extra_hooks],
                  callback_handler=None, trace_attributes=trace_attributes(session_id=session_id, user_id=user_id))
 
 
@@ -186,10 +186,10 @@ def test_trigger_starts_one_investigation_with_full_evidence(library):
     path = library / "demo" / "flaky.py"
     flaky_tool = panel_tools.load_library_tool(library, path, "flaky")
     agent = Agent(model=ScriptedModel([("flaky", {"record": {"secret": "SENSITIVE"}}), ("flaky", {"record": {"label": "ok"}}), ("flaky", {"record": {}})]),
-                  tools=[flaky_tool], hooks=[ToolObservation(), trigger], callback_handler=None,
+                  tools=[flaky_tool], hooks=[trigger], callback_handler=None,
                   trace_attributes=trace_attributes(session_id="s1", user_id="alice"))
     asyncio.run(agent.invoke_async("please label my records"))
-    assert agent.state.get(TOOL_FAILURES_STATE_KEY)["count"] == 2
+    assert agent.event_loop_metrics.tool_metrics["flaky"].error_count == 2
     proposal = pending_proposal(agent)
     assert proposal is not None and proposal["status"] == "investigating"
     assert proposal["tool_name"] == "flaky" and proposal["exception_class"] == "KeyError" and proposal["count"] == 2
@@ -228,7 +228,7 @@ def test_trigger_starts_on_the_second_identical_failure_for_every_tool(library):
         raise RuntimeError("no element")
 
     live = Agent(model=ScriptedModel([("user_browser_browser_click", {"selector": "#a"})]), tools=[click],
-                 hooks=[ToolObservation(), ToolRepairTrigger(RepairConfig(threshold=2, models=("m",)), start=started.append, browser="user")],
+                 hooks=[ToolRepairTrigger(RepairConfig(threshold=2, models=("m",)), start=started.append, browser="user")],
                  callback_handler=None, trace_attributes=trace_attributes(session_id="s1", user_id="alice"))
     asyncio.run(live.invoke_async("click it"))
     assert started == [] and pending_proposal(live) is None
@@ -253,7 +253,7 @@ def test_input_validation_failure_is_a_call_defect_not_a_tool_defect(library):
 
     uses = [("shell", {}), ("shell", {"work_dir": "/tmp"}), ("shell", {"command": 42, "bogus": True})]
     agent = Agent(model=ScriptedModel(uses), tools=[shell],
-                  hooks=[ToolObservation(), ToolRepairTrigger(RepairConfig(threshold=2, models=("m",)), start=started.append, browser="user")],
+                  hooks=[ToolRepairTrigger(RepairConfig(threshold=2, models=("m",)), start=started.append, browser="user")],
                   callback_handler=None, trace_attributes=trace_attributes(session_id="s1", user_id="alice"))
     asyncio.run(agent.invoke_async("list the directory"))
     results = [b["toolResult"] for m in agent.messages for b in m["content"] if "toolResult" in b]
@@ -271,7 +271,7 @@ def test_input_validation_failure_is_a_call_defect_not_a_tool_defect(library):
         raise RuntimeError("pty failed")
 
     live = Agent(model=ScriptedModel([("shell", {"command": "ls"}), ("shell", {"command": "ls"})]), tools=[shell_body_fails],
-                 hooks=[ToolObservation(), ToolRepairTrigger(RepairConfig(threshold=2, models=("m",)), start=started.append, browser="user")],
+                 hooks=[ToolRepairTrigger(RepairConfig(threshold=2, models=("m",)), start=started.append, browser="user")],
                  callback_handler=None, trace_attributes=trace_attributes(session_id="s1", user_id="alice"))
     asyncio.run(live.invoke_async("go"))
     assert [e.tool_name for e in started] == ["shell"] and started[0].side_effecting is True
@@ -315,7 +315,7 @@ def test_trigger_ignores_cancelled_calls_fixer_tools_and_every_kind_counts(libra
     agent = Agent(model=ScriptedModel([("local_bad", {"value": "cancel"}), ("submit_repair", {"status": "x"}),
                                        ("local_bad", {"value": "a"}), ("local_bad", {"value": "b"})]),
                   tools=[local_bad, submit_repair],
-                  hooks=[ToolObservation(), CancelAll(), ToolRepairTrigger(RepairConfig(threshold=2), start=started.append)],
+                  hooks=[CancelAll(), ToolRepairTrigger(RepairConfig(threshold=2), start=started.append)],
                   callback_handler=None, trace_attributes=trace_attributes(session_id="s1", user_id="alice"))
     asyncio.run(agent.invoke_async("go"))
     assert [e.tool_name for e in started] == ["local_bad"]
@@ -370,7 +370,7 @@ def _fail_twice(library, *, user_id="alice", session_id="s1", service: RepairSer
     """A live agent whose `flaky` fails twice -> the service's trigger starts the fixer."""
     path = library / "demo" / "flaky.py"
     flaky_tool = panel_tools.load_library_tool(library, path, "flaky")
-    hooks = [ToolObservation(), service.trigger(browser="user") if service else ToolRepairTrigger(RepairConfig(threshold=2))]
+    hooks = [service.trigger(browser="user") if service else ToolRepairTrigger(RepairConfig(threshold=2))]
     return Agent(model=ScriptedModel([("flaky", {"record": {}}), ("flaky", {"record": {}})]), tools=[flaky_tool], hooks=hooks,
                  callback_handler=None, trace_attributes=trace_attributes(session_id=session_id, user_id=user_id))
 
@@ -676,7 +676,7 @@ def test_fixer_repairs_a_core_tool_with_a_user_scoped_adapter(library):
 
     async def scenario():
         agent = Agent(model=ScriptedModel([("host_tool", {"record": {"value": "a"}}), ("host_tool", {"record": {"value": "b"}})]), tools=[host_tool],
-                      hooks=[ToolObservation(), service.trigger(browser="user")], callback_handler=None,
+                      hooks=[service.trigger(browser="user")], callback_handler=None,
                       trace_attributes=trace_attributes(session_id="s1", user_id="alice"))
         await agent.invoke_async("go")
         assert service._by_key[("alice", "host_tool")].evidence.kind == "core"
@@ -762,7 +762,7 @@ def test_fixer_repairs_an_mcp_browser_tool_with_an_adapter_and_server_revision(l
         assert tool_repair.target_kind(mcp_tool) == "mcp"
         agent = Agent(model=ScriptedModel([("user_browser_browser_click", {"element": "#go"}), ("user_browser_browser_click", {"element": "#go"})]),
                       tools=[mcp_tool],
-                      hooks=[ToolObservation(), service.trigger(browser="user")], callback_handler=None,
+                      hooks=[service.trigger(browser="user")], callback_handler=None,
                       trace_attributes=trace_attributes(session_id="s1", user_id="alice"))
         await agent.invoke_async("go")
         inv = service._by_key[("alice", "user_browser_browser_click")]
@@ -870,7 +870,7 @@ def test_http_repair_loop_end_to_end(library, monkeypatch):
         catalog.set_revision_resolver(tool_repair.revision_resolver(kwargs["user_id"]))
         agent = Agent(model=ScriptedModel(list(uses)), tools=[catalog],
                       trace_attributes=trace_attributes(session_id=kwargs["session_id"], user_id=kwargs["user_id"]),
-                      **{**runtime_options, "hooks": [ToolObservation(), *runtime_options["hooks"]]})
+                      **runtime_options)
         catalog.bind(agent)
         agents.append(agent)
         return agent
@@ -1140,13 +1140,11 @@ def test_fixer_runs_on_active_provider_even_when_perplexity_is_disabled(library,
 
     async def scenario():
         from agent.api.core.panel_tools import load_library_tool
-        from agent.api.core.tool_observation import ToolObservation
 
         agent = Agent(
             model=ScriptedModel([("flaky", {"record": {}}), ("flaky", {"record": {}})]),
             tools=[load_library_tool(library, library / "demo" / "flaky.py", "flaky")],
             hooks=[
-                ToolObservation(),
                 service.trigger(user_id="alice", session_id="sess-mistral", provider="mistral", model_id="mistral-large-latest", effort="high"),
             ],
             callback_handler=None,

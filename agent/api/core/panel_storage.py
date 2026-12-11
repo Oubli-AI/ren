@@ -7,8 +7,8 @@ When ``PANEL_STORAGE=huggingface``, ``HuggingFaceSyncedStorage`` (a ``LocalFileS
 pairs that local NVMe store with native Hugging Face Buckets via ``HfApi.sync_bucket`` (Xet 64 KB
 chunk-deduplicated delta sync):
 - **Boot**: ``create_bucket(..., private=True, exist_ok=True)`` verifies credentials/bucket at
-  startup, then pulls any newer files from ``hf://buckets/<bucket_id>`` to local disk and warms
-  the local BM25 index (excluding ``.__strands_*`` SQLite index files).
+  startup, then pulls any newer files from ``hf://buckets/<bucket_id>`` to local disk and indexes
+  them through public ``Bm25SearchStrategy.index()`` (excluding ``.__strands_*`` SQLite index files).
 - **Runtime**: every write/delete hits local disk immediately (<1 ms) and triggers a debounced
   background ``HfApi.sync_bucket`` push off the hot path (``HF_SYNC_DEBOUNCE_SECONDS``, default 15s).
 - **Shutdown**: ``flush_panel_storage()`` runs one final synchronous push before process exit.
@@ -22,11 +22,10 @@ import hashlib
 import logging
 import os
 import threading
-from collections import OrderedDict
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from typing import Any, TypeVar
+from typing import Any
 
 from strands.storage import InMemoryStorage, LocalFileStorage, Storage
 from strands.storage.search import KeywordSearchStrategy, SearchStrategy
@@ -42,8 +41,6 @@ from strands.types.exceptions import StorageError
 
 logger = logging.getLogger(__name__)
 
-T = TypeVar("T")
-
 #: Exclude local SQLite FTS5 index files when syncing with Hugging Face Buckets.
 HF_SYNC_EXCLUDE: list[str] = [".__strands_*", "**/.__strands_*"]
 DEFAULT_HF_SYNC_DEBOUNCE_SECONDS = 15.0
@@ -57,28 +54,6 @@ def _path(value: str, *, prefix: bool = False) -> str:
     if "." in normalized.split("/"):
         raise StorageError("Relative path segments are not allowed in storage keys")
     return normalized
-
-
-async def _run_sync(operation: Callable[[], T]) -> T:
-    """Offload all blocking work, retaining write ownership on cancellation."""
-    task = asyncio.create_task(asyncio.to_thread(operation))
-    try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        while not task.done():
-            try:
-                await asyncio.shield(task)
-            except asyncio.CancelledError:
-                continue
-            except Exception:
-                break
-        if not task.cancelled():
-            task.exception()
-        raise
-
-
-#: Default bound of the content-addressed read cache (bytes of cached object data).
-DEFAULT_CACHE_BYTES = 64 * 1024 * 1024
 
 
 class _NotifyingLocalStorage(LocalFileStorage):
@@ -192,30 +167,41 @@ class HuggingFaceSyncedStorage(_NotifyingLocalStorage):
         self._warm_bm25_sync()
 
     def _warm_bm25_sync(self) -> None:
-        """Index pulled markdown files into their per-directory SQLite FTS5 BM25 indexes (MD5-deduped)."""
+        """Index pulled markdown files through public ``Bm25SearchStrategy.index()``."""
         strategy = self._search_strategy
         if not isinstance(strategy, Bm25SearchStrategy):
             return
         root = Path(self._base_dir)
+        entries: list[tuple[Path, str, bytes]] = []
         for md_file in root.rglob("*.md"):
-            if any(part.startswith(".") for part in md_file.relative_to(root).parts):
+            rel_parts = md_file.relative_to(root).parts
+            if any(part.startswith(".") for part in rel_parts):
                 continue
             try:
                 data = md_file.read_bytes()
             except OSError:
                 continue
-            # Index in the store directory (e.g. memory/brain, memory/tasks, or user scope) so FTS5 is warm.
-            rel_parts = md_file.relative_to(root).parts
             for idx, part in enumerate(rel_parts):
                 if part == "memory" and idx + 1 < len(rel_parts):
                     store_dir = root.joinpath(*rel_parts[: idx + 2])
                     rel_key = "/".join(rel_parts[idx + 2 :])
                     if rel_key:
-                        store_view = LocalFileStorage(str(store_dir), search_strategy=strategy)
-                        conn = strategy._ensure_connection(store_view)
-                        digest = hashlib.md5(data, usedforsecurity=False).hexdigest()
-                        strategy._upsert(conn, rel_key, data.decode("utf-8", errors="replace"), digest)
+                        entries.append((store_dir, rel_key, data))
                     break
+        if not entries:
+            return
+
+        async def _index_all() -> None:
+            for store_dir, rel_key, data in entries:
+                await strategy.index(LocalFileStorage(str(store_dir), search_strategy=strategy), rel_key, data)
+
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            asyncio.run(_index_all())
+        else:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pool.submit(asyncio.run, _index_all()).result()
 
     def push_sync(self) -> None:
         """Delta-push local storage changes to the HF Bucket via Xet chunk deduplication."""
@@ -271,177 +257,8 @@ class HuggingFaceSyncedStorage(_NotifyingLocalStorage):
                 logger.warning("bucket=<%s>, error=<%s> | shutdown HF bucket sync failed", self.bucket_id, error)
 
 
-class HuggingFaceBucketStorage:
-    """Direct per-key ``Storage`` over an HF Bucket (retained for direct unit/integration callers).
-
-    Production ``PANEL_STORAGE=huggingface`` uses :class:`HuggingFaceSyncedStorage` (local NVMe
-    hot path + native ``HfApi.sync_bucket`` durability) to avoid blocking hot-path HTTP round-trips.
-    """
-
-    def __init__(self, bucket_id: str, *, token: str | None = None, client: Any = None,
-                 search_strategy: SearchStrategy[Any] | None = None,
-                 cache_bytes: int = DEFAULT_CACHE_BYTES) -> None:
-        from huggingface_hub import HfApi
-
-        if not bucket_id or len(bucket_id.split("/")) != 2 or any(
-            not part.strip() or part in (".", "..") for part in bucket_id.split("/")
-        ):
-            raise ValueError("HF_BUCKET_ID must be 'namespace/bucket-name'")
-        if cache_bytes < 0:
-            raise ValueError("cache_bytes must be >= 0")
-        self.bucket_id = bucket_id
-        self._token: str | bool = token or False
-        self._client = client if client is not None else HfApi(token=self._token)
-        self._search_strategy: SearchStrategy[Any] = search_strategy or KeywordSearchStrategy()
-        self._cache_bytes = cache_bytes
-        self._cache: OrderedDict[str, tuple[str, bytes]] = OrderedDict()
-        self._cached_bytes = 0
-        self._hashes: dict[str, str] | None = None
-        self._cache_lock = threading.Lock()
-
-    def _remember(self, key: str, digest: str, data: bytes) -> None:
-        if self._cache_bytes == 0 or len(data) > self._cache_bytes:
-            return
-        with self._cache_lock:
-            previous = self._cache.pop(key, None)
-            if previous is not None:
-                self._cached_bytes -= len(previous[1])
-            self._cache[key] = (digest, data)
-            self._cached_bytes += len(data)
-            while self._cached_bytes > self._cache_bytes and self._cache:
-                _, (_, evicted) = self._cache.popitem(last=False)
-                self._cached_bytes -= len(evicted)
-
-    def _forget(self, key: str) -> None:
-        with self._cache_lock:
-            previous = self._cache.pop(key, None)
-            if previous is not None:
-                self._cached_bytes -= len(previous[1])
-            if self._hashes is not None:
-                self._hashes.pop(key, None)
-
-    def _cached(self, key: str) -> bytes | None:
-        with self._cache_lock:
-            if self._hashes is None or key not in self._cache:
-                return None
-            digest = self._hashes.get(key)
-            cached_digest, data = self._cache[key]
-            if digest is None or digest != cached_digest:
-                self._cache.pop(key)
-                self._cached_bytes -= len(data)
-                return None
-            self._cache.move_to_end(key)
-            return data
-
-    def _record_listing(self, files: builtins.list[Any], prefix: str) -> None:
-        with self._cache_lock:
-            hashes = dict(self._hashes or {})
-            for key in [key for key in hashes if key.startswith(prefix)]:
-                hashes.pop(key)
-            for entry in files:
-                digest = getattr(entry, "xet_hash", None)
-                if digest:
-                    hashes[entry.path] = str(digest)
-            self._hashes = hashes
-
-    def ensure_bucket(self) -> None:
-        try:
-            self._client.create_bucket(self.bucket_id, private=True, exist_ok=True, token=self._token)
-        except Exception as error:
-            raise StorageError(f"HF Bucket {self.bucket_id!r} is unavailable") from error
-
-    async def write(self, key: str, data: bytes) -> None:
-        key = _path(key)
-        payload = bytes(data)
-        self._forget(key)
-        try:
-            await _run_sync(lambda: self._client.batch_bucket_files(
-                self.bucket_id, add=[(payload, key)], token=self._token,
-            ))
-        except Exception as error:
-            raise StorageError(f"HF Bucket write failed for {key!r}") from error
-        await self._search_strategy.index(self, key, payload)
-
-    async def read(self, key: str) -> bytes | None:
-        from huggingface_hub.errors import EntryNotFoundError
-
-        key = _path(key)
-        cached = self._cached(key)
-        if cached is not None:
-            return cached
-
-        def download() -> tuple[bytes, str | None]:
-            with TemporaryDirectory(prefix="panel-bucket-") as directory:
-                target = Path(directory) / "object"
-                self._client.download_bucket_files(
-                    self.bucket_id, [(key, target)],
-                    raise_on_missing_files=True, token=self._token,
-                )
-                data = target.read_bytes()
-            with self._cache_lock:
-                digest = self._hashes.get(key) if self._hashes is not None else None
-            return data, digest
-
-        try:
-            data, digest = await _run_sync(download)
-        except EntryNotFoundError:
-            self._forget(key)
-            return None
-        except Exception as error:
-            raise StorageError(f"HF Bucket read failed for {key!r}") from error
-        if digest:
-            self._remember(key, digest, data)
-        return data
-
-    async def delete(self, key: str) -> None:
-        from huggingface_hub.errors import EntryNotFoundError
-
-        key = _path(key)
-        self._forget(key)
-
-        def delete() -> None:
-            entries = builtins.list(self._client.get_bucket_paths_info(
-                self.bucket_id, [key], token=self._token,
-            ))
-            if any(entry.path == key for entry in entries):
-                self._client.batch_bucket_files(self.bucket_id, delete=[key], token=self._token)
-
-        try:
-            await _run_sync(delete)
-        except EntryNotFoundError:
-            pass
-        except Exception as error:
-            raise StorageError(f"HF Bucket delete failed for {key!r}") from error
-
-    async def list(self, query: str = "") -> builtins.list[str]:
-        from huggingface_hub import BucketFile
-
-        prefix = _path(query, prefix=True)
-
-        def listing() -> builtins.list[Any]:
-            return [
-                entry for entry in self._client.list_bucket_tree(
-                    self.bucket_id, prefix=prefix or None, recursive=True, token=self._token,
-                )
-                if isinstance(entry, BucketFile) and entry.path.startswith(prefix)
-            ]
-
-        try:
-            files = await _run_sync(listing)
-        except Exception as error:
-            raise StorageError(f"HF Bucket listing failed for prefix {prefix!r}") from error
-        self._record_listing(files, prefix)
-        return sorted({entry.path for entry in files})
-
-    async def search(self, query: str) -> builtins.list[StorageSearchResult]:
-        return await self._search_strategy.search(self, query)
-
-    def namespace(self, prefix: str) -> _ScopedStorage:
-        return _ScopedStorage(self, prefix)
-
-
 class _ScopedStorage(_NamespacedStorage):
-    """Scoped storage wrapper for non-filesystem backends (``InMemoryStorage``, ``HuggingFaceBucketStorage``)."""
+    """Scoped storage wrapper for non-filesystem backends (``InMemoryStorage``)."""
 
     _namespaced = None
     _keyword_strategy = KeywordSearchStrategy()
@@ -535,21 +352,36 @@ def _user_scope(user_id: str) -> str:
     return f"panel/users/{hashlib.sha256(user_id.encode('utf-8')).hexdigest()}"
 
 
+def get_scoped_storage(scope: str) -> Storage:
+    """Return a root ``Storage`` isolated under ``scope`` without marking ``_NAMESPACED``."""
+    root = get_panel_storage()
+    if isinstance(root, _NotifyingLocalStorage):
+        scoped_dir = os.path.join(root.base_dir, *scope.split("/"))
+        return _NotifyingLocalStorage(
+            scoped_dir,
+            sandbox=root._sandbox,
+            search_strategy=root._search_strategy,
+            on_mutate=root._on_mutate,
+        )
+    if isinstance(root, LocalFileStorage):
+        scoped_dir = os.path.join(root.base_dir, *scope.split("/"))
+        return LocalFileStorage(
+            scoped_dir,
+            sandbox=root._sandbox,
+            search_strategy=root._search_strategy,
+        )
+    return _ScopedStorage(root, scope)
+
+
 def get_user_session_storage(user_id: str) -> Storage:
     """Return a user-isolated ``Storage`` for sessions, memory stores, and context offloading.
 
     When the root storage is a native ``LocalFileStorage`` (including ``HuggingFaceSyncedStorage``),
-    returns a real ``LocalFileStorage`` scoped to the user's subdirectory with ``_namespaced=None``
-    so ``FileMemoryStore``, ``SnapshotSessionManager``, and ``ContextOffloader`` each receive their
-    own native ``LocalFileStorage`` subdirectory and SQLite FTS5 BM25 index.
+    constructs a fresh user-rooted ``LocalFileStorage`` / ``_NotifyingLocalStorage`` sharing the
+    same ``Bm25SearchStrategy`` so ``FileMemoryStore``, ``SnapshotSessionManager``, and
+    ``ContextOffloader`` can each take their own native ``.namespace()`` subdirectory.
     """
-    root = get_panel_storage()
-    scope = _user_scope(user_id)
-    if isinstance(root, LocalFileStorage):
-        scoped = root.namespace(scope)
-        scoped._namespaced = None  # type: ignore[attr-defined]
-        return scoped
-    return _ScopedStorage(root, scope)
+    return get_scoped_storage(_user_scope(user_id))
 
 
 def thread_agent_id(user_id: str) -> str:

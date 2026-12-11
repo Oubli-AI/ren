@@ -292,11 +292,11 @@ into an AI Elements `ChainOfThought` block ("Memory" / "Task" / "Recalled";
 * `PANEL_STORAGE=huggingface` is the production authority: it **requires** `HF_TOKEN`
   and `HF_BUCKET_ID=namespace/bucket-name`, creates the private bucket on first use
   (`HfApi.create_bucket(exist_ok=True)`), and never falls back to memory; `main.py` warms
-  it in the lifespan so misconfiguration fails at boot. `HuggingFaceBucketStorage`
-  implements the native `Storage` Protocol with a pluggable `search_strategy`
-  (`write` indexes, `search` delegates; default `KeywordSearchStrategy`) and a bounded
-  read cache keyed by the bucket's `xet_hash` from the latest listing (own writes and
-  deletes invalidate immediately). Restart after changing storage environment settings.
+  it in the lifespan so misconfiguration fails at boot. `HuggingFaceSyncedStorage` pairs
+  Strands' native `LocalFileStorage` + SQLite FTS5 `Bm25SearchStrategy` on the hot path
+  (<1 ms local reads/writes/search) with durable `HfApi.sync_bucket` delta sync (initial
+  pull at startup, debounced background push after mutations, final flush at shutdown).
+  Restart after changing storage environment settings.
 * Session snapshots, runtime journals and cross-session memory are user-scoped.
 * Memory search is keyword-based over the scoped namespace, not vector search.
   Per-user append locks coordinate writers within one process only.
@@ -312,10 +312,10 @@ vendored Strands `@tool`:
 | Tool | Source | Purpose |
 | --- | --- | --- |
 | `mcp_client` | `strands_tools.mcp_client` | connect to MCP servers (stdio / streamable HTTP) and load their tools into the registry |
-| `editor` | `strands_tools.editor` | view/create/edit files on the host |
-| `shell` | `strands_tools.shell` | run shell commands on the host |
+| `read` / `write` / `edit` | `strands.vended_tools.{read,write,edit}` | view/create/edit files on the host |
+| `shell` | `strands.vended_tools.shell` | run shell commands on the host |
 | `environment` | `strands_tools.environment` | read/manage environment variables |
-| `http_request` | `strands_tools.http_request` | HTTP requests |
+| `http_request` | `strands.vended_tools.make_http_request` | HTTP requests (wired to the lifespan HTTP/2 pool when active) |
 | `load_tool` | `strands_tools.load_tool` | load a Python `@tool` module into `agent.tool_registry` at runtime |
 | `programmatic_tool_caller` | `strands_harness.tools.programmatic_tool_caller` | Monty sandboxed Python orchestrating the registered tools |
 | `subagent` | `strands.vended_tools.subagent.make_subagent` (`background=True`) | non-blocking background subagent (`spawn` / `status` / `steer` / `recover` / `cancel`) |
@@ -372,9 +372,9 @@ next attempt number (kept in `agent.state`). No automatic retry, replay or brows
 switching. The renderer detects this interrupt by `reason.browser` and offers
 **Continue** / **Cancel action**.
 
-The legacy `mcp_client` route still works for ad-hoc servers; composition installs
-the elicitation-capable `MCPClient` factory on the installed `strands_tools.mcp_client`
-module once (`accept_browser_elicitation`).
+The legacy `mcp_client` route still works for ad-hoc servers (`strands_tools.mcp_client` is
+never monkey-patched; browser servers use `browser_client_factory` with
+`elicitation_callback=accept_browser_elicitation`).
 
 ### Tool library and `tool_catalog`
 
@@ -404,16 +404,12 @@ conclusion. `ThinkToolsGuard` (native `BeforeToolCallEvent`) rewrites the call's
 reaches think through the same tool. Other providers render provider reasoning deltas
 (Gemini thoughts, xAI) in the same component.
 
-### Tool observation and tool repair (CAT-49 / CAT-50 / CAT-51)
+### Tool telemetry and tool repair (CAT-50 / CAT-51)
 
-`ToolObservation` (`core/tool_observation.py`, `AfterToolCallEvent`, order 300) records every
-tool call's outcome as a `ron.tool.outcome` span event and flags failures in
-`agent.state["panel.tool_failures"]`. Each outcome carries **provenance**: `implementation`
-(the registered tool's class), `wrapped` (Ron's facade chain through `.wrapped`) and `source`
-(`{path, sha256}` of the innermost implementation file; vendored paths are relative to
-`agent/tools/strands_tools`, stamped by `stamp_source` on catalog-loaded tools).
-`redact_outcome` is the only shape that leaves a session: tool name, argument keys/types,
-exception class/message, status, duration, provenance.
+Strands' native `ToolExecutor` records OpenTelemetry spans and `agent.event_loop_metrics.tool_metrics`
+for every tool call with zero custom observation hooks on the hot path. `core/tool_observation.py`
+provides lazy failure-only provenance/redaction helpers (`tool_source`, `redact_outcome`),
+`trace_attributes`, and the `setup_evals_exporter` flag for `tool_repair.py`.
 
 **Tool repair is per user.** The tenant is `user_id`; a repaired tool is a user-scoped revision
 in the user's storage namespace (`panel/users/<sha256(user_id)>/tool-repairs/<tool>/...`), never a

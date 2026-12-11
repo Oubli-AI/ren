@@ -146,58 +146,27 @@ def web_tools() -> list[AgentTool]:
     return tools
 
 
-_WEB_MCP_POOL_LOCK = threading.Lock()
-_WEB_MCP_POOL: dict[tuple[Any, ...], MCPClient] = {}
-_WEB_MCP_POOL_CONSUMER = "ron-web-pool"
-
-
-def _pooled_mcp_client(key: tuple[Any, ...], factory: Callable[[], MCPClient]) -> MCPClient:
-    """Return a process-pooled ``MCPClient`` kept warm via Strands' native consumer ref-counting.
-
-    The pool holds one consumer id (``_WEB_MCP_POOL_CONSUMER``) so individual agent cleanups
-    decrement only their own consumer without tearing down the remote MCP session. If a prior
-    startup failed (``_connection_failed``), the entry is replaced so transient outages recover.
-    """
-    with _WEB_MCP_POOL_LOCK:
-        client = _WEB_MCP_POOL.get(key)
-        if client is not None and not getattr(client, "_connection_failed", False):
-            client.add_consumer(_WEB_MCP_POOL_CONSUMER)
-            return client
-        if client is not None:
-            try:
-                client.remove_consumer(_WEB_MCP_POOL_CONSUMER)
-            except Exception:
-                pass
-        client = factory()
-        client.add_consumer(_WEB_MCP_POOL_CONSUMER)
-        _WEB_MCP_POOL[key] = client
-        return client
-
-
 def close_pooled_web_clients() -> None:
-    """Release the pool consumer on all hosted web ``MCPClient``s during server shutdown."""
-    with _WEB_MCP_POOL_LOCK:
-        clients = list(_WEB_MCP_POOL.values())
-        _WEB_MCP_POOL.clear()
-    for client in clients:
-        try:
-            client.remove_consumer(_WEB_MCP_POOL_CONSUMER)
-        except Exception:
-            pass
+    """Release the lifespan consumer on hosted web ``MCPClient``s during server shutdown."""
+    from agent.api.core.provider_clients import evict_mcp_clients
+
+    evict_mcp_clients(lambda key: bool(key) and key[0] in ("apify", "firecrawl"))
 
 
 def hosted_web_clients() -> list[MCPClient]:
-    """Apify's core tools (``APIFY_CORE_TOOLS``) and Firecrawl as pooled ``MCPClient``s.
+    """Apify's core tools (``APIFY_CORE_TOOLS``) and Firecrawl as lifespan-owned ``MCPClient``s.
 
-    Uses Strands' native ``auto_reconnect=True``, ``continue_on_error=True``, and consumer
-    ref-counting so every agent reuses the already-initialized remote MCP sessions and cached
-    tool lists instead of repeating remote ``initialize`` + ``tools/list`` handshakes per turn.
+    Uses Strands' native ``auto_reconnect=True``, ``continue_on_error=True``, and ``ToolProvider``
+    consumer ref-counting so every agent reuses the already-initialized remote MCP sessions and
+    cached tool lists instead of repeating remote ``initialize`` + ``tools/list`` handshakes.
     """
+    from agent.api.core.provider_clients import get_mcp_client
+
     clients: list[MCPClient] = []
     if app_config.APIFY_TOKEN and app_config.APIFY_MCP_URL:
         apify_url = str(app_config.APIFY_MCP_URL)
         apify_token = str(app_config.APIFY_TOKEN)
-        clients.append(_pooled_mcp_client(
+        clients.append(get_mcp_client(
             ("apify", apify_url, apify_token),
             lambda: MCPClient(
                 url=apify_url,
@@ -212,7 +181,7 @@ def hosted_web_clients() -> list[MCPClient]:
     if app_config.FIRECRAWL_MCP:
         fc_url = str(app_config.FIRECRAWL_MCP_URL)
         fc_dir = str(app_config.FIRECRAWL_OAUTH_DIR)
-        clients.append(_pooled_mcp_client(
+        clients.append(get_mcp_client(
             ("firecrawl", fc_url, fc_dir),
             lambda: MCPClient(
                 url=fc_url,

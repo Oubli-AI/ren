@@ -2,8 +2,8 @@
 
 Capabilities are read from the providers' own listings (served here by ``httpx.MockTransport`` with the shapes
 ``GET https://api.mistral.ai/v1/models`` and ``GET https://api.x.ai/v1/language-models`` returned live on
-2026-11-07). Model traffic goes through the real adapters and SDKs: ``RonMistralModel`` over the installed
-``mistralai`` client parsing SSE bytes, ``RonXAIModel`` into a real ``xai_sdk`` chat, ``RonGeminiModel`` into
+2026-11-07). Model traffic goes through the real native Strands adapters and SDKs: ``MistralModel`` over
+the installed ``mistralai`` client parsing SSE bytes, ``xAIModel`` into a real ``xai_sdk`` chat, ``GeminiModel`` into
 google-genai types. Media decoding uses the host's real ffmpeg (skipped when it is missing). Only network I/O is
 replaced: catalogue/model HTTP and the attachment/URL download.
 """
@@ -20,10 +20,11 @@ import httpx
 import pytest
 from strands import Agent, tool
 
+from strands.models.mistral import MistralModel
+
 from agent.api.core import config as app_config
 from agent.api.core import media_capabilities as caps
 from agent.api.core import media_understanding as media
-from agent.api.core.mistral_model import RonMistralModel
 from agent.tests.test_panel_tools import call_tool
 
 needs_ffmpeg = pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="ffmpeg is not installed")
@@ -88,13 +89,13 @@ def _serve_attachment(monkeypatch, data: bytes, media_type: str) -> list[tuple[A
 
 def test_mistral_and_xai_capabilities_come_from_their_model_listings(offline_catalogues):
     flash = caps.media_capability("mistral", "zai-glm-5-3-flash")
-    assert flash.inputs == {"image"} and flash.tool_result_images and flash.source == caps.MISTRAL_MODELS_URL
+    assert flash.inputs == {"image"} and not flash.tool_result_images and flash.source == caps.MISTRAL_MODELS_URL
     assert caps.media_capability("mistral", "zai-glm-5-3").inputs == frozenset()
     assert caps.media_capability("mistral", "mistral-medium-latest").image  # matched through `aliases`
     unlisted = caps.media_capability("mistral", "not-a-model")
     assert not unlisted.known and not unlisted.image
 
-    assert caps.media_capability("xai", "grok-4.7").tool_result_images
+    assert caps.media_capability("xai", "grok-4.7").image and not caps.media_capability("xai", "grok-4.7").tool_result_images
     assert caps.media_capability("xai", "grok-code-fast-1").image
     assert not caps.media_capability("xai", "grok-text").image
     # One listing per provider and process, authenticated with the provider key.
@@ -125,19 +126,20 @@ def test_a_failed_listing_is_unknown_and_read_again_next_time(monkeypatch):
 
     monkeypatch.setattr(caps, "HTTP_TRANSPORT", httpx.MockTransport(handler))
     assert not caps.media_capability("mistral", "zai-glm-5-3-flash").known
-    assert caps.cached_tool_result_images("mistral", "zai-glm-5-3-flash") is None
-    assert caps.media_capability("mistral", "zai-glm-5-3-flash").tool_result_images
-    assert caps.cached_tool_result_images("mistral", "zai-glm-5-3-flash") is True
+    assert caps.cached_tool_result_images("mistral", "zai-glm-5-3-flash") is False
+    assert caps.media_capability("mistral", "zai-glm-5-3-flash").image
+    assert caps.cached_tool_result_images("mistral", "zai-glm-5-3-flash") is False
 
 
 def test_media_tools_lets_a_seeing_lead_look_itself():
     def names(provider: str, model_id: str) -> list[str]:
         return [value.tool_name for value in media.media_tools(lambda: None, provider=provider, model_id=model_id)]
 
-    assert names("mistral", "zai-glm-5-3-flash") == ["view_media"]
-    assert names("xai", "grok-4.7") == ["view_media"]
+    assert names("mistral", "zai-glm-5-3-flash") == ["understand_media"]
+    assert names("xai", "grok-4.7") == ["understand_media"]
     assert names("gemini", "gemini-4-hydrogen") == ["view_media"]
     assert names("gemini", "gemini-3.8-flash") == ["view_media"]
+    assert names("anthropic", "claude-sonnet-5") == ["view_media"]
     assert names("mistral", "zai-glm-5-3") == ["understand_media"]
     assert names("gemini", "gemini-2.5-pro") == ["understand_media"]
     assert names("perplexity", "openai/gpt-6.1-sol") == ["understand_media"]
@@ -166,9 +168,9 @@ class MistralWire:
         body = self.bodies.pop(0) if self.bodies else _chunk({"content": "Done."}, "stop")
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=(body + "data: [DONE]\n\n").encode())
 
-    def model(self, model_id: str) -> RonMistralModel:
+    def model(self, model_id: str) -> MistralModel:
         client = httpx.AsyncClient(transport=httpx.MockTransport(self.handler))
-        return RonMistralModel(model_id=model_id, client_args={"api_key": "offline", "async_client": client})
+        return MistralModel(model_id=model_id, client_args={"api_key": "offline", "async_client": client})
 
 
 def _tool_call(name: str, arguments: dict[str, Any]) -> str:
@@ -178,27 +180,7 @@ def _tool_call(name: str, arguments: dict[str, Any]) -> str:
 
 
 @needs_ffmpeg
-def test_a_seeing_mistral_lead_reads_the_image_in_its_own_tool_message(monkeypatch, png):
-    calls = _serve_attachment(monkeypatch, png, "image/png")
-    wire = MistralWire(_tool_call("view_media", {"source": ATTACHMENT}), _chunk({"content": "A red rectangle."}, "stop"))
-    identity = object()
-    agent = Agent(model=wire.model("zai-glm-5-3-flash"), tools=media.media_tools(lambda: identity, provider="mistral",
-                  model_id="zai-glm-5-3-flash"), callback_handler=None, load_tools_from_directory=False)
-
-    result = asyncio.run(agent.invoke_async("What does the screenshot show?"))
-
-    assert str(result).strip() == "A red rectangle." and calls == [(identity, ATTACHMENT)]
-    stored = next(block["toolResult"] for message in agent.messages for block in message["content"] if "toolResult" in block)
-    assert stored["status"] == "success" and stored["content"][1] == {"image": {"format": "png", "source": {"bytes": png}}}
-    tool_message = next(message for message in wire.requests[1]["messages"] if message["role"] == "tool")
-    header, image = tool_message["content"]
-    assert header["type"] == "text" and json.loads(header["text"])["images"] == ["image"]
-    assert image == {"type": "image_url", "image_url": "data:image/png;base64," + base64.b64encode(png).decode()}
-    assert len(wire.requests) == 2  # no second model looked at it
-
-
-@needs_ffmpeg
-def test_a_blind_mistral_lead_never_receives_images(png):
+def test_native_mistral_model_sends_user_images_and_text_tool_messages(png):
     @tool
     def screenshot() -> dict[str, Any]:
         """A browser screenshot."""
@@ -209,31 +191,24 @@ def test_a_blind_mistral_lead_never_receives_images(png):
     asyncio.run(agent.invoke_async("look"))
 
     tool_message = next(message for message in wire.requests[1]["messages"] if message["role"] == "tool")
-    assert tool_message["content"] == "page"  # zai-glm-5-3 answers 400 "Image input is not enabled" to image chunks
+    assert tool_message["content"] == "page"
 
 
 @needs_ffmpeg
-def test_an_xai_lead_gets_tool_result_images_as_the_next_user_message(png):
+def test_native_xai_model_formats_user_image_blocks(png):
     from xai_sdk import Client
     from xai_sdk.proto import chat_pb2
+    from strands_xai import xAIModel
 
-    from agent.api.core.xai_model import RonXAIModel
-
-    caps.media_capability("xai", "grok-4.7")  # the adapter reads the listing the panel already loaded
-    model = RonXAIModel(client_args={"api_key": "offline"}, model_id="grok-4.7")
+    model = xAIModel(client_args={"api_key": "offline"}, model_id="grok-4.7")
     chat = Client(api_key="offline").chat.create(model="grok-4.7")
     messages = [
-        {"role": "user", "content": [{"text": "Look at it"}]},
-        {"role": "assistant", "content": [{"toolUse": {"toolUseId": "call-1", "name": "view_media", "input": {"source": ATTACHMENT}}}]},
-        {"role": "user", "content": [{"toolResult": {"toolUseId": "call-1", "status": "success", "content": [
-            {"text": "{\"images\": [\"image\"]}"}, {"image": {"format": "png", "source": {"bytes": png}}}]}}]},
+        {"role": "user", "content": [{"text": "Look at it"}, {"image": {"format": "png", "source": {"bytes": png}}}]},
     ]
     model._append_messages_to_chat(chat, messages)
-
-    tool_message, user_message = chat.messages[-2:]
-    assert tool_message.role == chat_pb2.ROLE_TOOL and "1 image(s) from this tool result follow" in tool_message.content[0].text
+    user_message = chat.messages[-1]
     assert user_message.role == chat_pb2.ROLE_USER
-    assert user_message.content[0].image_url.image_url == "data:image/png;base64," + base64.b64encode(png).decode()
+    assert user_message.content[1].image_url.image_url == "data:image/png;base64," + base64.b64encode(png).decode()
 
 
 @needs_ffmpeg

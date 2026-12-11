@@ -1,4 +1,4 @@
-"""Native provider request ordering with separate runtime context messages."""
+"""Native Mistral and Responses provider request formatting via plain Strands SDK models."""
 
 import copy
 
@@ -16,15 +16,13 @@ from agent.api.core.panel_agent import build_model
 def test_tool_results_precede_injected_user_text(monkeypatch, tool_count, inline_context, context):
     monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "offline-test-key")
     monkeypatch.setenv("MISTRAL_API_KEY", "offline-test-key")
-    model = build_model("mistral", "mistral-vibe-cli-latest", "high")
+    model = build_model("mistral", "mistral-vibe-cli-latest")
     ids = [f"call0000{i}" for i in range(tool_count)]
     tool_result_blocks = [
         {"toolResult": {"toolUseId": id, "status": "success", "content": [{"text": "done"}]}}
         for id in ids
     ]
     if context and inline_context:
-        # SDK dynamic_trailing_blocks (ContextInjector, memory injection) appends text to the trailing
-        # user toolResult message itself rather than creating a second user message.
         trailing = [{"role": "user", "content": [*tool_result_blocks, {"text": context}]}]
     else:
         trailing = [
@@ -40,7 +38,7 @@ def test_tool_results_precede_injected_user_text(monkeypatch, tool_count, inline
         *trailing,
     ]
     original = copy.deepcopy(messages)
-    assert isinstance(model, MistralModel)  # RonMistralModel subclass keeps the vended formatter
+    assert type(model) is MistralModel
     request = model.format_request(messages, system_prompt="Be helpful")
     formatted = request["messages"]
     assert [message["role"] for message in formatted] == [
@@ -82,8 +80,6 @@ def test_responses_function_outputs_precede_injected_context(monkeypatch, provid
     ]
     assert messages == original
 
-# --- reasoning_effort + thinking chunks (agent.api.core.mistral_model) -------------------
-
 
 class _Chunk:
     def __init__(self, **kw):
@@ -110,8 +106,6 @@ class _FakeStream:
 
 
 class _FakeClient:
-    """Stands in for ``mistralai.client.Mistral`` inside ``RonMistralModel._client``."""
-
     captured: dict = {}
     events: list = []
 
@@ -130,23 +124,11 @@ class _FakeClient:
         return _FakeStream(_FakeClient.events)
 
 
-def test_reasoning_effort_rides_on_the_chat_completion_request(monkeypatch):
-    monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "offline-test-key")
-    monkeypatch.setenv("MISTRAL_API_KEY", "offline-test-key")
-    model = build_model("mistral", "mistral-small-latest", "high")
-    request = model.format_request([{"role": "user", "content": [{"text": "hi"}]}])
-    assert request["reasoning_effort"] == "high"
-    assert "reasoning_effort" not in build_model("mistral", "mistral-small-latest").format_request(
-        [{"role": "user", "content": [{"text": "hi"}]}]
-    )
-
-
 def test_stored_reasoning_is_replayed_as_thinking_chunks(monkeypatch):
-    # https://docs.mistral.ai/studio/conversations/reasoning: replay the full assistant
-    # message including ThinkChunk; dropping it degrades the next turn.
     monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "offline-test-key")
     monkeypatch.setenv("MISTRAL_API_KEY", "offline-test-key")
-    model = build_model("mistral", "mistral-medium-3-5", "high")
+    model = build_model("mistral", "mistral-medium-3-5")
+    assert type(model) is MistralModel
     request = model.format_request([
         {"role": "user", "content": [{"text": "17*23?"}]},
         {"role": "assistant", "content": [
@@ -165,10 +147,11 @@ def test_stored_reasoning_is_replayed_as_thinking_chunks(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_think_chunks_stream_as_reasoning_content(monkeypatch):
+async def test_native_mistral_model_streams_think_chunks_as_reasoning_content(monkeypatch):
+    import strands.models.mistral as strands_mistral
+
     monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "offline-test-key")
     monkeypatch.setenv("MISTRAL_API_KEY", "offline-test-key")
-    from agent.api.core import mistral_model
 
     think = _Chunk(type="thinking", thinking=[_Chunk(type="text", text="let me think")])
     text_chunk = _Chunk(type="text", text="The answer")
@@ -179,12 +162,12 @@ async def test_think_chunks_stream_as_reasoning_content(monkeypatch):
         _event(content=" is 391."),
         _event(finish_reason="stop", usage=usage),
     ]
-    monkeypatch.setattr(mistral_model, "Mistral", _FakeClient)
+    monkeypatch.setattr(strands_mistral, "Mistral", _FakeClient)
 
-    model = build_model("mistral", "mistral-small-latest", "high")
+    model = build_model("mistral", "mistral-small-latest")
+    assert type(model) is MistralModel
     events = [e async for e in model.stream([{"role": "user", "content": [{"text": "17*23?"}]}])]
 
-    assert _FakeClient.captured["request"]["reasoning_effort"] == "high"
     reasoning = "".join(
         e["contentBlockDelta"]["delta"]["reasoningContent"]["text"]
         for e in events if "contentBlockDelta" in e and "reasoningContent" in e["contentBlockDelta"]["delta"]
@@ -195,8 +178,5 @@ async def test_think_chunks_stream_as_reasoning_content(monkeypatch):
     )
     assert reasoning == "let me think"
     assert text == "The answer is 391."
-    # one reasoning block, then one text block, each opened and closed
-    assert sum(1 for e in events if "contentBlockStart" in e) == 2
-    assert sum(1 for e in events if "contentBlockStop" in e) == 2
     assert events[-2] == {"messageStop": {"stopReason": "end_turn"}}
     assert events[-1]["metadata"]["usage"]["totalTokens"] == 8

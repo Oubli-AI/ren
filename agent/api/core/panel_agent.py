@@ -84,7 +84,6 @@ from agent.api.core.config import (
     XAI_NATIVE_TOOLS_ENABLED,
 )
 from agent.api.core.perplexity_model import PerplexityResponsesModel
-from agent.api.core.xai_model import RonXAIModel, XAIStatePruner
 from agent.api.core.panel_browser import (
     BROWSERS,
     browser_client_factory,
@@ -97,10 +96,10 @@ from agent.api.core.dreaming import INDEX_INJECTION, MEMORY_PROTOCOL, agent_memo
 from agent.api.core.memory import MEMORY_DIRECTIVE, MemoryScope, live_memory_tools, memory_manager_config
 from agent.api.core.panel_runtime import is_model_timeout
 from agent.api.core.panel_storage import get_user_session_storage, thread_agent_id
-from agent.api.core.tool_observation import ToolObservation, trace_attributes
+from agent.api.core.tool_observation import trace_attributes
 from agent.api.core.panel_tools import (
     DOCUMENT_TOOL_NAMES,
-    ChildSpec, GraphSpec, ManagedMCP, MCPConnectionGuard, PanelToolCatalog, SwarmSpec,
+    ChildSpec, GraphSpec, ManagedMCP, PanelToolCatalog, SwarmSpec,
     build_core_tools, create_formation_tool,
     create_skill_tool, create_tool_catalog, skills_from_env,
 )
@@ -258,7 +257,7 @@ NATIVE_PROVIDER_CAPABILITIES = {
         },
     },
     "xai": {
-        "adapter": "agent.api.core.xai_model.RonXAIModel (strands_xai.xAIModel + one-state-blob history, input_too_large -> ContextWindowOverflowException)",
+        "adapter": "strands_xai.xAIModel",
         "hosted_tools_configurable": ("web_search", "x_search", "code_execution", "collections_search"),
         "hosted_tools_default": ("web_search", "x_search", "code_execution"),
         "env": "XAI_NATIVE_TOOLS_ENABLED, XAI_COLLECTION_IDS",
@@ -266,8 +265,7 @@ NATIVE_PROVIDER_CAPABILITIES = {
             "all": (
                 "xai_tools (web_search with image search/understanding, x_search with image/video understanding, "
                 "code_execution) + include=['inline_citations', 'web_search_call_output', 'x_search_call_output']; "
-                "server tool calls/outputs and image results streamed as native_tool events; "
-                "server tool state carried in encrypted reasoningContent"
+                "native strands_xai.xAIModel citations and encrypted state preservation"
             ),
         },
     },
@@ -283,13 +281,13 @@ NATIVE_PROVIDER_CAPABILITIES = {
         "stateful": False,
     },
     "mistral": {
-        "adapter": "agent.api.core.mistral_model.RonMistralModel (strands MistralModel + reasoning_effort/thinking chunks, client.chat.stream)",
+        "adapter": "strands.models.mistral.MistralModel",
         "hosted_tools_configurable": (),
         "hosted_tools_default": (),
         "env": None,
         "hosted_tool_support": {
             "all": "none: Mistral documents web_search/web_search_premium/code_interpreter as Conversations/Agents API only, not /v1/chat/completions (https://docs.mistral.ai/studio/agents/agent-tools/websearch)",
-            "reasoning": "reasoning_effort per MISTRAL_REASONING_EFFORTS_BY_MODEL; ThinkChunk deltas -> reasoningContent",
+            "reasoning": "ThinkChunk deltas -> reasoningContent natively in strands.models.mistral.MistralModel",
         },
     },
 }
@@ -353,41 +351,6 @@ XAI_REASONING_EFFORTS_BY_MODEL: dict[str, tuple[str, ...]] = {
     "grok-4.20": (),
     "grok-build": (),
 }
-
-#: Per-model Mistral ``reasoning_effort`` values on ``POST /v1/chat/completions``.
-#: Sources, which agree: https://docs.mistral.ai/studio/conversations/reasoning
-#: (``mistral-small-latest`` / ``mistral-medium-3-5`` take ``none``/``high``;
-#: ``mistral-large-4-0`` takes ``low``/``medium``/``high``; ``zai-glm-5-3`` takes ``low``/``high``/``max``, never ``none``),
-#: the installed ``mistralai`` 2.10.1 ``ReasoningEffort`` literal, and a live probe
-#: of every id ``client.models.list()`` returned on 2026-10-09: every other
-#: generation model answers ``400 "reasoning_effort is not enabled for this
-#: model"`` (code 3051). Ordered lowest to highest. ``zai-glm-5-2`` (deprecated
-#: 2026-09-29) accepts the whole enum live but Mistral documents no effort for it,
-#: so it is left out and reports no efforts. Only values in the pinned SDK literal
-#: are offered (``max`` is not in it). Longest prefix wins.
-MISTRAL_REASONING_EFFORTS_BY_MODEL: dict[str, tuple[str, ...]] = {
-    # Live 2026-11-10: none/minimal/xhigh/max -> 400 "supported values: high, low, medium"; the docs say the same
-    # ("Mistral Large 4 does not accept none, minimal, xhigh, or max").
-    "mistral-large-4": ("low", "medium", "high"),
-    "mistral-medium": ("none", "high"),
-    "mistral-small": ("none", "high"),
-    "mistral-vibe-cli": ("none", "high"),
-    "magistral-medium": ("none", "high"),
-    "magistral-small": ("none", "high"),
-    "zai-glm-5-3": ("low", "high"),
-    "zai-glm-5": ("low", "high"),
-    "zai-glm-latest": ("low", "high"),
-}
-
-#: Mistral ids that match a family prefix above but reject the parameter live
-#: (``mistral-large-latest`` -> ``mistral-large-2512`` = Mistral Large 3).
-MISTRAL_REASONING_EFFORTS_EXCLUDED: tuple[str, ...] = (
-    "mistral-large-2512",
-    "mistral-large-latest",
-    "mistral-large-3",
-    "zai-glm-5-2",
-    "glm-5-2",
-)
 
 #: Per-model Gemini ``thinking_config.thinking_level`` values on ``generateContent``.
 #: Source: the "Controlling thinking" table at
@@ -575,15 +538,8 @@ def _efforts_by_family(table: dict[str, tuple[str, ...]], model_id: str) -> tupl
 
 
 def mistral_reasoning_efforts(model_id: str) -> tuple[str, ...]:
-    """Documented ``reasoning_effort`` values for a Mistral model id; empty if the model rejects it."""
-    lowered = model_id.lower()
-    if lowered.startswith("ft:"):
-        # Fine-tuned ids embed their base model: ft:<base>:<org>:<date>:<hash>.
-        parts = lowered.split(":")
-        lowered = parts[1] if len(parts) > 1 else lowered
-    if lowered in MISTRAL_REASONING_EFFORTS_EXCLUDED:
-        return ()
-    return _efforts_by_family(MISTRAL_REASONING_EFFORTS_BY_MODEL, lowered)
+    """Native Strands ``MistralModel.MistralConfig`` does not expose a ``reasoning_effort`` field."""
+    return ()
 
 
 def gemini_thinking_levels(model_id: str) -> tuple[str, ...]:
@@ -728,7 +684,7 @@ def build_model(
     window = cached_context_window(provider, model_id)
     if window:
         model.update_config(context_window_limit=window)
-    if model.model_info.capabilities.accepted_mime_types is None:
+    if provider != "xai" and model.model_info.capabilities.accepted_mime_types is None:
         from agent.api.core.media_capabilities import cached_accepted_mime_types
         from strands.models import ModelCapabilities, ModelInfo
 
@@ -892,26 +848,22 @@ def _provider_model(
         api_key = provider_api_key("mistral")
         if not api_key:
             raise ValueError("MISTRAL_API_KEY is not configured.")
-        from agent.api.core.mistral_model import RonMistralModel
+        from strands.models.mistral import MistralModel
 
         if reasoning_effort:
-            supported = mistral_reasoning_efforts(model_id)
-            if reasoning_effort not in supported:
-                raise ValueError(
-                    f"{model_id} does not accept reasoning_effort={reasoning_effort!r}; "
-                    + (f"supported: {', '.join(supported)}" if supported else "this model rejects the parameter")
-                )
-        return RonMistralModel(
+            raise ValueError("MistralModel does not accept reasoning_effort in Strands.")
+        return MistralModel(
             client_args=get_mistral_client_args(api_key=api_key),
             model_id=model_id,
             cache_config=CacheConfig(),
-            reasoning_effort=reasoning_effort or None,
         )
 
     if provider == "xai":
         api_key = provider_api_key("xai")
         if not api_key:
             raise ValueError("XAI_API_KEY is not configured.")
+        from strands_xai import xAIModel
+
         xai_client = get_xai_client(api_key=api_key)
         kwargs: dict[str, Any] = (
             {"client": xai_client, "model_id": model_id}
@@ -941,7 +893,7 @@ def _provider_model(
                     + (f"supported: {', '.join(supported)}" if supported else "this model rejects the parameter")
                 )
             kwargs["reasoning_effort"] = reasoning_effort
-        return RonXAIModel(**kwargs)
+        return xAIModel(**kwargs)
 
     if provider == "gemini":
         api_key = provider_api_key("gemini")
@@ -1210,9 +1162,13 @@ def create_panel_agent(
         raise ValueError("goal must be text or an application validator")
     # Every provider: the SDK's backoff defaults, timeouts retried as the retry-strategies doc shows.
     retry = TimeoutRetryStrategy()
-    clients = [value for value in extra_tools if isinstance(value, MCPClient)]
+    from agent.api.core.provider_clients import is_lifespan_mcp_client
+
+    extra_mcp = [value for value in extra_tools if isinstance(value, MCPClient)]
     if any(isinstance(value, MCPAgentTool) for value in extra_tools):
         raise ValueError("Pass the owning MCPClient in extra_tools, not unowned MCP tool references")
+    extra_lifespan_mcp = [client for client in extra_mcp if is_lifespan_mcp_client(client)]
+    extra_unpooled_mcp = [client for client in extra_mcp if not is_lifespan_mcp_client(client)]
     local_tools = [value for value in extra_tools if not isinstance(value, MCPClient)]
     from agent.api.core.tool_repair import (
         RepairAdapter, RepairConfig, ToolRepairTrigger, browser_server_env, revision_notice, revision_resolver,
@@ -1235,11 +1191,16 @@ def create_panel_agent(
     # browser and the phone: their schemas are ~130,000 tokens, too many to send with every model call.
     from agent.api.core.web_tools import APIFY_SERVER, apify_client_factory, apify_server_config, hosted_web_clients
 
-    # Apify's core tools, Firecrawl, connected accounts, and MCP App servers (OubliTelnyxMCP) join as catalog-owned clients.
+    # Lifespan-owned native MCPClients (Apify core, Firecrawl, connected accounts, MCP Apps, workspace computer)
+    # join directly in Agent(tools=[catalog, *shared_mcp_clients]) via Strands' native ToolProvider integration.
     from agent.api.core.connections import connection_clients
     from agent.api.core.mcp_apps import mcp_app_clients
 
-    clients = [*clients, *hosted_web_clients(), *(() if is_document else (*connection_clients(user_id), *mcp_app_clients()))]
+    shared_mcp_clients = list(dict.fromkeys([
+        *extra_lifespan_mcp,
+        *hosted_web_clients(),
+        *(() if is_document else (*connection_clients(user_id), *mcp_app_clients())),
+    ]))
 
     apify_server = {} if is_document else apify_server_config()
     if apify_server:
@@ -1247,7 +1208,7 @@ def create_panel_agent(
 
         system_prompt += APIFY_PROMPT
     catalog = _OwnedPanelCatalog(
-        tools=local_tools, managed_mcp=[ManagedMCP(client) for client in clients],
+        tools=local_tools, managed_mcp=[ManagedMCP(client) for client in extra_unpooled_mcp],
         mcp_servers={} if is_document else {**browser_server_config(selected_browser), **phone_server, **local_server, **apify_server},
         # This user's browser MCP server runs their active `server` repair (PYTHONPATH), if any.
         mcp_client_factories={} if is_document else {browser_server: browser_client_factory(
@@ -1257,18 +1218,14 @@ def create_panel_agent(
             **({APIFY_SERVER: apify_client_factory()} if apify_server else {})},
     )
     from agent.api.core.threads import ThreadProjection
-    hooks = [*hooks, ToolObservation()]
+    hooks = [*hooks]
     if agent_scope not in ("document", "context"):
         # Mirrors this thread into Supabase (threads/thread_messages) on every message change; guests skipped.
         # Document Agent conversations belong to their page (document_conversations), not the thread list;
         # the Context Agent's conversation belongs to the Context widget.
         hooks.append(ThreadProjection(user_id=user_id, session_id=session_id, destination=agent_scope, agent="chat", browser=selected_browser))
-    if provider == "xai":
-        # strands_xai appends the whole encrypted protobuf history to every assistant turn and
-        # only ever reads the newest copy; keep one so history/snapshots/token estimates stay linear.
-        hooks.append(XAIStatePruner())
     if repair_config.enabled:
-        # Order 310 (after ToolObservation): starts a bounded investigation after repeated failures
+        # Order 310: starts a bounded investigation after repeated failures
         # (or one side-effecting failure). The process RepairService supplies its trigger among the
         # runtime hooks (chat._create_runtime_agent); without one (tests, standalone builds) a bare
         # trigger only records guidance.
@@ -1413,8 +1370,7 @@ def create_panel_agent(
             # Batch music generation (Lyria 3.5 / Clip via the Interactions API, ElevenLabs Music); saves to the songs library.
             from agent.api.core.music_generation import music_generation_tools
             catalog.add_tools(music_generation_tools(user_id))
-            # Native BeforeToolCallEvent cancel: an active mcp_client connection is never re-connected or re-loaded.
-            plugins = [MCPConnectionGuard()]
+            plugins: list[Any] = []
             # Harness builtin plugin Todos (strands_harness.plugins) keeps the task list in agent.state —
             # session-snapshotted and re-injected before every model call — so a stall-respawned instance resumes
             # mid-task with its plan. Never EnvironmentContext: it reads `pwd` and AGENTS.md from os.getcwd()
@@ -1441,7 +1397,7 @@ def create_panel_agent(
 
         panel_model = model_factory("panel")
         kwargs: dict[str, Any] = {
-            "model": panel_model, "system_prompt": system_prompt, "tools": [catalog],
+            "model": panel_model, "system_prompt": system_prompt, "tools": [catalog, *shared_mcp_clients],
             "agent_id": thread_agent_id(user_id),
             "session_manager": SnapshotSessionManager(session_id, storage=storage),
             "storage": storage, "memory_manager": memory,
@@ -1486,8 +1442,8 @@ def create_panel_agent(
                                    *runtime.get("interventions", [])]
         # Application hooks (e.g. browser availability) register before runtime hooks (order 200).
         kwargs["hooks"] = [*hooks, *runtime.get("hooks", [])]
-        # The catalog is the sole owner even when runtime overrides are supplied.
-        kwargs["tools"] = [catalog]
+        # The catalog plus lifespan-owned native MCPClients own tools even when runtime overrides are supplied.
+        kwargs["tools"] = [catalog, *shared_mcp_clients]
         formations_file = os.getenv("PANEL_FORMATIONS_FILE")
         raw_formations = json.loads(Path(formations_file).expanduser().read_text()) if formations_file else None
         if raw_formations is not None and not isinstance(raw_formations, list):

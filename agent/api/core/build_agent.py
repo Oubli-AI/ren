@@ -101,7 +101,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
     from agent.api.core.panel_storage import get_user_session_storage
     from agent.api.core.panel_tools import installed_http_request
     from agent.api.core.threads import ThreadProjection
-    from agent.api.core.tool_observation import ToolObservation, trace_attributes
+    from agent.api.core.tool_observation import trace_attributes
 
     options = dict(options or {})
     context = options.get("context", "auto")
@@ -161,8 +161,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
         **context_kwargs,
         **agent_kwargs,
     )
-    for hook in (ToolObservation(),
-                 ThreadProjection(user_id=user_id, session_id=session_id, destination="build", agent="chat",
+    for hook in (ThreadProjection(user_id=user_id, session_id=session_id, destination="build", agent="chat",
                                   browser=browser),
                  *hooks):
         agent.hooks.add_hook(hook)

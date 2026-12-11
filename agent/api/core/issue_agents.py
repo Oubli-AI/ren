@@ -340,8 +340,7 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
     from agent.api.core.panel_tools import installed_http_request
     from agent.api.core.render_ui_tool import render_ui_tools
     from agent.api.core.teaching import create_learned_skill_tools, get_teaching_service
-    from agent.api.core.tool_observation import ToolObservation, trace_attributes
-    from agent.api.core.xai_model import XAIStatePruner
+    from agent.api.core.tool_observation import trace_attributes
 
     options = dict(options or {})
     context = options.get("context", "auto")
@@ -369,8 +368,6 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
     from agent.api.core.mcp_apps import mcp_app_clients
 
     issue_hooks: list[HookProvider] = [
-        ToolObservation(),
-        *([XAIStatePruner()] if provider == "xai" else []),
         *(agent_kwargs.pop("hooks", None) or []),
     ]
     instructions = issue_agent_prompt(issue) + ISSUE_CHAT_ADDENDUM + MEMORY_PROTOCOL

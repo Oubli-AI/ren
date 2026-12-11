@@ -147,29 +147,31 @@ async def public_address(url: str) -> tuple[str, str]:
 async def fetch_html(url: str) -> tuple[bytes, str]:
     """The page's bytes and its final URL. Pins each connection to the validated address (including
     every redirect), retaining hostname TLS verification. Environment proxies are disabled."""
-    async with httpx.AsyncClient(timeout=None, trust_env=False, follow_redirects=False) as client:
-        for _ in range(6):
-            hostname, address = await public_address(url)
-            target = httpx.URL(url).copy_with(host=address)
-            headers = {**BROWSER_HEADERS, "Host": hostname}
-            async with client.stream(
-                "GET", target, headers=headers, extensions={"sni_hostname": hostname}
-            ) as response:
-                if response.is_redirect:
-                    next_url = urljoin(url, response.headers.get("location", ""))
-                    url = _upgrade_http_to_https(next_url)
-                    continue
-                response.raise_for_status()
-                content_type = response.headers.get("content-type", "").lower()
-                if "html" not in content_type and "xhtml" not in content_type:
-                    raise NonRetryableSourceError("Source is not an HTML article")
-                body = bytearray()
-                async for chunk in response.aiter_bytes():
-                    body.extend(chunk)
-                    if len(body) > MAX_BYTES:
-                        raise NonRetryableSourceError("Source exceeds reader size limit")
-                return bytes(body), url
-        raise NonRetryableSourceError("Too many source redirects")
+    from agent.api.core.provider_clients import shared_ssrf_http_client
+
+    client = shared_ssrf_http_client()
+    for _ in range(6):
+        hostname, address = await public_address(url)
+        target = httpx.URL(url).copy_with(host=address)
+        headers = {**BROWSER_HEADERS, "Host": hostname}
+        async with client.stream(
+            "GET", target, headers=headers, extensions={"sni_hostname": hostname}, timeout=None
+        ) as response:
+            if response.is_redirect:
+                next_url = urljoin(url, response.headers.get("location", ""))
+                url = _upgrade_http_to_https(next_url)
+                continue
+            response.raise_for_status()
+            content_type = response.headers.get("content-type", "").lower()
+            if "html" not in content_type and "xhtml" not in content_type:
+                raise NonRetryableSourceError("Source is not an HTML article")
+            body = bytearray()
+            async for chunk in response.aiter_bytes():
+                body.extend(chunk)
+                if len(body) > MAX_BYTES:
+                    raise NonRetryableSourceError("Source exceeds reader size limit")
+            return bytes(body), url
+    raise NonRetryableSourceError("Too many source redirects")
 
 
 def _https_url(value: str | None, base: str) -> str | None:

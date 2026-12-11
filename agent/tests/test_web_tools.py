@@ -153,6 +153,8 @@ def test_compression_starts_at_the_token_budget_on_large_windows(monkeypatch: py
 
 
 def test_hosted_web_clients_are_pooled_and_released_on_shutdown(keys: pytest.MonkeyPatch) -> None:
+    from agent.api.core import provider_clients
+
     keys.setattr(app_config, "APIFY_TOKEN", "apify-pool-token")
     keys.setattr(app_config, "APIFY_MCP_URL", "https://mcp.apify.invalid")
     web.close_pooled_web_clients()
@@ -160,16 +162,18 @@ def test_hosted_web_clients_are_pooled_and_released_on_shutdown(keys: pytest.Mon
         [first] = web.hosted_web_clients()
         [second] = web.hosted_web_clients()
         assert first is second
-        assert web._WEB_MCP_POOL_CONSUMER in first._consumers
+        assert provider_clients.is_lifespan_mcp_client(first)
+        assert provider_clients.LIFESPAN_MCP_CONSUMER in first._consumers
         # Removing an individual agent's consumer must not tear down the pooled client.
         first.add_consumer("agent-1")
         first.remove_consumer("agent-1")
-        assert web._WEB_MCP_POOL_CONSUMER in first._consumers
+        assert provider_clients.LIFESPAN_MCP_CONSUMER in first._consumers
         # If startup failed once, the next call replaces the dead entry so outages recover.
         first._connection_failed = True
+        assert first.connection_failed is True
         [recovered] = web.hosted_web_clients()
         assert recovered is not first
-        assert web._WEB_MCP_POOL_CONSUMER in recovered._consumers
+        assert provider_clients.LIFESPAN_MCP_CONSUMER in recovered._consumers
     finally:
         web.close_pooled_web_clients()
-    assert web._WEB_MCP_POOL == {}
+    assert not provider_clients.is_lifespan_mcp_client(recovered)

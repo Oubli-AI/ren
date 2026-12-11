@@ -54,8 +54,8 @@ from agent.api.core.panel_tools import (
     skills_from_env,
 )
 
-#: Installed ``strands_tools`` host tools the text agent also registers (``mcp_client`` excluded).
-LIVE_HOST_TOOLS = ("editor", "shell", "environment", "http_request")
+#: Native Strands vended + installed host tools the text agent also registers (``mcp_client`` excluded).
+LIVE_HOST_TOOLS = ("read", "write", "edit", "shell", "environment", "http_request")
 
 def live_system_prompt(browser: str) -> str:
     """The text agent's full prompt for ``browser`` plus the Live deltas (``chat.live_system_prompt``).
@@ -81,13 +81,20 @@ def live_host_tools(tools_dir: Path) -> list[AgentTool]:
     ``@tool(name=...)`` over the original function, which ``DecoratedFunctionTool`` exposes
     as ``__wrapped__``.
     """
+    from strands.vended_tools import edit, read, shell, write
+    from agent.api.core.panel_tools import installed_http_request
+
+    vended_host: dict[str, AgentTool] = {
+        "read": read,
+        "write": write,
+        "edit": edit,
+        "shell": shell,
+        "http_request": installed_http_request(),
+    }
     tools: list[AgentTool] = []
     for name in LIVE_HOST_TOOLS:
-        if name == "http_request":
-            # Strands' vended http_request, as every agent here has it.
-            from agent.api.core.panel_tools import installed_http_request
-
-            tools.append(installed_http_request())
+        if name in vended_host:
+            tools.append(vended_host[name])
             continue
         module = importlib.import_module(f"strands_tools.{name}")
         loaded = [value for value in load_tools_from_module(module, name) if value.tool_name == name]
@@ -226,15 +233,12 @@ def create_live_agent(
 
         service = repair_service()
         if service is not None and service.config.enabled:
-            from agent.api.core.tool_observation import ToolObservation
-
-            hooks.extend([
-                ToolObservation(),
+            hooks.append(
                 service.trigger(
                     browser=browser, user_id=user_id, session_id=session_id,
                     provider="gemini", model_id=config.GEMINI_DEFAULT_MODEL,
-                ),
-            ])
+                )
+            )
     else:
         session_kwargs = {"agent_id": live_id}
     if hooks:

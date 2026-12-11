@@ -246,7 +246,7 @@ def test_message_foreground_progress_results_and_reload(offline, background):
             assert script.executions == ["payload"]
             names = {spec["name"] for spec in agent.model.calls[0]["tools"]}
             assert {"offline_shell", "ask_user", "load_tool", "subagent", "add_memory", "search_memory",
-                    "tool_catalog", "mcp_client", "editor", "shell", "environment", "http_request",
+                    "tool_catalog", "mcp_client", "read", "write", "edit", "shell", "environment", "http_request",
                     "perplexity_search"} <= names
             assert "think" not in names and "review" not in names  # think is Perplexity-only
             assert "https://offline.invalid/first" in json.dumps(agent.model.calls[0]["messages"])

@@ -1,22 +1,16 @@
-"""Tool observation (CAT-49): record each tool call's outcome through native SDK surfaces.
+"""Native tool observation & lazy failure provenance helpers.
 
-The SDK already emits an OpenTelemetry ``execute_tool`` span per call (``telemetry/tracer.py``,
-with ``gen_ai.tool.name``/``gen_ai.tool.call.id`` and, under
-``OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_latest_experimental``, the arguments and result) and the
-panel Agent's ``trace_attributes`` (``session.id``/``user.id``) land on every one of them. That
-span is closed before ``AfterToolCallEvent`` fires, so this hook adds a span *event* with the
-outcome (``status``, ``exception``, ``duration``, ``retry``) to the enclosing cycle span and
-flags failures in ``agent.state`` so the runtime, evals and a future repair flow can find them
-without new types.
+Strands natively handles tool observation inside ``ToolExecutor`` (``strands/tools/executors/_executor.py``
+and ``strands/telemetry/tracer.py``): every tool call automatically emits an OpenTelemetry ``execute_tool``
+span stamped with ``Agent(trace_attributes=...)`` (``session.id`` / ``user.id``) and updates
+``agent.event_loop_metrics.tool_metrics[name]`` (``call_count``, ``success_count``, ``error_count``,
+``total_time``).
 
-``RON_TOOL_OBSERVATION=1`` additionally wires ``strands_evals``'
-``StrandsEvalsTelemetry().setup_in_memory_exporter()`` once per process so spans can be mapped
-back to sessions (``StrandsInMemorySessionMapper``) for diagnosis.
+``RON_TOOL_OBSERVATION=1`` wires ``strands_evals``' ``StrandsEvalsTelemetry().setup_in_memory_exporter()``
+once per process so native spans can be mapped back to sessions via ``StrandsInMemorySessionMapper``.
 
-Provenance (CAT-50 prerequisite): each outcome also names the registered tool's
-``implementation`` class, the ``wrapped`` chain (tools that expose ``.wrapped``) and the ``source``
-file of the innermost callable (vendored path relative to ``PROJECT_TOOLS_DIR`` plus its
-``sha256``), so a repair reads the real implementation file.
+Provenance helpers (``tool_outcome``, ``tool_provenance``, ``tool_source``, ``redact_outcome``) are
+invoked lazily only on actual tool failures by ``tool_repair.py`` — never on the successful hot path.
 """
 
 from __future__ import annotations
@@ -29,17 +23,10 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from opentelemetry import trace as trace_api
-from strands.hooks import AfterToolCallEvent, HookProvider, HookRegistry
+from strands.hooks import AfterToolCallEvent
 
 logger = logging.getLogger(__name__)
 
-#: ``agent.state`` key: ``{"count": int, "last": {...}}`` for failed tool calls in this session.
-TOOL_FAILURES_STATE_KEY = "panel.tool_failures"
-#: Hook order after the runtime's own hooks (``panel_runtime._HOOK_ORDER`` = 200).
-OBSERVATION_HOOK_ORDER = 300
-#: Span event name on the enclosing (cycle) span.
-TOOL_OUTCOME_EVENT = "ron.tool.outcome"
 #: Attribute stamped by ``PanelToolCatalog.stage_tool`` (and the repair loader) on adapted tools:
 #: ``(absolute file path, sha256)`` of the file actually imported.
 SOURCE_ATTRIBUTE = "__ron_source__"
@@ -187,37 +174,6 @@ def redact_outcome(outcome: dict[str, Any], tool_use: dict[str, Any] | None = No
     }
 
 
-class ToolObservation(HookProvider):
-    """One ``AfterToolCallEvent`` callback: outcome -> span event + ``agent.state`` failure flag."""
-
-    def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
-        registry.add_callback(AfterToolCallEvent, self.after_tool_call, order=OBSERVATION_HOOK_ORDER)
-
-    def after_tool_call(self, event: AfterToolCallEvent) -> None:
-        outcome = tool_outcome(event)
-        span = trace_api.get_current_span()
-        if span.is_recording():
-            attributes = {f"ron.tool.{key}": value for key, value in outcome.items()
-                          if value is not None and key not in ("wrapped", "source")}
-            # OTEL attributes are scalars or homogeneous sequences: flatten provenance.
-            attributes["ron.tool.wrapped"] = ",".join(outcome["wrapped"])
-            if outcome["source"] is not None:
-                attributes["ron.tool.source"] = outcome["source"]["path"]
-                attributes["ron.tool.source_sha256"] = outcome["source"]["sha256"]
-            attributes.update(getattr(event.agent, "trace_attributes", None) or {})  # BidiAgent has none
-            span.add_event(TOOL_OUTCOME_EVENT, attributes=attributes)  # type: ignore[arg-type]
-        failed = outcome["status"] != "success" or outcome["exception"] is not None
-        if not failed:
-            return
-        previous = event.agent.state.get(TOOL_FAILURES_STATE_KEY) or {}
-        event.agent.state.set(TOOL_FAILURES_STATE_KEY, {
-            "count": int(previous.get("count", 0)) + 1,
-            "last": outcome,
-        })
-        logger.warning("tool_name=<%s>, tool_use_id=<%s>, status=<%s>, exception=<%s> | tool call failed",
-                       outcome["tool_name"], outcome["toolUseId"], outcome["status"], outcome["exception"])
-
-
 def setup_evals_exporter() -> Any:
     """Wire ``strands_evals``' in-memory span exporter once per process (``RON_TOOL_OBSERVATION=1``).
 
@@ -241,7 +197,6 @@ def setup_evals_exporter() -> Any:
 
 
 __all__ = [
-    "OBSERVATION_HOOK_ORDER", "SOURCE_ATTRIBUTE", "TOOL_FAILURES_STATE_KEY", "TOOL_OUTCOME_EVENT",
-    "ToolObservation", "file_sha256", "is_library_tool", "observation_enabled", "redact_outcome",
+    "SOURCE_ATTRIBUTE", "file_sha256", "is_library_tool", "observation_enabled", "redact_outcome",
     "setup_evals_exporter", "tool_outcome", "tool_provenance", "tool_source", "trace_attributes", "wrapped_chain",
 ]

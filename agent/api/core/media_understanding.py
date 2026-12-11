@@ -9,8 +9,9 @@ capability (``media_capabilities.media_capability``, from the provider's own met
   No second model is involved.
 - **Otherwise**: ``understand_media(source, question)`` hands the same images to ``RON_MEDIA_MODEL``
   (default ``mistral/zai-glm-5-3-flash``: input "text, image", docs.mistral.ai/models/zai-glm-5-3-flash)
-  through a native Strands ``Agent`` built with ``panel_agent.build_model`` (``RonMistralModel``; images go
-  out as ``image_url`` chunks, ``strands/models/mistral.py:177-185``) and returns its description as text.
+  through a native Strands ``Agent`` built with ``panel_agent.build_model`` (native ``MistralModel``;
+  images go out as user-message ``image_url`` chunks, ``strands/models/mistral.py:177-185``) and returns its
+  description as text.
 
 Sources (unchanged): an issue context file (its ``path`` in the private ``issue-attachments`` bucket, downloaded
 with the caller's own Supabase JWT so storage RLS decides access), a public HTTPS image/video URL (fetched with
@@ -125,19 +126,20 @@ async def _read_capped(response: httpx.Response) -> bytes:
 async def _get_public(url: str, accept: Callable[[str], str]) -> tuple[bytes, str]:
     """GET a public HTTPS resource; every redirect hop is re-validated and pinned (articles.public_address)."""
     from agent.api.core.articles import public_address
+    from agent.api.core.provider_clients import shared_ssrf_http_client
 
-    async with httpx.AsyncClient(timeout=None, trust_env=False, follow_redirects=False) as client:
-        for _ in range(5):
-            hostname, address = await public_address(url)
-            target = httpx.URL(url).copy_with(host=address)
-            async with client.stream("GET", target, headers={"Host": hostname, "User-Agent": "RonMedia/1.0"},
-                                     extensions={"sni_hostname": hostname}) as response:
-                if response.is_redirect:
-                    url = urljoin(url, response.headers.get("location", ""))
-                    continue
-                response.raise_for_status()
-                media = accept(response.headers.get("content-type", ""))
-                return await _read_capped(response), media
+    client = shared_ssrf_http_client()
+    for _ in range(5):
+        hostname, address = await public_address(url)
+        target = httpx.URL(url).copy_with(host=address)
+        async with client.stream("GET", target, headers={"Host": hostname, "User-Agent": "RonMedia/1.0"},
+                                 extensions={"sni_hostname": hostname}, timeout=None) as response:
+            if response.is_redirect:
+                url = urljoin(url, response.headers.get("location", ""))
+                continue
+            response.raise_for_status()
+            media = accept(response.headers.get("content-type", ""))
+            return await _read_capped(response), media
     raise ValueError("Too many redirects")
 
 
@@ -152,14 +154,17 @@ async def download_attachment(identity: Any, path: str) -> tuple[bytes, str]:
         raise PermissionError("Issue files need a signed-in Ren account.")
     if not _PATH.fullmatch(path):
         raise ValueError("Not an issue attachment path (<project_id>/<issue_id>/<file>)")
+    from agent.api.core.provider_clients import shared_http_client
+
     url = f"{identity.url}/storage/v1/object/authenticated/{ISSUE_ATTACHMENTS_BUCKET}/{quote(path)}"
-    async with httpx.AsyncClient(timeout=None) as client:
-        async with client.stream("GET", url, headers={"apikey": identity.key, "Authorization": f"Bearer {identity.token}"}) as response:
-            if response.status_code in (400, 401, 403, 404):
-                raise PermissionError("That issue file does not exist or is not accessible to you.")
-            response.raise_for_status()
-            media = _media_type(response.headers.get("content-type", ""))
-            return await _read_capped(response), media
+    async with shared_http_client().stream(
+        "GET", url, headers={"apikey": identity.key, "Authorization": f"Bearer {identity.token}"}, timeout=None
+    ) as response:
+        if response.status_code in (400, 401, 403, 404):
+            raise PermissionError("That issue file does not exist or is not accessible to you.")
+        response.raise_for_status()
+        media = _media_type(response.headers.get("content-type", ""))
+        return await _read_capped(response), media
 
 
 def is_youtube(url: str) -> bool:

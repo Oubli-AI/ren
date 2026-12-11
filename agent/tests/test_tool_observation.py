@@ -1,4 +1,4 @@
-"""Tool observation (CAT-49): native AfterToolCallEvent -> span event + agent.state failure flag."""
+"""Native tool observation: Strands ToolExecutor metrics/traces + lazy failure provenance helpers."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from strands import Agent, tool
 from strands.models.model import Model
 
 from agent.api.core import tool_observation
-from agent.api.core.tool_observation import TOOL_FAILURES_STATE_KEY, ToolObservation, trace_attributes
+from agent.api.core.tool_observation import trace_attributes
 
 
 class ScriptedModel(Model):
@@ -53,25 +53,34 @@ async def bad_tool(value: str) -> str:
     raise ValueError(f"boom {value}")
 
 
-def test_failures_are_flagged_in_agent_state_and_successes_are_not():
+def test_native_strands_tool_executor_tracks_successes_failures_and_trace_attributes():
+    """Strands' native ToolExecutor tracks per-tool call/success/error counts and timing with zero custom hooks."""
     agent = Agent(model=ScriptedModel([("ok_tool", {"value": "a"}), ("bad_tool", {"value": "b"}), ("missing", {})]),
-                  tools=[ok_tool, bad_tool], hooks=[ToolObservation()], callback_handler=None,
+                  tools=[ok_tool, bad_tool], callback_handler=None,
                   trace_attributes=trace_attributes(session_id="s1", user_id="u1"))
     result = asyncio.run(agent.invoke_async("go"))
     assert result.stop_reason == "end_turn"
-    flagged = agent.state.get(TOOL_FAILURES_STATE_KEY)
-    assert flagged["count"] == 2
-    assert flagged["last"]["tool_name"] in {"bad_tool", "missing"}
-    assert flagged["last"]["status"] == "error" and flagged["last"]["retry"] is False
-    assert isinstance(flagged["last"]["duration"], float)
+    metrics = agent.event_loop_metrics.tool_metrics
+    assert metrics["ok_tool"].call_count == 1 and metrics["ok_tool"].success_count == 1 and metrics["ok_tool"].error_count == 0
+    assert metrics["bad_tool"].call_count == 1 and metrics["bad_tool"].error_count == 1
+    assert metrics["missing"].call_count == 1 and metrics["missing"].error_count == 1
     assert agent.trace_attributes == {"session.id": "s1", "user.id": "u1"}
+    assert not hasattr(tool_observation, "ToolObservation")
 
 
-def test_no_failures_leaves_state_untouched():
+def test_successful_tool_calls_never_hash_source_files_on_hot_path(monkeypatch):
+    """ToolRepairTrigger fast-paths on success without calling tool_outcome/file_sha256."""
+    from agent.api.core.tool_repair import RepairConfig, ToolRepairTrigger
+
+    def fail_if_called(*_args, **_kwargs):
+        raise AssertionError("provenance/file hashing must not run on successful tool calls")
+
+    monkeypatch.setattr(tool_observation, "file_sha256", fail_if_called)
     agent = Agent(model=ScriptedModel([("ok_tool", {"value": "a"})]), tools=[ok_tool],
-                  hooks=[ToolObservation()], callback_handler=None)
-    asyncio.run(agent.invoke_async("go"))
-    assert agent.state.get(TOOL_FAILURES_STATE_KEY) is None
+                  hooks=[ToolRepairTrigger(RepairConfig(threshold=2))], callback_handler=None)
+    result = asyncio.run(agent.invoke_async("go"))
+    assert result.stop_reason == "end_turn"
+    assert agent.event_loop_metrics.tool_metrics["ok_tool"].success_count == 1
 
 
 def test_tool_outcome_shape():

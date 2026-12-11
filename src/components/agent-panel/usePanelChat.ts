@@ -10,7 +10,7 @@ import { notePanelTools } from '@/stores/agentPresenceStore'
 
 import { API_BASE_URL } from '@/lib/api-base'
 import { agentTarget, RON_AGENT, type AgentChoice } from '@/lib/panel-agents'
-import { chatScopeFields, panelSessionKey, sendsProjectCredential, type PanelConnection } from '@/lib/panel-chat'
+import { chatScopeFields, panelSessionKey, sendsProjectCredential, shouldReloadAfterSteer, type PanelConnection } from '@/lib/panel-chat'
 import { projectAuthHeaders } from '@/api/supabase'
 import { useRepairStore } from '@/stores/repairStore'
 import { useContextAgentStore } from '@/stores/contextAgentStore'
@@ -26,8 +26,12 @@ const waitForFollow = (signal: AbortSignal, delay: number) => new Promise<void>(
   signal.addEventListener('abort', finish, { once: true })
   if (signal.aborted) finish()
 })
-function savedSession(key: string): string {
-  try { return localStorage.getItem(key) || newSessionId() } catch { return newSessionId() }
+function loadSavedSession(key: string): { id: string; fresh: boolean } {
+  try {
+    const existing = localStorage.getItem(key)
+    if (existing) return { id: existing, fresh: false }
+  } catch { /* Storage can be unavailable. */ }
+  return { id: newSessionId(), fresh: true }
 }
 /** `GET /sessions/{id}` snapshot → `selection.browser`, or null when absent/invalid. */
 function snapshotBrowser(snapshot: unknown): BrowserSelection | null {
@@ -56,7 +60,13 @@ export function usePanelChat(selection: Selection) {
   const issueId = selection.issueId
   // One remembered conversation per user (and per issue for an issue chat).
   const sessionKey = panelSessionKey(userId, destination, issueId)
-  const [sessionId, setSessionId] = useState(() => savedSession(sessionKey))
+  // Locally minted session IDs have never been posted yet, so skip the guaranteed-404 GET /sessions/{id}.
+  const freshSessions = useRef<Set<string>>(new Set())
+  const [sessionId, setSessionId] = useState(() => {
+    const initial = loadSavedSession(sessionKey)
+    if (initial.fresh) freshSessions.current.add(initial.id)
+    return initial.id
+  })
   const [state, setState] = useState(() => emptyPanelState(sessionId))
   const [connection, setConnection] = useState<Connection>('loading')
   const [transportError, setTransportError] = useState<string>()
@@ -188,7 +198,9 @@ export function usePanelChat(selection: Selection) {
   useEffect(() => {
     if (owner.current !== sessionKey) {
       owner.current = sessionKey
-      setSessionId(savedSession(sessionKey))
+      const next = loadSavedSession(sessionKey)
+      if (next.fresh) freshSessions.current.add(next.id)
+      setSessionId(next.id)
       return
     }
     const token = ++generation.current
@@ -200,9 +212,22 @@ export function usePanelChat(selection: Selection) {
     controlPending.current = false
     setControlBusy(false)
     if (current.current.sessionId !== sessionId) commit(emptyPanelState(sessionId))
-    setConnection('loading')
     setTransportError(undefined)
     try { localStorage.setItem(sessionKey, sessionId) } catch { /* Storage can be unavailable. */ }
+    if (freshSessions.current.has(sessionId)) {
+      commit(emptyPanelState(sessionId))
+      ready.current = true
+      setBrowserHydrated(true)
+      setConnection('connected')
+      return () => {
+        ++generation.current
+        ready.current = false
+        if (rafId.current !== null) { cancelAnimationFrame(rafId.current); rafId.current = null }
+        abort.abort()
+        controller.current?.abort()
+      }
+    }
+    setConnection('loading')
     setBrowserHydrated(false)
     void (async () => {
       try {
@@ -252,7 +277,11 @@ export function usePanelChat(selection: Selection) {
     commit(emptyPanelState(id))
     setSessionId(id)
   }, [commit])
-  const newChat = useCallback(() => openThread(newSessionId()), [openThread])
+  const newChat = useCallback(() => {
+    const id = newSessionId()
+    freshSessions.current.add(id)
+    openThread(id)
+  }, [openThread])
 
   const sendControl = useCallback(async (kind: 'steer' | 'cancel', message?: string, agent: string = MAIN_AGENT) => {
     if (controlPending.current) return false
@@ -267,8 +296,21 @@ export function usePanelChat(selection: Selection) {
         body: JSON.stringify({ user_id: userId, ...(message ? { message } : {}), ...(agent === MAIN_AGENT ? {} : { agent }) }),
       })
       if (!response.ok) throw await responseError(response)
+      const accepted: unknown = kind === 'steer' ? await response.json().catch(() => undefined) : undefined
       if (token !== generation.current) return false
       if (kind === 'steer' && message) {
+        const acceptedRunId = accepted && typeof accepted === 'object' && typeof (accepted as { run_id?: unknown }).run_id === 'string'
+          ? (accepted as { run_id: string }).run_id : undefined
+        const streamOpen = Boolean(controller.current) && !controller.current!.signal.aborted
+        if (!shouldReloadAfterSteer({
+          status: current.current.status,
+          streamOpen,
+          currentRunId: current.current.runId,
+          acceptedRunId,
+        })) {
+          // The active SSE stream receives `steering_accepted` / `steering_applied` directly; keep it open.
+          return true
+        }
         const messages = [...current.current.messages]
         const index = messages.findIndex((item) => item.role === 'assistant' && item.runId === current.current.runId)
         const part = { kind: 'activity' as const, key: crypto.randomUUID(), path: [], text: steeringText('steering_accepted', agent, message) }
@@ -276,8 +318,8 @@ export function usePanelChat(selection: Selection) {
         if (existing) messages[index] = { ...existing, parts: [...existing.parts, part] }
         else messages.push({ id: `steer-${crypto.randomUUID()}`, role: 'user', parts: [part] })
         commit({ ...current.current, messages })
-        // The acknowledgement's run_id is the accepting run, not necessarily
-        // the invocation subsequently reserved by idle/finishing steering.
+        // Idle/finishing steering started a follow-up run (or no live stream is attached): reload to follow it.
+        freshSessions.current.delete(id)
         ++generation.current
         controller.current?.abort()
         ready.current = false
@@ -333,6 +375,7 @@ export function usePanelChat(selection: Selection) {
       if (token !== generation.current) return false
     }
     const id = current.current.sessionId
+    freshSessions.current.delete(id)
     const previous = current.current
     const configuration = previous.configuration ?? {
       model: selection.model, provider: selection.provider, effort: selection.effort, options: { ...selection.options },
@@ -439,6 +482,7 @@ export function usePanelChat(selection: Selection) {
   }, [browser, browserHydrated, commit, flushScheduledCommit, refreshCanonical, replay, selection, sendControl, userId, destination, issueId])
 
   const reconnect = useCallback(() => {
+    freshSessions.current.delete(current.current.sessionId)
     const token = ++generation.current
     controller.current?.abort()
     posting.current = false

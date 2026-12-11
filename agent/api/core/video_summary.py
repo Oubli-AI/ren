@@ -154,27 +154,29 @@ def extract_youtube_id(url: str) -> str | None:
 
 async def _fetch_public_bytes(url: str, *, max_bytes: int = 4_000_000, extra_headers: dict[str, str] | None = None) -> bytes:
     """SSRF-pinned public HTTPS GET for YouTube metadata and timedtext tracks."""
-    async with httpx.AsyncClient(timeout=None, trust_env=False, follow_redirects=False) as client:
-        for _ in range(5):
-            hostname, address = await public_address(url)
-            target = httpx.URL(url).copy_with(host=address)
-            headers = {
-                **BROWSER_HEADERS,
-                "Host": hostname,
-                "Cookie": "CONSENT=YES+cb",
-                **(extra_headers or {}),
-            }
-            async with client.stream("GET", target, headers=headers, extensions={"sni_hostname": hostname}) as response:
-                if response.is_redirect:
-                    url = urljoin(url, response.headers.get("location", ""))
-                    continue
-                response.raise_for_status()
-                body = bytearray()
-                async for chunk in response.aiter_bytes():
-                    body.extend(chunk)
-                    if len(body) > max_bytes:
-                        break
-                return bytes(body)
+    from agent.api.core.provider_clients import shared_ssrf_http_client
+
+    client = shared_ssrf_http_client()
+    for _ in range(5):
+        hostname, address = await public_address(url)
+        target = httpx.URL(url).copy_with(host=address)
+        headers = {
+            **BROWSER_HEADERS,
+            "Host": hostname,
+            "Cookie": "CONSENT=YES+cb",
+            **(extra_headers or {}),
+        }
+        async with client.stream("GET", target, headers=headers, extensions={"sni_hostname": hostname}, timeout=None) as response:
+            if response.is_redirect:
+                url = urljoin(url, response.headers.get("location", ""))
+                continue
+            response.raise_for_status()
+            body = bytearray()
+            async for chunk in response.aiter_bytes():
+                body.extend(chunk)
+                if len(body) > max_bytes:
+                    break
+            return bytes(body)
     raise ValueError("Too many redirects fetching video metadata")
 
 
@@ -287,27 +289,30 @@ def _parse_timedtext(raw: bytes) -> str:
 
 async def _post_public_json(url: str, payload: dict[str, Any], *, max_bytes: int = 3_000_000, extra_headers: dict[str, str] | None = None) -> dict[str, Any] | None:
     """SSRF-pinned public HTTPS POST for YouTube Innertube player metadata and caption tracks."""
-    async with httpx.AsyncClient(timeout=None, trust_env=False, follow_redirects=False) as client:
-        hostname, address = await public_address(url)
-        target = httpx.URL(url).copy_with(host=address)
-        headers = {
-            "Host": hostname,
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "User-Agent": ANDROID_YOUTUBE_UA,
-            **(extra_headers or {}),
-        }
-        async with client.stream(
-            "POST", target, headers=headers, content=json.dumps(payload).encode("utf-8"), extensions={"sni_hostname": hostname}
-        ) as response:
-            response.raise_for_status()
-            body = bytearray()
-            async for chunk in response.aiter_bytes():
-                body.extend(chunk)
-                if len(body) > max_bytes:
-                    break
-            parsed = json.loads(bytes(body))
-            return parsed if isinstance(parsed, dict) else None
+    from agent.api.core.provider_clients import shared_ssrf_http_client
+
+    client = shared_ssrf_http_client()
+    hostname, address = await public_address(url)
+    target = httpx.URL(url).copy_with(host=address)
+    headers = {
+        "Host": hostname,
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": ANDROID_YOUTUBE_UA,
+        **(extra_headers or {}),
+    }
+    async with client.stream(
+        "POST", target, headers=headers, content=json.dumps(payload).encode("utf-8"),
+        extensions={"sni_hostname": hostname}, timeout=None,
+    ) as response:
+        response.raise_for_status()
+        body = bytearray()
+        async for chunk in response.aiter_bytes():
+            body.extend(chunk)
+            if len(body) > max_bytes:
+                break
+        parsed = json.loads(bytes(body))
+        return parsed if isinstance(parsed, dict) else None
 
 
 def _apply_player_response(ctx: VideoContext, player: dict[str, Any]) -> list[dict[str, Any]]:

@@ -52,3 +52,22 @@ export function panelStatusText({ connection, status, background }: { connection
     status === 'checkpointed' ? 'Paused at checkpoint' : status === 'interrupted' ? 'Waiting for your response' :
     status === 'cancelled' ? 'Stopped' : status === 'error' ? 'Run failed' : status === 'completed' ? 'Completed' : 'Ready'
 }
+
+/**
+ * Whether `usePanelChat` must reload/attach after `POST /sessions/{id}/steer`.
+ * When the active run's SSE stream is still open and the server accepted steering on that same run,
+ * the live stream delivers `steering_accepted`/`steering_applied` directly — aborting and reloading would
+ * add an unnecessary snapshot fetch + replay teardown.
+ */
+export function shouldReloadAfterSteer({
+  status, streamOpen, currentRunId, acceptedRunId,
+}: {
+  status: RunStatus
+  streamOpen: boolean
+  currentRunId?: string | undefined
+  acceptedRunId?: string | undefined
+}): boolean {
+  if (status !== 'running' || !streamOpen) return true
+  if (acceptedRunId && currentRunId && acceptedRunId !== currentRunId) return true
+  return false
+}

@@ -127,6 +127,9 @@ class McpAppRegistry:
     def register_server(self, cfg: McpAppServerConfig) -> None:
         with self._lock:
             self._extra_servers[cfg.server_id] = cfg
+        from agent.api.core.provider_clients import evict_mcp_clients
+
+        evict_mcp_clients(lambda key: len(key) >= 3 and key[0] == "mcp_app" and key[1] == id(self) and key[2] == cfg.server_id)
 
     def register_tool_binding(self, registered_name: str, binding: McpAppToolBinding) -> None:
         with self._lock:
@@ -171,17 +174,23 @@ class McpAppRegistry:
         return reject
 
     def clients(self) -> list[MCPClient]:
-        """Unstarted native Strands ``MCPClient`` instances for every configured MCP App server."""
+        """Lifespan-owned native Strands ``MCPClient`` instances for every configured MCP App server."""
+        from agent.api.core.provider_clients import get_mcp_client
+
         result: list[MCPClient] = []
         for cfg in self._server_configs().values():
+            key = ("mcp_app", id(self), cfg.server_id, cfg.url, cfg.prefix, cfg.token)
             result.append(
-                MCPClient(
-                    url=cfg.url,
-                    headers=cfg.headers(),
-                    prefix=cfg.prefix,
-                    continue_on_error=True,
-                    auto_reconnect=True,
-                    tool_filters=cast(ToolFilters, {"rejected": [self.filter_tool(cfg.server_id)]}),
+                get_mcp_client(
+                    key,
+                    lambda cfg=cfg: MCPClient(
+                        url=cfg.url,
+                        headers=cfg.headers(),
+                        prefix=cfg.prefix,
+                        continue_on_error=True,
+                        auto_reconnect=True,
+                        tool_filters=cast(ToolFilters, {"rejected": [self.filter_tool(cfg.server_id)]}),
+                    ),
                 )
             )
         return result

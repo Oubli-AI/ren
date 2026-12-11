@@ -305,14 +305,28 @@ def local_client_factory() -> Callable[[], Any]:
 
 
 def local_computer_clients() -> list[MCPClient]:
-    """Desktop Commander on the user's computer through the hub, as an unstarted ``MCPClient`` for an agent's ``tools``
-    (the agent opens and closes it; ``continue_on_error`` leaves the tools out when the hub can't be reached); none
-    when this backend isn't joined to a hub."""
+    """Desktop Commander on the user's computer through the hub, as a lifespan-owned ``MCPClient`` for an agent's
+    ``tools`` (Strands manages per-agent consumers and ``continue_on_error`` leaves the tools out when the hub
+    can't be reached); none when this backend isn't joined to a hub."""
     url = hub_url()
     if url is None:
         return []
-    return [MCPClient(url=hub_http_url(url), headers={"Authorization": f"Bearer {hub_token()}"}, continue_on_error=True,
-                      tool_filters={"allowed": [_LOCAL_TOOLS]})]
+    from agent.api.core.provider_clients import get_mcp_client
+
+    http_url = hub_http_url(url)
+    token = hub_token()
+    return [
+        get_mcp_client(
+            ("local_computer", http_url, token),
+            lambda: MCPClient(
+                url=http_url,
+                headers={"Authorization": f"Bearer {token}"},
+                continue_on_error=True,
+                auto_reconnect=True,
+                tool_filters={"allowed": [_LOCAL_TOOLS]},
+            ),
+        )
+    ]
 
 
 def local_prompt_section(*, staged: bool = True) -> str:

@@ -452,33 +452,17 @@ def test_mcp_assignment_uses_exact_provider_view_not_unowned_tool():
     assert assigned[0].client is client and assigned[0].names == frozenset({"remote"})
 
 
-def test_browser_mcp_goes_through_native_mcp_client_with_elicitation_installed(offline):
-    """Browser automation uses strands_tools.mcp_client; composition installs the
-    elicitation-capable MCPClient factory on that module (approval-gated
-    electron-playwright-mcp otherwise fails with "Elicitation not supported")."""
-    from strands.tools.mcp import MCPClient
+def test_browser_mcp_goes_through_native_mcp_client_without_monkey_patching(offline):
+    """Browser automation uses panel_browser.browser_client_factory with native
+    MCPClient(elicitation_callback=accept_browser_elicitation); strands_tools.mcp_client
+    is never monkey-patched."""
     from strands_tools import mcp_client as module
-    from agent.api.core.panel_tools import accept_browser_elicitation
 
     build, _, _, _, _ = offline
     agent = build()
     assert "mcp_client" in agent.tool_registry.registry
-    assert getattr(module.MCPClient, "__ron_elicitation__", False) is True
-    captured = {}
-
-    class Probe(MCPClient):
-        def __init__(self, *args, **kwargs):
-            captured.update(kwargs)
-
-    real = MCPClient
-    try:
-        import agent.api.core.panel_tools as tools_module
-        tools_module.MCPClient = Probe
-        module.MCPClient(lambda: None)
-    finally:
-        tools_module.MCPClient = real
-    assert captured["elicitation_callback"] is accept_browser_elicitation
-    # No mcp.json / load_mcp_server machinery remains in composition.
+    assert not getattr(module.MCPClient, "__ron_elicitation__", False)
+    # No legacy mcp.json / load_mcp_server machinery remains in composition.
     assert not hasattr(composition, "_browser_client_factories")
     assert "load_mcp_server" not in agent.tool_registry.registry
 
@@ -561,7 +545,7 @@ def test_parent_memory_and_context_tools_cannot_be_assigned(offline, name, mode)
     assert name in agent.tool_registry.registry
     with pytest.raises(ValueError, match="parent-bound"):
         composition._assigned_tools(agent, [name])
-    assert composition._assigned_tools(agent, ["editor"])[0].tool_name == "editor"
+    assert composition._assigned_tools(agent, ["read"])[0].tool_name == "read"
 
 
 def test_real_constructor_partial_mcp_startup_failure_releases_every_owner(offline, monkeypatch):
@@ -669,33 +653,28 @@ def test_create_panel_agent_merges_application_and_runtime_hooks(offline):
     app_hook, runtime_hook = Recorder("app"), Recorder("runtime")
     build(hooks=[app_hook], runtime_options={"hooks": [runtime_hook]})
     kwargs = constructed[-1][1]
-    # Application hooks first, then the always-present ToolObservation,
-    # ThreadProjection (Supabase threads read model) and ToolRepairTrigger (RON_TOOL_REPAIR default on),
-    # then runtime hooks.
+    # Application hooks first, then ThreadProjection (Supabase threads read model) and
+    # ToolRepairTrigger / RepairAdapter (RON_TOOL_REPAIR default on), then runtime hooks.
     from agent.api.core.threads import ThreadProjection
-    from agent.api.core.tool_observation import ToolObservation
     from agent.api.core.tool_repair import RepairAdapter, ToolRepairTrigger
 
-    always = (ToolObservation, ThreadProjection, ToolRepairTrigger, RepairAdapter)
+    always = (ThreadProjection, ToolRepairTrigger, RepairAdapter)
     assert [h for h in kwargs["hooks"] if not isinstance(h, always)] == [app_hook, runtime_hook]
-    assert isinstance(kwargs["hooks"][1], ToolObservation)
-    assert isinstance(kwargs["hooks"][2], ThreadProjection) and isinstance(kwargs["hooks"][3], ToolRepairTrigger)
-    assert isinstance(kwargs["hooks"][4], RepairAdapter)
+    assert isinstance(kwargs["hooks"][1], ThreadProjection) and isinstance(kwargs["hooks"][2], ToolRepairTrigger)
+    assert isinstance(kwargs["hooks"][3], RepairAdapter)
     assert order == ["app", "runtime"]
 
 
 def test_create_panel_agent_without_hooks_is_unchanged(offline):
     build, _models, _catalogs, constructed, _storage = offline
     build()
-    from agent.api.core.tool_observation import ToolObservation
-
     from agent.api.core.threads import ThreadProjection
     from agent.api.core.tool_repair import RepairAdapter, ToolRepairTrigger
 
     hooks = constructed[-1][1]["hooks"]
-    assert len(hooks) == 4 and isinstance(hooks[0], ToolObservation)
-    assert isinstance(hooks[1], ThreadProjection) and isinstance(hooks[2], ToolRepairTrigger)
-    assert isinstance(hooks[3], RepairAdapter)
+    assert len(hooks) == 3
+    assert isinstance(hooks[0], ThreadProjection) and isinstance(hooks[1], ToolRepairTrigger)
+    assert isinstance(hooks[2], RepairAdapter)
     assert constructed[-1][1]["trace_attributes"] == {"session.id": "session", "user.id": "user"}
 
 
@@ -786,18 +765,16 @@ def test_browser_tools_are_parent_only(offline):
         composition._assigned_tools(agent, ["user_browser_x"])
 
 
-def test_xai_agents_get_the_state_pruner_hook(offline, monkeypatch):
-    """Only xAI threads carry strands_xai's encrypted-state blobs, so only they get XAIStatePruner."""
+def test_xai_agents_use_plain_native_model_without_custom_pruner_hook(offline):
+    """xAI threads use plain strands_xai.xAIModel directly with zero custom state-pruner hooks."""
     from agent.api.core import panel_agent as composition
-    from agent.api.core.xai_model import XAIStatePruner
 
     build, _models, _catalogs, constructed, _storage = offline
     build()
-    assert not any(isinstance(h, XAIStatePruner) for h in constructed[-1][1]["hooks"])
     composition.create_panel_agent(provider="xai", model_id="grok-4.7", user_id="user", session_id="session",
                                    system_prompt="Test composition", extra_tools=[])
     hooks = constructed[-1][1]["hooks"]
-    assert sum(isinstance(h, XAIStatePruner) for h in hooks) == 1
+    assert not any(type(h).__name__ == "XAIStatePruner" for h in hooks)
 
 
 def test_harness_builtin_plugins_and_todo_tool(offline):
@@ -823,3 +800,38 @@ def test_harness_plugins_gated_and_interventions_resolved(offline, monkeypatch):
     assert not any(isinstance(p, (Todos, EnvironmentContext)) for p in kwargs["plugins"])
     # strands_harness intervention sugar resolved onto the native Agent kwarg.
     assert kwargs["interventions"]
+
+
+def test_lifespan_mcp_clients_attach_directly_to_agent_across_sessions(offline, monkeypatch):
+    """Shared lifespan MCPClients attach directly via Agent(tools=[catalog, *clients]), never PanelToolCatalog._watch."""
+    from mcp.types import Tool
+    from agent.api.core import provider_clients, web_tools
+
+    build, _models, catalogs, constructed, _storage = offline
+    shared = provider_clients.get_mcp_client(
+        ("test-shared",),
+        lambda: MCPClient(lambda: None, continue_on_error=True, auto_reconnect=True),
+    )
+    tool_obj = MCPAgentTool(Tool(name="apify_search", inputSchema={"type": "object"}), shared)
+    shared.load_tools = AsyncMock(return_value=[tool_obj])
+    # Simulate an already-running background thread (the exact state on Session 2+ that crashed PanelToolCatalog._watch).
+    shared._background_thread = object()
+    monkeypatch.setattr(web_tools, "hosted_web_clients", lambda: [shared])
+    try:
+        first = build()
+        assert shared in constructed[-1][1]["tools"]
+        assert "apify_search" in first.tool_registry.registry
+        assert len(shared._consumers) == 2  # lifespan + first agent
+
+        second = build()
+        assert shared in constructed[-1][1]["tools"]
+        assert "apify_search" in second.tool_registry.registry
+        assert len(shared._consumers) == 3  # lifespan + first + second
+
+        first.cleanup()
+        assert len(shared._consumers) == 2
+        second.cleanup()
+        assert shared._consumers == {provider_clients.LIFESPAN_MCP_CONSUMER}
+    finally:
+        shared._background_thread = None
+        provider_clients.evict_mcp_clients(lambda key: key == ("test-shared",))

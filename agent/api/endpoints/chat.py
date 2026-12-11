@@ -98,7 +98,7 @@ input when a required decision or permission is genuinely missing.
 
 ## Core tools (always available)
 - mcp_client: connect to MCP servers (stdio / streamable HTTP) and load their tools into your registry.
-- editor: view, create and edit files on the host.
+- read / write / edit: read, create and edit files on the host.
 - shell: run shell commands on the host.
 - environment: read and manage environment variables.
 - http_request: make HTTP requests (any method, auth, JSON).

@@ -282,36 +282,20 @@ def test_xai_efforts_are_documented_not_probed(monkeypatch, model, expected):
     assert res.json()["efforts"] == expected
 
 
-@pytest.mark.parametrize("model,expected", [
-    # https://docs.mistral.ai/studio/conversations/reasoning + live probe of the
-    # full models.list() catalogue on 2026-10-09 (reasoning_effort on /v1/chat/completions).
-    ("mistral-small-latest", ["none", "high"]),
-    ("mistral-small-2603", ["none", "high"]),
-    ("mistral-medium-3-5", ["none", "high"]),
-    ("mistral-medium-3.5", ["none", "high"]),
-    ("mistral-medium-latest", ["none", "high"]),
-    ("mistral-large-4-0", ["low", "medium", "high"]),
-    ("mistral-large-4", ["low", "medium", "high"]),
-    ("mistral-vibe-cli-fast", ["none", "high"]),
-    ("magistral-medium-latest", ["none", "high"]),
-    ("ft:mistral-small-latest:8e731c8a:20250811:f4462e68", ["none", "high"]),
-    ("zai-glm-5-3", ["low", "high"]),
-    ("zai-glm-latest", ["low", "high"]),
-    ("mistral-large-latest", []),  # -> mistral-large-2512: "reasoning_effort is not enabled for this model"
-    ("mistral-large-2512", []),
-    ("codestral-latest", []),
-    ("ministral-8b-latest", []),
-    ("voxtral-small-latest", []),
-    ("mistral-ocr-latest", []),
-    ("zai-glm-5-2", []),  # deprecated; accepts the enum live but Mistral documents no effort for it
+@pytest.mark.parametrize("model", [
+    "mistral-small-latest",
+    "mistral-medium-latest",
+    "mistral-large-4-0",
+    "mistral-large-latest",
+    "zai-glm-5-3",
 ])
-def test_mistral_efforts_are_documented_not_probed(monkeypatch, model, expected):
+def test_mistral_efforts_match_native_sdk(monkeypatch, model):
     _clear_provider_keys(monkeypatch)
     monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "mistral-test")
 
     res = client.get(f"/models/{model}/efforts?provider=mistral")
     assert res.status_code == 200
-    assert res.json()["efforts"] == expected
+    assert res.json()["efforts"] == []
 
 
 @pytest.mark.parametrize("model,expected", [
@@ -360,16 +344,13 @@ def test_gemini_efforts_are_documented_not_probed(monkeypatch, model, expected):
 def test_mistral_and_gemini_build_model_validate_effort(monkeypatch):
     monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "mistral-test")
     monkeypatch.setattr(app_config, "GEMINI_API_KEY", "gemini-test")
-    from agent.api.core.mistral_model import RonMistralModel
+    from strands.models.mistral import MistralModel
 
-    with pytest.raises(ValueError, match="rejects the parameter"):
+    with pytest.raises(ValueError, match="does not accept reasoning_effort"):
         panel_agent.build_model("mistral", "mistral-large-latest", "high")
-    with pytest.raises(ValueError, match="supported: none, high"):
-        panel_agent.build_model("mistral", "mistral-small-latest", "medium")
-    model = panel_agent.build_model("mistral", "zai-glm-5-3", "high")
-    assert type(model) is RonMistralModel
-    assert model.reasoning_effort == "high"
-    assert panel_agent.build_model("mistral", "mistral-small-latest").reasoning_effort is None
+    model = panel_agent.build_model("mistral", "zai-glm-5-3")
+    assert type(model) is MistralModel
+    assert type(panel_agent.build_model("mistral", "mistral-small-latest")) is MistralModel
 
     with pytest.raises(ValueError, match="supported: low, medium, high"):
         panel_agent.build_model("gemini", "gemini-3.8-flash", "minimal", hosted_tools=False)

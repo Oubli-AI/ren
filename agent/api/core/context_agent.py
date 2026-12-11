@@ -505,13 +505,26 @@ def register_application_tool(
 
 
 def computer_client() -> MCPClient | None:
-    """Desktop Commander on Ren's workspace computer as an unstarted ``MCPClient`` (tools ``computer_*``) for an agent's
-    tools or its tool catalog, which open and close it; a computer that can't be reached leaves its tools out of that
-    turn. None unless both RON_COMPUTER_MCP_* are set."""
+    """Desktop Commander on Ren's workspace computer as a lifespan-owned ``MCPClient`` (tools ``computer_*``) for an
+    agent's ``tools`` (Strands manages per-agent consumers and ``continue_on_error`` leaves its tools out when
+    unreachable). None unless both RON_COMPUTER_MCP_* are set."""
     if not (app_config.COMPUTER_MCP_URL and app_config.COMPUTER_MCP_TOKEN):
         return None
-    return MCPClient(url=app_config.COMPUTER_MCP_URL, headers={"Authorization": f"Bearer {app_config.COMPUTER_MCP_TOKEN}"},
-                     prefix="computer", tasks_config=DEFAULT_TASK_CONFIG, continue_on_error=True)
+    from agent.api.core.provider_clients import get_mcp_client
+
+    url = app_config.COMPUTER_MCP_URL
+    token = app_config.COMPUTER_MCP_TOKEN
+    return get_mcp_client(
+        ("computer", url, token),
+        lambda: MCPClient(
+            url=url,
+            headers={"Authorization": f"Bearer {token}"},
+            prefix="computer",
+            tasks_config=DEFAULT_TASK_CONFIG,
+            continue_on_error=True,
+            auto_reconnect=True,
+        ),
+    )
 
 
 def context_agent_tools(user_id: str) -> list[AgentTool | MCPClient]:

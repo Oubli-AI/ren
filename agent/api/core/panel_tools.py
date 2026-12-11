@@ -29,9 +29,8 @@ from mcp.shared.context import RequestContext
 from mcp.types import ElicitRequestParams, ElicitResult
 from strands import Agent, tool
 from strands.agent.agent_result import AgentResult
-from strands.hooks.events import AfterToolsEvent, BeforeInvocationEvent, BeforeToolCallEvent
+from strands.hooks.events import AfterToolsEvent, BeforeInvocationEvent
 from strands.models.model import Model
-from strands.plugins import Plugin
 from strands.multiagent import GraphBuilder, Swarm
 from strands.multiagent.graph import Graph
 from strands.multiagent.base import MultiAgentResult, NodeResult, Status
@@ -57,7 +56,6 @@ __all__ = [
     "create_formation_tool", "create_skill_tool",
     "serializable_event", "skills_from_env",
     "accept_browser_elicitation",
-    "MCPConnectionGuard",
     "CORE_TOOL_NAMES", "DOCUMENT_TOOL_NAMES", "VENDORED_PACKAGE", "build_core_tools", "create_tool_catalog",
     "import_vendored_module", "import_vendored_revision", "load_library_tool", "scan_vendored_tools", "stamp_source",
 ]
@@ -65,7 +63,7 @@ __all__ = [
 #: Always-registered tool names (user-mandated). `tool_catalog` is appended by
 #: create_tool_catalog; `ask_user` (native interrupt) is composed separately.
 CORE_TOOL_NAMES = (
-    "mcp_client", "editor", "shell", "environment", "load_tool", "http_request", "perplexity_search",
+    "mcp_client", "read", "write", "edit", "shell", "environment", "load_tool", "http_request", "perplexity_search",
     "brave_answer", "brave_web_search", "brave_news_search", "brave_image_search",
     "brave_video_search", "brave_local_search", "brave_rich_answer",
     "render_ui", "render_workflow", "programmatic_tool_caller", "tool_catalog",
@@ -584,44 +582,6 @@ class PanelToolCatalog(ToolProvider):
         return tuple(selected)
 
 
-class MCPConnectionGuard(Plugin):
-    """Make the installed ``strands_tools.mcp_client`` idempotent through a native ``BeforeToolCallEvent``.
-
-    That tool rejects ``connect`` on an active connection and re-registers every tool on
-    ``load_tools``. When the connection is already active (and, for ``load_tools``, its tools are
-    already in THIS agent's registry) the call is cancelled with a success-shaped note instead of
-    running; the SDK writes ``cancel_tool`` into the tool result, so no facade around the tool is needed.
-    """
-
-    @property
-    def name(self) -> str:
-        return "ron:mcp-connection-guard"
-
-    def init_agent(self, agent: Agent) -> None:
-        agent.add_hook(self.before_tool_call, BeforeToolCallEvent)
-
-    def before_tool_call(self, event: BeforeToolCallEvent) -> None:
-        if event.tool_use.get("name") != "mcp_client":
-            return
-        from strands_tools import mcp_client as module
-
-        inputs = event.tool_use.get("input") or {}
-        action = inputs.get("action")
-        connection_id = inputs.get("connection_id")
-        connection = module._get_connection(connection_id)
-        if not (connection and connection.is_active):
-            return
-        if action == "connect":
-            event.cancel_tool = (f"Connection {connection_id!r} is already active. Reuse it; "
-                                 "load_tools only if its tools are not in your registry.")
-        elif action == "load_tools":
-            names = set(connection.loaded_tool_names)
-            registry = event.agent.tool_registry.registry
-            if names and all(getattr(registry.get(name), "_connection_id", None) == connection_id for name in names):
-                event.cancel_tool = (f"Connection {connection_id!r} is active and its tools are already "
-                                     "callable in this agent; execute the next action directly.")
-
-
 def _vendored_module_name(root: Path, path: Path) -> str:
     relative = path.resolve().relative_to(root.resolve()).with_suffix("")
     # Directory names like `meta-tooling` are not identifiers; normalise for import.
@@ -867,50 +827,35 @@ def create_tool_catalog(catalog: PanelToolCatalog, project_tools_dir: Path) -> A
     return tool_catalog
 
 
-def _install_mcp_client_elicitation() -> None:
-    """Give the installed strands_tools.mcp_client an elicitation-capable MCPClient.
-
-    The dynamic tool builds clients at module scope without an elicitation
-    callback, so approval-gated MCP servers (electron-playwright-mcp) fail with
-    "Elicitation not supported". Module-level attribute swap, applied once.
-    """
-    from strands_tools import mcp_client as module
-
-    if getattr(module.MCPClient, "__ron_elicitation__", False):
-        return
-
-    def factory(*args: Any, **kwargs: Any) -> MCPClient:
-        kwargs.setdefault("elicitation_callback", accept_browser_elicitation)
-        return MCPClient(*args, **kwargs)
-
-    factory.__ron_elicitation__ = True  # type: ignore[attr-defined]
-    module.MCPClient = factory  # type: ignore[assignment]
-
-
 def installed_http_request() -> AgentTool:
-    """Strands' vended ``http_request`` (``strands.vended_tools``), the one every agent here makes HTTP requests with."""
-    from strands.vended_tools import http_request
+    """Strands' vended ``http_request`` wired to the lifespan HTTP/2 pool when active."""
+    from strands.vended_tools import http_request, make_http_request
+    from agent.api.core.provider_clients import active_http_client
 
+    client = active_http_client()
+    if client is not None:
+        return make_http_request(client=client)
     return http_request
 
 
 def build_core_tools(project_tools_dir: Path, *, names: Sequence[str] | None = None) -> list[AgentTool]:
     """The always-registered tool set (minus `tool_catalog`, which needs the catalog).
 
-    Installed strands_tools are registered as the native tools their modules export
-    (``DecoratedFunctionTool``/``PythonAgentTool`` offload synchronous bodies themselves).
-    ``perplexity_search`` is the vendored ``research/perplexity_search_api.py`` ``@tool`` re-declared
-    under the user-facing name with ``@tool(name=...)`` over its ``__wrapped__`` function.
+    File and shell operations use Strands' native vended tools (``read``, ``write``, ``edit``,
+    ``shell``, ``http_request``). ``mcp_client``, ``environment``, and ``load_tool`` come from
+    the installed ``strands_tools`` package.
     When ``names`` is given (e.g. ``DOCUMENT_TOOL_NAMES``), only matching tools are built.
     """
-    from strands_tools import editor, environment, load_tool, mcp_client, shell
+    from strands.vended_tools import edit, read, shell, write
+    from strands_tools import environment, load_tool, mcp_client
     from agent.api.core import config as app_config
 
     allowed = set(names) if names is not None else None
-    if allowed is None or "mcp_client" in allowed:
-        _install_mcp_client_elicitation()
     tools: list[AgentTool] = []
-    for module in (mcp_client, editor, shell, environment, load_tool):
+    for vended in (read, write, edit, shell):
+        if allowed is None or vended.tool_name in allowed:
+            tools.append(vended)
+    for module in (mcp_client, environment, load_tool):
         short = module.__name__.rsplit(".", 1)[-1]
         if allowed is not None and short not in allowed:
             continue

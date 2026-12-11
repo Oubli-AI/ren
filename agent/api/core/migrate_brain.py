@@ -13,16 +13,17 @@ import asyncio
 import json
 from typing import Final
 
+from strands.storage import Storage
 from strands.vended_memory_stores.file_memory_store import FileMemoryStore
 
 from agent.api.core.dreaming import DreamRecord, TopicChange
-from agent.api.core.panel_storage import _ScopedStorage, get_panel_storage
+from agent.api.core.panel_storage import get_panel_storage, get_scoped_storage
 
 FOLDS: Final = {"facts": "shared", "remember": "shared", "feedback": "panel", "people": "people"}
 DONE: Final = "memory/brain-migrated"
 
 
-async def _old_dreams(storage: _ScopedStorage) -> int:
+async def _old_dreams(storage: Storage) -> int:
     """Each old dream as applied, its ``after`` being what the next dream found or, for the newest, the live text."""
     old: list[tuple[str, dict[str, str | None]]] = []
     for key in sorted(await storage.list("memory/dreams/")):
@@ -45,7 +46,7 @@ async def migrate() -> None:
     panel = get_panel_storage()
     users = sorted({"/".join(key.split("/")[:3]) for key in await panel.list("panel/users/")})
     for scope in users:
-        storage = _ScopedStorage(panel, scope)
+        storage = get_scoped_storage(scope)
         if await storage.read(DONE) is not None:
             continue
         moved = 0
