@@ -704,7 +704,6 @@ def _provider_model(
 ) -> Any:
     from strands.models.model import CacheConfig
     from agent.api.core.provider_clients import (
-        DEFAULT_TIMEOUT_SECONDS,
         get_anthropic_client,
         get_gemini_client,
         get_mistral_client_args,
@@ -868,7 +867,7 @@ def _provider_model(
         kwargs: dict[str, Any] = (
             {"client": xai_client, "model_id": model_id}
             if xai_client is not None
-            else {"client_args": {"api_key": api_key, "timeout": DEFAULT_TIMEOUT_SECONDS}, "model_id": model_id}
+            else {"client_args": {"api_key": api_key}, "model_id": model_id}
         )
         if session_id:
             kwargs["params"] = {"conversation_id": session_id}

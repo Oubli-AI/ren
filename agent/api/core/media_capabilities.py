@@ -146,7 +146,7 @@ _WARM_COOLDOWN_SECONDS = 60.0
 
 
 def _client() -> httpx.Client:
-    return httpx.Client(timeout=5.0, transport=HTTP_TRANSPORT)
+    return httpx.Client(transport=HTTP_TRANSPORT)
 
 
 def _api_key(provider: str) -> str | None:
@@ -343,7 +343,7 @@ async def warm_media_capabilities(*, providers: tuple[str, ...] | None = None) -
         if not key:
             return
         try:
-            response = await client.get(url, headers={"Authorization": f"Bearer {key}"}, timeout=5.0)
+            response = await client.get(url, headers={"Authorization": f"Bearer {key}"})
             response.raise_for_status()
             catalogue = parse(response.json())
             with _lock:

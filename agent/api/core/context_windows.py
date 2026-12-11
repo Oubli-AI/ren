@@ -68,7 +68,7 @@ _WARM_COOLDOWN_SECONDS = 60.0
 
 
 def _get(url: str, **kwargs: Any) -> Any:
-    with httpx.Client(transport=HTTP_TRANSPORT, timeout=5.0) as client:
+    with httpx.Client(transport=HTTP_TRANSPORT) as client:
         response = client.get(url, **kwargs)
         response.raise_for_status()
         return response.json()
@@ -217,7 +217,7 @@ async def warm_context_windows(*, providers: tuple[str, ...] | None = None) -> N
         if not key:
             return
         try:
-            response = await client.get(url, headers={"Authorization": f"Bearer {key}"}, timeout=5.0)
+            response = await client.get(url, headers={"Authorization": f"Bearer {key}"})
             response.raise_for_status()
             payload = response.json()
             windows: dict[str, int] = {}
@@ -247,7 +247,6 @@ async def warm_context_windows(*, providers: tuple[str, ...] | None = None) -> N
                 GEMINI_MODEL_URL.rstrip("/"),
                 params={"pageSize": 200},
                 headers={"x-goog-api-key": key},
-                timeout=5.0,
             )
             response.raise_for_status()
             payload = response.json()
