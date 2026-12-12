@@ -159,7 +159,7 @@ def test_real_constructor_defaults_stream_and_complete_cleanup(offline):
     # No aux_model of our own: the SDK's side calls follow the user's chosen model.
     assert agent.aux_model is agent.model
     assert [s.name for s in agent.memory_manager._stores] == [
-        "brain/people", "context", "tasks", "learned-skills", "brain", "journal/panel"]
+        "brain", "journal/panel", "brain/people", "context", "tasks", "learned-skills"]
     assert [s.name for s in agent.memory_manager._stores if s.extraction] == ["journal/panel"]
     texts = [b["text"] for m in models[0].calls[-1] for b in m["content"] if "text" in b]
     # No harness environment block: the server's cwd is Ren's own repository.

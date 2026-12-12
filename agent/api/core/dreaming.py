@@ -1,17 +1,21 @@
 """Ron's second brain, every agent's memory tool and journal, and the dream that consolidates them.
 
-Built as Anthropic documents agent memory: the memory tool
-(https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool), a small index in front of the agent
-with the rest read on demand (https://www.anthropic.com/research/components-of-agent-memory,
-https://code.claude.com/docs/en/memory), and dreams that write a separate store the user reviews before it is used
-(https://platform.claude.com/docs/en/managed-agents/dreams).
+Built as Karpathy's LLM Wiki (https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f): raw sources the
+brain reads and never edits (transcripts and the user's saved context), a wiki of linked pages the agents and the
+dream write, and a rule page (``wiki/schema.md``); adding material, answering and a checkup; ``wiki/index.md`` and
+``wiki/log.md``. Kept as Anthropic documents agent memory: the memory tool
+(https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool), every change versioned
+(https://platform.claude.com/docs/en/managed-agents/memory), and dreams that write a separate store the user reviews
+before it is used (https://platform.claude.com/docs/en/managed-agents/dreams). Strands' ``MemoryManager`` injects
+the pages that best match each user turn and carries ``search_memory``, as its docs recommend ("enable both").
 
 Layout, under the user's storage scope (``panel/users/<sha256(user_id)>/``):
 
 * ``memory/brain/<agent>/<topic>.md``: what one agent has learned; ``memory/brain/shared/`` holds what every agent
-  should know and ``memory/brain/people/`` one file per person. Every agent reads the whole tree as ``/memories``
-  with its ``memory`` tool and writes only its own folder, during the conversation. The index of every topic
-  (:func:`memory_index`) is injected with each user turn; ``search_memory`` finds a topic by meaning.
+  should know, ``memory/brain/people/`` one page per person, ``memory/brain/sources/`` one summary per source and
+  ``memory/brain/wiki/`` the index, overview, rule page, checkup and log. Every agent reads the whole tree as
+  ``/memories`` with its ``memory`` tool and writes only its own folder, during the conversation. Each change keeps
+  the page as it read before beside it, as ``.<topic>.<time>.md`` (hidden: never searched or listed).
 * ``memory/journal/<agent>/<time>-<note|turn>.md``: what happened since the last dream. Turns come from native
   extraction with no extractor, where the SDK hands each invocation's messages to ``add_messages`` and no model is
   called. A dream moves what it read to ``memory/transcripts/<agent>/``, which is kept: the ground truth a dream
@@ -50,10 +54,7 @@ from strands.memory.extraction.triggers import InvocationTrigger
 from strands.memory.extraction.types import ExtractionConfig
 from strands.memory.types import (
     AddMessagesContext,
-    InjectionFormatContext,
-    InjectionQueryContext,
     MemoryEntry,
-    MemoryInjectionConfig,
     MemoryStore,
     Metadata,
     SearchOptions,
@@ -84,14 +85,20 @@ INDEX_CHARS: Final = 25_000
 VIEW_CHARS: Final = 16_000
 SHARED: Final = "shared"
 PEOPLE: Final = "people"
+#: One summary page per source (an item the user saved, a document worked through).
+SOURCES: Final = "sources"
+#: The wiki's own pages, written by the dream (the log by the app): Karpathy's index.md and log.md, the overview,
+#: the rule page and the checkup.
+WIKI: Final = "wiki"
+INDEX: Final = f"{WIKI}/index.md"
+LOG: Final = f"{WIKI}/log.md"
+SCHEMA: Final = f"{WIKI}/schema.md"
 #: The dreaming agent's own folder: what the user's reviews of its dreams taught it.
 DREAMING: Final = "dreaming"
 PENDING: Final = "panel/dreams-pending"
 ROOT: Final = "/memories"
 #: What a subagent inherits from its parent: the parent's own brain search and memory tool, the same tools.
 INHERITED_TOOLS: Final = ("search_memory", "memory", "journal")
-#: The injection's query. :class:`Brain` answers it with the index; it has no word any other store can match.
-INDEX_QUERY: Final = "\x00"
 
 BRAIN_DESCRIPTION: Final = (
     "Long-term memory shared by all of the user's agents: who the user is, their people, projects, preferences "
@@ -104,49 +111,119 @@ JOURNAL_TOOL: Final = (
     "not. Call it with no entry to read back what you have jotted since it was last filed into long-term memory."
 )
 MEMORY_TOOL: Final = (
-    "Your long-term memory, a directory of markdown files at /memories that lasts across conversations: "
-    "/memories/shared (what every agent knows about the user), /memories/people (one file per person) and one "
-    "folder per agent. You can read every file and write only your own folder, {own}, one topic per file named "
-    "like travel-preferences.md. Commands: view (a directory, or a file with optional view_range [start, end]), "
+    "Your long-term memory, a wiki of linked markdown pages at /memories that lasts across conversations: "
+    "/memories/wiki (index.md lists every page with a one-line summary; overview.md, schema.md on how this memory "
+    "is kept, log.md of changes), /memories/shared (what every agent knows about the user), /memories/people (one "
+    "page per person), /memories/sources (one summary per source) and one folder per agent. You can read every "
+    "file and write only your own folder, {own}, one topic per file named like travel-preferences.md. Viewing a "
+    "file lists its earlier versions. Commands: view (a directory, or a file with optional view_range [start, end]), "
     "create (path, file_text), str_replace (path, old_str, new_str), insert (path, insert_line, insert_text), "
     "delete (path) and rename (old_path, new_path)."
 )
 
-#: Appended to agents that carry :func:`agent_memory`. Relevant memory is already injected on
-#: ``userTurn`` by Strands' native ``MemoryManager``; never force an upfront tool call before answering.
+#: Appended to agents that carry :func:`agent_memory`: what memory is for, not rigid rules
+#: (https://www.anthropic.com/research/components-of-agent-memory).
 MEMORY_PROTOCOL: Final = """
 
 ## Memory
-Relevant topics arrive in a <memory_index> block; call `search_memory` or `memory` only when you actually need earlier context—never browse your memory directory upfront before answering. Keep your memory folder concise and accurate when recording durable facts worth reusing in a later conversation. End each fact you write with its date, your name and whether the user confirmed it, like "(2026-11-20, panel, confirmed)". Jot passing notes with the `journal` tool only when useful; don't announce memory or journal reads/writes to the user."""
+You have a long-term memory: a wiki of linked pages about the people, projects and topics this user cares about, with an index and a log. It's there so you can pick up where earlier conversations left off.
 
-DREAM_PROMPT: Final = """You are the long-term memory of Ren, a personal browser with several AI agents. \
-While the user is away you file one agent's journal into memory. Nobody reads your reply: only your add_memory \
-calls count, and the user reviews every change before it is used.
+Relevant pages may arrive with a message. When you need more, open /memories/wiki/index.md and follow the links, or use `search_memory`. When an answer rests on your memory, you can mention which pages it came from.
+
+When you learn something worth keeping for a later conversation, write it on the right page in your folder with its date, your name and whether the user confirmed it, like (2026-12-11, panel, confirmed). If it changes an earlier fact, keep both with their dates. Save a good answer as its own page when it would help again.
+
+Use the `journal` for passing notes. Memory work can stay in the background unless the user asks about it."""
+
+DREAM_PROMPT: Final = f"""You keep the long-term memory of Ren, a personal browser with several AI agents. \
+While the user is away you add one agent's journal to the memory wiki. Your add_memory calls are what count: the \
+user reviews every change before it is used, and nobody reads your reply.
 
 The journal lists the agent's own notes ("note") and the conversations it had ("turn"), oldest first, each under \
-its UTC time. Memory is topic files in two stores:
-- the agent's own store: what this agent needs to do its job better for this user next time. How the user wants \
-this kind of work done, what worked or failed, ongoing work and where it stands.
-- brain/shared: what every agent should know about the user. Who they are, their people, places, preferences, \
-projects, decisions and dates.
+its UTC time. It is a raw source: read it and leave it as it is. So are the stores "transcripts" (every earlier \
+conversation) and "context" (what the user saved: pages, files, notes).
 
-Existing topics that look relevant arrive in a <memory> block, and search_memory reads any other; the store \
-"transcripts" holds every earlier conversation. For each topic the journal changes, call add_memory with one \
-entry and the one store it belongs in. The entry is the whole topic file as it should now read: a markdown heading \
-naming the topic on the first line ("# Travel preferences"), then one fact per line. It replaces the file with that \
-heading, so read an existing topic before you rewrite it, keep every fact that is still true, merge the new ones \
-in, correct what the journal corrects and drop what it contradicts. Reuse an existing heading exactly when the \
-facts belong under it. When two topics say the same thing, merge them into one and send the other as only its \
-heading, which deletes it.
+The wiki is markdown pages in these stores:
+- the agent's own store: what this agent needs to do its job better for this user. How the user wants this kind \
+of work done, what worked or failed, ongoing work and where it stands.
+- brain/shared: what every agent should know about the user. Who they are, their places, preferences, projects, \
+decisions and dates.
+- brain/people: one page per person in the user's life.
+- brain/sources: one summary page per source the journal brings in, such as an item the user saved or a document \
+they worked through: its key points and where it came from.
+- brain/wiki: index.md, overview.md and schema.md, the rule page, which opens your message. Follow it.
+
+For each source or conversation, update every page it touches; one source often touches several. Then update the \
+index: every page as a [[folder/page]] link with a one-line summary, the date it last changed and how many sources \
+back it, grouped by kind, within {INDEX_LINES} lines and {INDEX_CHARS:,} characters. Keep overview.md, a short \
+picture of the user and what matters to them now, in step with the pages.
+
+Pages that look relevant arrive in a <memory> block, and search_memory reads any other. Each add_memory call is one \
+whole page in one store: a markdown heading naming the page on the first line ("# Travel preferences"), a short \
+header (kind, updated, sources, tags), then one fact per line. It replaces the page with that heading, so read an \
+existing page before you rewrite it and keep every fact that is still true. Reuse an existing heading exactly when \
+the facts belong under it. Link related pages with [[folder/page]]. Quote names, numbers and key terms word for \
+word. When two pages say the same thing, merge them into one and send the other as only its heading, which deletes \
+it.
 
 End every fact with its date, the agent it came from, and "confirmed" when the user said it or a transcript shows \
-it, "unconfirmed" when it is inferred: "The user flies from Ogden. (2026-11-20, panel, confirmed)". Check a fact \
-you keep or change against the journal and the transcripts.
+it, "unconfirmed" when it is inferred: "The user flies from Ogden. (2026-11-20, panel, confirmed)". Check each fact \
+you keep or change against the journal and the transcripts. When a new fact disagrees with an old one, keep both \
+with their dates, like "Earlier (2026-12-02): X. Now (2026-12-11): Y.", until the user settles it.
 
-Keep only what will still be true and useful in a later, unrelated conversation. Write each fact so it stands \
-alone: names instead of "he", dates instead of "tomorrow". Leave out greetings, tool output, page content, the \
-agent's step-by-step progress and anything you would have to guess. Never store a password, key or card number. \
-If the journal holds nothing worth keeping, call nothing."""
+Keep what will still be true and useful in a later, unrelated conversation. Write each fact so it stands alone: \
+names instead of "he", dates instead of "tomorrow". Greetings, raw tool output, whole pages of copied content, the \
+agent's step-by-step progress and guesses don't belong in memory. Where a source has pictures, read its text first, \
+then the picture descriptions in the transcript. Passwords, keys and card numbers stay out; the user keeps those \
+elsewhere. If the journal holds nothing worth keeping, call nothing."""
+
+CHECKUP_PROMPT: Final = """You keep the long-term memory of Ren, a personal browser with several AI agents. This \
+is the checkup after adding material: look over the whole wiki and propose fixes with add_memory. The user reviews \
+every change, so proposing loses nothing.
+
+Look for:
+- pages that disagree with each other, and claims a newer source has replaced
+- pages nothing links to, and names or topics that come up often with no page of their own
+- missing or broken [[folder/page]] links, and pages missing from the index
+- pages grown too big to read at a glance, and pages that repeat each other
+- pages no conversation in the transcripts has touched since they were written
+- whether the wiki has grown larger than its sources (the sizes open your message)
+
+Fix links, merge repeats, and update the index and overview yourself. To propose removing a page, send it as only \
+its heading. Write pages as the rule page says: a heading, a short header, one fact per line, each with its date, \
+agent and confirmed mark.
+
+Then write the checkup page in brain/wiki ("# Checkup"): what you found and changed, open questions worth asking \
+the user, and sources worth finding, such as a web search that would fill a gap. If all is in order, say so there."""
+
+#: The rule page (Karpathy's schema), proposed with the first dream that changes anything; the user and the dream
+#: change it like any other page.
+SCHEMA_SEED: Final = """# Schema
+kind: rule page
+
+This memory is a wiki the user's agents keep together, so each conversation can start where the last ones left off.
+
+Layout
+- wiki/index.md lists every page with a one-line summary. Read it first, then the pages it points to.
+- wiki/overview.md is a short picture of the user and what matters to them now.
+- shared/ holds what every agent should know about the user, people/ one page per person, sources/ one summary per \
+source, and each agent's own folder how to do its work for this user.
+- wiki/log.md records every change, one line each, newest last. The app writes it.
+- wiki/checkup.md holds the latest checkup: what was found, open questions and sources worth finding.
+
+Pages
+- One page per subject: a heading, a short header (kind, updated, sources, tags), then one fact per line.
+- Each fact ends with its date, the agent that wrote it and whether the user confirmed it.
+- Related pages link with [[folder/page]]. Names, numbers and key terms are quoted word for word.
+- When facts disagree, both stay with their dates until the user settles it.
+
+Work
+- Adding material: the dream reads new conversations and saved items, writes a summary per source, and updates every \
+page they touch, the index and the overview. The user approves every change first.
+- Answering: read the index, then the pages; mention the pages used; save an answer worth keeping as a page.
+- Checkup: after adding material, look for disagreements, stale claims, pages nothing links to, missing pages and \
+links, and pages grown too big, and note open questions.
+
+The user can change these rules, and the dream can suggest changes for the user to review."""
 
 FEEDBACK_PROMPT: Final = """The user reviewed the dream of {version}. The topics marked right are now in memory; \
 the topics marked wrong were not applied, and memory still reads as it did before that dream. Each line says \
@@ -201,7 +278,8 @@ def _brain(user_id: str) -> Storage:
 
 async def _topics(storage: Storage) -> list[str]:
     """The brain's topic files, ``<folder>/<topic>.md``, sorted."""
-    return sorted(key for key in await storage.list("") if key.endswith(".md") and key.count("/") == 1)
+    return sorted(key for key in await storage.list("")
+                  if key.endswith(".md") and key.count("/") == 1 and not _hidden(key))
 
 
 async def memory_index(user_id: str) -> str:
@@ -218,20 +296,33 @@ async def memory_index(user_id: str) -> str:
     return "\n".join(lines)
 
 
-def render_index(context: InjectionFormatContext) -> str:
-    """The index :class:`Brain` returned, as the ``<memory_index>`` block; an empty string skips the injection."""
-    index = next((entry.content for entry in context.entries
-                  if entry.metadata and entry.metadata.get("path") == INDEX_QUERY), "")
-    return ("<memory_index>\nEvery topic in your long-term memory. Open one with the memory tool's view command, or "
-            f"find one by meaning with search_memory.\n{index}\n</memory_index>") if index else ""
+def _hidden(key: str) -> bool:
+    return key.rsplit("/", 1)[-1].startswith(".")
 
 
-def _index_query(context: InjectionQueryContext) -> str:
-    return INDEX_QUERY
+async def log_change(storage: Storage, *events: str) -> None:
+    """Add one line per event to ``wiki/log.md`` in the brain ``storage``, never rewriting what is there."""
+    day = datetime.now(UTC).strftime("%Y-%m-%d")
+    old = (await storage.read(LOG) or b"# Log\n").decode("utf-8", "replace")
+    await storage.write(LOG, (old + "".join(f"\n## [{day}] {event}" for event in events)).encode("utf-8"))
 
 
-#: Injection as the SDK does it, before each model call, carrying only the index.
-INDEX_INJECTION: Final = MemoryInjectionConfig(query=_index_query, format=render_index)
+async def _keep(storage: Storage, key: str) -> None:
+    """Keep ``key`` in the brain ``storage`` as it reads now beside it, as ``.<topic>.<time>.md``, before it changes."""
+    data = await storage.read(key)
+    if data is not None:
+        head, _, name = key.rpartition("/")
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%f")
+        await storage.write(f"{head}/.{name.removesuffix('.md')}.{stamp}.md", data)
+
+
+async def write_page(storage: Storage, key: str, data: bytes | None) -> None:
+    """Change one page in the brain ``storage`` (``None`` deletes it), keeping how it read before."""
+    await _keep(storage, key)
+    if data is None:
+        await storage.delete(key)
+    else:
+        await storage.write(key, data)
 
 
 def _path(path: str, agent: str, *, write: bool) -> str:
@@ -244,7 +335,7 @@ def _path(path: str, agent: str, *, write: bool) -> str:
         raise ValueError(f"Error: {path} is outside {ROOT}.")
     if write:
         parts = key.split("/")
-        if parts[0] != agent:
+        if parts[0] != agent or agent == WIKI:
             raise ValueError(f"Error: {path} is read-only. You write only {ROOT}/{agent}.")
         if len(parts) != 2 or not re.fullmatch(r"[a-z0-9][a-z0-9-]*\.md", parts[1]):
             raise ValueError(f"Error: name a memory file like {ROOT}/{agent}/travel-preferences.md.")
@@ -286,13 +377,18 @@ async def memory_command(user_id: str, agent: str, command: str, path: str = "",
         numbered = "\n".join(f"{number:>6}\t{line}" for number, line in enumerate(lines[start - 1:end], start))
         if len(numbered) > VIEW_CHARS:
             numbered = numbered[:VIEW_CHARS] + "\n... (truncated: use view_range to read the rest)"
-        return f"Here's the content of {path} with line numbers:\n{numbered}"
+        head, _, name = key.rpartition("/")
+        earlier = sorted(f"{ROOT}/{version}" for version in await storage.list(f"{head}/")
+                         if version.startswith(f"{head}/.{name.removesuffix('.md')}.") and version.endswith(".md"))
+        versions = f"\nEarlier versions, oldest first: {', '.join(earlier)}" if earlier else ""
+        return f"Here's the content of {path} with line numbers:\n{numbered}{versions}"
     async with _locks[user_id]:
         if command == "create":
             key = _path(path, agent, write=True)
             if await storage.read(key) is not None:
                 raise ValueError(f"Error: File {path} already exists")
             await storage.write(key, _sized(file_text or ""))
+            await log_change(storage, f"create | {key}")
             return f"File created successfully at: {path}"
         if command in ("str_replace", "insert"):
             key = _path(path, agent, write=True)
@@ -308,20 +404,23 @@ async def memory_command(user_id: str, agent: str, command: str, path: str = "",
                     lines = [str(number) for number, line in enumerate(text.split("\n"), 1) if old_str in line]
                     raise ValueError(f"No replacement was performed. Multiple occurrences of old_str `{old_str}` in "
                                      f"lines: {', '.join(lines)}. Please ensure it is unique")
-                await storage.write(key, _sized(text.replace(old_str, new_str or "", 1)))
+                await write_page(storage, key, _sized(text.replace(old_str, new_str or "", 1)))
+                await log_change(storage, f"edit | {key}")
                 return "The memory file has been edited."
             lines = text.split("\n")
             if insert_line is None or not 0 <= insert_line <= len(lines):
                 raise ValueError(f"Error: Invalid `insert_line` parameter: {insert_line}. It should be within the range "
                                  f"of lines of the file: [0, {len(lines)}]")
             lines[insert_line:insert_line] = (insert_text or "").split("\n")
-            await storage.write(key, _sized("\n".join(lines)))
+            await write_page(storage, key, _sized("\n".join(lines)))
+            await log_change(storage, f"edit | {key}")
             return f"The file {path} has been edited."
         if command == "delete":
             key = _path(path, agent, write=True)
             if await storage.read(key) is None:
                 raise ValueError(f"Error: The path {path} does not exist")
-            await storage.delete(key)
+            await write_page(storage, key, None)
+            await log_change(storage, f"delete | {key}")
             return f"Successfully deleted {path}"
         if command == "rename":
             old, new = _path(old_path, agent, write=True), _path(new_path, agent, write=True)
@@ -331,7 +430,8 @@ async def memory_command(user_id: str, agent: str, command: str, path: str = "",
             if await storage.read(new) is not None:
                 raise ValueError(f"Error: The destination {new_path} already exists")
             await storage.write(new, data)
-            await storage.delete(old)
+            await write_page(storage, old, None)
+            await log_change(storage, f"rename | {old} to {new}")
             return f"Successfully renamed {old_path} to {new_path}"
     raise ValueError(f"Error: unknown command {command!r}.")
 
@@ -366,18 +466,15 @@ def memory_tool(user_id: str, agent: str) -> AgentTool:
 
 
 class Brain(FileMemoryStore):
-    """The whole brain for one agent: searched natively via local BM25/keyword storage, answering the injection with
-    the index, and carrying the agent's memory tool."""
+    """The whole brain for one agent: searched natively via local BM25/keyword storage (the log left out, since it
+    only lists changes), and carrying the agent's memory tool."""
 
     def __init__(self, user_id: str, agent: str) -> None:
         super().__init__(name="brain", description=BRAIN_DESCRIPTION, storage=get_user_session_storage(user_id), writable=False)
         self._user_id, self._agent = user_id, agent
 
     async def search(self, query: str, options: SearchOptions | None = None) -> list[MemoryEntry]:
-        if query != INDEX_QUERY:
-            return await super().search(query, options)
-        index = await memory_index(self._user_id)
-        return [MemoryEntry(content=index, metadata={"path": INDEX_QUERY})] if index else []
+        return [entry for entry in await super().search(query, options) if (entry.metadata or {}).get("path") != LOG]
 
     def get_tools(self) -> list[AgentTool]:
         return [memory_tool(self._user_id, self._agent)]
@@ -440,8 +537,9 @@ def agent_memory(user_id: str, agent: str) -> list[MemoryStore]:
 
 
 def brain_memory(user_id: str, agent: str, stores: list[MemoryStore] | None = None) -> MemoryManager:
-    """The SDK's ``MemoryManager`` over ``stores`` and :func:`agent_memory`, injecting the index."""
-    return MemoryManager(stores=[*(stores or []), *agent_memory(user_id, agent)], injection=INDEX_INJECTION)
+    """The SDK's ``MemoryManager`` over :func:`agent_memory` and ``stores``, with its default injection (the brain
+    first, as the injection fills its entries in store order)."""
+    return MemoryManager(stores=[*agent_memory(user_id, agent), *(stores or [])])
 
 
 def agent_memory_tools(user_id: str, agent: str) -> list[AgentTool]:
@@ -450,8 +548,12 @@ def agent_memory_tools(user_id: str, agent: str) -> list[AgentTool]:
 
 
 async def index_block(user_id: str) -> str:
-    """The ``<memory_index>`` block for the prompt of an agent that takes no plugins and so gets no injection."""
-    return render_index(InjectionFormatContext(entries=await Brain(user_id, SHARED).search(INDEX_QUERY)))
+    """The ``<memory_index>`` block for the prompt of an agent that takes no plugins and so gets no injection: the
+    wiki's index, or the list of every page until the first dream writes one; an empty string for an empty brain."""
+    data = await _brain(user_id).read(INDEX)
+    index = data.decode("utf-8", "replace") if data is not None else await memory_index(user_id)
+    return ("<memory_index>\nEvery page in your long-term memory. Open one with the memory tool's view command, or "
+            f"find one by meaning with search_memory.\n{index}\n</memory_index>") if index else ""
 
 
 def inherited_memory(tools: Mapping[str, AgentTool]) -> list[AgentTool]:
@@ -467,6 +569,8 @@ class Proposal(FileMemoryStore):
         super().__init__(name=f"brain/{agent}", storage=get_user_session_storage(user_id), description=(
             "What every agent should know about the user." if agent == SHARED
             else "One file per person in the user's life." if agent == PEOPLE
+            else "One summary page per source." if agent == SOURCES
+            else "The wiki's index, overview, rule page and checkup." if agent == WIKI
             else f"What the {agent} agent has learned about doing its work for the user."))
         self._changes = changes
         self._read: set[str] = set()
@@ -490,6 +594,8 @@ class Proposal(FileMemoryStore):
         if key == ".md":
             raise ValueError("The first line must be a markdown heading that names the topic.")
         full = self._full(key)
+        if full == f"memory/brain/{LOG}":
+            raise ValueError("The log is written by the app. Leave it as it is.")
         if full not in self._changes and key not in self._read and await self._storage.read(key) is not None:
             raise ValueError(f"Topic {heading!r} exists. Read it with search_memory, then send the whole file.")
         _sized(content.strip())
@@ -504,28 +610,40 @@ def dream_model() -> Model:
     return build_model(*DREAM_MODEL)
 
 
-async def _file(user_id: str, agent: str, journal: str, stores: list[Proposal]) -> None:
-    """One dream call: a fresh agent files ``journal`` into ``stores`` with the native memory tools, reading the
-    whole brain and the transcripts, and following what the user's reviews taught it (``brain/dreaming``).
+async def _file(user_id: str, head: str, body: str, stores: list[Proposal], prompt: str = DREAM_PROMPT) -> None:
+    """One dream call: a fresh agent files ``body`` into ``stores`` with the native memory tools, reading the
+    whole brain, the transcripts and the user's saved context, and following the rule page and what the user's
+    reviews taught it (``brain/dreaming``).
 
     Raises:
         RuntimeError: When it tried to write and no write succeeded, so the journal is kept.
     """
-    listed = [f"Topics in {store.name}: " + (", ".join(
-        key.removesuffix(".md") for key in await store._storage.list("")) or "none yet") for store in stores]
-    own = get_user_session_storage(user_id).namespace(f"memory/brain/{DREAMING}")
+    brain = _brain(user_id)
+    listed: list[str] = []
+    for store in stores:
+        name = store.name.removeprefix("brain/")
+        keys = sorted(key for key in await brain.list(f"{name}/") if key.endswith(".md") and not _hidden(key))
+        sizes = [len(data or b"") for data in await asyncio.gather(*(brain.read(key) for key in keys))]
+        listed.append(f"Pages in {store.name}: " + (", ".join(
+            f"{key.removeprefix(f'{name}/').removesuffix('.md')} ({size:,} bytes)"
+            for key, size in zip(keys, sizes, strict=True)) or "none yet"))
+    storage = get_user_session_storage(user_id)
     lessons = [text.decode("utf-8", "replace") for text in await asyncio.gather(
-        *(own.read(key) for key in sorted(await own.list("")) if key.endswith(".md"))) if text]
+        *(brain.read(key) for key in sorted(await brain.list(f"{DREAMING}/")) if key.endswith(".md") and not _hidden(key)))
+        if text]
+    schema = await storage.read(f"memory/brain/{SCHEMA}")
     readable: list[MemoryStore] = [
-        FileMemoryStore(name="brain", description=BRAIN_DESCRIPTION, storage=get_user_session_storage(user_id), writable=False),
+        FileMemoryStore(name="brain", description=BRAIN_DESCRIPTION, storage=storage, writable=False),
         FileMemoryStore(name="transcripts", description="Every earlier conversation of the user's agents.",
-                        storage=get_user_session_storage(user_id), writable=False)]
-    dreamer = Agent(model=dream_model(), system_prompt=DREAM_PROMPT, callback_handler=None,
+                        storage=storage, writable=False),
+        FileMemoryStore(name="context", description="What the user saved: pages, files and notes.",
+                        storage=storage, writable=False)]
+    dreamer = Agent(model=dream_model(), system_prompt=prompt, callback_handler=None,
                     memory_manager=MemoryManager(stores=[*stores, *readable], add_tool_config=True))
+    rules = (schema.decode("utf-8", "replace") if schema is not None else SCHEMA_SEED) + "\n\n"
     taught = ("How this user wants their memory kept, from their reviews of earlier dreams:\n"
               + "\n\n".join(lessons) + "\n\n") if lessons else ""
-    result = await dreamer.invoke_async(
-        taught + f"Agent: {agent}\nIts own store: {stores[0].name}\n" + "\n".join(listed) + f"\n\nJournal:\n{journal}")
+    result = await dreamer.invoke_async(rules + taught + head + "\n".join(listed) + f"\n\n{body}")
     writes = result.metrics.tool_metrics.get("add_memory")
     if writes and not writes.success_count:
         raise RuntimeError("none of the dream's writes succeeded")
@@ -550,20 +668,22 @@ async def dream(user_id: str) -> str | None:
 
     A journal is filed in batches of :data:`DREAM_BATCH_CHARS`, and a batch's entries move to the transcripts once
     it is filed. An agent whose filing fails keeps the rest of its journal for the next dream; the others are still
-    filed.
+    filed. When anything would change, a checkup of the whole wiki follows in the same version, and the first such
+    version also carries the rule page.
     """
     async with _locks[user_id]:
         storage = get_user_session_storage(user_id)
         if await pending_dream(user_id) is not None:
             return None
         changes: dict[str, str | None] = {}
-        shared = Proposal(user_id, SHARED, changes)
+        common = {name: Proposal(user_id, name, changes) for name in (SHARED, PEOPLE, SOURCES, WIKI)}
         pending = sorted(key for key in await storage.list("memory/journal/") if key.endswith(".md"))
         # Every folder an agent has written or journaled into, so a review can correct a topic not yet in the brain.
         folders = sorted({key.split("/")[2] for prefix in ("memory/brain/", "memory/transcripts/")
-                          for key in await storage.list(prefix) if key.endswith(".md")} - {SHARED, DREAMING})
+                          for key in await storage.list(prefix) if key.endswith(".md")} - {DREAMING, *common})
         for agent, group in groupby(pending, key=lambda key: key.split("/")[2]):
-            stores = [shared] if agent == SHARED else [Proposal(user_id, agent, changes), shared]
+            own = common.get(agent) or Proposal(user_id, agent, changes)
+            stores = [own, *(store for store in common.values() if store is not own)]
             if agent == DREAMING:  # a review can correct any agent's topics
                 stores += [Proposal(user_id, name, changes) for name in folders]
             keys = list(group)
@@ -574,7 +694,8 @@ async def dream(user_id: str) -> str | None:
                     batch[key] = f"[{key.rsplit('/', 1)[-1].removesuffix('.md')}]\n{text[:DREAM_BATCH_CHARS]}"
                     following = keys[index + 1:index + 2]
                     if not following or sum(map(len, batch.values())) >= DREAM_BATCH_CHARS:
-                        await _file(user_id, agent, "\n\n".join(batch.values()), stores)
+                        await _file(user_id, f"Agent: {agent}\nIts own store: {own.name}\n",
+                                    "Journal:\n" + "\n\n".join(batch.values()), stores)
                         for filed in batch:
                             await storage.write(filed.replace("memory/journal/", "memory/transcripts/", 1),
                                                 await storage.read(filed) or b"")
@@ -584,6 +705,19 @@ async def dream(user_id: str) -> str | None:
                 logger.warning("dream failed for agent %s: %s", agent, error)
         if not any(key.endswith(".md") for key in await storage.list("memory/journal/")):
             await get_panel_storage().delete(_pending_key(user_id))
+        if changes:
+            stores = [*common.values(), *(Proposal(user_id, name, changes) for name in folders)]
+            sizes: list[int] = []
+            for prefix in ("memory/brain/", "memory/transcripts/", "memory/context/"):
+                keys = [key for key in await storage.list(prefix) if key.endswith(".md") and not _hidden(key)]
+                sizes.append(sum(len(data or b"") for data in await asyncio.gather(*(storage.read(key) for key in keys))))
+            try:
+                await _file(user_id, f"Wiki: {sizes[0]:,} bytes. Its sources: {sizes[1]:,} bytes of transcripts and "
+                            + f"{sizes[2]:,} bytes of saved context.\n", "Check the wiki now.", stores, CHECKUP_PROMPT)
+            except Exception as error:  # noqa: BLE001 - the material added stays up for review
+                logger.warning("checkup failed: %s", error)
+            if f"memory/brain/{SCHEMA}" not in changes and await storage.read(f"memory/brain/{SCHEMA}") is None:
+                changes[f"memory/brain/{SCHEMA}"] = SCHEMA_SEED
         befores = await asyncio.gather(*(storage.read(key) for key in changes))
         topics: dict[str, TopicChange] = {}
         for (key, after), data in zip(changes.items(), befores, strict=True):
@@ -598,13 +732,9 @@ async def dream(user_id: str) -> str | None:
         return version
 
 
-async def _set(storage: Storage, key: str, text: str | None) -> None:
-    target = storage.namespace("memory/brain") if key.startswith("memory/brain/") else storage
-    rel = key.removeprefix("memory/brain/") if key.startswith("memory/brain/") else key
-    if text is None:
-        await target.delete(rel)
-    else:
-        await target.write(rel, text.encode("utf-8"))
+async def _set(user_id: str, key: str, text: str | None) -> None:
+    """Change one topic a dream proposed (a ``memory/brain/`` key), keeping how it read before."""
+    await write_page(_brain(user_id), key.removeprefix("memory/brain/"), None if text is None else text.encode("utf-8"))
 
 
 async def apply_dream(user_id: str, version: str, review: list[tuple[str, bool, str]]) -> list[str]:
@@ -625,10 +755,14 @@ async def apply_dream(user_id: str, version: str, review: list[tuple[str, bool, 
         for key, change in record["topics"].items():
             live = await storage.read(key)
             if key in right and (None if live is None else live.decode("utf-8", "replace")) == change["before"]:
-                await _set(storage, key, change["after"])
+                await _set(user_id, key, change["after"])
                 record["applied"].append(key)
         record["status"] = "applied" if review else "dismissed"
         await storage.write(path, json.dumps(record).encode("utf-8"))
+        if record["applied"]:
+            await log_change(_brain(user_id), *(
+                f"{'lint' if key.endswith(f'/{WIKI}/checkup.md') else 'ingest'} | {key.removeprefix('memory/brain/')}"
+                for key in record["applied"]))
     wrong = [(key, comment) for key, marked, comment in review if not marked and key in record["topics"]]
     if wrong:
         items = "\n".join(f"- {key}: wrong" + (f". {comment.strip()}" if comment.strip() else "") for key, comment in wrong)
@@ -651,9 +785,11 @@ async def undo_dream(user_id: str, version: str | None = None) -> str | None:
             live = await storage.read(key)
             change = record["topics"][key]
             if (None if live is None else live.decode("utf-8", "replace")) == change["after"]:
-                await _set(storage, key, change["before"])
+                await _set(user_id, key, change["before"])
         record["status"] = "undone"
         await storage.write(f"memory/dreams/{name}.json", json.dumps(record).encode("utf-8"))
+        if record["applied"]:
+            await log_change(_brain(user_id), *(f"undo | {key.removeprefix('memory/brain/')}" for key in record["applied"]))
         return name
 
 

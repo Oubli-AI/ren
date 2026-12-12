@@ -88,7 +88,7 @@ from agent.api.core.panel_browser import (
     is_browser_tool,
     server_name,
 )
-from agent.api.core.dreaming import INDEX_INJECTION, MEMORY_PROTOCOL, agent_memory, inherited_memory
+from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory, inherited_memory
 from agent.api.core.memory import MEMORY_DIRECTIVE, MemoryScope, live_memory_tools, memory_manager_config
 from agent.api.core.panel_runtime import is_model_timeout
 from agent.api.core.panel_storage import get_user_session_storage, thread_agent_id
@@ -1173,7 +1173,7 @@ def create_panel_agent(
             # with no host shell/editor, no MCP servers, no A2A/specialist/music tools, and no repo AGENTS.md injection.
             core = build_core_tools(tools_dir, names=DOCUMENT_TOOL_NAMES)
             catalog.add_tools([*core, *research_tools])
-            memory = {"stores": agent_memory(user_id, agent_scope), "injection": INDEX_INJECTION}
+            memory = {"stores": agent_memory(user_id, agent_scope)}
             system_prompt += MEMORY_PROTOCOL
             plugins: list[Any] = []
         else:
