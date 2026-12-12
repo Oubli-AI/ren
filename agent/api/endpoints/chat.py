@@ -962,12 +962,18 @@ async def get_models() -> dict[str, Any]:
     # One provider's catalogue outage must not hide the other providers.
     errors: dict[str, str] = {}
 
-    for provider in ready:
-        try:
-            models.extend(await asyncio.to_thread(list_provider_models, provider))
-        except Exception as exc:
-            logger.warning("%s model list failed: %s", provider, exc)
-            errors[provider] = f"Model list failed: {exc}"
+    # Every provider is asked at the same time; gather keeps the results in provider order.
+    results = await asyncio.gather(
+        *(asyncio.to_thread(list_provider_models, provider) for provider in ready), return_exceptions=True,
+    )
+    for provider, result in zip(ready, results, strict=True):
+        if isinstance(result, Exception):
+            logger.warning("%s model list failed: %s", provider, result)
+            errors[provider] = f"Model list failed: {result}"
+        elif isinstance(result, BaseException):
+            raise result
+        else:
+            models.extend(result)
 
     if errors and len(errors) == len(ready):
         raise HTTPException(status_code=502, detail="Model list failed for every configured provider: " + "; ".join(f"{name}: {message}" for name, message in errors.items()))
