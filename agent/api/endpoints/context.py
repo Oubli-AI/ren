@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import logging
 import os
+import secrets
+import time
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -412,6 +414,24 @@ async def list_applications(user_id: Identifier = "default") -> dict[str, Any]:
     """The apps OpenCode built for the account (the Context Agent's ``register_application``), newest first."""
     _owner(user_id)
     return {"applications": [item.model_dump() for item in await context_agent.read_applications(user_id)]}
+
+
+class ApplicationPin(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    user_id: Identifier
+    name: str = Field(min_length=1, max_length=80)
+    location: str = Field(pattern=r"^ron://documents/[^/?#]+$", max_length=2048)
+
+
+@router.post("/applications")
+async def pin_application(body: ApplicationPin) -> dict[str, Any]:
+    """Lists one of the account's own pages (a spreadsheet's) under Applications, first; pinned again, it is replaced."""
+    _owner(body.user_id)
+    application = context_agent.Application(id="app-" + secrets.token_hex(5), name=body.name, kind="web",
+                                            location=body.location, description="", created_at=time.time())
+    others = [item for item in await context_agent.read_applications(body.user_id) if item.location != body.location]
+    await context_agent.write_applications(body.user_id, [application, *others])
+    return {"application": application.model_dump()}
 
 
 @router.get("/applications/{application_id}/apk")
