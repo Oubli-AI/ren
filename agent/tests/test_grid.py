@@ -12,7 +12,7 @@ import pytest
 
 from agent.api.core.document_export import export_document
 from agent.api.core.grid import (
-    GRID_MARKDOWN, XLSX_MEDIA_TYPE, column_letter, grid_block_html, grid_from_json, grid_markdown, grid_xlsx,
+    GRID_MARKDOWN, XLSX_MEDIA_TYPE, column_letter, column_types, grid_block_html, grid_from_json, grid_markdown, grid_xlsx,
     normalize_grid,
 )
 from agent.api.core.media_understanding import html_to_markdown, markdown_to_html
@@ -95,6 +95,22 @@ def test_a_sheet_keeps_its_slices_and_rules_through_the_page_and_back_to_the_fen
     assert html_to_markdown(markdown_to_html(f"{fence}\n")) == fence
     assert normalize_grid({"sheets": [{"name": "Bare", "rows": [], "slices": [], "rules": "none"}]}) == {
         "title": "Spreadsheet", "sheets": [{"name": "Bare", "rows": []}]}
+
+
+def test_a_sheet_keeps_the_types_a_person_chose_and_its_lock() -> None:
+    grid = normalize_grid({"sheets": [{
+        "name": "Tasks", "rows": [["Task", "Due"], ["Write", "soon"]], "locked": True,
+        "fields": {"Due": {"type": "date"}, "Task": {"type": "poem"}, "Gone": "date"},
+    }, {"name": "Notes", "rows": [], "locked": "yes", "fields": []}]})
+    assert grid is not None
+    sheet = grid["sheets"][0]
+    assert sheet.get("fields") == {"Due": {"type": "date"}}
+    assert sheet.get("locked") is True
+    assert column_types(sheet, sheet["rows"]) == [("Task", "text"), ("Due", "date")]
+    assert grid["sheets"][1] == {"name": "Notes", "rows": []}
+    fence = grid_markdown(grid)
+    assert '"fields": {"Due": {"type": "date"}}, "locked": true, "rows"' in fence
+    assert html_to_markdown(markdown_to_html(f"{fence}\n")) == fence
 
 
 def test_a_grid_the_editor_calculated_reads_back_as_the_grid_not_what_it_shows() -> None:
