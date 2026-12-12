@@ -34,7 +34,7 @@ from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory, brain_memory
 from agent.api.core.issue_agent_storage import IssueA2ATaskStore, IssueAgentStorage
 from agent.api.core.media_understanding import CONTEXT_READING
 from agent.api.core.panel_agent import build_model, default_selection
-from agent.api.core.projects import IssueScope, ProjectIdentity, ProjectService, ScopedIssueService
+from agent.api.core.projects import IssueScope, ProjectIdentity, ProjectService, ScopedIssueService, bind_identity, bound_identity
 
 logger = logging.getLogger(__name__)
 
@@ -266,13 +266,16 @@ def issue_chat_service(user_id: str, session_id: str) -> ProjectService:
     """The ``ProjectService`` one issue conversation's tools act through (one instance per user/session)."""
     service = _CHAT_SERVICES.get((user_id, session_id))
     if service is None:
-        service = _CHAT_SERVICES[(user_id, session_id)] = ProjectService(UNVERIFIED)
+        service = _CHAT_SERVICES[(user_id, session_id)] = ProjectService(
+            bound_identity(user_id, session_id) or UNVERIFIED)
     return service
 
 
 def bind_issue_chat_identity(user_id: str, session_id: str, identity: ProjectIdentity) -> None:
     """Called by ``/chat`` with the identity verified for this request; the newest token wins."""
-    issue_chat_service(user_id, session_id).identity = identity
+    bind_identity(user_id, session_id, identity)
+    if (service := _CHAT_SERVICES.get((user_id, session_id))) is not None:
+        service.identity = identity
 
 
 def _issue_chat_background(options: dict[str, Any]) -> bool | BackgroundTasksConfig:

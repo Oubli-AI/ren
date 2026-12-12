@@ -19,9 +19,8 @@ from strands.types.tools import AgentTool
 
 from agent.api.core.grid import GRID_MARKDOWN
 from agent.api.core.media_understanding import CONTEXT_READING, EMBED_TABS_MARKDOWN, html_to_markdown, markdown_to_html, media_tools, with_current_pages
-from agent.api.core.projects import ProjectIdentity, ProjectService
+from agent.api.core.projects import NO_SIGN_IN, ProjectIdentity, ProjectService, bound_identity
 
-_IDENTITIES: dict[tuple[str, str], ProjectIdentity] = {}
 
 #: How the project agent signs its comments (``issue_comments.agent_name``).
 PROJECT_AGENT_NAME = "Project agent"
@@ -29,11 +28,6 @@ PROJECT_AGENT_NAME = "Project agent"
 EDITABLE = frozenset({"title", "description_markdown", "type", "parent_id", "priority", "labels", "estimate",
                       "start_date", "end_date", "due_date"})
 ISSUE_SUMMARY = "id,number,type,title,status,priority,parent_id,labels,estimate,due_date,version,updated_at"
-
-
-def bind_identity(user_id: str, session_id: str, identity: ProjectIdentity) -> None:
-    """Called by ``/chat`` with the identity verified for this request; the newest token wins."""
-    _IDENTITIES[(user_id, session_id)] = identity
 
 
 def project_agent_prompt(project_id: str) -> str:
@@ -72,12 +66,12 @@ def project_agent_tools(user_id: str, session_id: str, project_id: str, *, provi
     project_id = str(UUID(project_id))
 
     def identity() -> ProjectIdentity | None:
-        return _IDENTITIES.get((user_id, session_id))
+        return bound_identity(user_id, session_id)
 
     def service() -> ProjectService:
         current = identity()
         if current is None:
-            raise PermissionError("Project access has not been verified for this conversation; send the message again.")
+            raise PermissionError(NO_SIGN_IN)
         return ProjectService(current)
 
     async def project_issue(issue_id: str) -> dict[str, Any]:
@@ -256,4 +250,4 @@ def project_agent_tools(user_id: str, session_id: str, project_id: str, *, provi
             list_project_documents, read_project_document, *media_tools(identity, provider=provider, model_id=model_id)]
 
 
-__all__ = ["PROJECT_AGENT_NAME", "bind_identity", "project_agent_prompt", "project_agent_tools"]
+__all__ = ["PROJECT_AGENT_NAME", "project_agent_prompt", "project_agent_tools"]

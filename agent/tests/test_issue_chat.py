@@ -284,7 +284,7 @@ def test_tools_wait_for_a_verified_credential(harness_calls):
     )
     assert issue_chat_service("restart-user", session_id).identity is UNVERIFIED
     result = asyncio.run(agent.invoke_async("Read it"))
-    assert "Project access has not been verified" in str(result)
+    assert "Ren has no sign-in for this chat" in str(result)
     # The /chat bind swaps the identity in place: the same agent's tools now act as the caller.
     identity = ProjectIdentity("restart-user", "jwt", "https://offline.invalid", "anon")
     issue_agents.bind_issue_chat_identity("restart-user", session_id, identity)

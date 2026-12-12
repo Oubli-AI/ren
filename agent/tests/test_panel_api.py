@@ -589,14 +589,14 @@ def test_ren_panel_binds_the_callers_project_access_for_its_workspace_tools(monk
                 done = events(response)
                 assert done[-1]['type'] == 'run_finished' and done[-1]['status'] == 'completed', done
 
-            # Without a credential Ren answers as before; its workspace tools say access has not been verified.
+            # Without a credential Ren answers as before; its workspace tools say it has no sign-in.
             completed(await client.post('/chat', json=first))
             tools = {value.tool_name: value for value in builds[0]['extra_tools']}
             assert tools.keys() == WORKSPACE_TOOLS
 
             async def unverified():
                 _, result = await call_tool(tools['list_projects'], {})
-                return result['status'] == 'error' and 'has not been verified' in result['content'][0]['text']
+                return result['status'] == 'error' and 'has no sign-in' in result['content'][0]['text']
 
             assert await unverified()
 

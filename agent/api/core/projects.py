@@ -29,6 +29,23 @@ class ProjectIdentity:
     guest: bool = False
 
 
+#: The newest verified identity per (user, session), in memory only. The session itself is the app's: supabase-js keeps
+#: it in the app's storage and refreshes it (https://supabase.com/docs/reference/javascript/auth-getsession), and the app
+#: sends its access token on ``/chat`` and whenever it loads, follows or steers a session, which binds it here again.
+_BOUND: dict[tuple[str, str], ProjectIdentity] = {}
+#: What a project tool says when this chat has never carried the user's sign-in (nothing bound, nothing saved).
+NO_SIGN_IN = "Ren has no sign-in for this chat, so it can't reach your projects and documents."
+
+
+def bind_identity(user_id: str, session_id: str, identity: ProjectIdentity) -> None:
+    """Called with the identity verified for a request on this session; the newest token wins."""
+    _BOUND[(user_id, session_id)] = identity
+
+
+def bound_identity(user_id: str, session_id: str) -> ProjectIdentity | None:
+    return _BOUND.get((user_id, session_id))
+
+
 async def project_identity(request: Request) -> ProjectIdentity:
     authorization = request.headers.get("authorization", "")
     if not authorization:
@@ -80,8 +97,7 @@ class ProjectService:
             from agent.api.core.guest_projects import request
             return await asyncio.to_thread(request, self.identity, method, resource, params or {}, body)
         if not self.identity.token:
-            raise PermissionError(
-                "Project access has not been verified for this conversation. Ask the user to send the message again from the issue's Ren tab.")
+            raise PermissionError(NO_SIGN_IN)
         from agent.api.core.provider_clients import shared_http_client
 
         try:

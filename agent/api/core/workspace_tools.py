@@ -8,7 +8,8 @@ Access is the caller's own, as for the project agent (``project_agent.py``): a R
 Supabase bearer token (or the guest workspace capability) is verified by ``/chat`` with ``projects.project_identity``
 and bound here per (user, session). Each tool reads the newest binding when it runs, so Supabase RLS (or the guest
 SQLite workspace) decides what Ren may read and change, exactly as in the Projects and Documents UI; no service-role
-key is used. A turn without a credential still runs, and the tools then say access has not been verified.
+key is used. The app also sends its sign-in whenever it loads or follows a session, so a run the runtime restarted on
+its own after a server restart gets it back as soon as the app reattaches.
 
 Writes go through the Projects API's own path: its request models validate every value, then ``ProjectService``, or
 the route function itself where the route is the shared mutation path (creating a project, saving a page, linking a
@@ -24,9 +25,7 @@ from strands.types.tools import AgentTool
 
 from agent.api.core.grid import GRID_MARKDOWN
 from agent.api.core.media_understanding import EMBED_TABS_MARKDOWN, html_to_markdown, markdown_to_html
-from agent.api.core.projects import ProjectIdentity, ProjectService
-
-_IDENTITIES: dict[tuple[str, str], ProjectIdentity] = {}
+from agent.api.core.projects import NO_SIGN_IN, ProjectIdentity, ProjectService, bound_identity
 
 #: The project types Ren Projects knows: ``PROJECT_TYPE_SCHEMES`` in src/types/projects.ts, seeded as
 #: ``project_type_schemes`` by 004_project_type_schemes.sql. ``projects.type`` has no check constraint and every project
@@ -45,13 +44,6 @@ PROJECT_TYPES = {
 PERSONAL = "personal"
 #: Most rows one listing returns.
 LIST_LIMIT = 500
-NOT_VERIFIED = "Projects access has not been verified for this conversation; send the message again."
-
-
-def bind_identity(user_id: str, session_id: str, identity: ProjectIdentity) -> None:
-    """Called by ``/chat`` with the identity verified for this request; the newest token wins."""
-    _IDENTITIES[(user_id, session_id)] = identity
-
 
 def document_url(page: dict[str, Any]) -> str:
     """Where a page opens in Ren (the renderer's ``documentSource``): its project's Docs, or the Documents library."""
@@ -102,9 +94,9 @@ def workspace_tools(user_id: str, session_id: str) -> list[AgentTool]:
     """Ren's document and project tools, bound to the identity ``/chat`` verified for this conversation."""
 
     def identity() -> ProjectIdentity:
-        current = _IDENTITIES.get((user_id, session_id))
+        current = bound_identity(user_id, session_id)
         if current is None:
-            raise PermissionError(NOT_VERIFIED)
+            raise PermissionError(NO_SIGN_IN)
         return current
 
     def service() -> ProjectService:
@@ -298,4 +290,4 @@ def workspace_tools(user_id: str, session_id: str) -> list[AgentTool]:
             add_document_to_project, link_document_to_issue]
 
 
-__all__ = ["PERSONAL", "PROJECT_TYPES", "bind_identity", "document_url", "workspace_prompt", "workspace_tools"]
+__all__ = ["PERSONAL", "PROJECT_TYPES", "document_url", "workspace_prompt", "workspace_tools"]

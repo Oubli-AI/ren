@@ -438,7 +438,7 @@ async def _create_runtime_agent(*, user_id, session_id, selection, options, runt
                                               provider=selection["provider"], model_id=selection["model_id"])
     elif destination in ("panel", "context"):
         # Ren's own chat and Context Agent work with the user's documents and projects, with the access /chat bound for
-        # this session (_bind_workspace_access). The addendum is not part of system_prompt_for, which the Live agent
+        # this session (_bind_sign_in). The addendum is not part of system_prompt_for, which the Live agent
         # shares (live_system_prompt), so Live's prompt and tools stay as they are.
         from agent.api.core.workspace_tools import workspace_prompt, workspace_tools
         agent_prompt, agent_tools = workspace_prompt(), workspace_tools(user_id, session_id)
@@ -648,7 +648,7 @@ async def _authorize_agent(target: dict[str, Any], request: ChatRequest, http_re
 
     Project turns carry the user's Supabase bearer token (or the guest workspace capability), verified like every
     Projects route and bound to this session for the agent's tools; RLS then decides what it may read and change.
-    Ren's panel turns may carry the same credential for its workspace tools (``_bind_workspace_access``), but Ren
+    Ren's panel turns may carry the same credential for its workspace tools (``_bind_sign_in``), but Ren
     works without one, so for Ren the check never fails the turn.
     """
     if target.get("kind") == "specialist":
@@ -662,8 +662,7 @@ async def _authorize_agent(target: dict[str, Any], request: ChatRequest, http_re
         if not rows:
             raise HTTPException(404, "That specialist agent does not exist")
     elif target.get("kind") == "project":
-        from agent.api.core.project_agent import bind_identity
-        from agent.api.core.projects import ProjectService, project_identity
+        from agent.api.core.projects import ProjectService, bind_identity, project_identity
 
         identity = await project_identity(http_request)
         if not identity.guest and identity.user_id != request.user_id:
@@ -672,32 +671,30 @@ async def _authorize_agent(target: dict[str, Any], request: ChatRequest, http_re
             raise HTTPException(404, "Project not found or not accessible")
         bind_identity(request.user_id, request.session_id, identity)
     elif request.destination in ("panel", "context"):
-        await _bind_workspace_access(request, http_request)
+        await _bind_sign_in(request.user_id, request.session_id, http_request)
 
 
-async def _bind_workspace_access(request: ChatRequest, http_request: Request) -> None:
-    """Bind a Ren panel turn's project credential to this session for Ren's workspace tools (``workspace_tools``).
+async def _bind_sign_in(user_id: str, session_id: str, http_request: Request) -> None:
+    """Bind the app's sign-in on this request to the session, for its project and document tools.
 
-    Optional: a turn without a credential is not checked, and a credential that cannot be verified (expired or
-    malformed, Supabase down) or that belongs to another signed-in user is logged and not bound; the turn runs either
-    way and keeps any identity an earlier turn bound. The tools then say access has not been verified.
+    The app sends it on ``/chat`` and whenever it loads, follows or steers a session, so a run restarted after a server
+    restart gets it back when the app reattaches. A request without one changes nothing; one that cannot be verified
+    (expired or malformed, Supabase down) or that belongs to another signed-in user is logged and not bound.
     """
     if not (http_request.headers.get("authorization") or http_request.headers.get("x-ron-workspace")):
         return
+    from agent.api.core.issue_agents import bind_issue_chat_identity
     from agent.api.core.projects import project_identity
-    from agent.api.core.workspace_tools import bind_identity
 
     try:
         identity = await project_identity(http_request)
     except Exception as error:
-        logger.warning("user=<%s>, session=<%s>, error=<%s> | project credential not verified; workspace tools not bound",
-                       request.user_id, request.session_id, error)
+        logger.warning("user=<%s>, session=<%s>, error=<%s> | sign-in not verified; not bound", user_id, session_id, error)
         return
-    if not identity.guest and identity.user_id != request.user_id:
-        logger.warning("user=<%s>, session=<%s> | project credential belongs to another user; workspace tools not bound",
-                       request.user_id, request.session_id)
+    if not identity.guest and identity.user_id != user_id:
+        logger.warning("user=<%s>, session=<%s> | sign-in belongs to another user; not bound", user_id, session_id)
         return
-    bind_identity(request.user_id, request.session_id, identity)
+    bind_issue_chat_identity(user_id, session_id, identity)
 
 
 async def _authorize_issue(selection: dict[str, Any], request: ChatRequest, http_request: Request) -> tuple[Any, dict[str, Any]]:
@@ -902,6 +899,7 @@ async def _native_thread_snapshot(user_id: str, session_id: str) -> dict[str, An
 
 @router.get("/sessions/{session_id}")
 async def get_session(session_id: Identifier, request: Request, user_id: Identifier = "default"):
+    await _bind_sign_in(user_id, session_id, request)
     try:
         snapshot = await _manager(request).snapshot(user_id, session_id)
         return {**snapshot, "status": _status(snapshot["status"])}
@@ -920,6 +918,7 @@ async def get_session_events(
     after: Annotated[int | None, Query(ge=0)] = None,
     last_event_id: Annotated[str | None, Header()] = None,
 ):
+    await _bind_sign_in(user_id, session_id, request)
     try:
         session = await _manager(request).get(user_id, session_id)
         if session is None:
@@ -932,6 +931,7 @@ async def get_session_events(
 
 @router.post("/sessions/{session_id}/steer")
 async def steer_session(session_id: Identifier, control: SteeringRequest, request: Request):
+    await _bind_sign_in(control.user_id, session_id, request)
     try:
         return await _manager(request).steer(control.user_id, session_id, control.message,
                                              steering_id=control.steering_id, agent=control.agent)
