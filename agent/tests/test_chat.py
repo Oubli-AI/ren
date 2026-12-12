@@ -266,13 +266,13 @@ def test_gemini_efforts_are_documented_not_probed(monkeypatch, model, expected):
 def test_mistral_and_gemini_build_model_validate_effort(monkeypatch):
     monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "mistral-test")
     monkeypatch.setattr(app_config, "GEMINI_API_KEY", "gemini-test")
-    from strands.models.mistral import MistralModel
+    from strands.models.openai_responses import OpenAIResponsesModel
 
     with pytest.raises(ValueError, match="does not accept reasoning_effort"):
         panel_agent.build_model("mistral", "mistral-large-latest", "high")
     model = panel_agent.build_model("mistral", "zai-glm-5-3")
-    assert type(model) is MistralModel
-    assert type(panel_agent.build_model("mistral", "mistral-small-latest")) is MistralModel
+    assert type(model) is OpenAIResponsesModel
+    assert type(panel_agent.build_model("mistral", "mistral-small-latest")) is OpenAIResponsesModel
 
     with pytest.raises(ValueError, match="supported: low, medium, high"):
         panel_agent.build_model("gemini", "gemini-3.8-flash", "minimal", hosted_tools=False)

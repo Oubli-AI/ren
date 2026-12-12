@@ -237,13 +237,13 @@ NATIVE_PROVIDER_CAPABILITIES = {
         "stateful": False,
     },
     "mistral": {
-        "adapter": "strands.models.mistral.MistralModel",
+        "adapter": "strands OpenAIResponsesModel on https://api.mistral.ai/v1, stateful=False",
         "hosted_tools_configurable": (),
         "hosted_tools_default": (),
         "env": None,
         "hosted_tool_support": {
             "all": "none: Mistral documents web_search/web_search_premium/code_interpreter as Conversations/Agents API only, not /v1/chat/completions (https://docs.mistral.ai/studio/agents/agent-tools/websearch)",
-            "reasoning": "ThinkChunk deltas -> reasoningContent natively in strands.models.mistral.MistralModel",
+            "reasoning": "response.reasoning_text / reasoning_summary_text deltas -> reasoningContent natively in OpenAIResponsesModel",
         },
     },
 }
@@ -368,6 +368,7 @@ GEMINI_FALLBACK_MODELS = (
 )
 
 #: Documented Mistral example id used when live listing is unavailable.
+MISTRAL_BASE_URL = "https://api.mistral.ai/v1"
 MISTRAL_FALLBACK_MODELS = ("mistral-large-latest",)
 
 _MISTRAL_PREFIXES = (
@@ -485,7 +486,7 @@ def _efforts_by_family(table: dict[str, tuple[str, ...]], model_id: str) -> tupl
 
 
 def mistral_reasoning_efforts(model_id: str) -> tuple[str, ...]:
-    """Native Strands ``MistralModel.MistralConfig`` does not expose a ``reasoning_effort`` field."""
+    """No ``reasoning.effort`` is configured for Mistral."""
     return ()
 
 
@@ -636,7 +637,6 @@ def _provider_model(
     session_id: str | None = None,
 ) -> Any:
     from strands.models.model import CacheConfig
-    from agent.api.core.provider_clients import get_mistral_client_args
 
     if provider == "nim":
         api_key = provider_api_key("nim")
@@ -738,14 +738,15 @@ def _provider_model(
         api_key = provider_api_key("mistral")
         if not api_key:
             raise ValueError("MISTRAL_API_KEY is not configured.")
-        from strands.models.mistral import MistralModel
+        from strands.models.openai_responses import OpenAIResponsesModel
 
         if reasoning_effort:
-            raise ValueError("MistralModel does not accept reasoning_effort in Strands.")
-        return MistralModel(
-            client_args=get_mistral_client_args(api_key=api_key),
-            model_id=model_id,
-            cache_config=CacheConfig(),
+            raise ValueError("Mistral reasoning_effort is not configured.")
+        # Mistral's OpenAI-compatible Responses API (POST https://api.mistral.ai/v1/responses, public preview).
+        mistral_config: OpenAIResponsesModel.OpenAIResponsesConfig = {"model_id": model_id, "stateful": False}
+        return OpenAIResponsesModel(
+            client_args={**_native_client_args(provider), "base_url": MISTRAL_BASE_URL},
+            **mistral_config,
         )
 
     if provider == "xai":

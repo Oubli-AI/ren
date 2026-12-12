@@ -149,20 +149,6 @@ def close_mcp_clients() -> None:
     evict_mcp_clients(lambda _key: True)
 
 
-def get_mistral_client_args(*, api_key: str) -> dict[str, Any]:
-    """Return ``MistralModel(client_args=...)``; the Mistral SDK makes its own HTTP client."""
-    from mistralai.client.utils.retries import BackoffStrategy, RetryConfig
-
-    return {
-        "api_key": api_key,
-        "retry_config": RetryConfig(
-            strategy="none",
-            backoff=BackoffStrategy(1, 1, 1.0, 1),
-            retry_connection_errors=False,
-        ),
-    }
-
-
 async def get_supabase_anon_client(
     *,
     url: str,

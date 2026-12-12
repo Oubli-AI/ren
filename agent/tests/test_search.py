@@ -109,7 +109,7 @@ def test_shopping_request_unrestricted_online_and_local_by_default():
 
 
 def test_native_strands_harness_configs_and_progressive_efforts(monkeypatch, tmp_path):
-    from strands.models.mistral import MistralModel
+    from strands.models.openai_responses import OpenAIResponsesModel
 
     monkeypatch.setattr(sa.app_config, "MISTRAL_API_KEY", "mistral-test-key")
     monkeypatch.setenv("RON_BRAVE_TOOLS", "0")
@@ -130,7 +130,7 @@ def test_native_strands_harness_configs_and_progressive_efforts(monkeypatch, tmp
             session_id=f"test-{level}",
             session_dir=tmp_path,
         )
-        assert type(agent.model) is MistralModel
+        assert type(agent.model) is OpenAIResponsesModel
         assert agent.model.config["model_id"] == "mistral-large-latest"
         assert not any(name.startswith("x_") or name == "web_search" for name in agent.tool_names)
         assert "subagent" in set(agent.tool_names)
@@ -146,7 +146,7 @@ def test_native_strands_harness_configs_and_progressive_efforts(monkeypatch, tmp
     assert shop_cfg["effort"] == "medium"
     assert shop_cfg["session"] is False
     shop_agent = sa.build_shopping_harness(location={"location": "Seattle, WA"}, country="US")
-    assert type(shop_agent.model) is MistralModel
+    assert type(shop_agent.model) is OpenAIResponsesModel
     assert shop_agent.model.config["model_id"] == "mistral-large-latest"
     assert {"exa_search", "places_search"} <= set(shop_agent.tool_names)
     assert "Seattle, WA" in (shop_agent.system_prompt or "")
