@@ -80,13 +80,9 @@ def test_missing_key_does_not_import_native_sdk(monkeypatch, provider):
 
 
 def test_openai_builds_native_stateless_model_and_merges_tools(monkeypatch):
-    import openai
     from strands.models.model import CacheConfig
     from strands.models.openai_responses import OpenAIResponsesModel
 
-    mock_client = Mock()
-    constructor = Mock(return_value=mock_client)
-    monkeypatch.setattr(openai, "AsyncOpenAI", constructor)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.setenv("OPENAI_MAX_RETRIES", "0")
     monkeypatch.setenv("OPENAI_HOSTED_TOOLS", "web_search,file_search,code_interpreter,web_search")
@@ -94,12 +90,10 @@ def test_openai_builds_native_stateless_model_and_merges_tools(monkeypatch):
     model = panel_agent.build_model("openai", "gpt-4o")
     assert type(model) is OpenAIResponsesModel
     assert model.stateful is False
-    assert model._custom_client is mock_client
+    # Strands makes its own client per request from client_args (no shared client, SDK default timeout).
+    assert model._custom_client is None
+    assert model.client_args == {"api_key": "test-key", "max_retries": 0}
     assert model.config["cache_config"] == CacheConfig()
-    call_kwargs = constructor.call_args.kwargs
-    assert call_kwargs["api_key"] == "test-key"
-    assert call_kwargs["max_retries"] == 0
-    assert "http_client" not in call_kwargs  # its own pool, so the SDK default timeout applies
     expected = [
         {"type": "web_search"},
         {"type": "file_search", "vector_store_ids": ["vs_test_a", "vs_test_b"]},
@@ -121,7 +115,7 @@ def test_openai_reasoning_and_default_tools(monkeypatch):
     model = panel_agent.build_model("openai", "gpt-5", "high")
     # Unset OPENAI_HOSTED_TOOLS -> documented default web_search on current models.
     assert model.config["params"] == {"reasoning": {"effort": "high"}, "tools": [{"type": "web_search"}]}
-    assert model._custom_client.max_retries == 0
+    assert model.client_args == {"api_key": "test-key"}  # the SDK's own retry default
     monkeypatch.setenv("OPENAI_HOSTED_TOOLS", "")  # explicit empty disables
     assert "tools" not in panel_agent.build_model("openai", "gpt-5").config.get("params", {})
     with pytest.raises(ValueError, match="requires a gpt-5"):
@@ -282,9 +276,10 @@ def test_gemini_xai_mistral_hosted_tools(monkeypatch):
     mistral = panel_agent.build_model("mistral", "mistral-large-latest")
     assert not any("tool" in key for key in mistral.config)
     assert panel_agent.NATIVE_PROVIDER_CAPABILITIES["mistral"]["hosted_tools_default"] == ()
-    assert mistral.client_args["async_client"].follow_redirects is True
-    # Gemini keeps google-genai's own native transport (no httpx_async_client override).
-    assert gemini._custom_client._api_client._http_options.httpx_async_client is None
+    # Every model makes its own SDK client from client_args (Strands' default); none is shared.
+    assert "async_client" not in mistral.client_args
+    assert gemini._custom_client is None and gemini.client_args["api_key"]
+    assert xai._custom_client is None and xai.client_args["api_key"]
 
 
 @pytest.mark.parametrize("provider", panel_agent.PROVIDERS)
@@ -308,9 +303,9 @@ def test_mistral_is_the_default_provider_and_nim_builds_the_sdk_openai_model(mon
 
     model = panel_agent.build_model("nim", "z-ai/glm-5.3-flash", "max")
     assert type(model) is OpenAIModel
-    assert model._custom_client.api_key == "nvapi-test"
-    assert str(model._custom_client.base_url).rstrip("/") == "https://integrate.api.nvidia.com/v1"
-    assert model._custom_client.max_retries == 0
+    assert model._custom_client is None
+    assert model.client_args == {"api_key": "nvapi-test", "base_url": "https://integrate.api.nvidia.com/v1",
+                                 "max_retries": 0}
     config = model.get_config()
     assert config["model_id"] == "z-ai/glm-5.3-flash" and config["params"] == {"reasoning_effort": "max"}
     assert config["context_window_limit"] == 1_048_576
