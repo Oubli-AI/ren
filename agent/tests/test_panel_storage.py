@@ -181,7 +181,6 @@ def test_two_tier_hf_synced_storage_hydrates_searches_locally_and_flushes(monkey
     monkeypatch.setenv("PANEL_STORAGE_DIR", str(tmp_path / "synced"))
     monkeypatch.setenv("HF_TOKEN", "synthetic-test-token")
     monkeypatch.setenv("HF_BUCKET_ID", "test/bucket")
-    monkeypatch.setenv("HF_SYNC_DEBOUNCE_SECONDS", "60")
     monkeypatch.setattr("huggingface_hub.HfApi", Mock(return_value=fake))
 
     root = panel.get_panel_storage()
@@ -195,14 +194,13 @@ def test_two_tier_hf_synced_storage_hydrates_searches_locally_and_flushes(monkey
         assert [h.key for h in hits] == ["shared/coffee.md"]
         assert len(fake.syncs) == 1
 
-        # Writes land on local disk immediately without blocking on HF upload.
+        # Writes land on local disk immediately; the HF push starts in the background right away.
         await alice_brain.write("panel/flights.md", b"# Flights\nPrefers window seats.")
-        assert len(fake.syncs) == 1
         assert [h.key for h in await alice_brain.search("window")] == ["panel/flights.md"]
 
         # Shutdown flush pushes local state to HF bucket, excluding .__strands_* SQLite index files.
         await panel.flush_panel_storage()
-        assert len(fake.syncs) == 2 and fake.syncs[1][1] == "hf://buckets/test/bucket"
+        assert len(fake.syncs) >= 2 and fake.syncs[-1][1] == "hf://buckets/test/bucket"
         assert f"{user_scope}/memory/brain/panel/flights.md" in fake.data
         assert not any(".__strands_" in k for k in fake.data)
 

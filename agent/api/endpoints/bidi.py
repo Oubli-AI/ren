@@ -158,8 +158,6 @@ async def bidi(
                 recoveries += 1
                 logger.warning("session=<%s>, recovery=<%d>, error=<%s> | respawning the Live agent",
                                thread_id, recoveries, error)
-                if recoveries > 1:
-                    await asyncio.sleep(min(0.25 * (2 ** min(recoveries - 2, 4)), 4.0))
                 messages = None if thread_id else agent.messages
                 await close_live_music(agent)
                 await asyncio.to_thread(agent.tool_registry.cleanup)

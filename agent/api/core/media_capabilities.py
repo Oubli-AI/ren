@@ -44,7 +44,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -137,8 +136,6 @@ _catalogues: dict[str, dict[str, frozenset[str]]] = {}
 _lock = threading.Lock()
 _logged: set[tuple[str, str]] = set()
 _warm_inflight: set[str] = set()
-_warm_failed_at: dict[str, float] = {}
-_WARM_COOLDOWN_SECONDS = 60.0
 
 
 def _client() -> httpx.Client:
@@ -285,11 +282,8 @@ def _schedule_warm(provider: str) -> None:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return
-    now = time.monotonic()
     with _lock:
         if provider in _catalogues or provider in _warm_inflight:
-            return
-        if now - _warm_failed_at.get(provider, -_WARM_COOLDOWN_SECONDS) < _WARM_COOLDOWN_SECONDS:
             return
         _warm_inflight.add(provider)
 
@@ -341,10 +335,7 @@ async def warm_media_capabilities(*, providers: tuple[str, ...] | None = None) -
             catalogue = parse(response.json())
             with _lock:
                 _catalogues[provider] = catalogue
-                _warm_failed_at.pop(provider, None)
         except Exception as error:
-            with _lock:
-                _warm_failed_at[provider] = time.monotonic()
             logger.debug("provider=<%s>, error=<%s> | startup media-capability warm-up skipped", provider, error)
 
     tasks = [_fetch_one(p, url, parse) for p, (url, parse) in _FETCHERS.items() if p in wanted]

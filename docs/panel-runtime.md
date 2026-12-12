@@ -294,7 +294,7 @@ into an AI Elements `ChainOfThought` block ("Memory" / "Task" / "Recalled";
   it in the lifespan so misconfiguration fails at boot. `HuggingFaceSyncedStorage` pairs
   Strands' native `LocalFileStorage` + SQLite FTS5 `Bm25SearchStrategy` on the hot path
   (<1 ms local reads/writes/search) with durable `HfApi.sync_bucket` delta sync (initial
-  pull at startup, debounced background push after mutations, final flush at shutdown).
+  pull at startup, background push right after each change, final flush at shutdown).
   Restart after changing storage environment settings.
 * Session snapshots, runtime journals and cross-session memory are user-scoped.
 * Memory search is keyword-based over the scoped namespace, not vector search.
