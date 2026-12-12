@@ -635,9 +635,9 @@ def build_agent_prompt(root: Path | str) -> str:
         "- Version the work: run `git init` before your first write when the directory is not a repository yet "
         "(with a .gitignore for dependencies, build output, .env files and .ren-dev.log), and commit at each "
         "milestone with a clear conventional message (feat:, fix:, refactor:, docs:, test:, chore:). Commits are "
-        "the user's: use git's configured identity and never pass or set another author; only when git has none, "
+        "the user's: use git's configured identity; when git has none, "
         "set a repository-local `user.name` Ren and `user.email` ren@localhost.\n"
-        "- Run the project's tests and build when it has them and report failures honestly, with what failed; never "
-        "say something works unless you ran it.\n"
-        "- Never touch files outside the project directory unless the user names them."
+        "- Run the project's tests and build when it has them and report failures honestly, with what failed; "
+        "say something works once you have run it.\n"
+        "- Work inside the project directory; files elsewhere are the user's, so change them when they name them."
     )

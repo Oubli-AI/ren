@@ -466,7 +466,7 @@ def test_without_docker_the_fixer_runs_locally_with_real_paths_and_failed_withou
         assert kind == "local" and type(environment).__name__ == "NotASandboxLocalEnvironment"
         run.sandbox = kind
         params = tool_repair.sop_parameters(run, {"outcome": {}, "count": 2}, None, [], None)
-        assert str((library / "ws").resolve()) in params and "/workspace" not in params and "WITHOUT a container" in params
+        assert str((library / "ws").resolve()) in params and "/workspace" not in params and "without a container" in params
 
     service = _service([("shell", {"command": "echo hi"})])
 

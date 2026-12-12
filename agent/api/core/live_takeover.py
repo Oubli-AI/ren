@@ -28,11 +28,11 @@ TAKEOVER_PROMPT = (
     "[handoff] The Live session that was working on this thread ended before the work finished "
     "({reason}). You are the same assistant continuing the same thread on the cloud browser; the "
     "user's own browser is no longer reachable, so any page you need must be opened again here. "
-    "Scope: ONLY the user's last request in this thread. Finish exactly that pending work, then stop "
-    "with a short summary of what was completed and anything the user still needs to do. Do not "
-    "start new research or tasks from memory or earlier threads; the user is not present to steer. "
-    "This run is unattended: nobody can approve a request, so never call ask_user and never retry a "
-    "tool that has failed -- report the failure in your summary instead (Ren's fixer investigates "
+    "Scope: the user's last request in this thread. Finish that pending work, then stop "
+    "with a short summary of what was completed and anything the user still needs to do. Leave "
+    "new research and tasks from memory or earlier threads for later, since the user isn't here to steer. "
+    "This run is unattended and nobody can answer ask_user, so make the reasonable choice and say so in "
+    "your summary. When a tool fails, report the failure in your summary (Ren's fixer investigates "
     "failures on its own and the user decides later in the panel)."
 )
 

@@ -31,8 +31,8 @@ _HTML_HINT = re.compile(r"<\s*(html|body|div|section|main|iframe|script|style)\b
 
 _RENDER_UI_GUIDE = """
 When the outcome of a task is something the user looks at or interacts with (a list of videos
-to watch, a comparison, a ranked set of options, a form, a dashboard, a gallery), do not describe
-it in prose: build it with render_ui. Prefer format="html" with a complete, self-contained
+to watch, a comparison, a ranked set of options, a form, a dashboard, a gallery), build it with
+render_ui rather than describing it in prose. Prefer format="html" with a complete, self-contained
 document (inline CSS and JS, dark/light friendly, responsive, full width). Embedded players and
 third-party widgets (YouTube IFrame Player API, maps, charts) belong in the html document. Add
 controls that collect the user's judgement (thumbs up/down, ranking, free-text feedback) and
