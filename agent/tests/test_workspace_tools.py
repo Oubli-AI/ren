@@ -12,7 +12,7 @@ from starlette.requests import Request
 
 from agent.api.core import issue_agents, project_agent, workspace_tools
 from agent.api.core.issue_agents import ISSUE_AGENT_NAME, issue_tools
-from agent.api.core.projects import COMMENT_MAX, ProjectService, project_identity
+from agent.api.core.projects import COMMENT_MAX, NO_SIGN_IN, ProjectService, bind_identity, project_identity
 from agent.tests.test_panel_tools import call_tool
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -93,8 +93,8 @@ def test_the_project_agent_reads_comments_with_an_issue_and_comments_as_the_proj
 
         # Like every project-agent tool, nothing happens before /chat has verified and bound the caller's access.
         status, text = await run(tools['add_issue_comment'], issue_id=issue['id'], body_markdown='Hello')
-        assert status == 'error' and 'has not been verified' in text
-        project_agent.bind_identity('alice', session, service.identity)
+        assert status == 'error' and NO_SIGN_IN in text
+        bind_identity('alice', session, service.identity)
 
         person = await service.add_comment(issue['id'], 'Who owns the tester list?')
         status, posted = await run(tools['add_issue_comment'], issue_id=issue['id'], body_markdown='Product owns it.')
@@ -135,9 +135,9 @@ def test_ren_creates_a_project_from_a_personal_document_with_its_workspace_tools
                              ('add_document_to_project', {'document_id': page_id, 'project_id': project_id}),
                              ('link_document_to_issue', {'document_id': page_id, 'issue_id': issue_id})):
             status, text = await run(tools[name], **inputs)
-            assert status == 'error' and workspace_tools.NOT_VERIFIED in text, (name, text)
+            assert status == 'error' and NO_SIGN_IN in text, (name, text)
         service = await guest()
-        workspace_tools.bind_identity('alice', session, service.identity)
+        bind_identity('alice', session, service.identity)
         assert await run(tools['list_projects']) == ('success', [])
 
         # A personal page (My documents) with a page nested under it, written in Markdown.
@@ -299,3 +299,23 @@ def test_the_live_agent_keeps_its_prompt_without_the_workspace_tools():
         live = chat.live_system_prompt(browser)
         assert '## Documents and projects' not in live and 'add_document_to_project' not in live
         assert '## Documents and projects' not in chat.system_prompt_for(browser=browser)
+
+
+def test_the_app_hands_its_sign_in_back_when_it_reattaches(tmp_path, monkeypatch):
+    """After a server restart nothing is bound; the app's next load, follow or steer request binds its sign-in again."""
+    monkeypatch.setenv('PROJECTS_GUEST_DB', str(tmp_path / 'projects.db'))
+    from agent.api.core.projects import bound_identity
+    from agent.api.endpoints.chat import _bind_sign_in
+
+    async def scenario():
+        session = f'restarted-{uuid4()}'
+        tools = {value.tool_name: value for value in workspace_tools.workspace_tools('alice', session)}
+        status, text = await run(tools['list_projects'])
+        assert status == 'error' and NO_SIGN_IN in text
+        await _bind_sign_in('alice', session, Request({'type': 'http', 'headers': []}))
+        assert bound_identity('alice', session) is None
+        await _bind_sign_in('alice', session, Request({'type': 'http', 'headers': [(b'x-ron-workspace', WORKSPACE.encode())]}))
+        assert bound_identity('alice', session) is not None
+        assert await run(tools['list_projects']) == ('success', [])
+
+    asyncio.run(scenario())
