@@ -69,6 +69,7 @@ async def lifespan(app: FastAPI):
 
     repairs = RepairService(reload_live_sessions=lambda *args: reload_live_sessions(manager, *args))
     repairs.bind_emitter(chat.repair_emitter(manager))
+    repairs.bind_steering(manager.user_steering)
     app.state.tool_repairs = repairs
     chat.bind_repair_service(repairs)
     # Saved specialists run at the cadence their owner picked, and a spreadsheet's scheduled bots at theirs, each run a

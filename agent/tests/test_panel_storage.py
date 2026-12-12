@@ -41,16 +41,23 @@ class FakeHF:
         self.check("sync-bucket", token)
         self.syncs.append((source, dest, list(include or []), list(exclude or [])))
         if source and source.startswith("hf://buckets/") and dest:
+            prefix = source.split("hf://buckets/", 1)[1].split("/", 2)
+            rel_prefix = (prefix[2].rstrip("/") + "/") if len(prefix) == 3 and prefix[2] else ""
             for key, payload in self.data.items():
-                target = Path(dest) / key
+                if rel_prefix and not key.startswith(rel_prefix):
+                    continue
+                rel = key[len(rel_prefix):] if rel_prefix else key
+                target = Path(dest) / rel
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(payload)
         elif dest and dest.startswith("hf://buckets/") and source:
+            prefix = dest.split("hf://buckets/", 1)[1].split("/", 2)
+            rel_prefix = (prefix[2].rstrip("/") + "/") if len(prefix) == 3 and prefix[2] else ""
             root = Path(source)
             if root.exists():
                 for path in root.rglob("*"):
                     if path.is_file() and not any(part.startswith(".__strands_") for part in path.relative_to(root).parts):
-                        self.data[path.relative_to(root).as_posix()] = path.read_bytes()
+                        self.data[rel_prefix + path.relative_to(root).as_posix()] = path.read_bytes()
 
 
 @pytest.fixture(autouse=True)
@@ -115,8 +122,10 @@ def test_singleton_and_environment(monkeypatch, tmp_path):
     assert isinstance(storage, LocalFileStorage)
     client_factory.assert_called_once_with(token="synthetic-test-token")
     assert fake.buckets == ["test/bucket"]
-    assert len(fake.syncs) == 1 and fake.syncs[0][0] == "hf://buckets/test/bucket"
-    assert fake.syncs[0][2] == panel.HF_SYNC_INCLUDE
+    assert len(fake.syncs) == 1 and fake.syncs[0][0] == "hf://buckets/test/bucket/panel"
+    assert fake.syncs[0][2] == []
+    assert fake.syncs[0][3] == panel.HF_SYNC_EXCLUDE
+    assert not hasattr(panel, "HF_SYNC_INCLUDE")
     assert panel.get_panel_storage() is storage
     assert [c for c in fake.calls if c[0] == "create-bucket"] == [("create-bucket", threading.get_ident(), "synthetic-test-token")]
     # hydrate=False validates bucket credentials without blocking startup on sync_bucket.
@@ -181,7 +190,6 @@ def test_two_tier_hf_synced_storage_hydrates_searches_locally_and_flushes(monkey
     monkeypatch.setenv("PANEL_STORAGE_DIR", str(tmp_path / "synced"))
     monkeypatch.setenv("HF_TOKEN", "synthetic-test-token")
     monkeypatch.setenv("HF_BUCKET_ID", "test/bucket")
-    monkeypatch.setenv("HF_SYNC_DEBOUNCE_SECONDS", "60")
     monkeypatch.setattr("huggingface_hub.HfApi", Mock(return_value=fake))
 
     root = panel.get_panel_storage()
@@ -195,14 +203,13 @@ def test_two_tier_hf_synced_storage_hydrates_searches_locally_and_flushes(monkey
         assert [h.key for h in hits] == ["shared/coffee.md"]
         assert len(fake.syncs) == 1
 
-        # Writes land on local disk immediately without blocking on HF upload.
+        # Writes land on local disk immediately; the HF push starts in the background right away.
         await alice_brain.write("panel/flights.md", b"# Flights\nPrefers window seats.")
-        assert len(fake.syncs) == 1
         assert [h.key for h in await alice_brain.search("window")] == ["panel/flights.md"]
 
-        # Shutdown flush pushes local state to HF bucket, excluding .__strands_* SQLite index files.
+        # Shutdown flush pushes local state to HF bucket, excluding Strands internal SQLite index files.
         await panel.flush_panel_storage()
-        assert len(fake.syncs) == 2 and fake.syncs[1][1] == "hf://buckets/test/bucket"
+        assert len(fake.syncs) >= 2 and fake.syncs[-1][1] == "hf://buckets/test/bucket/panel"
         assert f"{user_scope}/memory/brain/panel/flights.md" in fake.data
         assert not any(".__strands_" in k for k in fake.data)
 

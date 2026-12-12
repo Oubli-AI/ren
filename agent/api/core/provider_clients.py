@@ -1,25 +1,16 @@
-"""Lifespan-owned native SDK client pool for all model providers, Supabase, and outbound HTTP.
+"""Lifespan-owned Supabase clients, MCP clients and outbound HTTP pools.
 
-Every provider keeps its official SDK and reuses long-lived pooled HTTP/2 or gRPC connections
-across turns instead of opening and tearing down a fresh client on every ``stream()`` call:
+Model providers are not pooled here: each Strands model is built with ``client_args`` and makes
+its own SDK client, as Strands does by default (a client "should not be shared across different
+asyncio event loops", strands/models/openai.py and gemini.py).
 
-- OpenAI, Telnyx, NVIDIA NIM: ``openai.AsyncOpenAI(http_client=shared_http, max_retries=0)``
-- Anthropic: ``anthropic.AsyncAnthropic(max_retries=0)`` (owns its internal ``httpx2`` pool)
-- Google Gemini: ``google.genai.Client(http_options=HttpOptions(httpx_async_client=shared_http))``
-- xAI: ``xai_sdk.AsyncClient()`` (gRPC channel initialized on the event loop; ``XAI_SDK_DISABLE_TRACING=1``)
-- Mistral: ``client_args={"async_client": shared_http, "retry_config": ...}``
-  (``mistralai.Mistral.__aexit__`` preserves caller-supplied ``async_client`` without closing it)
-
-No timeout is set here: every SDK keeps its own default timeout.
-
-Retries belong exclusively to Strands' ``ModelRetryStrategy`` (``max_retries=0`` / ``strategy="none"``
-on the HTTP clients) so transient failures are never double-retried.
+The shared web connection (web search, Supabase, page fetches) has no time limit, as each of
+those calls had before.
 """
 
 from __future__ import annotations
 
 import asyncio
-import inspect
 import logging
 import os
 import threading
@@ -31,25 +22,17 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_HTTP_LIMITS = httpx.Limits(
-    max_connections=200,
-    max_keepalive_connections=50,
-    keepalive_expiry=60.0,
-)
-
 _lock = threading.RLock()
 _main_loop: asyncio.AbstractEventLoop | None = None
 _main_http: httpx.AsyncClient | None = None
 _main_ssrf_http: httpx.AsyncClient | None = None
-_main_clients: dict[tuple[Any, ...], Any] = {}
-_main_supabase: dict[tuple[str, str], Any] = {}
+_main_supabase: dict[tuple[Any, ...], Any] = {}
 _warm_task: asyncio.Task[Any] | None = None
 
 # Per-event-loop fallback for standalone asyncio.run() callers (e.g., unit tests outside FastAPI lifespan).
 _loop_http: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = WeakKeyDictionary()
 _loop_ssrf_http: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = WeakKeyDictionary()
-_loop_clients: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple[Any, ...], Any]] = WeakKeyDictionary()
-_loop_supabase: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple[str, str], Any]] = WeakKeyDictionary()
+_loop_supabase: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple[Any, ...], Any]] = WeakKeyDictionary()
 
 # Lifespan-owned MCPClients kept warm through Strands' public ToolProvider add_consumer/remove_consumer API.
 LIFESPAN_MCP_CONSUMER = "ron-lifespan"
@@ -62,7 +45,7 @@ def _make_http_client(*, follow_redirects: bool = False, trust_env: bool = True)
         http2=True,
         follow_redirects=follow_redirects,
         trust_env=trust_env,
-        limits=DEFAULT_HTTP_LIMITS,
+        timeout=None,
     )
 
 
@@ -73,21 +56,20 @@ def _running_loop() -> asyncio.AbstractEventLoop | None:
         return None
 
 
-def _active_scope() -> tuple[httpx.AsyncClient, dict[tuple[Any, ...], Any], asyncio.AbstractEventLoop | None]:
-    """Return ``(http_client, sdk_cache, loop)`` for the active FastAPI lifespan or current loop."""
+def _active_http() -> httpx.AsyncClient:
+    """Return the HTTP/2 pool for the active FastAPI lifespan or current loop."""
     with _lock:
         loop = _running_loop()
         if _main_http is not None and not _main_http.is_closed and (loop is None or loop is _main_loop):
-            return _main_http, _main_clients, _main_loop
+            return _main_http
         if loop is not None:
             http = _loop_http.get(loop)
             if http is None or http.is_closed:
                 http = _make_http_client()
                 _loop_http[loop] = http
-            cache = _loop_clients.setdefault(loop, {})
-            return http, cache, loop
+            return http
         # Synchronous caller outside lifespan and outside an event loop (e.g. offline unit test).
-        return _make_http_client(), {}, None
+        return _make_http_client()
 
 
 def active_http_client() -> httpx.AsyncClient | None:
@@ -100,8 +82,7 @@ def active_http_client() -> httpx.AsyncClient | None:
 
 def shared_http_client() -> httpx.AsyncClient:
     """Return the pooled HTTP/2 ``httpx.AsyncClient`` for the active FastAPI lifespan or current loop."""
-    http, _, _ = _active_scope()
-    return http
+    return _active_http()
 
 
 def shared_ssrf_http_client() -> httpx.AsyncClient:
@@ -168,117 +149,65 @@ def close_mcp_clients() -> None:
     evict_mcp_clients(lambda _key: True)
 
 
-def get_openai_client(
-    *,
-    api_key: str,
-    base_url: str | None = None,
-    max_retries: int | None = None,
-) -> Any:
-    """Return a pooled ``openai.AsyncOpenAI`` backed by :func:`shared_http_client`."""
-    import openai
-
-    retries = 0 if max_retries is None else max_retries
-    http, cache, loop = _active_scope()
-    key = ("openai", api_key, base_url or "", retries, id(openai.AsyncOpenAI))
-    with _lock:
-        client = cache.get(key)
-        if client is not None:
-            return client
-        kwargs: dict[str, Any] = {
-            "api_key": api_key,
-            "http_client": http,
-            "max_retries": retries,
-        }
-        if base_url:
-            kwargs["base_url"] = base_url
-        client = openai.AsyncOpenAI(**kwargs)
-        if loop is not None:
-            cache[key] = client
-        return client
-
-
-def get_anthropic_client(
-    *,
-    api_key: str,
-    max_retries: int | None = None,
-) -> Any:
-    """Return a pooled ``anthropic.AsyncAnthropic`` (reuses its native ``httpx2`` connection pool)."""
-    import anthropic
-
-    retries = 0 if max_retries is None else max_retries
-    _, cache, loop = _active_scope()
-    key = ("anthropic", api_key, retries, id(anthropic.AsyncAnthropic))
-    with _lock:
-        client = cache.get(key)
-        if client is not None:
-            return client
-        client = anthropic.AsyncAnthropic(
-            api_key=api_key,
-            max_retries=retries,
-        )
-        if loop is not None:
-            cache[key] = client
-        return client
-
-
-def get_gemini_client(*, api_key: str) -> Any:
-    """Return a pooled ``google.genai.Client`` backed by :func:`shared_http_client`."""
-    from google import genai
-
-    http, cache, loop = _active_scope()
-    key = ("gemini", api_key, id(genai.Client))
-    with _lock:
-        client = cache.get(key)
-        if client is not None:
-            return client
-        client = genai.Client(
-            api_key=api_key,
-            http_options=genai.types.HttpOptions(httpx_async_client=http),
-        )
-        if loop is not None:
-            cache[key] = client
-        return client
-
-
-def get_xai_client(*, api_key: str) -> Any | None:
-    """Return a pooled ``xai_sdk.AsyncClient`` if an event loop is available, else ``None``.
-
-    ``grpc.aio.secure_channel`` requires a running event loop at construction time. In FastAPI
-    production ``init_provider_clients()`` pre-creates the shared ``AsyncClient`` on the main
-    event loop so worker threads (``asyncio.to_thread``) reuse it safely. Offline synchronous
-    callers without a loop fall back cleanly to ``client_args``.
-    """
-    os.environ.setdefault("XAI_SDK_DISABLE_TRACING", "1")
-    import xai_sdk
-
-    _, cache, loop = _active_scope()
-    key = ("xai", api_key, id(xai_sdk.AsyncClient))
-    with _lock:
-        client = cache.get(key)
-        if client is not None:
-            return client
-        current = _running_loop()
-        if current is None:
-            return None
-        client = xai_sdk.AsyncClient(api_key=api_key)
-        if loop is current:
-            cache[key] = client
-        return client
-
-
 def get_mistral_client_args(*, api_key: str) -> dict[str, Any]:
-    """Return ``MistralModel(client_args=...)`` wired to the shared ``httpx.AsyncClient``."""
+    """Return ``MistralModel(client_args=...)``; the Mistral SDK makes its own HTTP client."""
     from mistralai.client.utils.retries import BackoffStrategy, RetryConfig
 
     return {
         "api_key": api_key,
-        "async_client": shared_http_client(),
         "retry_config": RetryConfig(
             strategy="none",
             backoff=BackoffStrategy(1, 1, 1.0, 1),
             retry_connection_errors=False,
         ),
     }
+
+
+async def get_supabase_anon_client(
+    *,
+    url: str,
+    key: str,
+    httpx_client: httpx.AsyncClient | None = None,
+) -> Any:
+    """Return a pooled official async Supabase client (anon/publishable key) for stateless JWT verification."""
+    from supabase import AsyncClientOptions, acreate_client
+
+    resolved_url = url.strip().rstrip("/")
+    resolved_key = key.strip()
+    if httpx_client is not None:
+        return await acreate_client(
+            resolved_url,
+            resolved_key,
+            AsyncClientOptions(
+                httpx_client=httpx_client,
+                auto_refresh_token=False,
+                persist_session=False,
+            ),
+        )
+
+    loop = _running_loop()
+    cache_key = ("anon", resolved_url, resolved_key, id(shared_http_client()))
+    with _lock:
+        store = _main_supabase if (_main_loop is not None and loop is _main_loop) else (
+            _loop_supabase.setdefault(loop, {}) if loop is not None else None
+        )
+        if store is not None and cache_key in store:
+            return store[cache_key]
+
+    client = await acreate_client(
+        resolved_url,
+        resolved_key,
+        AsyncClientOptions(
+            httpx_client=shared_http_client(),
+            auto_refresh_token=False,
+            persist_session=False,
+        ),
+    )
+    if store is not None:
+        with _lock:
+            store.setdefault(cache_key, client)
+            return store[cache_key]
+    return client
 
 
 async def get_supabase_service_client(
@@ -332,25 +261,14 @@ async def _warm_provider_metadata() -> None:
 
 
 async def init_provider_clients() -> None:
-    """Initialize the process-wide HTTP/2 pool and event-loop-bound gRPC clients at FastAPI startup."""
+    """Initialize the process-wide HTTP/2 pool at FastAPI startup."""
     global _main_loop, _main_http, _warm_task
 
-    os.environ.setdefault("XAI_SDK_DISABLE_TRACING", "1")
     loop = asyncio.get_running_loop()
     with _lock:
         _main_loop = loop
         if _main_http is None or _main_http.is_closed:
             _main_http = _make_http_client()
-
-    # Pre-create xAI's gRPC AsyncClient on the main event loop so worker-thread build_model() reuses it.
-    from agent.api.core import config as app_config
-
-    xai_key = os.getenv("XAI_API_KEY") or app_config.XAI_API_KEY
-    if xai_key:
-        try:
-            get_xai_client(api_key=xai_key)
-        except Exception:
-            logger.debug("xAI gRPC AsyncClient pre-warm skipped", exc_info=True)
 
     # Warm dynamic /models metadata catalogues asynchronously (never blocks startup or chat hot path).
     if _warm_task is None or _warm_task.done():
@@ -358,7 +276,7 @@ async def init_provider_clients() -> None:
 
 
 async def close_all_clients() -> None:
-    """Close all lifespan-owned SDK clients and HTTP pools cleanly on shutdown."""
+    """Close all lifespan-owned HTTP pools cleanly on shutdown."""
     global _main_loop, _main_http, _main_ssrf_http, _warm_task
 
     warm = _warm_task
@@ -371,24 +289,12 @@ async def close_all_clients() -> None:
             pass
 
     with _lock:
-        clients = list(_main_clients.values())
-        _main_clients.clear()
         _main_supabase.clear()
         http = _main_http
         _main_http = None
         ssrf_http = _main_ssrf_http
         _main_ssrf_http = None
         _main_loop = None
-
-    for client in clients:
-        try:
-            if hasattr(client, "close") and inspect.iscoroutinefunction(client.close):
-                # Skip clients sharing _main_http so we only close _main_http once below.
-                if getattr(client, "_client", None) is http:
-                    continue
-                await client.close()
-        except Exception:
-            logger.debug("Provider client close failed", exc_info=True)
 
     for pool in (http, ssrf_http):
         if pool is not None and not pool.is_closed:

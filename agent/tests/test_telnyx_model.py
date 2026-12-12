@@ -176,8 +176,9 @@ def test_reasoning_efforts_are_the_catalogues_else_the_documented_table(telnyx):
 def test_build_model_is_the_sdk_responses_adapter_on_telnyx(telnyx):
     model = panel_agent.build_model("telnyx", "openai/gpt-oss-120b", "high")
     assert type(model) is OpenAIResponsesModel
-    assert model._custom_client.api_key == "telnyx-offline-test"
-    assert str(model._custom_client.base_url).rstrip("/") == panel_agent.TELNYX_INFERENCE_BASE_URL
+    assert model._custom_client is None
+    assert model.client_args["api_key"] == "telnyx-offline-test"
+    assert model.client_args["base_url"] == panel_agent.TELNYX_INFERENCE_BASE_URL
     assert model.get_config().get("stateful") is False
     assert model.get_config().get("params") == {"max_output_tokens": 64000, "reasoning": {"effort": "high"}}
     assert panel_agent.build_model("telnyx", "zai-org/GLM-5.3-Flash").get_config().get("params") == {

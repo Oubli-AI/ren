@@ -21,12 +21,13 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Any, TypeAlias
+from typing import TYPE_CHECKING, Any, TypeAlias
 
 from pydantic import BaseModel
 from mcp import ClientSession
-from mcp.shared.context import RequestContext
 from mcp.types import ElicitRequestParams, ElicitResult
+if TYPE_CHECKING:
+    from mcp.shared.context import RequestContext
 from strands import Agent, tool
 from strands.agent.agent_result import AgentResult
 from strands.hooks.events import AfterToolsEvent, BeforeInvocationEvent

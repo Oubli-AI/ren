@@ -88,7 +88,7 @@ from agent.api.core.panel_browser import (
     is_browser_tool,
     server_name,
 )
-from agent.api.core.dreaming import INDEX_INJECTION, MEMORY_PROTOCOL, agent_memory, inherited_memory
+from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory, inherited_memory
 from agent.api.core.memory import MEMORY_DIRECTIVE, MemoryScope, live_memory_tools, memory_manager_config
 from agent.api.core.panel_runtime import is_model_timeout
 from agent.api.core.panel_storage import get_user_session_storage, thread_agent_id
@@ -213,13 +213,14 @@ NATIVE_PROVIDER_CAPABILITIES = {
     },
     "xai": {
         "adapter": "strands_xai.xAIModel",
-        "hosted_tools_configurable": ("web_search", "x_search", "code_execution", "collections_search"),
-        "hosted_tools_default": ("web_search", "x_search", "code_execution"),
+        "hosted_tools_configurable": ("web_search", "x_search", "code_execution", "image_generation", "collections_search"),
+        "hosted_tools_default": ("web_search", "x_search", "code_execution", "image_generation"),
         "env": "XAI_NATIVE_TOOLS_ENABLED, XAI_COLLECTION_IDS",
         "hosted_tool_support": {
             "all": (
                 "xai_tools (web_search with image search/understanding, x_search with image/video understanding, "
-                "code_execution) + include=['inline_citations', 'web_search_call_output', 'x_search_call_output']; "
+                "code_execution, image_generation) + include=['inline_citations', 'web_search_call_output', "
+                "'x_search_call_output', 'verbose_streaming']; "
                 "native strands_xai.xAIModel citations and encrypted state preservation"
             ),
         },
@@ -635,13 +636,7 @@ def _provider_model(
     session_id: str | None = None,
 ) -> Any:
     from strands.models.model import CacheConfig
-    from agent.api.core.provider_clients import (
-        get_anthropic_client,
-        get_gemini_client,
-        get_mistral_client_args,
-        get_openai_client,
-        get_xai_client,
-    )
+    from agent.api.core.provider_clients import get_mistral_client_args
 
     if provider == "nim":
         api_key = provider_api_key("nim")
@@ -657,7 +652,7 @@ def _provider_model(
         if reasoning_effort:
             nim_config["params"] = {"reasoning_effort": reasoning_effort}
         return OpenAIModel(
-            client=get_openai_client(api_key=api_key, base_url=NVIDIA_NIM_BASE_URL, max_retries=0),
+            client_args={"api_key": api_key, "base_url": NVIDIA_NIM_BASE_URL, "max_retries": 0},
             **nim_config,
         )
 
@@ -684,13 +679,7 @@ def _provider_model(
         }
         if openai_params:
             openai_config["params"] = openai_params
-        return OpenAIResponsesModel(
-            client=get_openai_client(
-                api_key=client_args["api_key"],
-                max_retries=client_args.get("max_retries"),
-            ),
-            **openai_config,
-        )
+        return OpenAIResponsesModel(client_args=client_args, **openai_config)
 
     if provider == "telnyx":
         client_args = _native_client_args(provider)
@@ -702,11 +691,7 @@ def _provider_model(
             if supported is not None and reasoning_effort not in supported:
                 raise ValueError(f"{model_id} does not accept reasoning_effort={reasoning_effort!r}; "
                                  + (f"supported: {', '.join(supported)}" if supported else "no efforts are documented"))
-        telnyx_client = get_openai_client(
-            api_key=client_args["api_key"],
-            base_url=TELNYX_INFERENCE_BASE_URL,
-            max_retries=client_args.get("max_retries"),
-        )
+        telnyx_args = {**client_args, "base_url": TELNYX_INFERENCE_BASE_URL}
         if model_id in TELNYX_CHAT_COMPLETIONS_MODELS:
             chat_params: dict[str, Any] = {"max_completion_tokens": TELNYX_MAX_OUTPUT_TOKENS}
             if reasoning_effort:
@@ -715,7 +700,7 @@ def _provider_model(
                 "model_id": model_id,
                 "params": chat_params,
             }
-            return OpenAIModel(client=telnyx_client, **chat_config)
+            return OpenAIModel(client_args=telnyx_args, **chat_config)
         # Telnyx keeps no response ids ("Response id parameter is not supported"): stateless, full history per call.
         responses_params: dict[str, Any] = {"max_output_tokens": TELNYX_MAX_OUTPUT_TOKENS}
         if reasoning_effort:
@@ -725,7 +710,7 @@ def _provider_model(
             "stateful": False,
             "params": responses_params,
         }
-        return OpenAIResponsesModel(client=telnyx_client, **responses_config)
+        return OpenAIResponsesModel(client_args=telnyx_args, **responses_config)
 
     if provider == "anthropic":
         client_args = _native_client_args(provider)
@@ -734,10 +719,7 @@ def _provider_model(
         if reasoning_effort:
             raise ValueError("Anthropic reasoning_effort is not configured; do not send OpenAI effort values.")
         kwargs: dict[str, Any] = {
-            "client": get_anthropic_client(
-                api_key=client_args["api_key"],
-                max_retries=client_args.get("max_retries"),
-            ),
+            "client_args": client_args,
             "model_id": model_id,
             "max_tokens": _env_integer("ANTHROPIC_MAX_TOKENS", 128000, minimum=1),
             "cache_config": CacheConfig(
@@ -772,27 +754,24 @@ def _provider_model(
             raise ValueError("XAI_API_KEY is not configured.")
         from strands_xai import xAIModel
 
-        xai_client = get_xai_client(api_key=api_key)
-        kwargs: dict[str, Any] = (
-            {"client": xai_client, "model_id": model_id}
-            if xai_client is not None
-            else {"client_args": {"api_key": api_key}, "model_id": model_id}
-        )
+        kwargs: dict[str, Any] = {"client_args": {"api_key": api_key}, "model_id": model_id}
         if session_id:
             kwargs["params"] = {"conversation_id": session_id}
         if hosted_tools and XAI_NATIVE_TOOLS_ENABLED:
-            from xai_sdk.tools import code_execution, collections_search, web_search, x_search
+            from xai_sdk.tools import code_execution, collections_search, image_generation, web_search, x_search
 
             xai_tools: list[Any] = [
                 web_search(enable_image_understanding=True, enable_image_search=True),
                 x_search(enable_image_understanding=True, enable_video_understanding=True),
                 code_execution(),
+                image_generation(),
             ]
             if XAI_COLLECTION_IDS:
                 xai_tools.append(collections_search(collection_ids=XAI_COLLECTION_IDS))
             kwargs["xai_tools"] = xai_tools
-            # https://docs.x.ai/developers/tools/citations ; strands_xai 0.6.1 `include` (L173/L402).
-            kwargs["include"] = ["inline_citations", "web_search_call_output", "x_search_call_output"]
+            # https://docs.x.ai/developers/tools/citations ; strands_xai 0.6.1 `include` (L173/L402). verbose_streaming
+            # streams each server-side tool call as it is made (https://docs.x.ai/developers/tools/web-search).
+            kwargs["include"] = ["inline_citations", "web_search_call_output", "x_search_call_output", "verbose_streaming"]
         if reasoning_effort:
             supported = xai_reasoning_efforts(model_id)
             if reasoning_effort not in supported:
@@ -823,7 +802,7 @@ def _provider_model(
         from strands.models.gemini import GeminiModel
 
         return GeminiModel(
-            client=get_gemini_client(api_key=api_key),
+            client_args={"api_key": api_key},
             model_id=model_id,
             params={
                 "thinking_config": genai.types.ThinkingConfig(**thinking),
@@ -1173,7 +1152,7 @@ def create_panel_agent(
             # with no host shell/editor, no MCP servers, no A2A/specialist/music tools, and no repo AGENTS.md injection.
             core = build_core_tools(tools_dir, names=DOCUMENT_TOOL_NAMES)
             catalog.add_tools([*core, *research_tools])
-            memory = {"stores": agent_memory(user_id, agent_scope), "injection": INDEX_INJECTION}
+            memory = {"stores": agent_memory(user_id, agent_scope)}
             system_prompt += MEMORY_PROTOCOL
             plugins: list[Any] = []
         else:

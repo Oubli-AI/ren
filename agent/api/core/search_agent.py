@@ -52,7 +52,7 @@ from strands_harness import (
 from agent.api.core import config as app_config
 from agent.api.core.brave_answers_tool import answers_client
 from agent.api.core.brave_search import BraveSearchError
-from agent.api.core.dreaming import INDEX_INJECTION, MEMORY_PROTOCOL, agent_memory
+from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory
 from agent.api.core.panel_agent import (
     NIM_REASONING_EFFORTS_BY_MODEL, PROVIDERS, build_model, gemini_thinking_levels,
     mistral_reasoning_efforts,
@@ -244,7 +244,7 @@ def build_harness_from_config(
     kwargs.setdefault("sort_tools", True)
 
     if memory:
-        kwargs["memory"] = MemoryManager(stores=list(memory), injection=INDEX_INJECTION)
+        kwargs["memory"] = MemoryManager(stores=list(memory))
     return create_harness(callback_handler=None, **kwargs)
 
 

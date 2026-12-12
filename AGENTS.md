@@ -48,7 +48,7 @@ agent/                  Python backend and agent stack
       harness_agents.py Specialist agents: create_harness from the harness portable config, Supabase harness_agents, A2A at /a2a/agents/<id>
       tool_repair.py    CAT-50/51: per-user tool fixer (trigger hook, harness child in a DockerSandbox, user-scoped revisions, activate/rollback)
       panel_storage.py  Two-tier native storage: LocalFileStorage + Bm25SearchStrategy on the hot path, HfApi.sync_bucket durable sync for PANEL_STORAGE=huggingface, journal + long-term stores, memory config
-      provider_clients.py  Lifespan-owned native SDK client pool (HTTP/2 shared_http_client, OpenAI/Anthropic/Gemini/xAI/Mistral/Supabase pools + async startup metadata warm-up)
+      provider_clients.py  Lifespan-owned HTTP/2 shared_http_client, Supabase and MCP clients + async startup metadata warm-up (model SDK clients are not pooled)
       context_windows.py   each model's real context window from startup-warmed provider metadata (cached_context_window in build_model)
       panel_a2a.py      Native Strands A2A server/client (mounted by default at PANEL_A2A_URL)
       a2a_tools.py      A2A client tools for EVERY Ron agent (strands_tools A2AClientToolProvider over the panel server + RON_A2A_AGENTS)

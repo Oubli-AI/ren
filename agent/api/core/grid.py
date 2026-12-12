@@ -39,10 +39,12 @@ class GridCondition(TypedDict):
 
 
 class GridSlice(TypedDict):
-    """A named part of a sheet's rows: those that pass every test (AppSheet's slice)."""
+    """A named part of a sheet's rows: those that pass every test (AppSheet's slice); with ``all``, the rows of every
+    sheet that pass them (Smartsheet's report)."""
 
     name: str
     where: list[GridCondition]
+    all: NotRequired[Literal[True]]
 
 
 class GridRule(TypedDict):
@@ -72,14 +74,57 @@ class GridBot(TypedDict):
     slice: NotRequired[str]
 
 
+class GridField(TypedDict, total=False):
+    """What a person chose for a column: its type, for a "ref" the sheet whose rows its cells name, and the tests a
+    row passes for a form to ask for it (``GridField`` in ``src/lib/grid.ts``)."""
+
+    type: str
+    sheet: str
+    when: list[GridCondition]
+
+
+class GridAction(TypedDict):
+    """A button on a row (``GridAction`` in ``src/lib/grid.ts``, which runs it): one tap sets cells by their header,
+    copies the row to the sheet ``to`` (``move`` takes it out of this one), opens ``link`` and hands Ren the row with
+    ``ask``."""
+
+    name: str
+    set: NotRequired[dict[str, GridCell]]
+    to: NotRequired[str]
+    move: NotRequired[Literal[True]]
+    link: NotRequired[str]
+    ask: NotRequired[str]
+
+
+ChartKind = Literal["bar", "line", "pie"]
+_CHART_KINDS: Final[tuple[ChartKind, ...]] = get_args(ChartKind)
+
+
+class GridChart(TypedDict):
+    """A chart a person built (``GridChart`` in ``src/lib/grid.ts``, which draws it): how it draws, the column whose
+    cells name its bars, points or slices, and the column of numbers it totals for each."""
+
+    kind: ChartKind
+    by: str
+    of: NotRequired[str]
+
+
 class GridSheet(TypedDict):
     name: str
     rows: list[list[GridCell]]
     #: A column's Excel number format by its letter.
     formats: NotRequired[dict[str, str]]
+    #: What a person chose for the column with that header.
+    fields: NotRequired[dict[str, GridField]]
     slices: NotRequired[list[GridSlice]]
     rules: NotRequired[list[GridRule]]
     bots: NotRequired[list[GridBot]]
+    actions: NotRequired[list[GridAction]]
+    #: The column whose cells the cards and the board group the rows by, and the charts built for the sheet.
+    group: NotRequired[str]
+    charts: NotRequired[list[GridChart]]
+    #: Set by a person so the sheet can't be changed by mistake.
+    locked: NotRequired[Literal[True]]
 
 
 class Grid(TypedDict):
@@ -92,12 +137,21 @@ GRID_JSON: Final[str] = (
     '{"title": ..., "sheets": [{"name": ..., "rows": [[...], ...], "formats": {"B": "#,##0"}}]}. The first row of a '
     'sheet is its header; a cell is a number, true or false, text, or a formula as text starting with "=" in A1 '
     'notation ("=SUM(B2:B9)", "=Sheet2!B4*0.2"); "formats" is optional and gives a column\'s Excel number format by '
-    'its letter. "slices" is optional and names parts of the rows, each the rows that pass every test: [{"name": '
-    '"Shows", "where": [{"column": "Kind", "op": "=", "value": "Show"}]}]; "rules" is optional and colors the cells of '
-    '"columns" (every column when empty) in a row that passes every test: [{"where": [{"column": "Cost", "op": ">", '
-    '"value": 50}], "columns": ["Cost"], "color": "red", "bold": true}]; "op" is =, !=, >, >=, <, <=, contains, empty '
-    'or filled, a date is written "2026-11-21", and "color" is red, yellow, green, blue, purple or gray. "bots" is '
-    'optional and is set by the person in the spreadsheet: keep it as it is.'
+    'its letter. "fields" is optional and sets a column\'s type by its header, where its cells alone don\'t say it: '
+    '{"Stage": {"type": "enum"}}; a type is text, longtext, number, price, percent, rating, duration, date, datetime, '
+    'time, yesno, flag, enum, status, tags, color, email, phone, person, url, image, address, latlong, ref, parent, '
+    'after, autoid, created, createdby, changed or changedby. tags is choices split by commas, rating a number up to '
+    '5, duration a part of a day, color "#5543FF", person "Ana Ruiz <ana@example.com>" or with a phone number, ref a '
+    'row\'s name in the sheet its field names: {"type": "ref", "sheet": "Clients"}, and parent and after a row\'s name '
+    'in the same sheet: the row it is tucked under, and the row it starts after on a timeline; autoid, created, '
+    'createdby, changed and changedby are filled in by the spreadsheet. "slices" is optional and names parts of the rows, each the rows '
+    'that pass every test: [{"name": "Shows", "where": [{"column": "Kind", "op": "=", "value": "Show"}]}]; "rules" is '
+    'optional and colors the cells of "columns" (every column when empty) in a row that passes every test: '
+    '[{"where": [{"column": "Cost", "op": ">", "value": 50}], "columns": ["Cost"], "color": "red", "bold": true}]; '
+    '"op" is =, !=, >, >=, <, <=, contains, empty or filled, a date is written "2026-11-21" or counted from '
+    'today ("today", "today+7"), a slice with "all": true takes the rows of every sheet, and "color" is red, yellow, '
+    'green, blue, purple or gray. "bots", "actions", "group", "charts", "locked" and a field\'s "when" are optional and '
+    'are set by the person in the spreadsheet: keep them as they are.'
 )
 #: How agents write a spreadsheet (the editor's "/" Spreadsheet): read back the same way by ``html_to_markdown``.
 GRID_MARKDOWN: Final[str] = (
@@ -110,6 +164,12 @@ XLSX_MEDIA_TYPE: Final[str] = "application/vnd.openxmlformats-officedocument.spr
 #: What Excel refuses in a sheet's name, which is 31 characters at most; runs of spaces read as one.
 _SHEET_NAME_CHARS: Final[re.Pattern[str]] = re.compile(r"[\[\]:*?/\\\s]+")
 _COLUMN: Final[re.Pattern[str]] = re.compile(r"[A-Z]+")
+#: The types a column can be given (``COLUMN_TYPES`` in ``src/lib/grid.ts``).
+_COLUMN_TYPES: Final[tuple[str, ...]] = (
+    "text", "longtext", "number", "price", "percent", "rating", "duration", "date", "datetime", "time", "yesno", "flag",
+    "enum", "status", "tags", "color", "email", "phone", "person", "url", "image", "address", "latlong", "ref", "parent",
+    "after", "autoid", "created", "createdby", "changed", "changedby",
+)
 _GRID_FENCE: Final[re.Pattern[str]] = re.compile(r'<pre><code class="language-grid">(.*?)</code></pre>', re.DOTALL)
 
 
@@ -172,7 +232,22 @@ def _slices(value: object) -> list[GridSlice]:
             continue
         taken.add(name.lower())
         slices.append({"name": name, "where": _conditions(raw.get("where"))})
+        if raw.get("all") is True:
+            slices[-1]["all"] = True
     return slices
+
+
+def _charts(value: object) -> list[GridChart]:
+    """A sheet's charts, each of a kind and by a column."""
+    charts: list[GridChart] = []
+    for raw in _items(value):
+        kind = raw.get("kind") if _is_record(raw) else None
+        if not _is_record(raw) or kind not in _CHART_KINDS or not _text(raw.get("by")):
+            continue
+        charts.append({"kind": kind, "by": _text(raw.get("by"))})
+        if _text(raw.get("of")):
+            charts[-1]["of"] = _text(raw.get("of"))
+    return charts
 
 
 def _rules(value: object) -> list[GridRule]:
@@ -230,9 +305,52 @@ def _bots(value: object) -> list[GridBot]:
     return bots
 
 
+def _fields(value: object) -> dict[str, GridField]:
+    """What a person chose for each column, by its header: a type that is one, a ref's sheet, a form's tests."""
+    fields: dict[str, GridField] = {}
+    for name, raw in (value.items() if _is_record(value) else ()):
+        if not _is_record(raw):
+            continue
+        field: GridField = {}
+        kind = raw.get("type")
+        if isinstance(kind, str) and kind in _COLUMN_TYPES:
+            field["type"] = kind
+        if kind == "ref" and _text(raw.get("sheet")):
+            field["sheet"] = _text(raw.get("sheet"))
+        when = _conditions(raw.get("when"))
+        if when:
+            field["when"] = when
+        if field:
+            fields[name] = field
+    return fields
+
+
+def _actions(value: object) -> list[GridAction]:
+    """A sheet's buttons, each with a name and something to do."""
+    actions: list[GridAction] = []
+    for raw in _items(value):
+        if not _is_record(raw):
+            continue
+        action: GridAction = {"name": _text(raw.get("name"))[:60].strip()}
+        cells = raw.get("set")
+        if _is_record(cells) and cells:
+            action["set"] = {column: _cell(cell) for column, cell in cells.items()}
+        if _text(raw.get("to")):
+            action["to"] = _text(raw.get("to"))
+            if raw.get("move") is True:
+                action["move"] = True
+        if _text(raw.get("link")):
+            action["link"] = _text(raw.get("link"))
+        if _text(raw.get("ask")):
+            action["ask"] = _text(raw.get("ask"))[:2000]
+        if action["name"] and len(action) > 1:
+            actions.append(action)
+    return actions
+
+
 def normalize_grid(value: object) -> Grid | None:
-    """A grid from JSON anyone wrote: every sheet with a name of its own and rows of plain cells, and its slices,
-    rules and bots with every test, color and event checked; None when it holds no sheet."""
+    """A grid from JSON anyone wrote: every sheet with a name of its own and rows of plain cells, and its fields,
+    slices, rules, bots and buttons with every type, test, color and event checked; None when it holds no sheet."""
     if not _is_record(value):
         return None
     sheets: list[GridSheet] = []
@@ -256,6 +374,9 @@ def normalize_grid(value: object) -> Grid | None:
         } if _is_record(formats) else {}
         if kept:
             sheet["formats"] = kept
+        fields, actions = _fields(raw.get("fields")), _actions(raw.get("actions"))
+        if fields:
+            sheet["fields"] = fields
         slices, rules, bots = _slices(raw.get("slices")), _rules(raw.get("rules")), _bots(raw.get("bots"))
         if slices:
             sheet["slices"] = slices
@@ -263,6 +384,14 @@ def normalize_grid(value: object) -> Grid | None:
             sheet["rules"] = rules
         if bots:
             sheet["bots"] = bots
+        if actions:
+            sheet["actions"] = actions
+        if _text(raw.get("group")):
+            sheet["group"] = _text(raw.get("group"))
+        if _charts(raw.get("charts")):
+            sheet["charts"] = _charts(raw.get("charts"))
+        if raw.get("locked") is True:
+            sheet["locked"] = True
         sheets.append(sheet)
     if not sheets:
         return None
@@ -286,9 +415,14 @@ def grid_markdown(grid: Grid) -> str:
     sheets = ",\n".join(
         f'    {{"name": {_json(sheet["name"])}'
         + (f', "formats": {_json(sheet["formats"])}' if "formats" in sheet else "")
+        + (f', "fields": {_json(sheet["fields"])}' if "fields" in sheet else "")
         + (f', "slices": {_json(sheet["slices"])}' if "slices" in sheet else "")
         + (f', "rules": {_json(sheet["rules"])}' if "rules" in sheet else "")
         + (f', "bots": {_json(sheet["bots"])}' if "bots" in sheet else "")
+        + (f', "actions": {_json(sheet["actions"])}' if "actions" in sheet else "")
+        + (f', "group": {_json(sheet["group"])}' if "group" in sheet else "")
+        + (f', "charts": {_json(sheet["charts"])}' if "charts" in sheet else "")
+        + (', "locked": true' if "locked" in sheet else "")
         + ', "rows": [\n'
         + ",\n".join(f"      {_json(row)}" for row in sheet["rows"])
         + "\n    ]}"
@@ -392,8 +526,9 @@ def _number_type(format_code: str | None) -> str:
 
 
 def column_types(sheet: GridSheet, held: Sequence[Sequence[GridCell]]) -> list[tuple[str, str]]:
-    """Each column's header and the type a test compares it by (``gridColumns``): yes or no, a date, a date and
-    time, or anything else, from ``held`` (the rows' cells, a formula as its result)."""
+    """Each column's header and the type a test compares it by (``gridColumns``): the one a person chose for it, or
+    else yes or no, a date, a date and time, or anything else, from ``held`` (the rows' cells, a formula as its
+    result)."""
     header = sheet["rows"][0] if sheet["rows"] else []
     width = max((len(row) for row in sheet["rows"]), default=0)
     columns: list[tuple[str, str]] = []
@@ -411,7 +546,7 @@ def column_types(sheet: GridSheet, held: Sequence[Sequence[GridCell]]) -> list[t
             kind = "datetime"
         else:
             kind = "text"
-        columns.append((name, kind))
+        columns.append((name, sheet.get("fields", {}).get(name, {}).get("type", kind)))
     return columns
 
 
@@ -419,13 +554,20 @@ def _compare(kind: str, held: GridCell, tested: str | int | float | bool, shown:
     """Below 0 when the cell is less than the tested value, 0 when they are the same (``compare``)."""
     if kind in ("date", "datetime"):
         day = cell_day(held) or ""
-        other = (cell_day(tested) or "") if isinstance(tested, (int, float)) and not isinstance(tested, bool) else str(tested)[:10]
+        # A day counted from today, on the server's clock: "today", "today+7", "today-30".
+        counted = re.fullmatch(r"today([+-]\d+)?", str(tested).strip(), re.IGNORECASE)
+        if counted:
+            other = (datetime.now(UTC) + timedelta(days=int(counted.group(1) or 0))).date().isoformat()
+        elif isinstance(tested, (int, float)) and not isinstance(tested, bool):
+            other = cell_day(tested) or ""
+        else:
+            other = str(tested)[:10]
         return (day > other) - (day < other)
     number = (float(tested) if isinstance(tested, (int, float)) and not isinstance(tested, bool)
               else float(str(tested).strip()) if _NUMERIC.fullmatch(str(tested).strip()) else None)
     if isinstance(held, (int, float)) and not isinstance(held, bool) and number is not None:
         return (held > number) - (held < number)
-    if kind == "yesno":
+    if kind in ("yesno", "flag"):
         return int(held is True) - int(tested is True or re.fullmatch(r"yes|true", str(tested), re.IGNORECASE) is not None)
     left, right = fold(shown), fold(str(tested))
     return (left > right) - (left < right)

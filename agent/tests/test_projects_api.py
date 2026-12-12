@@ -197,50 +197,83 @@ def test_project_history_pages_newest_first_and_returns_oldest_first_transitions
     asyncio.run(scenario())
 
 
-def test_project_identity_caches_verified_tokens_and_respects_jwt_exp(monkeypatch):
+def test_project_identity_uses_native_supabase_get_claims_jwks(monkeypatch):
     import base64
     import json as jsonlib
     import time
+    import pytest
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+    from fastapi import HTTPException
     from starlette.requests import Request
     from agent.api.core import projects as projects_core
     from agent.api.core import provider_clients
 
-    def _jwt_with_exp(exp: float) -> str:
-        header = base64.urlsafe_b64encode(b'{"alg":"HS256","typ":"JWT"}').decode().rstrip("=")
-        payload = base64.urlsafe_b64encode(jsonlib.dumps({"sub": "u-1", "exp": int(exp)}).encode()).decode().rstrip("=")
-        return f"{header}.{payload}.sig"
+    def _b64u(raw: bytes) -> str:
+        return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+    priv = ec.generate_private_key(ec.SECP256R1())
+    pub = priv.public_key().public_numbers()
+    kid = "test-es256-kid"
+    jwk = {
+        "kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig", "kid": kid,
+        "x": _b64u(pub.x.to_bytes(32, "big")),
+        "y": _b64u(pub.y.to_bytes(32, "big")),
+    }
+
+    def _sign_es256(sub: str, exp: int) -> str:
+        header = _b64u(jsonlib.dumps({"alg": "ES256", "typ": "JWT", "kid": kid}).encode())
+        payload = _b64u(jsonlib.dumps({"sub": sub, "exp": exp, "role": "authenticated"}).encode())
+        der = priv.sign(f"{header}.{payload}".encode(), ec.ECDSA(hashes.SHA256()))
+        r, s = decode_dss_signature(der)
+        sig = _b64u(r.to_bytes(32, "big") + s.to_bytes(32, "big"))
+        return f"{header}.{payload}.{sig}"
 
     def _req(token: str) -> Request:
         return Request({"type": "http", "headers": [(b"authorization", f"Bearer {token}".encode())]})
 
     expected_uid = str(uuid4())
-    calls = 0
+    jwks_calls = 0
+    user_calls = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal calls
-        calls += 1
-        assert request.url.path == "/auth/v1/user"
-        return httpx.Response(200, json={"id": expected_uid})
+        nonlocal jwks_calls, user_calls
+        if request.url.path == "/auth/v1/.well-known/jwks.json":
+            jwks_calls += 1
+            return httpx.Response(200, json={"keys": [jwk]})
+        if request.url.path == "/auth/v1/user":
+            user_calls += 1
+            return httpx.Response(200, json={
+                "id": expected_uid, "aud": "authenticated",
+                "app_metadata": {}, "user_metadata": {}, "created_at": "2026-01-01T00:00:00Z",
+            })
+        return httpx.Response(404)
 
     async def scenario():
-        nonlocal calls
-        projects_core.clear_identity_cache()
         monkeypatch.setenv("SUPABASE_URL", "https://supabase.offline.invalid")
         monkeypatch.setenv("SUPABASE_ANON_KEY", "pub-key")
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as fake_http:
             monkeypatch.setattr(provider_clients, "shared_http_client", lambda: fake_http)
-            valid_token = _jwt_with_exp(time.time() + 3600)
-            first = await projects_core.project_identity(_req(valid_token))
-            second = await projects_core.project_identity(_req(valid_token))
+            valid = _sign_es256(expected_uid, int(time.time()) + 3600)
+            first = await projects_core.project_identity(_req(valid))
+            second = await projects_core.project_identity(_req(valid))
             assert first.user_id == expected_uid and second.user_id == expected_uid
-            assert calls == 1  # second call hits TTL cache with zero HTTP calls
+            # Native Supabase SDK caches JWKS and verifies ES256 locally with 0 /user calls.
+            assert jwks_calls == 1 and user_calls == 0
 
-            # An already-expired JWT must never be served from cache.
-            expired_token = _jwt_with_exp(time.time() - 10)
-            await projects_core.project_identity(_req(expired_token))
-            await projects_core.project_identity(_req(expired_token))
-            assert calls == 3
-        projects_core.clear_identity_cache()
+            expired = _sign_es256(expected_uid, int(time.time()) - 10)
+            with pytest.raises(HTTPException) as exc:
+                await projects_core.project_identity(_req(expired))
+            assert exc.value.status_code == 401
+
+            # Legacy symmetric HS256 JWT falls back natively to /auth/v1/user inside Supabase SDK.
+            hs256 = (
+                f"{_b64u(b'{\"alg\":\"HS256\",\"typ\":\"JWT\"}')}."
+                f"{_b64u(jsonlib.dumps({'sub': expected_uid, 'exp': int(time.time()) + 3600}).encode())}.sig"
+            )
+            fallback = await projects_core.project_identity(_req(hs256))
+            assert fallback.user_id == expected_uid and user_calls == 1
 
     asyncio.run(scenario())

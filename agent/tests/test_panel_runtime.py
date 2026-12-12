@@ -1473,3 +1473,53 @@ def test_agent_polls_and_cancels_hung_background_tool_and_persists_through_runti
         await manager.shutdown()
 
     asyncio.run(scenario())
+
+
+class CitingModel(OfflineModel):
+    """Streams the way strands_xai's xAIModel does: text, a citation block, then metadata with serverToolCalls."""
+
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+        yield {"messageStart": {"role": "assistant"}}
+        yield {"contentBlockStart": {"start": {}}}
+        yield {"contentBlockDelta": {"delta": {"text": "answer"}}}
+        yield {"contentBlockStop": {}}
+        yield {"contentBlockStart": {"start": {}}}
+        yield {"contentBlockDelta": {"delta": {"citation": {"title": "1", "location": {"web": {"url": "https://a.example"}}}}}}
+        yield {"contentBlockStop": {}}
+        yield {"messageStop": {"stopReason": "end_turn"}}
+        yield {"metadata": {"usage": {"inputTokens": 3, "outputTokens": 2, "totalTokens": 5}, "metrics": {"latencyMs": 1},
+                            "serverToolCalls": [{"id": "x1", "name": "web_search", "arguments": "{\"query\":\"ren\"}"}]}}
+
+
+def test_strands_citation_and_metadata_events_pass_through_as_they_are():
+    async def scenario():
+        manager = manager_for(factory_for(CitingModel()))
+        session = await manager.start("u", "s", "hi")
+        events = await finished(session)
+        citations = [event["citation"] for event in events if event["type"] == "citation"]
+        assert citations == [{"title": "1", "location": {"web": {"url": "https://a.example"}}}]
+        metadata = [event["metadata"] for event in events if event["type"] == "metadata"]
+        assert metadata[-1]["serverToolCalls"] == [{"id": "x1", "name": "web_search", "arguments": "{\"query\":\"ren\"}"}]
+        await manager.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_the_running_tool_fixer_takes_a_message_until_its_repair_ends():
+    from agent.api.core.user_steering import FIXER_NAME
+
+    async def scenario():
+        manager = manager_for(factory_for(OfflineModel()))
+        session = await manager.start("u", "s", "hello", selection={"model_id": "offline", "provider": "test"})
+        await finished(session)
+        with pytest.raises(RuntimeConflict, match="not running"):
+            await manager.steer("u", "s", "look at the timeout", agent=FIXER_NAME)
+        await session.repair_event({"revision": "r1", "tool_name": "flaky", "investigating": {"count": 2}})
+        assert FIXER_NAME in session.running_children()
+        record = await manager.steer("u", "s", "look at the timeout", agent=FIXER_NAME)
+        assert record["status"] == "queued" and record["agent"] == FIXER_NAME
+        await session.repair_event({"revision": "r1", "tool_name": "flaky", "ready": {"status": "failed"}})
+        assert FIXER_NAME not in session.running_children()
+        assert [item["status"] for item in session.steering if item["id"] == record["id"]] == ["expired"]
+
+    asyncio.run(scenario())

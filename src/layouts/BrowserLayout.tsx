@@ -16,6 +16,7 @@ import { BrowserGlowBorder } from '@/components/shared/BrowserGlowBorder'
 import { AgentCursor } from '@/components/shared/AgentCursor'
 import { Sidebar } from '@/components/navigation/Sidebar'
 import { AgentUiProvider, useAgentUi } from '@/context/AgentUiContext'
+import { parseQuickAgentRequest } from '@/lib/quick-agent'
 import { shouldShowMusicDeck, useLiveMusicStore } from '@/stores/liveMusicStore'
 import { usePanelAgentStore } from '@/stores/panelAgentStore'
 import { useNavigationStore } from '@/stores/navigationStore'
@@ -36,7 +37,16 @@ export function BrowserLayout({ children }: BrowserLayoutProps) {
 }
 
 function BrowserLayoutContent({ children }: BrowserLayoutProps) {
-  const { isPanelOpen, startAskRon, openPanel } = useAgentUi()
+  const { isPanelOpen, startAskRon, openPanel, sendToAgentPanel } = useAgentUi()
+  // The shortcut's prompt window (Option+Space): a new chat with the agent it names, on its model, with its prompt and context.
+  useEffect(() => window.electron?.quickAgent?.onSend((value) => {
+    const request = parseQuickAgentRequest(value)
+    if (!request) return
+    const panel = usePanelAgentStore.getState()
+    panel.requestAgent(request.agent)
+    panel.requestModel(request.selection)
+    sendToAgentPanel(request.text, request.attachments)
+  }), [sendToAgentPanel])
   const isSidebarOpen = useNavigationStore((state) => state.isSidebarOpen)
   useTabSync()
   const split = useTabStore((state) => state.split)

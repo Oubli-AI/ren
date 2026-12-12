@@ -60,6 +60,7 @@ from agent.api.core import config
 from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
 from agent.api.core.native_sop import native_sop_prompt
 from agent.api.core.panel_storage import _user_scope, get_user_session_storage
+from agent.api.core.user_steering import FIXER_NAME
 from agent.api.core.tool_observation import (
     file_sha256, is_library_tool, redact_outcome, tool_outcome, tool_source,
 )
@@ -964,17 +965,12 @@ class RepairAdapter(HookProvider):
         event.result = await value if asyncio.iscoroutine(value) else value
 
 
-def _resolve_fixer_selection(evidence: RepairEvidence) -> tuple[str, str, str | None]:
-    """``(provider, model_id, effort)`` for a fixer run: the provider and model the user picked for the
-    session where the tool failed, else the app's default selection (as for every other agent)."""
-    from agent.api.core import panel_agent
+FIXER_PROVIDER, FIXER_MODEL, FIXER_EFFORT = "nim", "thinkingmachines/inkling-2-small", "max"
+"""The fixer's model (Tim, 2026-12-12): Inkling 2 Small on NVIDIA NIM at max reasoning."""
 
-    if evidence.provider and evidence.model_id:
-        return evidence.provider, evidence.model_id, evidence.effort
-    selection = panel_agent.default_selection()
-    if selection is None:
-        raise RuntimeError("No model provider is configured for the tool fixer.")
-    return selection[0], selection[1], evidence.effort
+def _resolve_fixer_selection(evidence: RepairEvidence) -> tuple[str, str, str | None]:
+    """``(provider, model_id, effort)`` for a fixer run."""
+    return FIXER_PROVIDER, FIXER_MODEL, FIXER_EFFORT
 
 
 def build_fixer(run: RepairRun, *, model_id: str, effort: str | None = None,
@@ -982,10 +978,10 @@ def build_fixer(run: RepairRun, *, model_id: str, effort: str | None = None,
                 build_model: Callable[..., Any] | None = None,
                 sandbox_factory: Callable[[RepairRun], tuple[Any, str]] | None = None,
                 a2a_agents: Sequence[str] | None = None,
-                sandbox: tuple[Any, str] | None = None) -> Agent:
-    """One ``create_harness`` call running on the user's chosen model provider."""
-    from strands.vended_plugins.todos import Todos
-
+                sandbox: tuple[Any, str] | None = None,
+                steering: Any = None) -> Agent:
+    """One ``create_harness`` call. ``steering`` is the originating session's ``UserSteering`` intervention, so the
+    user can message the fixer from the panel like any other running agent."""
     from agent.api.core import panel_agent
 
     builder = build_model or panel_agent.build_model
@@ -1004,7 +1000,6 @@ def build_fixer(run: RepairRun, *, model_id: str, effort: str | None = None,
         tools.extend(a2a.tools)  # the provider vends plain AgentTools (not an SDK ToolProvider)
     return create_harness(
         model=model, instructions=FIXER_PROMPT + MEMORY_PROTOCOL, tools=tools,
-        plugins=[Todos()],
         builtin_tools={
             "*": False,
             "shell": True,
@@ -1015,23 +1010,22 @@ def build_fixer(run: RepairRun, *, model_id: str, effort: str | None = None,
         },
         builtin_plugins=["environment"] if run.sandbox == "docker" else [],
         sandbox=environment, memory=brain_memory(run.user_id, "tool-fixer"), session=False, skills=False, caching=None,
-        background_tasks=True,
-        interventions=None, callback_handler=None, load_tools_from_directory=False,
-        name="Ren Tool Fixer",
+        interventions=[steering] if steering is not None else None, callback_handler=None, load_tools_from_directory=False,
+        name=FIXER_NAME,
         description="Reproduces a failed Ren tool, repairs it in its workspace and submits a revision for the user's approval.",
     )
 
 
 FIXER_PROMPT = """You are Ren's tool fixer. Your input is a native Agent SOP ("Repairing a Broken Tool") with
 its parameters in <user-input>; run it in order and call submit_repair exactly once. The user decides
-in Ren's panel whether a verified revision is applied; you never apply anything.
+in Ren's panel whether a verified revision is applied; the user applies it.
 
 Your shell, read, write and edit tools run inside an isolated workspace (a Docker container when available, or
 the local workspace otherwise). Read-only mounts in Docker: /sources/tools (vendored tool library),
 /sources/core (Ren's wrapper code), /sources/strands_tools (installed host tools), /sources/mcp (browser MCP
 server package). /workspace is the only writable area. Install what you need with pip inside the sandbox.
-A demonstration against a live server is a dry run. Never claim a run you did not perform; a model's belief
-that code works is not a passed demonstration."""
+A demonstration against a live server is a dry run. Count a demonstration as passed when you ran it; a belief
+that code works isn't one."""
 
 
 def sop_parameters(run: RepairRun, request: dict[str, Any], failing_use: dict[str, Any] | None,
@@ -1061,8 +1055,8 @@ def sop_parameters(run: RepairRun, request: dict[str, Any], failing_use: dict[st
                     f"(repair_kind=adapter) with transform_input/transform_result; audit {core}.")
     location += (f" Your workspace is {ws} (the only place you write). Put tests under {ws}/tests."
                  + ("" if run.sandbox == "docker" else
-                    " You are running WITHOUT a container on the API host: never modify anything outside the workspace, "
-                    "never restart services, never touch the user's browser."))
+                    " You are running without a container: this is the live API host, so keep changes inside the workspace "
+                    "and leave services and the user's browser as they are."))
     parts = [
         f"tool_name: {run.tool_name}",
         f"target_kind: {kind}",
@@ -1147,6 +1141,7 @@ class RepairService:
         self._by_key: dict[tuple[str, str], Investigation] = {}
         self._results: dict[tuple[str, str], dict[str, Any]] = {}
         self._emit: Callable[[str, str, dict[str, Any]], Any] | None = None
+        self._steering: Callable[[str, str], Any] | None = None
         # Test seams (production uses panel_agent.build_model / create_sandbox / the native SOP server).
         self.build_model: Callable[..., Any] | None = None
         self.sandbox_factory: Callable[[RepairRun], tuple[Any, str]] | None = None
@@ -1155,6 +1150,10 @@ class RepairService:
     def bind_emitter(self, emit: Callable[[str, str, dict[str, Any]], Any]) -> None:
         """``emit(user_id, session_id, payload)`` delivers repair events to the originating session."""
         self._emit = emit
+
+    def bind_steering(self, steering: Callable[[str, str], Any]) -> None:
+        """``steering(user_id, session_id)`` returns the originating session's ``UserSteering`` intervention."""
+        self._steering = steering
 
     def trigger(self, *, browser: str | None = None, user_id: str | None = None, session_id: str | None = None,
                 provider: str | None = None, model_id: str | None = None, effort: str | None = None) -> ToolRepairTrigger:
@@ -1338,7 +1337,8 @@ class RepairService:
             fixer = await asyncio.to_thread(
                 build_fixer, run, provider=fixer_provider, model_id=fixer_model_id, effort=fixer_effort,
                 build_model=self.build_model, sandbox_factory=self.sandbox_factory,
-                a2a_agents=self.config.a2a_agents)
+                a2a_agents=self.config.a2a_agents,
+                steering=self._steering(evidence.user_id, evidence.session_id) if self._steering is not None else None)
             investigation.fixer = fixer
             logger.warning("tool_name=<%s>, revision=<%s>, provider=<%s>, model=<%s> | fixer started",
                            run.tool_name, run.revision, fixer_provider, fixer_model_id)

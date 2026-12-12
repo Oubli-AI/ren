@@ -9,8 +9,8 @@ chunk-deduplicated delta sync):
 - **Boot**: ``create_bucket(..., private=True, exist_ok=True)`` verifies credentials/bucket at
   startup, then pulls any newer files from ``hf://buckets/<bucket_id>`` to local disk and indexes
   them through public ``Bm25SearchStrategy.index()`` (excluding ``.__strands_*`` SQLite index files).
-- **Runtime**: every write/delete hits local disk immediately (<1 ms) and triggers a debounced
-  background ``HfApi.sync_bucket`` push off the hot path (``HF_SYNC_DEBOUNCE_SECONDS``, default 15s).
+- **Runtime**: every write/delete hits local disk immediately (<1 ms) and triggers a
+  background ``HfApi.sync_bucket`` push off the hot path, started right away.
 - **Shutdown**: ``flush_panel_storage()`` runs one final synchronous push before process exit.
 """
 
@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from strands.storage import InMemoryStorage, LocalFileStorage, Storage
+from strands.storage.local_file_storage import _INTERNAL_PREFIX as STRANDS_INTERNAL_PREFIX
 from strands.storage.search import KeywordSearchStrategy, SearchStrategy
 from strands.storage.search.bm25 import Bm25SearchStrategy
 from strands.storage.storage import (
@@ -41,11 +42,8 @@ from strands.types.exceptions import StorageError
 
 logger = logging.getLogger(__name__)
 
-#: Exclude local SQLite FTS5 index files when syncing with Hugging Face Buckets.
-HF_SYNC_EXCLUDE: list[str] = [".__strands_*", "**/.__strands_*"]
-#: Only sync panel sessions/memory/journals (never large unrelated workspace/ artifacts).
-HF_SYNC_INCLUDE: list[str] = ["panel/*"]
-DEFAULT_HF_SYNC_DEBOUNCE_SECONDS = 15.0
+#: Exclude Strands' local internal files (SQLite FTS5 indexes, atomic write temps) when syncing with HF Buckets.
+HF_SYNC_EXCLUDE: list[str] = [f"{STRANDS_INTERNAL_PREFIX}*", f"**/{STRANDS_INTERNAL_PREFIX}*"]
 
 
 def _path(value: str, *, prefix: bool = False) -> str:
@@ -104,7 +102,7 @@ class HuggingFaceSyncedStorage(_NotifyingLocalStorage):
 
     All reads, writes, deletes, listings, and BM25 searches execute locally in <1 ms. Durable
     long-term persistence uses ``huggingface_hub.HfApi.sync_bucket`` (Xet chunk-deduplicated):
-    delta-pull at startup, debounced background push after mutations, and final flush on shutdown.
+    delta-pull at startup, background push after mutations, and final flush on shutdown.
     """
 
     def __init__(
@@ -115,7 +113,6 @@ class HuggingFaceSyncedStorage(_NotifyingLocalStorage):
         token: str | None = None,
         client: Any = None,
         search_strategy: SearchStrategy[Any] | None = None,
-        sync_debounce_seconds: float | None = None,
     ) -> None:
         from huggingface_hub import HfApi
 
@@ -125,12 +122,9 @@ class HuggingFaceSyncedStorage(_NotifyingLocalStorage):
             raise ValueError("HF_BUCKET_ID must be 'namespace/bucket-name'")
         self.bucket_id = bucket_id
         self.bucket_uri = f"hf://buckets/{bucket_id}"
+        self.panel_bucket_uri = f"hf://buckets/{bucket_id}/panel"
         self._token: str | bool = token or False
         self._client = client if client is not None else HfApi(token=self._token)
-        if sync_debounce_seconds is None:
-            raw = os.environ.get("HF_SYNC_DEBOUNCE_SECONDS", "").strip()
-            sync_debounce_seconds = float(raw) if raw else DEFAULT_HF_SYNC_DEBOUNCE_SECONDS
-        self._debounce = max(0.0, sync_debounce_seconds)
         self._dirty = False
         self._sync_thread_lock = threading.Lock()
         self._sync_task: asyncio.Task[None] | None = None
@@ -139,10 +133,11 @@ class HuggingFaceSyncedStorage(_NotifyingLocalStorage):
             search_strategy=search_strategy or Bm25SearchStrategy(),
             on_mutate=self._schedule_push,
         )
+        self._panel_dir = os.path.join(self._base_dir, "panel")
 
     def ensure_bucket(self, *, hydrate: bool = True) -> None:
         """Create the private HF bucket if missing and optionally hydrate local storage via ``sync_bucket``."""
-        Path(self._base_dir).mkdir(parents=True, exist_ok=True)
+        Path(self._panel_dir).mkdir(parents=True, exist_ok=True)
         try:
             self._client.create_bucket(self.bucket_id, private=True, exist_ok=True, token=self._token)
         except Exception as error:
@@ -151,15 +146,14 @@ class HuggingFaceSyncedStorage(_NotifyingLocalStorage):
             self.pull_sync()
 
     def pull_sync(self) -> None:
-        """Delta-pull remote bucket contents into local storage (non-destructive, panel/ only, excludes FTS5 DBs)."""
-        Path(self._base_dir).mkdir(parents=True, exist_ok=True)
+        """Delta-pull ``hf://buckets/<bucket_id>/panel`` into local ``panel/`` (non-destructive)."""
+        Path(self._panel_dir).mkdir(parents=True, exist_ok=True)
         try:
             with self._sync_thread_lock:
                 self._client.sync_bucket(
-                    self.bucket_uri,
-                    self._base_dir,
+                    self.panel_bucket_uri,
+                    self._panel_dir,
                     delete=False,
-                    include=HF_SYNC_INCLUDE,
                     exclude=HF_SYNC_EXCLUDE,
                     quiet=True,
                     token=self._token,
@@ -208,14 +202,14 @@ class HuggingFaceSyncedStorage(_NotifyingLocalStorage):
                 pool.submit(asyncio.run, _index_all()).result()
 
     def push_sync(self) -> None:
-        """Delta-push local storage changes to the HF Bucket via Xet chunk deduplication (panel/ only)."""
+        """Delta-push local ``panel/`` changes to ``hf://buckets/<bucket_id>/panel`` via Xet chunk deduplication."""
+        Path(self._panel_dir).mkdir(parents=True, exist_ok=True)
         with self._sync_thread_lock:
             self._dirty = False
             self._client.sync_bucket(
-                self._base_dir,
-                self.bucket_uri,
+                self._panel_dir,
+                self.panel_bucket_uri,
                 delete=False,
-                include=HF_SYNC_INCLUDE,
                 exclude=HF_SYNC_EXCLUDE,
                 quiet=True,
                 token=self._token,
@@ -230,10 +224,8 @@ class HuggingFaceSyncedStorage(_NotifyingLocalStorage):
         if self._sync_task is not None and not self._sync_task.done():
             return
 
-        async def _debounced() -> None:
+        async def _push() -> None:
             try:
-                if self._debounce > 0:
-                    await asyncio.sleep(self._debounce)
                 while self._dirty:
                     await asyncio.to_thread(self.push_sync)
             except asyncio.CancelledError:
@@ -243,18 +235,14 @@ class HuggingFaceSyncedStorage(_NotifyingLocalStorage):
                 logger.warning("bucket=<%s>, error=<%s> | background HF bucket sync failed; will retry",
                                self.bucket_id, error)
 
-        self._sync_task = loop.create_task(_debounced(), name=f"hf-bucket-sync-{self.bucket_id}")
+        self._sync_task = loop.create_task(_push(), name=f"hf-bucket-sync-{self.bucket_id}")
 
     async def flush_sync(self) -> None:
-        """Cancel any pending debounce wait and push all dirty local changes before shutdown."""
+        """Let an in-flight push finish, then push any changes still not on the bucket."""
         task = self._sync_task
         self._sync_task = None
         if task is not None and not task.done():
-            task.cancel()
-            try:
-                await task
-            except BaseException:
-                pass
+            await task
         if self._dirty:
             try:
                 await asyncio.to_thread(self.push_sync)

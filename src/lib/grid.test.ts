@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  cellDay, columnLetter, gridColumns, gridDisplay, gridFromJson, gridMarkdown, gridValue, gridWorkbook, normalizeGrid, readGrid, rowMatches, rowTones,
-  rowViews, sheetCsv, starterGrid, temporalSerial, temporalText, withParts,
+  cellDay, columnLetter, criticalChain, dayNumber, durationDays, durationText, GRID_TEMPLATES, changedWorkbook, csvRows, gridAnswer, gridAsk, gridColumns, gridDisplay, gridFromJson, gridMarkdown, gridValue, gridWorkbook,
+  movedDay, nextId, normalizeGrid, personOf, pushed, readGrid, rowEvent, rowMatches, rowTones, rowViews, sheetCsv, sheetStats, starterGrid, tagsOf, temporalSerial, temporalText, withParts,
   type Grid, type GridBot, type GridCell, type GridColumn, type GridCondition, type GridSheet,
 } from './grid.ts'
 
@@ -67,7 +67,7 @@ test('before a spreadsheet calculates it, a grid shows each cell as written', ()
   ])
 })
 
-test('a grid opens as a workbook: formulas, a bold frozen header, column formats on the data cells', () => {
+test('a grid opens as a workbook: formulas, a bold, tinted, frozen header, column formats on the data cells', () => {
   const workbook = gridWorkbook(GRID)
   assert.deepEqual(workbook.sheetOrder, ['sheet-1', 'sheet-2'])
   const fleet = workbook.sheets?.['sheet-1']
@@ -78,13 +78,14 @@ test('a grid opens as a workbook: formulas, a bold frozen header, column formats
   assert.deepEqual(fleet?.cellData?.[1]?.[3], { f: '=B2*C2', s: 'format-$#,##0.00' })
   assert.deepEqual(fleet?.cellData?.[1]?.[4], { v: true })
   assert.equal(fleet?.cellData?.[3]?.[0], undefined)
-  assert.deepEqual(workbook.styles, { header: { bl: 1 }, 'format-$#,##0.00': { n: { pattern: '$#,##0.00' } } })
+  assert.deepEqual(workbook.styles, { header: { bl: 1, bg: { rgb: '#F3F3F7' } }, 'format-$#,##0.00': { n: { pattern: '$#,##0.00' } } })
+  assert.deepEqual(fleet?.defaultStyle, { ff: 'Inter Variable', fs: 10, vt: 2 })
   assert.equal(fleet?.rowCount, 54)
   assert.equal(fleet?.columnCount, 11)
   // A column is as wide as its longest text: a formula's text before a spreadsheet has calculated it, its result after.
-  assert.equal(fleet?.columnData?.[3]?.w, 112)
+  assert.equal(fleet?.columnData?.[3]?.w, 120)
   const shown = gridDisplay(GRID).map((sheet) => ({ ...sheet, rows: sheet.rows.map((row) => row.map((cell) => (cell.startsWith('=') ? '$7,562.51' : cell))) }))
-  assert.equal(gridWorkbook(GRID, shown).sheets?.['sheet-1']?.columnData?.[3]?.w, 96)
+  assert.equal(gridWorkbook(GRID, shown).sheets?.['sheet-1']?.columnData?.[3]?.w, 104)
 })
 
 test('what the spreadsheet reads back becomes the grid, its formulas\' results and what it shows', () => {
@@ -194,7 +195,9 @@ test('a sheet gets a view for each kind of data it holds, and a dashboard of two
   const columns = (...types: GridColumn['type'][]): GridColumn[] => types.map((type) => ({ name: type, type, options: [] }))
   assert.deepEqual(rowViews(columns('text', 'email', 'phone')), ['cards'])
   assert.deepEqual(rowViews(columns('text', 'price')), ['cards', 'chart'])
-  assert.deepEqual(rowViews(columns('text', 'enum', 'date', 'address', 'image')), ['cards', 'chart', 'calendar', 'map', 'gallery', 'dashboard'])
+  assert.deepEqual(rowViews(columns('text', 'enum', 'date', 'address', 'image')), ['cards', 'board', 'chart', 'calendar', 'map', 'gallery', 'dashboard'])
+  assert.deepEqual(rowViews(columns('text', 'status')), ['cards', 'board', 'chart'])
+  assert.deepEqual(rowViews(columns('text', 'date', 'datetime', 'person')), ['cards', 'timeline', 'workload', 'calendar', 'dashboard'])
   assert.deepEqual(rowViews(columns('text', 'latlong', 'datetime')), ['cards', 'calendar', 'map', 'dashboard'])
   assert.deepEqual(rowViews(columns('time', 'yesno', 'url', 'longtext')), ['cards'])
 })
@@ -222,6 +225,30 @@ test('a sheet keeps its slices and rules, each test and color checked, and its f
   assert.ok(grid)
   assert.deepEqual(gridFromJson(gridMarkdown(grid).replace(/^```grid\n|\n```$/g, '')), grid)
   assert.deepEqual(normalizeGrid({ sheets: [{ name: 'Bare', rows: [], slices: [], rules: 'none' }] })?.sheets[0], { name: 'Bare', rows: [] })
+})
+
+test('a column is the type a person chose for it, kept with the sheet, and a sheet stays locked', () => {
+  const grid = gridFromJson(JSON.stringify({ sheets: [{
+    name: 'Tasks', rows: [['Task', 'Stage'], ['Write', 'To do'], ['Film', 'Doing'], ['Ship', 'Done']], locked: true,
+    fields: { Stage: { type: 'enum' }, Task: { type: 'poem' }, Gone: 'enum' },
+  }] }))
+  const [sheet] = grid?.sheets ?? []
+  assert.deepEqual(sheet?.fields, { Stage: { type: 'enum' } })
+  assert.equal(sheet?.locked, true)
+  assert.deepEqual(sheet && gridColumns(sheet)[1], { name: 'Stage', type: 'enum', options: ['To do', 'Doing', 'Done'] })
+  assert.match(grid ? gridMarkdown(grid) : '', /"fields": \{"Stage":\{"type":"enum"\}\}, "locked": true, "rows"/)
+  assert.deepEqual(grid && gridFromJson(gridMarkdown(grid).slice(8, -4)), grid)
+})
+
+test('a sheet\'s key numbers: totals, averages, how many are done and how many are overdue', () => {
+  const sheet: GridSheet = { name: 'Tasks', formats: { B: '$#,##0', C: '0%' }, rows: [
+    ['Task', 'Budget', 'Progress', 'Done', 'Due'], ['Write', 1200, 0.5, true, '2026-11-01'], ['Film', 8100, 0.25, false, '2026-11-02'], ['Ship', null, null, false, '2026-12-24'],
+  ] }
+  const value = (row: number, column: number) => sheet.rows[row]?.[column]
+  assert.deepEqual(sheetStats(sheet, gridColumns(sheet), [1, 2, 3], value, '2026-12-12'), [
+    { label: 'Total Budget', value: '$9.3K' }, { label: 'Average Progress', value: '38%' }, { label: 'Done', value: '1 of 3' }, { label: 'Overdue', value: '1' },
+  ])
+  assert.deepEqual(sheetStats(sheet, gridColumns(sheet), [3], value, '2026-12-12'), [{ label: 'Done', value: '0 of 1' }, { label: 'Overdue', value: '0' }])
 })
 
 test('a sheet read back from the spreadsheet keeps its slices, rules and bots, found by its name', () => {
@@ -289,4 +316,143 @@ test('a row\'s cells take the color of the last rule the row passes that formats
     { where: [{ column: 'Cost', op: '>', value: 100 }], columns: [], color: 'gray' },
   ], columns, (c) => row[c], (c) => String(row[c] ?? ''))
   assert.deepEqual(tones, [{ color: 'yellow', bold: true }, { color: 'red', bold: true }])
+})
+
+test('a column links to another sheet\'s rows, is asked for under tests, and a sheet keeps its buttons', () => {
+  const grid = normalizeGrid({ title: 'Work', sheets: [
+    {
+      name: 'Tasks', rows: [['Task', 'Client', 'Tags', 'Why'], ['Write', 'Acme', 'a, b', null], ['Film', 'Globex', 'b', null]],
+      fields: { Client: { type: 'ref', sheet: 'Clients' }, Tags: { type: 'tags', sheet: 'Clients' }, Why: { when: [{ column: 'Task', op: '=', value: 'Film' }, { op: 'is' }] } },
+      actions: [
+        { name: 'Done', set: { Task: 'Done', Count: { no: 1 } }, to: 'Archive', move: true, link: ' https://example.com/{Task} ', ask: 'Check {Task}.' },
+        { name: 'Copy', to: 'Archive', move: 'yes' }, { name: 'Nothing' }, { set: { Task: 'x' } },
+      ],
+    },
+    { name: 'Clients', rows: [['Name'], ['Acme'], ['Globex']] },
+  ] })
+  const sheet = grid?.sheets[0]
+  assert.deepEqual(sheet?.fields, { Client: { type: 'ref', sheet: 'Clients' }, Tags: { type: 'tags' }, Why: { when: [{ column: 'Task', op: '=', value: 'Film' }] } })
+  assert.deepEqual(sheet?.actions, [
+    { name: 'Done', set: { Task: 'Done', Count: null }, to: 'Archive', move: true, link: 'https://example.com/{Task}', ask: 'Check {Task}.' },
+    { name: 'Copy', to: 'Archive' },
+  ])
+  const columns = sheet ? gridColumns(sheet, undefined, grid?.sheets) : []
+  assert.deepEqual(columns.map((column) => [column.type, column.options]), [['text', []], ['ref', ['Acme', 'Globex']], ['tags', ['a', 'b']], ['text', []]])
+  assert.deepEqual(gridFromJson(grid ? gridMarkdown(grid).split('\n').slice(1, -1).join('\n') : ''), grid)
+})
+
+test('tags, a person, a duration and the next ID read and write as their cells keep them', () => {
+  assert.deepEqual(tagsOf(' event,urgent , '), ['event', 'urgent'])
+  assert.deepEqual(personOf('Ana Ruiz <ana@example.com>'), { name: 'Ana Ruiz', contact: 'ana@example.com' })
+  assert.deepEqual(personOf('<+18015550100>'), { name: '+18015550100', contact: '+18015550100' })
+  assert.deepEqual(personOf('Cy Diaz'), { name: 'Cy Diaz', contact: '' })
+  assert.equal(durationText(1.5), '36:00')
+  assert.equal(durationDays('1:30'), 0.0625)
+  assert.equal(durationDays('2'), 2 / 24)
+  assert.equal(durationDays('soon'), null)
+  assert.equal(nextId(['INV-0007', null, 'note']), 'INV-0008')
+  assert.equal(nextId(['T-99']), 'T-100')
+  assert.equal(nextId([41]), '42')
+  assert.equal(nextId([]), '1')
+})
+
+test('a sheet\'s key numbers count flags, average ratings and total durations', () => {
+  const sheet: GridSheet = {
+    name: 'Tasks', rows: [['Task', 'Urgent', 'Score', 'Time'], ['Write', true, 4, 0.0625], ['Film', false, 5, 1.5]],
+    fields: { Urgent: { type: 'flag' }, Score: { type: 'rating' }, Time: { type: 'duration' } },
+  }
+  assert.deepEqual(sheetStats(sheet, gridColumns(sheet), [1, 2], (r, c) => sheet.rows[r]?.[c], '2026-11-21'), [
+    { label: 'Urgent', value: '1 of 2' }, { label: 'Average Score', value: '4.5 of 5' }, { label: 'Total Time', value: '37:30' },
+  ])
+})
+
+test('a sheet keeps its group, its charts and a report slice, and a row names its parent and the row it starts after', () => {
+  const grid = normalizeGrid({ sheets: [{
+    name: 'Plan', rows: [['Task', 'Stage', 'After', 'Parent'], ['Launch', 'Doing', null, null], ['Book venue', 'Done', null, 'Launch'], ['Print flyers', 'To do', 'Book venue', 'Launch']],
+    fields: { Stage: { type: 'enum' }, After: { type: 'after' }, Parent: { type: 'parent' } },
+    slices: [{ name: 'Open', where: [{ column: 'Stage', op: '!=', value: 'Done' }], all: true }, { name: 'Mine', where: [], all: 'yes' }],
+    group: ' Stage ', charts: [{ kind: 'pie', by: 'Stage' }, { kind: 'line', by: 'Stage', of: 'Cost' }, { kind: 'radar', by: 'Stage' }, { kind: 'bar' }],
+  }] })
+  const [sheet] = grid?.sheets ?? []
+  assert.deepEqual(sheet?.slices, [{ name: 'Open', where: [{ column: 'Stage', op: '!=', value: 'Done' }], all: true }, { name: 'Mine', where: [] }])
+  assert.equal(sheet?.group, 'Stage')
+  assert.deepEqual(sheet?.charts, [{ kind: 'pie', by: 'Stage' }, { kind: 'line', by: 'Stage', of: 'Cost' }])
+  const rows = ['Launch', 'Book venue', 'Print flyers']
+  assert.deepEqual(sheet && gridColumns(sheet).slice(2), [{ name: 'After', type: 'after', options: rows }, { name: 'Parent', type: 'parent', options: rows }])
+  assert.deepEqual(grid && gridFromJson(gridMarkdown(grid).slice(8, -4)), grid)
+})
+
+test('a date is tested against a day counted from today', () => {
+  const columns: GridColumn[] = [{ name: 'Due', type: 'date', options: [] }]
+  const day = (days: number) => new Date(Date.now() + days * 86_400_000).toLocaleDateString('en-CA')
+  const passes = (due: string, where: GridCondition[]) => rowMatches(where, columns, () => due, () => due)
+  assert.ok(passes(day(0), [{ column: 'Due', op: '=', value: 'today' }]))
+  assert.ok(passes(day(3), [{ column: 'Due', op: '<', value: 'today+7' }, { column: 'Due', op: '>', value: 'Today' }]))
+  assert.ok(!passes(day(-40), [{ column: 'Due', op: '>=', value: 'today-30' }]))
+})
+
+test('a moved task pushes the ones that start after it, and the last chain sets the finish', () => {
+  assert.equal(dayNumber('2026-12-07'), 20794)
+  assert.equal(dayNumber('soon'), null)
+  assert.equal(movedDay('2026-12-30', 3), '2027-01-02')
+  assert.equal(movedDay('2026-12-07T09:30', -1), '2026-12-06T09:30')
+  assert.equal(movedDay(46361, 2), 46363)
+  assert.equal(movedDay('soon', 2), 'soon')
+  const tasks = [
+    { name: 'Launch', start: 0, end: 30, after: '' }, { name: 'Book', start: 3, end: 6, after: '' }, { name: 'Print', start: 4, end: 8, after: 'Book' },
+    { name: 'Invite', start: 20, end: 21, after: 'Print' }, { name: 'Loop', start: 1, end: 1, after: 'Loop' }, { name: 'Notes', start: 9, end: 10, after: '' },
+  ]
+  assert.deepEqual(pushed(tasks).map((task) => [task.start, task.end]), [[0, 30], [3, 6], [7, 11], [20, 21], [1, 1], [9, 10]])
+  assert.deepEqual(criticalChain(tasks).map((task) => task.name), ['Invite', 'Print', 'Book'])
+  assert.deepEqual(criticalChain(tasks.slice(0, 2)), [])
+})
+
+test('an ask made in the open spreadsheet names its sheet, and a spreadsheet in the answer is read apart from its words', () => {
+  assert.match(gridAsk('  Track my job applications ', 'Plan'), /^Track my job applications\n\nThis was asked inside the open spreadsheet attached to this message, with its sheet "Plan" in view\./)
+  const grid: Grid = { title: 'Jobs', sheets: [{ name: 'Jobs', group: 'Stage', charts: [{ kind: 'pie', by: 'Stage' }], actions: [{ name: 'Applied', set: { Stage: 'Applied' } }],
+    bots: [{ name: 'Follow up', ask: 'Draft a follow-up.', on: 'changed' }], rows: [['Company', 'Stage'], ['Acme', 'Applied']] }] }
+  assert.deepEqual(gridAnswer(`Here it is.\n\n${gridMarkdown(grid)}\n\nI added a Stage column.`), { grid, words: 'Here it is.\n\n\n\nI added a Stage column.' })
+  assert.deepEqual(gridAnswer('Three deals close this month: 12,400 in all.'), { grid: null, words: 'Three deals close this month: 12,400 in all.' })
+  assert.deepEqual(gridAnswer('```grid\nnot a sheet\n```'), { grid: null, words: '```grid\nnot a sheet\n```' })
+})
+
+test('a ready sheet is a sheet as the fence keeps one, with a view of its own to open in', () => {
+  for (const { sheet } of GRID_TEMPLATES) {
+    assert.deepEqual(normalizeGrid({ title: sheet.name, sheets: [sheet] }), { title: sheet.name, sheets: [sheet] })
+    const headers = sheet.rows[0] ?? []
+    for (const name of [...Object.keys(sheet.fields ?? {}), ...(sheet.group ? [sheet.group] : []), ...(sheet.charts ?? []).flatMap((chart) => [chart.by, ...(chart.of ? [chart.of] : [])]),
+      ...(sheet.slices ?? []).flatMap((slice) => slice.where.map((test) => test.column)), ...(sheet.actions ?? []).flatMap((action) => Object.keys(action.set ?? {}))]) {
+      assert.ok(headers.includes(name), `${sheet.name} has no column ${name}`)
+    }
+  }
+})
+
+test('a CSV file reads as rows, quoted cells whole and numbers as numbers', () => {
+  assert.deepEqual(csvRows('\uFEFFName,Amount,Zip,Paid\r\n"Ruiz, Ana",12.50,01234,TRUE\n"She said ""hi""\nthen left",-3,,false\n\n'),
+    [['Name', 'Amount', 'Zip', 'Paid'], ['Ruiz, Ana', 12.5, '01234', true], ['She said "hi"\nthen left', -3, null, false]])
+  assert.deepEqual(csvRows('Name\tCity\nAna\tSalt Lake City, UT'), [['Name', 'City'], ['Ana', 'Salt Lake City, UT']])
+  assert.deepEqual(csvRows(''), [])
+})
+
+test('a row is a calendar event all day from its first day to its last', () => {
+  const event = rowEvent('Launch; party', 'Stage: Doing\nOwner: Ana, Ben', '2026-12-30', '2027-01-02').split('\r\n')
+  assert.deepEqual([event[0], event.at(-1)], ['BEGIN:VCALENDAR', 'END:VCALENDAR'])
+  assert.ok(event.includes('DTSTART;VALUE=DATE:20261230') && event.includes('DTEND;VALUE=DATE:20270103'))
+  assert.ok(event.includes('SUMMARY:Launch\\; party') && event.includes('DESCRIPTION:Stage: Doing\\nOwner: Ana\\, Ben'))
+  assert.ok(rowEvent('One day', '', '2026-12-30').includes('DTEND;VALUE=DATE:20261231'))
+})
+
+test('a spreadsheet that takes an open one\'s place keeps the sheets it left alone and the ids of the ones it changed', () => {
+  const was: Grid = { title: 'Plan', sheets: [{ name: 'Tasks', rows: [['Task'], ['Book']] }, { name: 'Notes', rows: [['Note'], ['Call Ana']] }] }
+  const raw = { id: 'grid', name: 'Plan', styles: { mine: { bl: 1 } }, sheetOrder: ['sheet-1', 'sheet-2'], resources: [{ name: 'COMMENTS', data: '{}' }],
+    sheets: { 'sheet-1': { id: 'sheet-1', name: 'Tasks', cellData: { 0: { 0: { v: 'Task', s: 'mine' } } } }, 'sheet-2': { id: 'sheet-2', name: 'Notes', cellData: { 5: { 5: { v: 'kept' } } } } } }
+  const held = gridValue(was, null, raw)?.workbook
+  assert.ok(held)
+  const next: Grid = { title: 'Plan B', sheets: [{ name: 'New', rows: [['A']] }, { name: 'Notes', rows: [['Note'], ['Call Ana']] }, { name: 'Tasks', rows: [['Task', 'Done'], ['Book', true]] }] }
+  const workbook = changedWorkbook(next, was, held)
+  assert.equal(workbook.name, 'Plan B')
+  assert.deepEqual(workbook.sheetOrder, ['sheet-3', 'sheet-2', 'sheet-1'])
+  assert.equal(workbook.sheets['sheet-2'], raw.sheets['sheet-2'])
+  assert.deepEqual([workbook.sheets['sheet-1']?.name, workbook.sheets['sheet-1']?.cellData?.[1]?.[1]?.v, workbook.sheets['sheet-3']?.name], ['Tasks', true, 'New'])
+  assert.deepEqual([Object.keys(workbook.styles ?? {}).sort(), workbook.resources], [['header', 'mine'], raw.resources])
 })

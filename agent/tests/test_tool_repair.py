@@ -466,7 +466,7 @@ def test_without_docker_the_fixer_runs_locally_with_real_paths_and_failed_withou
         assert kind == "local" and type(environment).__name__ == "NotASandboxLocalEnvironment"
         run.sandbox = kind
         params = tool_repair.sop_parameters(run, {"outcome": {}, "count": 2}, None, [], None)
-        assert str((library / "ws").resolve()) in params and "/workspace" not in params and "WITHOUT a container" in params
+        assert str((library / "ws").resolve()) in params and "/workspace" not in params and "without a container" in params
 
     service = _service([("shell", {"command": "echo hi"})])
 
@@ -836,11 +836,33 @@ def test_fixer_defaults_to_active_provider_with_harness_builtins(monkeypatch):
     try:
         assert seen == [("mistral", "mistral-large-latest", "high", True)]
         names = set(fixer.tool_registry.registry)
-        assert {"shell", "read", "write", "edit", "todo_write", "record_demonstration", "submit_repair"} <= names
-        assert not names & {"editor", "environment", "mcp_client", "http_request", "subagent", "web_fetch"}
+        assert {"shell", "read", "write", "edit", "record_demonstration", "submit_repair"} <= names
+        assert not names & {"todo_write", "editor", "environment", "mcp_client", "http_request", "subagent", "web_fetch"}
         # The panel A2A server is not a fixer peer (isolation): no a2a tools unless RON_TOOL_REPAIR_A2A_AGENTS lists one.
         assert not names & {"a2a_send_message", "a2a_discover_agent"}
         assert fixer.name == "Ren Tool Fixer"
+    finally:
+        fixer.cleanup()
+
+
+def test_fixer_runs_inkling_2_small_at_max_on_nim():
+    assert tool_repair._resolve_fixer_selection(None) == ("nim", "thinkingmachines/inkling-2-small", "max")
+
+
+def test_fixer_reads_the_users_messages_through_the_sessions_steering():
+    from agent.api.core.user_steering import FIXER_NAME, Steer, UserSteering
+
+    steering = UserSteering()
+    run = tool_repair.RepairRun(user_id="alice", session_id="s1", tool_name="flaky", revision="r2",
+                                workspace=tool_repair.config.SESSION_STORAGE_DIR / "repairs" / "x" / "r2",
+                                manifest={"target_kind": "library"})
+    fixer = tool_repair.build_fixer(run, provider="nim", model_id="thinkingmachines/inkling-2-small", effort="max",
+                                    build_model=lambda *a, **k: ScriptedModel([]), sandbox_factory=_fake_sandbox,
+                                    steering=steering)
+    try:
+        assert steering.target_of(fixer) == FIXER_NAME
+        steering.send(Steer("m1", FIXER_NAME, "check the timeout first"))
+        assert [steer.message for steer in steering.take(FIXER_NAME)] == ["check the timeout first"]
     finally:
         fixer.cleanup()
 
@@ -1097,8 +1119,8 @@ def test_every_ron_agent_carries_native_a2a_tools(monkeypatch, tmp_path):
     assert a.a2a_tools() == [] and tool_repair.fixer_a2a_provider() is None
 
 
-def test_fixer_runs_on_the_users_chosen_provider(library, monkeypatch):
-    """The fixer uses the provider and model the user picked for the session where the tool failed."""
+def test_fixer_runs_inkling_whatever_the_session_chose(library, monkeypatch):
+    """The fixer runs Inkling 2 Small on NIM at max, whichever provider the failing session used."""
     cfg = tool_repair.RepairConfig.from_env()
     assert cfg.enabled is True
 
@@ -1130,4 +1152,5 @@ def test_fixer_runs_on_the_users_chosen_provider(library, monkeypatch):
         await service.wait("alice", "flaky")
 
     asyncio.run(scenario())
-    assert any(provider == "mistral" and model_id == "mistral-large-latest" for provider, model_id, _ in seen)
+    assert ("nim", "thinkingmachines/inkling-2-small", "max") in seen
+    assert not any(provider == "mistral" for provider, _, _ in seen)

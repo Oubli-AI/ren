@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, desktopCapturer, ipcMain, Menu, NativeImage, nativeImage, nativeTheme, powerSaveBlocker, session, shell, systemPreferences, WebContentsView } from 'electron'
+import { app, BrowserWindow, clipboard, desktopCapturer, globalShortcut, ipcMain, Menu, NativeImage, nativeImage, nativeTheme, powerSaveBlocker, screen, session, shell, systemPreferences, WebContentsView } from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs'
@@ -1328,18 +1328,58 @@ async function createWindow() {
     callback(true)
   })
 
-  // Ensure embedded YouTube iframes inside the reader (`ron://read`) always send a valid HTTPS
-  // Referer even when the packaged app loads from `file://` (avoids YouTube player Error 153).
+  // 1) Ensure embedded YouTube iframes inside the reader (`ron://read`) always send a valid HTTPS
+  //    Referer even when the packaged app loads from `file://` (avoids YouTube player Error 153).
+  // 2) Rewrite Sec-Fetch-Dest for subFrames so sites that block `Sec-Fetch-Dest: iframe` render in Embed Tabs.
   win.webContents.session.webRequest.onBeforeSendHeaders(
-    { urls: ['*://www.youtube-nocookie.com/embed/*', '*://www.youtube.com/embed/*'] },
+    { urls: ['*://*/*'] },
     (details, callback) => {
+      const isYouTubeEmbed = details.url.startsWith('https://www.youtube.com/embed/') ||
+        details.url.startsWith('https://www.youtube-nocookie.com/embed/')
+      if (!isYouTubeEmbed && details.resourceType !== 'subFrame') {
+        callback({ requestHeaders: details.requestHeaders })
+        return
+      }
       const requestHeaders = { ...details.requestHeaders }
-      const existing = requestHeaders["Referer"] || requestHeaders["referer"] || ''
-      if (!existing || existing.startsWith('file:')) {
-        delete requestHeaders["referer"]
-        requestHeaders["Referer"] = 'https://ren.local/'
+      if (isYouTubeEmbed) {
+        const existing = requestHeaders['Referer'] || requestHeaders['referer'] || ''
+        if (!existing || existing.startsWith('file:')) {
+          delete requestHeaders['referer']
+          requestHeaders['Referer'] = 'https://ren.local/'
+        }
+      }
+      if (details.resourceType === 'subFrame') {
+        if (requestHeaders['Sec-Fetch-Dest'] === 'iframe') {
+          requestHeaders['Sec-Fetch-Dest'] = 'document'
+        } else if (requestHeaders['sec-fetch-dest'] === 'iframe') {
+          requestHeaders['sec-fetch-dest'] = 'document'
+        }
       }
       callback({ requestHeaders })
+    },
+  )
+
+  win.webContents.session.webRequest.onHeadersReceived(
+    { urls: ['*://*/*'] },
+    (details, callback) => {
+      if (details.resourceType !== 'subFrame' || !details.responseHeaders) {
+        callback({ responseHeaders: details.responseHeaders })
+        return
+      }
+      const responseHeaders: Record<string, string[]> = {}
+      for (const [key, value] of Object.entries(details.responseHeaders)) {
+        const lower = key.toLowerCase()
+        if (lower === 'x-frame-options') continue
+        if (lower === 'content-security-policy' && Array.isArray(value)) {
+          const filtered = value
+            .map((policy) => policy.replace(/(?:^|;)\s*frame-ancestors\b[^;]*/gi, '').replace(/^;\s*/, '').trim())
+            .filter(Boolean)
+          if (filtered.length > 0) responseHeaders[key] = filtered
+          continue
+        }
+        if (value !== undefined) responseHeaders[key] = value
+      }
+      callback({ responseHeaders })
     },
   )
 
@@ -1431,6 +1471,87 @@ async function createWindow() {
     mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
   }
 }
+
+/** Opens the prompt window from any app: Option+Space (Alt+Space on Windows and Linux). */
+const QUICK_AGENT_SHORTCUT = 'Alt+Space'
+const QUICK_AGENT_SIZE = { width: 720, height: 520 }
+let quickAgentWindow: BrowserWindow | null = null
+
+/** Shows the prompt window centred in the upper part of the screen the pointer is on, and focuses its input. */
+function showQuickAgent(win: BrowserWindow): void {
+  const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+  win.setBounds({
+    x: Math.round(workArea.x + (workArea.width - QUICK_AGENT_SIZE.width) / 2),
+    y: Math.round(workArea.y + workArea.height / 5),
+    ...QUICK_AGENT_SIZE,
+  })
+  win.show()
+  win.focus()
+  win.webContents.send('quick-agent:shown')
+}
+
+/**
+ * The shortcut's prompt window (`src/QuickAgent.tsx`, `#quick`): the browser's prompt bar with its context, agent and
+ * model pickers, floating above every app (full-screen ones included). A prompt goes to the main window's Agent Panel.
+ * The window hides when it loses focus, on Escape, or when the shortcut is pressed again.
+ */
+function toggleQuickAgent(): void {
+  const existing = quickAgentWindow
+  if (existing && !existing.isDestroyed()) {
+    if (existing.isVisible() && existing.isFocused()) existing.hide()
+    else showQuickAgent(existing)
+    return
+  }
+  const win = new BrowserWindow({
+    title: 'Ask Ren',
+    ...QUICK_AGENT_SIZE,
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    webPreferences: {
+      preload: join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+    },
+  })
+  quickAgentWindow = win
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  win.on('blur', () => win.hide())
+  win.on('closed', () => { if (quickAgentWindow === win) quickAgentWindow = null })
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.on('will-navigate', (event) => event.preventDefault())
+  win.once('ready-to-show', () => showQuickAgent(win))
+  if (process.env['ELECTRON_RENDERER_URL']) void win.loadURL(`${process.env['ELECTRON_RENDERER_URL']}#quick`)
+  else void win.loadFile(join(__dirname, '../renderer/index.html'), { hash: 'quick' })
+}
+
+ipcMain.on('quick-agent:hide', (event) => {
+  if (!validateIpcSender(event.senderFrame)) return
+  quickAgentWindow?.hide()
+})
+
+// The prompt goes to the main window's Agent Panel, which opens and answers it there.
+ipcMain.handle('quick-agent:send', async (event, request: unknown) => {
+  if (!validateIpcSender(event.senderFrame)) throw new Error('Untrusted sender')
+  quickAgentWindow?.hide()
+  if (!mainWindow || mainWindow.isDestroyed()) await openMainWindow()
+  const win = mainWindow
+  if (!win || win.isDestroyed()) return
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+  win.webContents.send('quick-agent:send', request)
+})
 
 /**
  * Screen share picker: the shell renderer draws it (`ScreenSharePicker.tsx`, Ink & Volt) from the screens and
@@ -1751,9 +1872,11 @@ app.whenReady().then(async () => {
   setDockIcon()
   await openMainWindow()
   flushLinks()
+  if (!globalShortcut.register(QUICK_AGENT_SHORTCUT, toggleQuickAgent)) console.error(`Shortcut ${QUICK_AGENT_SHORTCUT} is taken by another app`)
 })
 
 app.on('will-quit', () => {
+  globalShortcut.unregisterAll()
   const handle = mcpAppSandbox
   mcpAppSandbox = null
   mcpAppSandboxPromise = null
