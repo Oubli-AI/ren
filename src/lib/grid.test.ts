@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  cellDay, columnLetter, criticalChain, dayNumber, durationDays, durationText, GRID_TEMPLATES, changedWorkbook, csvRows, gridAnswer, gridAsk, gridColumns, gridDisplay, gridFromJson, gridMarkdown, gridValue, gridWorkbook,
-  movedDay, nextId, normalizeGrid, personOf, pushed, readGrid, rowEvent, rowMatches, rowTones, rowViews, sheetCsv, sheetStats, starterGrid, tagsOf, temporalSerial, temporalText, withParts,
+  cellDay, columnLetter, criticalChain, dayNumber, durationDays, durationText, GRID_TEMPLATES, cellChanges, changedWorkbook, csvRows, gridAnswer, gridAsk, gridColumns, gridDisplay, gridFromJson, gridMarkdown, gridValue, gridWorkbook,
+  movedDay, nextId, normalizeGrid, personOf, pushed, readGrid, recordChanges, rowEvent, rowMatches, rowTones, rowViews, sheetCsv, sheetStats, starterGrid, tagsOf, temporalSerial, temporalText, withParts,
   type Grid, type GridBot, type GridCell, type GridColumn, type GridCondition, type GridSheet,
 } from './grid.ts'
 
@@ -455,4 +455,27 @@ test('a spreadsheet that takes an open one\'s place keeps the sheets it left alo
   assert.equal(workbook.sheets['sheet-2'], raw.sheets['sheet-2'])
   assert.deepEqual([workbook.sheets['sheet-1']?.name, workbook.sheets['sheet-1']?.cellData?.[1]?.[1]?.v, workbook.sheets['sheet-3']?.name], ['Tasks', true, 'New'])
   assert.deepEqual([Object.keys(workbook.styles ?? {}).sort(), workbook.resources], [['header', 'mine'], raw.resources])
+})
+
+test('a closing spreadsheet keeps what each changed cell held, by row label and header', () => {
+  const sheet = (rows: (string | number | null)[][]) => ({ title: 'Plan', sheets: [{ name: 'Tasks', rows }] })
+  const opened = gridValue(sheet([['Task', 'Stage', 'Cost'], ['Book venue', 'To do', 300], ['Hire band', 'To do', 900]]), null, null)
+  assert.ok(opened)
+  // Saved once with the band's stage changed, then opened again and saved with its rows the other way round and its cost cleared.
+  const first = normalizeGrid(sheet([['Task', 'Stage', 'Cost'], ['Book venue', 'To do', 300], ['Hire band', 'Doing', 900]]))
+  assert.ok(first)
+  const closing = (grid: unknown) => gridValue(grid, null, gridWorkbook(normalizeGrid(grid) ?? starterGrid()))
+  const kept = closing(first)
+  assert.ok(kept?.workbook)
+  recordChanges(kept.workbook, opened, first, 'Ana', '2026-12-12T10:00:00.000Z')
+  assert.deepEqual(cellChanges(kept.workbook, 'Tasks', 2, 1), [{ was: 'To do', by: 'Ana', at: '2026-12-12T10:00:00.000Z' }])
+  assert.deepEqual(cellChanges(kept.workbook, 'Tasks', 1, 1), [])
+  const second = normalizeGrid(sheet([['Task', 'Cost', 'Stage'], ['Hire band', null, 'Done'], ['Book venue', 300, 'To do'], ['Print flyers', 40, 'To do']]))
+  assert.ok(second)
+  const last = closing(second)?.workbook
+  assert.ok(last)
+  recordChanges(last, kept, second, 'Ben', '2026-12-13T09:00:00.000Z')
+  assert.deepEqual(cellChanges(last, 'Tasks', 1, 2), [{ was: 'Doing', by: 'Ben', at: '2026-12-13T09:00:00.000Z' }, { was: 'To do', by: 'Ana', at: '2026-12-12T10:00:00.000Z' }])
+  assert.deepEqual(cellChanges(last, 'Tasks', 1, 1), [{ was: 900, by: 'Ben', at: '2026-12-13T09:00:00.000Z' }])
+  assert.deepEqual([cellChanges(last, 'Tasks', 2, 2), cellChanges(last, 'Tasks', 3, 1)], [[], []])
 })
