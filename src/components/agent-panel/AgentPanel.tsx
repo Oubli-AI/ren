@@ -116,7 +116,7 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
   const liveHandOff = useRef<(() => Promise<boolean>) | null>(null)
   const registerHandOff = useCallback((handOff: (() => Promise<boolean>) | null) => { liveHandOff.current = handOff }, [])
   const [modeNotice, setModeNotice] = useState('')
-  const { panelWidth, setPanelWidth, setPanelMode, requestedAgent, requestAgent, requestedThread, requestThread, requestedSend, requestSend } = usePanelAgentStore()
+  const { panelWidth, setPanelWidth, setPanelMode, requestedAgent, requestAgent, requestedThread, requestThread, requestedSend, requestSend, requestedModel, requestModel } = usePanelAgentStore()
   const user = useAuthStore((state) => state.user?.id || 'default')
   const draftKey = articleDraftKey(user, destination)
   const draft = useArticleDraftStore((state) => state.drafts[draftKey] || EMPTY_ARTICLE_DRAFT)
@@ -312,6 +312,12 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
     attachments.addGiven(consumeAgentPanelAttachments())
     if (!voice) focusComposer(inputRef.current)
   }, [destination, voice, agentPanelQueuedAttachments, consumeAgentPanelAttachments, attachments])
+  // The model picked in the shortcut's prompt window: set once the requested agent's new chat has started.
+  useEffect(() => {
+    if (destination !== 'panel' || !requestedModel || requestedAgent || chat.connection === 'loading') return
+    requestModel(null)
+    setSelection(requestedModel)
+  }, [destination, requestedModel, requestModel, requestedAgent, chat.connection])
   // External prompts go to the VISIBLE mode only. While Live is shown they are
   // handed to VoiceAgent (below); the hidden Chat session never receives them.
   // A prompt waits until the cards queued with it are in the composer, so they go with it.
@@ -319,10 +325,10 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
     if (voice || destination !== 'panel' || unavailable || chat.connection !== 'connected' || !agentPanelQueuedPrompts.length) return
     if (agentPanelQueuedAttachments.length) return
     // A requested agent starts its own new chat first; the prompt then goes to that conversation.
-    if (draft.articles.length || requestedAgent) return
+    if (draft.articles.length || requestedAgent || requestedModel) return
     const prompt = consumeAgentPanelPrompt()
     if (prompt) dispatchExternal(prompt)
-  }, [voice, destination, draft.articles.length, agentPanelQueuedPrompts, agentPanelQueuedAttachments.length, consumeAgentPanelPrompt, dispatchExternal, unavailable, chat.connection, requestedAgent])
+  }, [voice, destination, draft.articles.length, agentPanelQueuedPrompts, agentPanelQueuedAttachments.length, consumeAgentPanelPrompt, dispatchExternal, unavailable, chat.connection, requestedAgent, requestedModel])
   useEffect(() => {
     if (voice || destination !== 'panel' || unavailable || chat.connection !== 'connected' || !askRonPendingPrompt) return
     if (draft.articles.length || agentPanelQueuedAttachments.length) return

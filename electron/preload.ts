@@ -34,6 +34,22 @@ const electronAPI = {
     return () => ipcRenderer.removeListener('deep-link', handler)
   },
 
+  // The shortcut's prompt window (Option+Space): `send` hands the prompt to the main window's Agent Panel.
+  quickAgent: {
+    send: (request: unknown): Promise<void> => ipcRenderer.invoke('quick-agent:send', request),
+    hide: () => ipcRenderer.send('quick-agent:hide'),
+    onShown: (callback: () => void) => {
+      const handler = () => callback()
+      ipcRenderer.on('quick-agent:shown', handler)
+      return () => ipcRenderer.removeListener('quick-agent:shown', handler)
+    },
+    onSend: (callback: (request: unknown) => void) => {
+      const handler = (_: unknown, request: unknown) => callback(request)
+      ipcRenderer.on('quick-agent:send', handler)
+      return () => ipcRenderer.removeListener('quick-agent:send', handler)
+    },
+  },
+
   // Supabase OAuth: a loopback redirect URL for signInWithOAuth. The provider page opens as a Ron tab.
   auth: {
     oauthRedirect: (): Promise<string> => ipcRenderer.invoke('auth:oauth-redirect'),
