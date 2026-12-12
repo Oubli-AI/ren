@@ -635,7 +635,7 @@ class IssueAgentRuntime:
                             artifacts[aid] = artifacts.get(aid, "") + text if event.append else text
                             output = "\n\n".join(artifacts.values())
                             now = asyncio.get_running_loop().time()
-                            if now - last_flush >= 1.5 and (flush_task is None or flush_task.done()):
+                            if now - last_flush >= 0.15 and (flush_task is None or flush_task.done()):
                                 flush_task = asyncio.create_task(_flush_progress(output))
                                 last_flush = now
                         if isinstance(event, TaskStatusUpdateEvent):

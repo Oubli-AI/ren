@@ -3,14 +3,14 @@
 Every provider keeps its official SDK and reuses long-lived pooled HTTP/2 or gRPC connections
 across turns instead of opening and tearing down a fresh client on every ``stream()`` call:
 
-- OpenAI, Telnyx, NVIDIA NIM: ``openai.AsyncOpenAI(http_client=shared_http, max_retries=0)``
+- OpenAI, Telnyx, NVIDIA NIM: ``openai.AsyncOpenAI(max_retries=0)`` (owns its own connection pool)
 - Anthropic: ``anthropic.AsyncAnthropic(max_retries=0)`` (owns its internal ``httpx2`` pool)
 - Google Gemini: ``google.genai.Client(http_options=HttpOptions(httpx_async_client=shared_http))``
 - xAI: ``xai_sdk.AsyncClient()`` (gRPC channel initialized on the event loop; ``XAI_SDK_DISABLE_TRACING=1``)
-- Mistral: ``client_args={"async_client": shared_http, "retry_config": ...}``
-  (``mistralai.Mistral.__aexit__`` preserves caller-supplied ``async_client`` without closing it)
+- Mistral: ``client_args={"retry_config": ...}`` (the SDK makes its own HTTP client)
 
-No timeout is set here: every SDK keeps its own default timeout.
+No model timeout is set here: every model SDK keeps its own default timeout. The shared web
+connection (web search, Supabase, page fetches) has no time limit, as each of those calls had before.
 
 Retries belong exclusively to Strands' ``ModelRetryStrategy`` (``max_retries=0`` / ``strategy="none"``
 on the HTTP clients) so transient failures are never double-retried.
@@ -30,12 +30,6 @@ from weakref import WeakKeyDictionary
 import httpx
 
 logger = logging.getLogger(__name__)
-
-DEFAULT_HTTP_LIMITS = httpx.Limits(
-    max_connections=200,
-    max_keepalive_connections=50,
-    keepalive_expiry=60.0,
-)
 
 _lock = threading.RLock()
 _main_loop: asyncio.AbstractEventLoop | None = None
@@ -62,7 +56,7 @@ def _make_http_client(*, follow_redirects: bool = False, trust_env: bool = True)
         http2=True,
         follow_redirects=follow_redirects,
         trust_env=trust_env,
-        limits=DEFAULT_HTTP_LIMITS,
+        timeout=None,
     )
 
 
@@ -174,11 +168,11 @@ def get_openai_client(
     base_url: str | None = None,
     max_retries: int | None = None,
 ) -> Any:
-    """Return a pooled ``openai.AsyncOpenAI`` backed by :func:`shared_http_client`."""
+    """Return a pooled ``openai.AsyncOpenAI`` on its own connection pool and the SDK's default timeout."""
     import openai
 
     retries = 0 if max_retries is None else max_retries
-    http, cache, loop = _active_scope()
+    _, cache, loop = _active_scope()
     key = ("openai", api_key, base_url or "", retries, id(openai.AsyncOpenAI))
     with _lock:
         client = cache.get(key)
@@ -186,7 +180,6 @@ def get_openai_client(
             return client
         kwargs: dict[str, Any] = {
             "api_key": api_key,
-            "http_client": http,
             "max_retries": retries,
         }
         if base_url:
@@ -267,12 +260,11 @@ def get_xai_client(*, api_key: str) -> Any | None:
 
 
 def get_mistral_client_args(*, api_key: str) -> dict[str, Any]:
-    """Return ``MistralModel(client_args=...)`` wired to the shared ``httpx.AsyncClient``."""
+    """Return ``MistralModel(client_args=...)``; the Mistral SDK makes its own HTTP client."""
     from mistralai.client.utils.retries import BackoffStrategy, RetryConfig
 
     return {
         "api_key": api_key,
-        "async_client": shared_http_client(),
         "retry_config": RetryConfig(
             strategy="none",
             backoff=BackoffStrategy(1, 1, 1.0, 1),

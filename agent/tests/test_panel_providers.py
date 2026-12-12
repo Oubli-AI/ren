@@ -99,7 +99,7 @@ def test_openai_builds_native_stateless_model_and_merges_tools(monkeypatch):
     call_kwargs = constructor.call_args.kwargs
     assert call_kwargs["api_key"] == "test-key"
     assert call_kwargs["max_retries"] == 0
-    assert call_kwargs["http_client"] is not None
+    assert "http_client" not in call_kwargs  # its own pool, so the SDK default timeout applies
     expected = [
         {"type": "web_search"},
         {"type": "file_search", "vector_store_ids": ["vs_test_a", "vs_test_b"]},
