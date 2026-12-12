@@ -1503,3 +1503,23 @@ def test_strands_citation_and_metadata_events_pass_through_as_they_are():
         await manager.shutdown()
 
     asyncio.run(scenario())
+
+
+def test_the_running_tool_fixer_takes_a_message_until_its_repair_ends():
+    from agent.api.core.user_steering import FIXER_NAME
+
+    async def scenario():
+        manager = manager_for(factory_for(OfflineModel()))
+        session = await manager.start("u", "s", "hello", selection={"model_id": "offline", "provider": "test"})
+        await finished(session)
+        with pytest.raises(RuntimeConflict, match="not running"):
+            await manager.steer("u", "s", "look at the timeout", agent=FIXER_NAME)
+        await session.repair_event({"revision": "r1", "tool_name": "flaky", "investigating": {"count": 2}})
+        assert FIXER_NAME in session.running_children()
+        record = await manager.steer("u", "s", "look at the timeout", agent=FIXER_NAME)
+        assert record["status"] == "queued" and record["agent"] == FIXER_NAME
+        await session.repair_event({"revision": "r1", "tool_name": "flaky", "ready": {"status": "failed"}})
+        assert FIXER_NAME not in session.running_children()
+        assert [item["status"] for item in session.steering if item["id"] == record["id"]] == ["expired"]
+
+    asyncio.run(scenario())

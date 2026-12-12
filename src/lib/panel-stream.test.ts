@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   CHAIN_TOOLS, PanelReplayOverflow, PanelSSEParser, emptyPanelState, groupThinkParts, hydratePanelSession, parsePanelEvent, readPanelStream, reconcilePanelSession, isBrowserUnavailable, isHitlApproval, repairToolTitle, isNativePart, reducePanelEvent, resolveBrowserSelection, shouldFollowPanel,
-  interruptQuestion, runningAgents, toolDisplayName, toolResultDisplay, toolResultText,
+  interruptQuestion, plainText, runningAgents, toolDisplayName, toolResultDisplay, toolResultText,
   type NativePart, type PanelEvent, type PanelPart, type ToolPart,
 } from './panel-stream.ts'
 
@@ -1080,4 +1080,30 @@ test('Strands citation events and metadata serverToolCalls become one Chain of T
   assert.ok(chain?.kind === 'chain_of_thought')
   assert.deepEqual(chain.citations.map((citation) => [citation.title, citation.location.web.url]), [['1', 'https://a.example'], ['2', 'https://b.example']])
   assert.deepEqual(chain.serverToolCalls, calls)
+})
+
+test('the fixer keeps one card when the event that opened it has rolled off, and its pieces join', () => {
+  const at = (sequence: number, type: string, payload: Record<string, unknown>) =>
+    event(sequence, type, { node_path: ['repair:r1'], ...payload })
+  let state = emptyPanelState('session')
+  state = reducePanelEvent(state, at(1, 'reasoning_delta', { data: 'Reading ' }))
+  state = reducePanelEvent(state, event(2, 'text_delta', { data: 'main answer' }))
+  state = reducePanelEvent(state, at(3, 'reasoning_delta', { data: 'the tool.' }))
+  state = reducePanelEvent(state, at(4, 'tool_input', { id: 'fx-1', name: 'shell', input: { command: 'echo hi' } }))
+  state = reducePanelEvent(state, at(5, 'tool_result', { id: 'fx-1', status: 'success', content: [{ text: 'hi' }] }))
+  state = reducePanelEvent(state, at(6, 'reasoning_delta', { data: 'It works.' }))
+  const items = groupThinkParts(state.messages[0]!.parts, false, new Set(['repair:r1']))
+  assert.deepEqual(items.map((item) => item.kind === 'think' ? `think:${item.tool.name}` : item.part.kind), ['think:repair', 'text'])
+  const card = items[0]
+  assert.ok(card?.kind === 'think')
+  assert.equal(card.tool.finished, false)
+  assert.deepEqual(card.steps.map((step) => step.kind === 'tool' ? `tool:${step.tool.name}` : `${step.kind}:${step.text}`),
+    ['reasoning:Reading the tool.', 'tool:shell', 'reasoning:It works.'])
+  assert.equal(card.steps.at(-1)?.active, true)
+})
+
+test('plainText shows values as lines, never JSON', () => {
+  assert.equal(plainText({ command: 'echo hi', timeout: 5 }), 'command: echo hi\ntimeout: 5')
+  assert.equal(plainText([{ json: { status: 'failed', summary: 'It broke' } }]), 'status: failed\nsummary: It broke')
+  assert.equal(plainText([{ text: 'hello' }]), 'hello')
 })
