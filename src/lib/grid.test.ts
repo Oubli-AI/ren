@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  cellDay, columnLetter, criticalChain, dayNumber, durationDays, durationText, gridAnswer, gridAsk, gridColumns, gridDisplay, gridFromJson, gridMarkdown, gridValue, gridWorkbook,
-  movedDay, nextId, normalizeGrid, personOf, pushed, readGrid, rowMatches, rowTones, rowViews, sheetCsv, sheetStats, starterGrid, tagsOf, temporalSerial, temporalText, withParts,
+  cellDay, columnLetter, criticalChain, dayNumber, durationDays, durationText, GRID_TEMPLATES, changedWorkbook, csvRows, gridAnswer, gridAsk, gridColumns, gridDisplay, gridFromJson, gridMarkdown, gridValue, gridWorkbook,
+  movedDay, nextId, normalizeGrid, personOf, pushed, readGrid, rowEvent, rowMatches, rowTones, rowViews, sheetCsv, sheetStats, starterGrid, tagsOf, temporalSerial, temporalText, withParts,
   type Grid, type GridBot, type GridCell, type GridColumn, type GridCondition, type GridSheet,
 } from './grid.ts'
 
@@ -414,4 +414,45 @@ test('an ask made in the open spreadsheet names its sheet, and a spreadsheet in 
   assert.deepEqual(gridAnswer(`Here it is.\n\n${gridMarkdown(grid)}\n\nI added a Stage column.`), { grid, words: 'Here it is.\n\n\n\nI added a Stage column.' })
   assert.deepEqual(gridAnswer('Three deals close this month: 12,400 in all.'), { grid: null, words: 'Three deals close this month: 12,400 in all.' })
   assert.deepEqual(gridAnswer('```grid\nnot a sheet\n```'), { grid: null, words: '```grid\nnot a sheet\n```' })
+})
+
+test('a ready sheet is a sheet as the fence keeps one, with a view of its own to open in', () => {
+  for (const { sheet } of GRID_TEMPLATES) {
+    assert.deepEqual(normalizeGrid({ title: sheet.name, sheets: [sheet] }), { title: sheet.name, sheets: [sheet] })
+    const headers = sheet.rows[0] ?? []
+    for (const name of [...Object.keys(sheet.fields ?? {}), ...(sheet.group ? [sheet.group] : []), ...(sheet.charts ?? []).flatMap((chart) => [chart.by, ...(chart.of ? [chart.of] : [])]),
+      ...(sheet.slices ?? []).flatMap((slice) => slice.where.map((test) => test.column)), ...(sheet.actions ?? []).flatMap((action) => Object.keys(action.set ?? {}))]) {
+      assert.ok(headers.includes(name), `${sheet.name} has no column ${name}`)
+    }
+  }
+})
+
+test('a CSV file reads as rows, quoted cells whole and numbers as numbers', () => {
+  assert.deepEqual(csvRows('\uFEFFName,Amount,Zip,Paid\r\n"Ruiz, Ana",12.50,01234,TRUE\n"She said ""hi""\nthen left",-3,,false\n\n'),
+    [['Name', 'Amount', 'Zip', 'Paid'], ['Ruiz, Ana', 12.5, '01234', true], ['She said "hi"\nthen left', -3, null, false]])
+  assert.deepEqual(csvRows('Name\tCity\nAna\tSalt Lake City, UT'), [['Name', 'City'], ['Ana', 'Salt Lake City, UT']])
+  assert.deepEqual(csvRows(''), [])
+})
+
+test('a row is a calendar event all day from its first day to its last', () => {
+  const event = rowEvent('Launch; party', 'Stage: Doing\nOwner: Ana, Ben', '2026-12-30', '2027-01-02').split('\r\n')
+  assert.deepEqual([event[0], event.at(-1)], ['BEGIN:VCALENDAR', 'END:VCALENDAR'])
+  assert.ok(event.includes('DTSTART;VALUE=DATE:20261230') && event.includes('DTEND;VALUE=DATE:20270103'))
+  assert.ok(event.includes('SUMMARY:Launch\\; party') && event.includes('DESCRIPTION:Stage: Doing\\nOwner: Ana\\, Ben'))
+  assert.ok(rowEvent('One day', '', '2026-12-30').includes('DTEND;VALUE=DATE:20261231'))
+})
+
+test('a spreadsheet that takes an open one\'s place keeps the sheets it left alone and the ids of the ones it changed', () => {
+  const was: Grid = { title: 'Plan', sheets: [{ name: 'Tasks', rows: [['Task'], ['Book']] }, { name: 'Notes', rows: [['Note'], ['Call Ana']] }] }
+  const raw = { id: 'grid', name: 'Plan', styles: { mine: { bl: 1 } }, sheetOrder: ['sheet-1', 'sheet-2'], resources: [{ name: 'COMMENTS', data: '{}' }],
+    sheets: { 'sheet-1': { id: 'sheet-1', name: 'Tasks', cellData: { 0: { 0: { v: 'Task', s: 'mine' } } } }, 'sheet-2': { id: 'sheet-2', name: 'Notes', cellData: { 5: { 5: { v: 'kept' } } } } } }
+  const held = gridValue(was, null, raw)?.workbook
+  assert.ok(held)
+  const next: Grid = { title: 'Plan B', sheets: [{ name: 'New', rows: [['A']] }, { name: 'Notes', rows: [['Note'], ['Call Ana']] }, { name: 'Tasks', rows: [['Task', 'Done'], ['Book', true]] }] }
+  const workbook = changedWorkbook(next, was, held)
+  assert.equal(workbook.name, 'Plan B')
+  assert.deepEqual(workbook.sheetOrder, ['sheet-3', 'sheet-2', 'sheet-1'])
+  assert.equal(workbook.sheets['sheet-2'], raw.sheets['sheet-2'])
+  assert.deepEqual([workbook.sheets['sheet-1']?.name, workbook.sheets['sheet-1']?.cellData?.[1]?.[1]?.v, workbook.sheets['sheet-3']?.name], ['Tasks', true, 'New'])
+  assert.deepEqual([Object.keys(workbook.styles ?? {}).sort(), workbook.resources], [['header', 'mine'], raw.resources])
 })
