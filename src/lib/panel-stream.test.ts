@@ -201,7 +201,7 @@ test('active PRE-RUN snapshot replays from replay_after, preserves previous answ
   state = frames.reduce(reducePanelEvent, state)
   assert.equal(state.messages.length, 4)
   assert.ok(state.messages[1])
-  assert.deepEqual(state.messages[1].parts.map((part) => part.kind !== 'tool' && part.kind !== 'native' && part.text), ['First answer'])
+  assert.deepEqual(state.messages[1].parts.map((part) => part.kind !== 'tool' && part.kind !== 'native' && part.kind !== 'chain_of_thought' && part.text), ['First answer'])
   assert.equal(state.messages.filter((message) => message.role === 'user').length, 2)
   assert.deepEqual(frames.reduce(reducePanelEvent, state), state)
   assert.deepEqual(hydratePanelSession('session', snapshot).messages.length, 3)
@@ -264,7 +264,7 @@ test('model retry discards only its attempt/cycle/path; tool and unscoped retrie
   ].reduce(reducePanelEvent, emptyPanelState('session'))
   assert.ok(state.messages[0])
   const drafts = state.messages[0].parts.filter((part) => part.kind === 'text' || part.kind === 'reasoning')
-  assert.deepEqual(drafts.map((part) => part.kind !== 'tool' && part.kind !== 'native' && Boolean(part.discarded)), [false, true, true, false, false])
+  assert.deepEqual(drafts.map((part) => part.kind !== 'tool' && part.kind !== 'native' && part.kind !== 'chain_of_thought' && Boolean(part.discarded)), [false, true, true, false, false])
   assert.equal((state.messages[0].parts[1] as ToolPart).output, 'Found')
 })
 
@@ -305,7 +305,7 @@ test('canonical changed root answer wins without losing nested or retry evidence
   const result = reconcilePanelSession(live, canonical)
   assert.equal(result.messages.length, 1)
   assert.ok(result.messages[0])
-  assert.deepEqual(result.messages[0].parts.map((part) => part.kind !== 'tool' && part.kind !== 'native' && part.text), ['Canonical answer', 'Nested'])
+  assert.deepEqual(result.messages[0].parts.map((part) => part.kind !== 'tool' && part.kind !== 'native' && part.kind !== 'chain_of_thought' && part.text), ['Canonical answer', 'Nested'])
 })
 
 test('HTTP and midstream overflow explicitly require resynchronization', async () => {
@@ -436,7 +436,7 @@ test('gap snapshot attaches at latest without duplicating input; terminal refres
   assert.equal(state.historyIncomplete, true, 'missing ephemeral progress still warrants a gap notice')
   assert.equal(state.messages.length, 4)
   assert.ok(state.messages[3])
-  assert.deepEqual(state.messages[3].parts.filter((part) => part.kind === 'text').map((part) => part.kind !== 'tool' && part.kind !== 'native' && part.text),
+  assert.deepEqual(state.messages[3].parts.filter((part) => part.kind === 'text').map((part) => part.kind !== 'tool' && part.kind !== 'native' && part.kind !== 'chain_of_thought' && part.text),
     ['Completed cycle', 'Full beginning and end of in-flight answer', 'Nested progress'])
   assert.deepEqual(reconcilePanelSession(state, canonical), state)
 })
@@ -500,7 +500,7 @@ test('native string cycles reset attempt numbering; only discarded model_attempt
   assert.ok(state.messages[0])
   const parts = state.messages[0].parts
   assert.deepEqual(parts.filter((part) => part.kind === 'text' || part.kind === 'reasoning')
-    .map((part) => part.kind !== 'tool' && part.kind !== 'native' && Boolean(part.discarded)), [false, true, true, false, false])
+    .map((part) => part.kind !== 'tool' && part.kind !== 'native' && part.kind !== 'chain_of_thought' && Boolean(part.discarded)), [false, true, true, false, false])
   const part3 = parts[3]
   const part6 = parts[6]
   assert.ok(part3?.kind === 'retry' && part3.text.includes('Retry 2: throttled'))
@@ -1060,4 +1060,24 @@ test('a snapshot brings back every steering message and its state', () => {
     { id: 's1', agent: 'subagent', message: 'focus', runId: 'run', status: 'queued' },
     { id: 's2', agent: '', message: 'root', runId: 'run', status: 'applied' },
   ])
+})
+
+test('Strands citation events and metadata serverToolCalls become one Chain of Thought part per model call', () => {
+  let state = emptyPanelState('session')
+  const calls = [{ id: 'call-1', name: 'web_search', arguments: '{"query":"ren"}' }]
+  for (const item of [
+    event(1, 'text_delta', { data: 'Answer' }),
+    event(2, 'citation', { citation: { title: '1', location: { web: { url: 'https://a.example' } } } }),
+    event(3, 'citation', { citation: { title: '1', location: { web: { url: 'https://a.example' } } } }),
+    event(4, 'citation', { citation: { title: '2', location: { web: { url: 'https://b.example' } } } }),
+    event(5, 'metadata', { metadata: { usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 }, serverToolCalls: calls } }),
+    event(6, 'metadata', { metadata: { usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 }, serverToolCalls: calls } }),
+    event(7, 'metadata', { metadata: { usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } } }),
+  ]) state = reducePanelEvent(state, item)
+  const parts = state.messages[0]?.parts ?? []
+  assert.deepEqual(parts.map((part) => part.kind), ['text', 'chain_of_thought'])
+  const chain = parts[1]
+  assert.ok(chain?.kind === 'chain_of_thought')
+  assert.deepEqual(chain.citations.map((citation) => [citation.title, citation.location.web.url]), [['1', 'https://a.example'], ['2', 'https://b.example']])
+  assert.deepEqual(chain.serverToolCalls, calls)
 })

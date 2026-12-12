@@ -28,7 +28,7 @@ def test_xai_build_model_wires_native_hosted_tools_and_citations(monkeypatch):
     assert type(model) is xAIModel
     assert model.config["use_encrypted_content"] is True
     assert len(model.config["xai_tools"]) >= 3
-    assert model.config["include"] == ["inline_citations", "web_search_call_output", "x_search_call_output"]
+    assert model.config["include"] == ["inline_citations", "web_search_call_output", "x_search_call_output", "verbose_streaming"]
 
     without_hosted = panel_agent.build_model("xai", "grok-4.6", hosted_tools=False)
     assert type(without_hosted) is xAIModel

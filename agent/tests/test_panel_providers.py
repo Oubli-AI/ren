@@ -271,12 +271,13 @@ def test_gemini_xai_mistral_hosted_tools(monkeypatch):
     assert panel_agent.gemini_hosted_tools() == []
     assert "gemini_tools" not in panel_agent.build_model("gemini", "gemini-4-hydrogen").config
     xai = panel_agent.build_model("xai", "grok-4.6")
-    assert xai.config["include"] == ["inline_citations", "web_search_call_output", "x_search_call_output"]
-    assert len(xai.config["xai_tools"]) == 3
+    assert xai.config["include"] == ["inline_citations", "web_search_call_output", "x_search_call_output", "verbose_streaming"]
+    assert len(xai.config["xai_tools"]) == 4
     assert xai.config["xai_tools"][0].web_search.enable_image_understanding is True
     assert xai.config["xai_tools"][0].web_search.enable_image_search is True
     assert xai.config["xai_tools"][1].x_search.enable_image_understanding is True
     assert xai.config["xai_tools"][1].x_search.enable_video_understanding is True
+    assert xai.config["xai_tools"][3].HasField("image_generation")
     # Mistral: web_search/code_interpreter are Conversations/Agents API only, not chat completions.
     mistral = panel_agent.build_model("mistral", "mistral-large-latest")
     assert not any("tool" in key for key in mistral.config)
