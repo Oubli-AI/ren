@@ -916,6 +916,14 @@ class SessionRun:
             if path:
                 await self._emit("interrupt", node_path=path, interrupts=interrupt["interrupts"],
                                  id=interrupt["tool_use"]["toolUseId"])
+        # Strands' CitationStreamEvent ({"citation": Citation}, strands types/_events.py) and the raw MetadataEvent
+        # each model call ends with ({"event": {"metadata": ...}}, types/streaming.py), as they are. A provider's
+        # server-side tool calls ride in that metadata (strands_xai xAIModel ``serverToolCalls``: id, name, arguments).
+        if "citation" in event:
+            await self._emit("citation", node_path=path, citation=event["citation"])
+        raw = event.get("event")
+        if isinstance(raw, Mapping) and isinstance(raw.get("metadata"), Mapping):
+            await self._emit("metadata", node_path=path, metadata=raw["metadata"])
         # Raw provider chunks under 'event' duplicate SDK data/reasoningText.
         if "data" in event:
             await self._emit("text_delta", node_path=path, data=event["data"], **(self._model_scope() if not path else {}))

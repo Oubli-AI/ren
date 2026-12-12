@@ -213,13 +213,14 @@ NATIVE_PROVIDER_CAPABILITIES = {
     },
     "xai": {
         "adapter": "strands_xai.xAIModel",
-        "hosted_tools_configurable": ("web_search", "x_search", "code_execution", "collections_search"),
-        "hosted_tools_default": ("web_search", "x_search", "code_execution"),
+        "hosted_tools_configurable": ("web_search", "x_search", "code_execution", "image_generation", "collections_search"),
+        "hosted_tools_default": ("web_search", "x_search", "code_execution", "image_generation"),
         "env": "XAI_NATIVE_TOOLS_ENABLED, XAI_COLLECTION_IDS",
         "hosted_tool_support": {
             "all": (
                 "xai_tools (web_search with image search/understanding, x_search with image/video understanding, "
-                "code_execution) + include=['inline_citations', 'web_search_call_output', 'x_search_call_output']; "
+                "code_execution, image_generation) + include=['inline_citations', 'web_search_call_output', "
+                "'x_search_call_output', 'verbose_streaming']; "
                 "native strands_xai.xAIModel citations and encrypted state preservation"
             ),
         },
@@ -781,18 +782,20 @@ def _provider_model(
         if session_id:
             kwargs["params"] = {"conversation_id": session_id}
         if hosted_tools and XAI_NATIVE_TOOLS_ENABLED:
-            from xai_sdk.tools import code_execution, collections_search, web_search, x_search
+            from xai_sdk.tools import code_execution, collections_search, image_generation, web_search, x_search
 
             xai_tools: list[Any] = [
                 web_search(enable_image_understanding=True, enable_image_search=True),
                 x_search(enable_image_understanding=True, enable_video_understanding=True),
                 code_execution(),
+                image_generation(),
             ]
             if XAI_COLLECTION_IDS:
                 xai_tools.append(collections_search(collection_ids=XAI_COLLECTION_IDS))
             kwargs["xai_tools"] = xai_tools
-            # https://docs.x.ai/developers/tools/citations ; strands_xai 0.6.1 `include` (L173/L402).
-            kwargs["include"] = ["inline_citations", "web_search_call_output", "x_search_call_output"]
+            # https://docs.x.ai/developers/tools/citations ; strands_xai 0.6.1 `include` (L173/L402). verbose_streaming
+            # streams each server-side tool call as it is made (https://docs.x.ai/developers/tools/web-search).
+            kwargs["include"] = ["inline_citations", "web_search_call_output", "x_search_call_output", "verbose_streaming"]
         if reasoning_effort:
             supported = xai_reasoning_efforts(model_id)
             if reasoning_effort not in supported:
