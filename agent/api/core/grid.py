@@ -39,10 +39,12 @@ class GridCondition(TypedDict):
 
 
 class GridSlice(TypedDict):
-    """A named part of a sheet's rows: those that pass every test (AppSheet's slice)."""
+    """A named part of a sheet's rows: those that pass every test (AppSheet's slice); with ``all``, the rows of every
+    sheet that pass them (Smartsheet's report)."""
 
     name: str
     where: list[GridCondition]
+    all: NotRequired[Literal[True]]
 
 
 class GridRule(TypedDict):
@@ -94,6 +96,19 @@ class GridAction(TypedDict):
     ask: NotRequired[str]
 
 
+ChartKind = Literal["bar", "line", "pie"]
+_CHART_KINDS: Final[tuple[ChartKind, ...]] = get_args(ChartKind)
+
+
+class GridChart(TypedDict):
+    """A chart a person built (``GridChart`` in ``src/lib/grid.ts``, which draws it): how it draws, the column whose
+    cells name its bars, points or slices, and the column of numbers it totals for each."""
+
+    kind: ChartKind
+    by: str
+    of: NotRequired[str]
+
+
 class GridSheet(TypedDict):
     name: str
     rows: list[list[GridCell]]
@@ -105,6 +120,9 @@ class GridSheet(TypedDict):
     rules: NotRequired[list[GridRule]]
     bots: NotRequired[list[GridBot]]
     actions: NotRequired[list[GridAction]]
+    #: The column whose cells the cards and the board group the rows by, and the charts built for the sheet.
+    group: NotRequired[str]
+    charts: NotRequired[list[GridChart]]
     #: Set by a person so the sheet can't be changed by mistake.
     locked: NotRequired[Literal[True]]
 
@@ -121,17 +139,19 @@ GRID_JSON: Final[str] = (
     'notation ("=SUM(B2:B9)", "=Sheet2!B4*0.2"); "formats" is optional and gives a column\'s Excel number format by '
     'its letter. "fields" is optional and sets a column\'s type by its header, where its cells alone don\'t say it: '
     '{"Stage": {"type": "enum"}}; a type is text, longtext, number, price, percent, rating, duration, date, datetime, '
-    'time, yesno, flag, enum, status, tags, color, email, phone, person, url, image, address, latlong, ref, autoid, '
-    'created, createdby, changed or changedby. tags is choices split by commas, rating a number up to 5, duration a '
-    'part of a day, color "#5543FF", person "Ana Ruiz <ana@example.com>" or with a phone number, and ref a row\'s name '
-    'in the sheet its field names: {"type": "ref", "sheet": "Clients"}; autoid, created, createdby, changed and '
-    'changedby are filled in by the spreadsheet. "slices" is optional and names parts of the rows, each the rows '
+    'time, yesno, flag, enum, status, tags, color, email, phone, person, url, image, address, latlong, ref, parent, '
+    'after, autoid, created, createdby, changed or changedby. tags is choices split by commas, rating a number up to '
+    '5, duration a part of a day, color "#5543FF", person "Ana Ruiz <ana@example.com>" or with a phone number, ref a '
+    'row\'s name in the sheet its field names: {"type": "ref", "sheet": "Clients"}, and parent and after a row\'s name '
+    'in the same sheet: the row it is tucked under, and the row it starts after on a timeline; autoid, created, '
+    'createdby, changed and changedby are filled in by the spreadsheet. "slices" is optional and names parts of the rows, each the rows '
     'that pass every test: [{"name": "Shows", "where": [{"column": "Kind", "op": "=", "value": "Show"}]}]; "rules" is '
     'optional and colors the cells of "columns" (every column when empty) in a row that passes every test: '
     '[{"where": [{"column": "Cost", "op": ">", "value": 50}], "columns": ["Cost"], "color": "red", "bold": true}]; '
-    '"op" is =, !=, >, >=, <, <=, contains, empty or filled, a date is written "2026-11-21", and "color" is red, '
-    'yellow, green, blue, purple or gray. "bots", "actions", "locked" and a field\'s "when" are optional and are set '
-    'by the person in the spreadsheet: keep them as they are.'
+    '"op" is =, !=, >, >=, <, <=, contains, empty or filled, a date is written "2026-11-21" or counted from '
+    'today ("today", "today+7"), a slice with "all": true takes the rows of every sheet, and "color" is red, yellow, '
+    'green, blue, purple or gray. "bots", "actions", "group", "charts", "locked" and a field\'s "when" are optional and '
+    'are set by the person in the spreadsheet: keep them as they are.'
 )
 #: How agents write a spreadsheet (the editor's "/" Spreadsheet): read back the same way by ``html_to_markdown``.
 GRID_MARKDOWN: Final[str] = (
@@ -147,8 +167,8 @@ _COLUMN: Final[re.Pattern[str]] = re.compile(r"[A-Z]+")
 #: The types a column can be given (``COLUMN_TYPES`` in ``src/lib/grid.ts``).
 _COLUMN_TYPES: Final[tuple[str, ...]] = (
     "text", "longtext", "number", "price", "percent", "rating", "duration", "date", "datetime", "time", "yesno", "flag",
-    "enum", "status", "tags", "color", "email", "phone", "person", "url", "image", "address", "latlong", "ref", "autoid",
-    "created", "createdby", "changed", "changedby",
+    "enum", "status", "tags", "color", "email", "phone", "person", "url", "image", "address", "latlong", "ref", "parent",
+    "after", "autoid", "created", "createdby", "changed", "changedby",
 )
 _GRID_FENCE: Final[re.Pattern[str]] = re.compile(r'<pre><code class="language-grid">(.*?)</code></pre>', re.DOTALL)
 
@@ -212,7 +232,22 @@ def _slices(value: object) -> list[GridSlice]:
             continue
         taken.add(name.lower())
         slices.append({"name": name, "where": _conditions(raw.get("where"))})
+        if raw.get("all") is True:
+            slices[-1]["all"] = True
     return slices
+
+
+def _charts(value: object) -> list[GridChart]:
+    """A sheet's charts, each of a kind and by a column."""
+    charts: list[GridChart] = []
+    for raw in _items(value):
+        kind = raw.get("kind") if _is_record(raw) else None
+        if not _is_record(raw) or kind not in _CHART_KINDS or not _text(raw.get("by")):
+            continue
+        charts.append({"kind": kind, "by": _text(raw.get("by"))})
+        if _text(raw.get("of")):
+            charts[-1]["of"] = _text(raw.get("of"))
+    return charts
 
 
 def _rules(value: object) -> list[GridRule]:
@@ -351,6 +386,10 @@ def normalize_grid(value: object) -> Grid | None:
             sheet["bots"] = bots
         if actions:
             sheet["actions"] = actions
+        if _text(raw.get("group")):
+            sheet["group"] = _text(raw.get("group"))
+        if _charts(raw.get("charts")):
+            sheet["charts"] = _charts(raw.get("charts"))
         if raw.get("locked") is True:
             sheet["locked"] = True
         sheets.append(sheet)
@@ -381,6 +420,8 @@ def grid_markdown(grid: Grid) -> str:
         + (f', "rules": {_json(sheet["rules"])}' if "rules" in sheet else "")
         + (f', "bots": {_json(sheet["bots"])}' if "bots" in sheet else "")
         + (f', "actions": {_json(sheet["actions"])}' if "actions" in sheet else "")
+        + (f', "group": {_json(sheet["group"])}' if "group" in sheet else "")
+        + (f', "charts": {_json(sheet["charts"])}' if "charts" in sheet else "")
         + (', "locked": true' if "locked" in sheet else "")
         + ', "rows": [\n'
         + ",\n".join(f"      {_json(row)}" for row in sheet["rows"])
@@ -513,7 +554,14 @@ def _compare(kind: str, held: GridCell, tested: str | int | float | bool, shown:
     """Below 0 when the cell is less than the tested value, 0 when they are the same (``compare``)."""
     if kind in ("date", "datetime"):
         day = cell_day(held) or ""
-        other = (cell_day(tested) or "") if isinstance(tested, (int, float)) and not isinstance(tested, bool) else str(tested)[:10]
+        # A day counted from today, on the server's clock: "today", "today+7", "today-30".
+        counted = re.fullmatch(r"today([+-]\d+)?", str(tested).strip(), re.IGNORECASE)
+        if counted:
+            other = (datetime.now(UTC) + timedelta(days=int(counted.group(1) or 0))).date().isoformat()
+        elif isinstance(tested, (int, float)) and not isinstance(tested, bool):
+            other = cell_day(tested) or ""
+        else:
+            other = str(tested)[:10]
         return (day > other) - (day < other)
     number = (float(tested) if isinstance(tested, (int, float)) and not isinstance(tested, bool)
               else float(str(tested).strip()) if _NUMERIC.fullmatch(str(tested).strip()) else None)

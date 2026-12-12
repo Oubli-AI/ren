@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  cellDay, columnLetter, durationDays, durationText, gridColumns, gridDisplay, gridFromJson, gridMarkdown, gridValue, gridWorkbook, nextId,
-  normalizeGrid, personOf, readGrid, rowMatches, rowTones, rowViews, sheetCsv, sheetStats, starterGrid, tagsOf, temporalSerial, temporalText, withParts,
+  cellDay, columnLetter, criticalChain, dayNumber, durationDays, durationText, gridColumns, gridDisplay, gridFromJson, gridMarkdown, gridValue, gridWorkbook,
+  movedDay, nextId, normalizeGrid, personOf, pushed, readGrid, rowMatches, rowTones, rowViews, sheetCsv, sheetStats, starterGrid, tagsOf, temporalSerial, temporalText, withParts,
   type Grid, type GridBot, type GridCell, type GridColumn, type GridCondition, type GridSheet,
 } from './grid.ts'
 
@@ -195,7 +195,9 @@ test('a sheet gets a view for each kind of data it holds, and a dashboard of two
   const columns = (...types: GridColumn['type'][]): GridColumn[] => types.map((type) => ({ name: type, type, options: [] }))
   assert.deepEqual(rowViews(columns('text', 'email', 'phone')), ['cards'])
   assert.deepEqual(rowViews(columns('text', 'price')), ['cards', 'chart'])
-  assert.deepEqual(rowViews(columns('text', 'enum', 'date', 'address', 'image')), ['cards', 'chart', 'calendar', 'map', 'gallery', 'dashboard'])
+  assert.deepEqual(rowViews(columns('text', 'enum', 'date', 'address', 'image')), ['cards', 'board', 'chart', 'calendar', 'map', 'gallery', 'dashboard'])
+  assert.deepEqual(rowViews(columns('text', 'status')), ['cards', 'board', 'chart'])
+  assert.deepEqual(rowViews(columns('text', 'date', 'datetime', 'person')), ['cards', 'timeline', 'workload', 'calendar', 'dashboard'])
   assert.deepEqual(rowViews(columns('text', 'latlong', 'datetime')), ['cards', 'calendar', 'map', 'dashboard'])
   assert.deepEqual(rowViews(columns('time', 'yesno', 'url', 'longtext')), ['cards'])
 })
@@ -362,4 +364,45 @@ test('a sheet\'s key numbers count flags, average ratings and total durations', 
   assert.deepEqual(sheetStats(sheet, gridColumns(sheet), [1, 2], (r, c) => sheet.rows[r]?.[c], '2026-11-21'), [
     { label: 'Urgent', value: '1 of 2' }, { label: 'Average Score', value: '4.5 of 5' }, { label: 'Total Time', value: '37:30' },
   ])
+})
+
+test('a sheet keeps its group, its charts and a report slice, and a row names its parent and the row it starts after', () => {
+  const grid = normalizeGrid({ sheets: [{
+    name: 'Plan', rows: [['Task', 'Stage', 'After', 'Parent'], ['Launch', 'Doing', null, null], ['Book venue', 'Done', null, 'Launch'], ['Print flyers', 'To do', 'Book venue', 'Launch']],
+    fields: { Stage: { type: 'enum' }, After: { type: 'after' }, Parent: { type: 'parent' } },
+    slices: [{ name: 'Open', where: [{ column: 'Stage', op: '!=', value: 'Done' }], all: true }, { name: 'Mine', where: [], all: 'yes' }],
+    group: ' Stage ', charts: [{ kind: 'pie', by: 'Stage' }, { kind: 'line', by: 'Stage', of: 'Cost' }, { kind: 'radar', by: 'Stage' }, { kind: 'bar' }],
+  }] })
+  const [sheet] = grid?.sheets ?? []
+  assert.deepEqual(sheet?.slices, [{ name: 'Open', where: [{ column: 'Stage', op: '!=', value: 'Done' }], all: true }, { name: 'Mine', where: [] }])
+  assert.equal(sheet?.group, 'Stage')
+  assert.deepEqual(sheet?.charts, [{ kind: 'pie', by: 'Stage' }, { kind: 'line', by: 'Stage', of: 'Cost' }])
+  const rows = ['Launch', 'Book venue', 'Print flyers']
+  assert.deepEqual(sheet && gridColumns(sheet).slice(2), [{ name: 'After', type: 'after', options: rows }, { name: 'Parent', type: 'parent', options: rows }])
+  assert.deepEqual(grid && gridFromJson(gridMarkdown(grid).slice(8, -4)), grid)
+})
+
+test('a date is tested against a day counted from today', () => {
+  const columns: GridColumn[] = [{ name: 'Due', type: 'date', options: [] }]
+  const day = (days: number) => new Date(Date.now() + days * 86_400_000).toLocaleDateString('en-CA')
+  const passes = (due: string, where: GridCondition[]) => rowMatches(where, columns, () => due, () => due)
+  assert.ok(passes(day(0), [{ column: 'Due', op: '=', value: 'today' }]))
+  assert.ok(passes(day(3), [{ column: 'Due', op: '<', value: 'today+7' }, { column: 'Due', op: '>', value: 'Today' }]))
+  assert.ok(!passes(day(-40), [{ column: 'Due', op: '>=', value: 'today-30' }]))
+})
+
+test('a moved task pushes the ones that start after it, and the last chain sets the finish', () => {
+  assert.equal(dayNumber('2026-12-07'), 20794)
+  assert.equal(dayNumber('soon'), null)
+  assert.equal(movedDay('2026-12-30', 3), '2027-01-02')
+  assert.equal(movedDay('2026-12-07T09:30', -1), '2026-12-06T09:30')
+  assert.equal(movedDay(46361, 2), 46363)
+  assert.equal(movedDay('soon', 2), 'soon')
+  const tasks = [
+    { name: 'Launch', start: 0, end: 30, after: '' }, { name: 'Book', start: 3, end: 6, after: '' }, { name: 'Print', start: 4, end: 8, after: 'Book' },
+    { name: 'Invite', start: 20, end: 21, after: 'Print' }, { name: 'Loop', start: 1, end: 1, after: 'Loop' }, { name: 'Notes', start: 9, end: 10, after: '' },
+  ]
+  assert.deepEqual(pushed(tasks).map((task) => [task.start, task.end]), [[0, 30], [3, 6], [7, 11], [20, 21], [1, 1], [9, 10]])
+  assert.deepEqual(criticalChain(tasks).map((task) => task.name), ['Invite', 'Print', 'Book'])
+  assert.deepEqual(criticalChain(tasks.slice(0, 2)), [])
 })
