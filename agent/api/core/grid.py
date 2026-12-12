@@ -72,16 +72,39 @@ class GridBot(TypedDict):
     slice: NotRequired[str]
 
 
+class GridField(TypedDict, total=False):
+    """What a person chose for a column: its type, for a "ref" the sheet whose rows its cells name, and the tests a
+    row passes for a form to ask for it (``GridField`` in ``src/lib/grid.ts``)."""
+
+    type: str
+    sheet: str
+    when: list[GridCondition]
+
+
+class GridAction(TypedDict):
+    """A button on a row (``GridAction`` in ``src/lib/grid.ts``, which runs it): one tap sets cells by their header,
+    copies the row to the sheet ``to`` (``move`` takes it out of this one), opens ``link`` and hands Ren the row with
+    ``ask``."""
+
+    name: str
+    set: NotRequired[dict[str, GridCell]]
+    to: NotRequired[str]
+    move: NotRequired[Literal[True]]
+    link: NotRequired[str]
+    ask: NotRequired[str]
+
+
 class GridSheet(TypedDict):
     name: str
     rows: list[list[GridCell]]
     #: A column's Excel number format by its letter.
     formats: NotRequired[dict[str, str]]
-    #: What a person chose for the column with that header: its type (``GridField`` in ``src/lib/grid.ts``).
-    fields: NotRequired[dict[str, dict[str, str]]]
+    #: What a person chose for the column with that header.
+    fields: NotRequired[dict[str, GridField]]
     slices: NotRequired[list[GridSlice]]
     rules: NotRequired[list[GridRule]]
     bots: NotRequired[list[GridBot]]
+    actions: NotRequired[list[GridAction]]
     #: Set by a person so the sheet can't be changed by mistake.
     locked: NotRequired[Literal[True]]
 
@@ -97,14 +120,18 @@ GRID_JSON: Final[str] = (
     'sheet is its header; a cell is a number, true or false, text, or a formula as text starting with "=" in A1 '
     'notation ("=SUM(B2:B9)", "=Sheet2!B4*0.2"); "formats" is optional and gives a column\'s Excel number format by '
     'its letter. "fields" is optional and sets a column\'s type by its header, where its cells alone don\'t say it: '
-    '{"Stage": {"type": "enum"}}; a type is text, longtext, number, price, percent, date, datetime, time, yesno, enum, '
-    'email, phone, url, image, address or latlong. "slices" is optional and names parts of the rows, each the rows '
+    '{"Stage": {"type": "enum"}}; a type is text, longtext, number, price, percent, rating, duration, date, datetime, '
+    'time, yesno, flag, enum, status, tags, color, email, phone, person, url, image, address, latlong, ref, autoid, '
+    'created, createdby, changed or changedby. tags is choices split by commas, rating a number up to 5, duration a '
+    'part of a day, color "#5543FF", person "Ana Ruiz <ana@example.com>" or with a phone number, and ref a row\'s name '
+    'in the sheet its field names: {"type": "ref", "sheet": "Clients"}; autoid, created, createdby, changed and '
+    'changedby are filled in by the spreadsheet. "slices" is optional and names parts of the rows, each the rows '
     'that pass every test: [{"name": "Shows", "where": [{"column": "Kind", "op": "=", "value": "Show"}]}]; "rules" is '
-    'optional and colors the cells of '
-    '"columns" (every column when empty) in a row that passes every test: [{"where": [{"column": "Cost", "op": ">", '
-    '"value": 50}], "columns": ["Cost"], "color": "red", "bold": true}]; "op" is =, !=, >, >=, <, <=, contains, empty '
-    'or filled, a date is written "2026-11-21", and "color" is red, yellow, green, blue, purple or gray. "bots" and '
-    '"locked" are optional and are set by the person in the spreadsheet: keep them as they are.'
+    'optional and colors the cells of "columns" (every column when empty) in a row that passes every test: '
+    '[{"where": [{"column": "Cost", "op": ">", "value": 50}], "columns": ["Cost"], "color": "red", "bold": true}]; '
+    '"op" is =, !=, >, >=, <, <=, contains, empty or filled, a date is written "2026-11-21", and "color" is red, '
+    'yellow, green, blue, purple or gray. "bots", "actions", "locked" and a field\'s "when" are optional and are set '
+    'by the person in the spreadsheet: keep them as they are.'
 )
 #: How agents write a spreadsheet (the editor's "/" Spreadsheet): read back the same way by ``html_to_markdown``.
 GRID_MARKDOWN: Final[str] = (
@@ -119,8 +146,9 @@ _SHEET_NAME_CHARS: Final[re.Pattern[str]] = re.compile(r"[\[\]:*?/\\\s]+")
 _COLUMN: Final[re.Pattern[str]] = re.compile(r"[A-Z]+")
 #: The types a column can be given (``COLUMN_TYPES`` in ``src/lib/grid.ts``).
 _COLUMN_TYPES: Final[tuple[str, ...]] = (
-    "text", "longtext", "number", "price", "percent", "date", "datetime", "time", "yesno", "enum", "email", "phone",
-    "url", "image", "address", "latlong",
+    "text", "longtext", "number", "price", "percent", "rating", "duration", "date", "datetime", "time", "yesno", "flag",
+    "enum", "status", "tags", "color", "email", "phone", "person", "url", "image", "address", "latlong", "ref", "autoid",
+    "created", "createdby", "changed", "changedby",
 )
 _GRID_FENCE: Final[re.Pattern[str]] = re.compile(r'<pre><code class="language-grid">(.*?)</code></pre>', re.DOTALL)
 
@@ -242,9 +270,52 @@ def _bots(value: object) -> list[GridBot]:
     return bots
 
 
+def _fields(value: object) -> dict[str, GridField]:
+    """What a person chose for each column, by its header: a type that is one, a ref's sheet, a form's tests."""
+    fields: dict[str, GridField] = {}
+    for name, raw in (value.items() if _is_record(value) else ()):
+        if not _is_record(raw):
+            continue
+        field: GridField = {}
+        kind = raw.get("type")
+        if isinstance(kind, str) and kind in _COLUMN_TYPES:
+            field["type"] = kind
+        if kind == "ref" and _text(raw.get("sheet")):
+            field["sheet"] = _text(raw.get("sheet"))
+        when = _conditions(raw.get("when"))
+        if when:
+            field["when"] = when
+        if field:
+            fields[name] = field
+    return fields
+
+
+def _actions(value: object) -> list[GridAction]:
+    """A sheet's buttons, each with a name and something to do."""
+    actions: list[GridAction] = []
+    for raw in _items(value):
+        if not _is_record(raw):
+            continue
+        action: GridAction = {"name": _text(raw.get("name"))[:60].strip()}
+        cells = raw.get("set")
+        if _is_record(cells) and cells:
+            action["set"] = {column: _cell(cell) for column, cell in cells.items()}
+        if _text(raw.get("to")):
+            action["to"] = _text(raw.get("to"))
+            if raw.get("move") is True:
+                action["move"] = True
+        if _text(raw.get("link")):
+            action["link"] = _text(raw.get("link"))
+        if _text(raw.get("ask")):
+            action["ask"] = _text(raw.get("ask"))[:2000]
+        if action["name"] and len(action) > 1:
+            actions.append(action)
+    return actions
+
+
 def normalize_grid(value: object) -> Grid | None:
-    """A grid from JSON anyone wrote: every sheet with a name of its own and rows of plain cells, and its slices,
-    rules and bots with every test, color and event checked; None when it holds no sheet."""
+    """A grid from JSON anyone wrote: every sheet with a name of its own and rows of plain cells, and its fields,
+    slices, rules, bots and buttons with every type, test, color and event checked; None when it holds no sheet."""
     if not _is_record(value):
         return None
     sheets: list[GridSheet] = []
@@ -268,13 +339,9 @@ def normalize_grid(value: object) -> Grid | None:
         } if _is_record(formats) else {}
         if kept:
             sheet["formats"] = kept
-        fields = raw.get("fields")
-        chosen = {
-            name: {"type": kind} for name, field in fields.items()
-            if _is_record(field) and isinstance(kind := field.get("type"), str) and kind in _COLUMN_TYPES
-        } if _is_record(fields) else {}
-        if chosen:
-            sheet["fields"] = chosen
+        fields, actions = _fields(raw.get("fields")), _actions(raw.get("actions"))
+        if fields:
+            sheet["fields"] = fields
         slices, rules, bots = _slices(raw.get("slices")), _rules(raw.get("rules")), _bots(raw.get("bots"))
         if slices:
             sheet["slices"] = slices
@@ -282,6 +349,8 @@ def normalize_grid(value: object) -> Grid | None:
             sheet["rules"] = rules
         if bots:
             sheet["bots"] = bots
+        if actions:
+            sheet["actions"] = actions
         if raw.get("locked") is True:
             sheet["locked"] = True
         sheets.append(sheet)
@@ -311,6 +380,7 @@ def grid_markdown(grid: Grid) -> str:
         + (f', "slices": {_json(sheet["slices"])}' if "slices" in sheet else "")
         + (f', "rules": {_json(sheet["rules"])}' if "rules" in sheet else "")
         + (f', "bots": {_json(sheet["bots"])}' if "bots" in sheet else "")
+        + (f', "actions": {_json(sheet["actions"])}' if "actions" in sheet else "")
         + (', "locked": true' if "locked" in sheet else "")
         + ', "rows": [\n'
         + ",\n".join(f"      {_json(row)}" for row in sheet["rows"])
@@ -449,7 +519,7 @@ def _compare(kind: str, held: GridCell, tested: str | int | float | bool, shown:
               else float(str(tested).strip()) if _NUMERIC.fullmatch(str(tested).strip()) else None)
     if isinstance(held, (int, float)) and not isinstance(held, bool) and number is not None:
         return (held > number) - (held < number)
-    if kind == "yesno":
+    if kind in ("yesno", "flag"):
         return int(held is True) - int(tested is True or re.fullmatch(r"yes|true", str(tested), re.IGNORECASE) is not None)
     left, right = fold(shown), fold(str(tested))
     return (left > right) - (left < right)

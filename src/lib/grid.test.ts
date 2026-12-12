@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  cellDay, columnLetter, gridColumns, gridDisplay, gridFromJson, gridMarkdown, gridValue, gridWorkbook, normalizeGrid, readGrid, rowMatches, rowTones,
-  rowViews, sheetCsv, sheetStats, starterGrid, temporalSerial, temporalText, withParts,
+  cellDay, columnLetter, durationDays, durationText, gridColumns, gridDisplay, gridFromJson, gridMarkdown, gridValue, gridWorkbook, nextId,
+  normalizeGrid, personOf, readGrid, rowMatches, rowTones, rowViews, sheetCsv, sheetStats, starterGrid, tagsOf, temporalSerial, temporalText, withParts,
   type Grid, type GridBot, type GridCell, type GridColumn, type GridCondition, type GridSheet,
 } from './grid.ts'
 
@@ -314,4 +314,52 @@ test('a row\'s cells take the color of the last rule the row passes that formats
     { where: [{ column: 'Cost', op: '>', value: 100 }], columns: [], color: 'gray' },
   ], columns, (c) => row[c], (c) => String(row[c] ?? ''))
   assert.deepEqual(tones, [{ color: 'yellow', bold: true }, { color: 'red', bold: true }])
+})
+
+test('a column links to another sheet\'s rows, is asked for under tests, and a sheet keeps its buttons', () => {
+  const grid = normalizeGrid({ title: 'Work', sheets: [
+    {
+      name: 'Tasks', rows: [['Task', 'Client', 'Tags', 'Why'], ['Write', 'Acme', 'a, b', null], ['Film', 'Globex', 'b', null]],
+      fields: { Client: { type: 'ref', sheet: 'Clients' }, Tags: { type: 'tags', sheet: 'Clients' }, Why: { when: [{ column: 'Task', op: '=', value: 'Film' }, { op: 'is' }] } },
+      actions: [
+        { name: 'Done', set: { Task: 'Done', Count: { no: 1 } }, to: 'Archive', move: true, link: ' https://example.com/{Task} ', ask: 'Check {Task}.' },
+        { name: 'Copy', to: 'Archive', move: 'yes' }, { name: 'Nothing' }, { set: { Task: 'x' } },
+      ],
+    },
+    { name: 'Clients', rows: [['Name'], ['Acme'], ['Globex']] },
+  ] })
+  const sheet = grid?.sheets[0]
+  assert.deepEqual(sheet?.fields, { Client: { type: 'ref', sheet: 'Clients' }, Tags: { type: 'tags' }, Why: { when: [{ column: 'Task', op: '=', value: 'Film' }] } })
+  assert.deepEqual(sheet?.actions, [
+    { name: 'Done', set: { Task: 'Done', Count: null }, to: 'Archive', move: true, link: 'https://example.com/{Task}', ask: 'Check {Task}.' },
+    { name: 'Copy', to: 'Archive' },
+  ])
+  const columns = sheet ? gridColumns(sheet, undefined, grid?.sheets) : []
+  assert.deepEqual(columns.map((column) => [column.type, column.options]), [['text', []], ['ref', ['Acme', 'Globex']], ['tags', ['a', 'b']], ['text', []]])
+  assert.deepEqual(gridFromJson(grid ? gridMarkdown(grid).split('\n').slice(1, -1).join('\n') : ''), grid)
+})
+
+test('tags, a person, a duration and the next ID read and write as their cells keep them', () => {
+  assert.deepEqual(tagsOf(' event,urgent , '), ['event', 'urgent'])
+  assert.deepEqual(personOf('Ana Ruiz <ana@example.com>'), { name: 'Ana Ruiz', contact: 'ana@example.com' })
+  assert.deepEqual(personOf('<+18015550100>'), { name: '+18015550100', contact: '+18015550100' })
+  assert.deepEqual(personOf('Cy Diaz'), { name: 'Cy Diaz', contact: '' })
+  assert.equal(durationText(1.5), '36:00')
+  assert.equal(durationDays('1:30'), 0.0625)
+  assert.equal(durationDays('2'), 2 / 24)
+  assert.equal(durationDays('soon'), null)
+  assert.equal(nextId(['INV-0007', null, 'note']), 'INV-0008')
+  assert.equal(nextId(['T-99']), 'T-100')
+  assert.equal(nextId([41]), '42')
+  assert.equal(nextId([]), '1')
+})
+
+test('a sheet\'s key numbers count flags, average ratings and total durations', () => {
+  const sheet: GridSheet = {
+    name: 'Tasks', rows: [['Task', 'Urgent', 'Score', 'Time'], ['Write', true, 4, 0.0625], ['Film', false, 5, 1.5]],
+    fields: { Urgent: { type: 'flag' }, Score: { type: 'rating' }, Time: { type: 'duration' } },
+  }
+  assert.deepEqual(sheetStats(sheet, gridColumns(sheet), [1, 2], (r, c) => sheet.rows[r]?.[c], '2026-11-21'), [
+    { label: 'Urgent', value: '1 of 2' }, { label: 'Average Score', value: '4.5 of 5' }, { label: 'Total Time', value: '37:30' },
+  ])
 })

@@ -113,6 +113,33 @@ def test_a_sheet_keeps_the_types_a_person_chose_and_its_lock() -> None:
     assert html_to_markdown(markdown_to_html(f"{fence}\n")) == fence
 
 
+def test_a_sheet_keeps_a_link_a_forms_tests_and_its_buttons_through_the_fence() -> None:
+    grid = normalize_grid({"title": "Work", "sheets": [{
+        "name": "Tasks", "rows": [["Task", "Client", "Why"], ["Write", "Acme", None]],
+        "fields": {
+            "Client": {"type": "ref", "sheet": "Clients"}, "Task": {"type": "text", "sheet": "Clients"},
+            "Why": {"when": [{"column": "Task", "op": "=", "value": "Film"}, {"op": "is"}]},
+        },
+        "actions": [
+            {"name": "Done", "set": {"Task": "Done", "Count": {"no": 1}}, "to": "Archive", "move": True,
+             "link": " https://example.com/{Task} ", "ask": "Check {Task}."},
+            {"name": "Copy", "to": "Archive", "move": "yes"}, {"name": "Nothing"}, {"set": {"Task": "x"}},
+        ],
+    }]})
+    assert grid is not None
+    sheet = grid["sheets"][0]
+    assert sheet.get("fields") == {
+        "Client": {"type": "ref", "sheet": "Clients"}, "Task": {"type": "text"},
+        "Why": {"when": [{"column": "Task", "op": "=", "value": "Film"}]},
+    }
+    assert sheet.get("actions") == [
+        {"name": "Done", "set": {"Task": "Done", "Count": None}, "to": "Archive", "move": True,
+         "link": "https://example.com/{Task}", "ask": "Check {Task}."},
+        {"name": "Copy", "to": "Archive"},
+    ]
+    assert grid_from_json(grid_markdown(grid).removeprefix("```grid\n").removesuffix("\n```")) == grid
+
+
 def test_a_grid_the_editor_calculated_reads_back_as_the_grid_not_what_it_shows() -> None:
     shown = grid_block_html(_GRID).replace("<td>=B2*C2</td>", "<td>$4,500.00</td>")
     for marks in ('data-calculated=""', 'data-calculated="" data-workbook="{&quot;sheetOrder&quot;:[&quot;sheet-1&quot;]}"'):
