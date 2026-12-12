@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  cellDay, columnLetter, criticalChain, dayNumber, durationDays, durationText, gridColumns, gridDisplay, gridFromJson, gridMarkdown, gridValue, gridWorkbook,
+  cellDay, columnLetter, criticalChain, dayNumber, durationDays, durationText, gridAnswer, gridAsk, gridColumns, gridDisplay, gridFromJson, gridMarkdown, gridValue, gridWorkbook,
   movedDay, nextId, normalizeGrid, personOf, pushed, readGrid, rowMatches, rowTones, rowViews, sheetCsv, sheetStats, starterGrid, tagsOf, temporalSerial, temporalText, withParts,
   type Grid, type GridBot, type GridCell, type GridColumn, type GridCondition, type GridSheet,
 } from './grid.ts'
@@ -405,4 +405,13 @@ test('a moved task pushes the ones that start after it, and the last chain sets 
   assert.deepEqual(pushed(tasks).map((task) => [task.start, task.end]), [[0, 30], [3, 6], [7, 11], [20, 21], [1, 1], [9, 10]])
   assert.deepEqual(criticalChain(tasks).map((task) => task.name), ['Invite', 'Print', 'Book'])
   assert.deepEqual(criticalChain(tasks.slice(0, 2)), [])
+})
+
+test('an ask made in the open spreadsheet names its sheet, and a spreadsheet in the answer is read apart from its words', () => {
+  assert.match(gridAsk('  Track my job applications ', 'Plan'), /^Track my job applications\n\nThis was asked inside the open spreadsheet attached to this message, with its sheet "Plan" in view\./)
+  const grid: Grid = { title: 'Jobs', sheets: [{ name: 'Jobs', group: 'Stage', charts: [{ kind: 'pie', by: 'Stage' }], actions: [{ name: 'Applied', set: { Stage: 'Applied' } }],
+    bots: [{ name: 'Follow up', ask: 'Draft a follow-up.', on: 'changed' }], rows: [['Company', 'Stage'], ['Acme', 'Applied']] }] }
+  assert.deepEqual(gridAnswer(`Here it is.\n\n${gridMarkdown(grid)}\n\nI added a Stage column.`), { grid, words: 'Here it is.\n\n\n\nI added a Stage column.' })
+  assert.deepEqual(gridAnswer('Three deals close this month: 12,400 in all.'), { grid: null, words: 'Three deals close this month: 12,400 in all.' })
+  assert.deepEqual(gridAnswer('```grid\nnot a sheet\n```'), { grid: null, words: '```grid\nnot a sheet\n```' })
 })
