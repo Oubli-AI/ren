@@ -77,9 +77,13 @@ class GridSheet(TypedDict):
     rows: list[list[GridCell]]
     #: A column's Excel number format by its letter.
     formats: NotRequired[dict[str, str]]
+    #: What a person chose for the column with that header: its type (``GridField`` in ``src/lib/grid.ts``).
+    fields: NotRequired[dict[str, dict[str, str]]]
     slices: NotRequired[list[GridSlice]]
     rules: NotRequired[list[GridRule]]
     bots: NotRequired[list[GridBot]]
+    #: Set by a person so the sheet can't be changed by mistake.
+    locked: NotRequired[Literal[True]]
 
 
 class Grid(TypedDict):
@@ -92,12 +96,15 @@ GRID_JSON: Final[str] = (
     '{"title": ..., "sheets": [{"name": ..., "rows": [[...], ...], "formats": {"B": "#,##0"}}]}. The first row of a '
     'sheet is its header; a cell is a number, true or false, text, or a formula as text starting with "=" in A1 '
     'notation ("=SUM(B2:B9)", "=Sheet2!B4*0.2"); "formats" is optional and gives a column\'s Excel number format by '
-    'its letter. "slices" is optional and names parts of the rows, each the rows that pass every test: [{"name": '
-    '"Shows", "where": [{"column": "Kind", "op": "=", "value": "Show"}]}]; "rules" is optional and colors the cells of '
+    'its letter. "fields" is optional and sets a column\'s type by its header, where its cells alone don\'t say it: '
+    '{"Stage": {"type": "enum"}}; a type is text, longtext, number, price, percent, date, datetime, time, yesno, enum, '
+    'email, phone, url, image, address or latlong. "slices" is optional and names parts of the rows, each the rows '
+    'that pass every test: [{"name": "Shows", "where": [{"column": "Kind", "op": "=", "value": "Show"}]}]; "rules" is '
+    'optional and colors the cells of '
     '"columns" (every column when empty) in a row that passes every test: [{"where": [{"column": "Cost", "op": ">", '
     '"value": 50}], "columns": ["Cost"], "color": "red", "bold": true}]; "op" is =, !=, >, >=, <, <=, contains, empty '
-    'or filled, a date is written "2026-11-21", and "color" is red, yellow, green, blue, purple or gray. "bots" is '
-    'optional and is set by the person in the spreadsheet: keep it as it is.'
+    'or filled, a date is written "2026-11-21", and "color" is red, yellow, green, blue, purple or gray. "bots" and '
+    '"locked" are optional and are set by the person in the spreadsheet: keep them as they are.'
 )
 #: How agents write a spreadsheet (the editor's "/" Spreadsheet): read back the same way by ``html_to_markdown``.
 GRID_MARKDOWN: Final[str] = (
@@ -110,6 +117,11 @@ XLSX_MEDIA_TYPE: Final[str] = "application/vnd.openxmlformats-officedocument.spr
 #: What Excel refuses in a sheet's name, which is 31 characters at most; runs of spaces read as one.
 _SHEET_NAME_CHARS: Final[re.Pattern[str]] = re.compile(r"[\[\]:*?/\\\s]+")
 _COLUMN: Final[re.Pattern[str]] = re.compile(r"[A-Z]+")
+#: The types a column can be given (``COLUMN_TYPES`` in ``src/lib/grid.ts``).
+_COLUMN_TYPES: Final[tuple[str, ...]] = (
+    "text", "longtext", "number", "price", "percent", "date", "datetime", "time", "yesno", "enum", "email", "phone",
+    "url", "image", "address", "latlong",
+)
 _GRID_FENCE: Final[re.Pattern[str]] = re.compile(r'<pre><code class="language-grid">(.*?)</code></pre>', re.DOTALL)
 
 
@@ -256,6 +268,13 @@ def normalize_grid(value: object) -> Grid | None:
         } if _is_record(formats) else {}
         if kept:
             sheet["formats"] = kept
+        fields = raw.get("fields")
+        chosen = {
+            name: {"type": kind} for name, field in fields.items()
+            if _is_record(field) and isinstance(kind := field.get("type"), str) and kind in _COLUMN_TYPES
+        } if _is_record(fields) else {}
+        if chosen:
+            sheet["fields"] = chosen
         slices, rules, bots = _slices(raw.get("slices")), _rules(raw.get("rules")), _bots(raw.get("bots"))
         if slices:
             sheet["slices"] = slices
@@ -263,6 +282,8 @@ def normalize_grid(value: object) -> Grid | None:
             sheet["rules"] = rules
         if bots:
             sheet["bots"] = bots
+        if raw.get("locked") is True:
+            sheet["locked"] = True
         sheets.append(sheet)
     if not sheets:
         return None
@@ -286,9 +307,11 @@ def grid_markdown(grid: Grid) -> str:
     sheets = ",\n".join(
         f'    {{"name": {_json(sheet["name"])}'
         + (f', "formats": {_json(sheet["formats"])}' if "formats" in sheet else "")
+        + (f', "fields": {_json(sheet["fields"])}' if "fields" in sheet else "")
         + (f', "slices": {_json(sheet["slices"])}' if "slices" in sheet else "")
         + (f', "rules": {_json(sheet["rules"])}' if "rules" in sheet else "")
         + (f', "bots": {_json(sheet["bots"])}' if "bots" in sheet else "")
+        + (', "locked": true' if "locked" in sheet else "")
         + ', "rows": [\n'
         + ",\n".join(f"      {_json(row)}" for row in sheet["rows"])
         + "\n    ]}"
@@ -392,8 +415,9 @@ def _number_type(format_code: str | None) -> str:
 
 
 def column_types(sheet: GridSheet, held: Sequence[Sequence[GridCell]]) -> list[tuple[str, str]]:
-    """Each column's header and the type a test compares it by (``gridColumns``): yes or no, a date, a date and
-    time, or anything else, from ``held`` (the rows' cells, a formula as its result)."""
+    """Each column's header and the type a test compares it by (``gridColumns``): the one a person chose for it, or
+    else yes or no, a date, a date and time, or anything else, from ``held`` (the rows' cells, a formula as its
+    result)."""
     header = sheet["rows"][0] if sheet["rows"] else []
     width = max((len(row) for row in sheet["rows"]), default=0)
     columns: list[tuple[str, str]] = []
@@ -411,7 +435,7 @@ def column_types(sheet: GridSheet, held: Sequence[Sequence[GridCell]]) -> list[t
             kind = "datetime"
         else:
             kind = "text"
-        columns.append((name, kind))
+        columns.append((name, sheet.get("fields", {}).get(name, {}).get("type", kind)))
     return columns
 
 

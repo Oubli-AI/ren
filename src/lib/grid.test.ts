@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   cellDay, columnLetter, gridColumns, gridDisplay, gridFromJson, gridMarkdown, gridValue, gridWorkbook, normalizeGrid, readGrid, rowMatches, rowTones,
-  rowViews, sheetCsv, starterGrid, temporalSerial, temporalText, withParts,
+  rowViews, sheetCsv, sheetStats, starterGrid, temporalSerial, temporalText, withParts,
   type Grid, type GridBot, type GridCell, type GridColumn, type GridCondition, type GridSheet,
 } from './grid.ts'
 
@@ -67,7 +67,7 @@ test('before a spreadsheet calculates it, a grid shows each cell as written', ()
   ])
 })
 
-test('a grid opens as a workbook: formulas, a bold frozen header, column formats on the data cells', () => {
+test('a grid opens as a workbook: formulas, a bold, tinted, frozen header, column formats on the data cells', () => {
   const workbook = gridWorkbook(GRID)
   assert.deepEqual(workbook.sheetOrder, ['sheet-1', 'sheet-2'])
   const fleet = workbook.sheets?.['sheet-1']
@@ -78,13 +78,14 @@ test('a grid opens as a workbook: formulas, a bold frozen header, column formats
   assert.deepEqual(fleet?.cellData?.[1]?.[3], { f: '=B2*C2', s: 'format-$#,##0.00' })
   assert.deepEqual(fleet?.cellData?.[1]?.[4], { v: true })
   assert.equal(fleet?.cellData?.[3]?.[0], undefined)
-  assert.deepEqual(workbook.styles, { header: { bl: 1 }, 'format-$#,##0.00': { n: { pattern: '$#,##0.00' } } })
+  assert.deepEqual(workbook.styles, { header: { bl: 1, bg: { rgb: '#F3F3F7' } }, 'format-$#,##0.00': { n: { pattern: '$#,##0.00' } } })
+  assert.deepEqual(fleet?.defaultStyle, { ff: 'Inter Variable', fs: 10, vt: 2 })
   assert.equal(fleet?.rowCount, 54)
   assert.equal(fleet?.columnCount, 11)
   // A column is as wide as its longest text: a formula's text before a spreadsheet has calculated it, its result after.
-  assert.equal(fleet?.columnData?.[3]?.w, 112)
+  assert.equal(fleet?.columnData?.[3]?.w, 120)
   const shown = gridDisplay(GRID).map((sheet) => ({ ...sheet, rows: sheet.rows.map((row) => row.map((cell) => (cell.startsWith('=') ? '$7,562.51' : cell))) }))
-  assert.equal(gridWorkbook(GRID, shown).sheets?.['sheet-1']?.columnData?.[3]?.w, 96)
+  assert.equal(gridWorkbook(GRID, shown).sheets?.['sheet-1']?.columnData?.[3]?.w, 104)
 })
 
 test('what the spreadsheet reads back becomes the grid, its formulas\' results and what it shows', () => {
@@ -222,6 +223,30 @@ test('a sheet keeps its slices and rules, each test and color checked, and its f
   assert.ok(grid)
   assert.deepEqual(gridFromJson(gridMarkdown(grid).replace(/^```grid\n|\n```$/g, '')), grid)
   assert.deepEqual(normalizeGrid({ sheets: [{ name: 'Bare', rows: [], slices: [], rules: 'none' }] })?.sheets[0], { name: 'Bare', rows: [] })
+})
+
+test('a column is the type a person chose for it, kept with the sheet, and a sheet stays locked', () => {
+  const grid = gridFromJson(JSON.stringify({ sheets: [{
+    name: 'Tasks', rows: [['Task', 'Stage'], ['Write', 'To do'], ['Film', 'Doing'], ['Ship', 'Done']], locked: true,
+    fields: { Stage: { type: 'enum' }, Task: { type: 'poem' }, Gone: 'enum' },
+  }] }))
+  const [sheet] = grid?.sheets ?? []
+  assert.deepEqual(sheet?.fields, { Stage: { type: 'enum' } })
+  assert.equal(sheet?.locked, true)
+  assert.deepEqual(sheet && gridColumns(sheet)[1], { name: 'Stage', type: 'enum', options: ['To do', 'Doing', 'Done'] })
+  assert.match(grid ? gridMarkdown(grid) : '', /"fields": \{"Stage":\{"type":"enum"\}\}, "locked": true, "rows"/)
+  assert.deepEqual(grid && gridFromJson(gridMarkdown(grid).slice(8, -4)), grid)
+})
+
+test('a sheet\'s key numbers: totals, averages, how many are done and how many are overdue', () => {
+  const sheet: GridSheet = { name: 'Tasks', formats: { B: '$#,##0', C: '0%' }, rows: [
+    ['Task', 'Budget', 'Progress', 'Done', 'Due'], ['Write', 1200, 0.5, true, '2026-11-01'], ['Film', 8100, 0.25, false, '2026-11-02'], ['Ship', null, null, false, '2026-12-24'],
+  ] }
+  const value = (row: number, column: number) => sheet.rows[row]?.[column]
+  assert.deepEqual(sheetStats(sheet, gridColumns(sheet), [1, 2, 3], value, '2026-12-12'), [
+    { label: 'Total Budget', value: '$9.3K' }, { label: 'Average Progress', value: '38%' }, { label: 'Done', value: '1 of 3' }, { label: 'Overdue', value: '1' },
+  ])
+  assert.deepEqual(sheetStats(sheet, gridColumns(sheet), [3], value, '2026-12-12'), [{ label: 'Done', value: '0 of 1' }, { label: 'Overdue', value: '0' }])
 })
 
 test('a sheet read back from the spreadsheet keeps its slices, rules and bots, found by its name', () => {
