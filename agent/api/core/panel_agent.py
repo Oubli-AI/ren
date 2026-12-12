@@ -88,7 +88,7 @@ from agent.api.core.panel_browser import (
     is_browser_tool,
     server_name,
 )
-from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory, inherited_memory
+from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory
 from agent.api.core.memory import MEMORY_DIRECTIVE, MemoryScope, live_memory_tools, memory_manager_config
 from agent.api.core.panel_runtime import is_model_timeout
 from agent.api.core.panel_storage import get_user_session_storage, thread_agent_id
@@ -1158,71 +1158,14 @@ def create_panel_agent(
             plugins: list[Any] = []
         else:
             core = build_core_tools(tools_dir)
-            from strands.multiagent.spec import AgentSpec, Choice
-            from strands.vended_tools.subagent import make_subagent
-            from strands.vended_tools.subagent.types import GENERALIST
-
-            subagent_excluded = {
-                "ask_user", "tool_catalog", "mcp_client", "create_harness", "strands_manage_background_task",
-            }
-
-            def subagent_tools_map() -> dict[str, AgentTool]:
-                available = (
-                    list(agent.tool_registry.registry.values())
-                    if agent is not None
-                    else [*core, *local_tools]
-                )
-                return {
-                    value.tool_name: value
-                    for value in available
-                    if isinstance(value, AgentTool)
-                    and value.tool_name not in subagent_excluded
-                    and not value.tool_name.startswith("strands_")
-                    and not is_browser_tool(value.tool_name)
-                    and not is_deep_research_tool(value.tool_name)
-                }
-
-            def build_panel_subagent_child(spec: AgentSpec) -> Agent:
-                from strands.models.model import Model
-
-                pool = subagent_tools_map()
-                if spec.tools is None:
-                    selected = list(pool.values())
-                else:
-                    selected = [pool[name] for name in spec.tools if name in pool]
-                selected_names = {t.tool_name for t in selected}
-                inherited = [
-                    value
-                    for value in inherited_memory(agent.tool_registry.registry if agent is not None else {})
-                    if value.tool_name not in selected_names
-                ]
-                return Agent(
-                    name=spec.name,
-                    model=spec.model if isinstance(spec.model, Model) else model_factory(spec.name),
-                    system_prompt=(spec.instructions or GENERALIST.instructions or "")
-                    + (MEMORY_PROTOCOL if inherited else ""),
-                    tools=[*selected, *inherited],
-                    background_tasks=True,
-                    callback_handler=None,
-                    session_manager=None,
-                    checkpointing=False,
-                    load_tools_from_directory=False,
-                    sort_tools=True,
-                    # The runtime's steering handler, so a message the user sends the running subagent reaches it.
-                    interventions=list(runtime.get("interventions", [])),
-                )
-
-            panel_subagent = make_subagent(
-                builder=build_panel_subagent_child,
-                presets={"generalist": GENERALIST},
-                context=Choice(["none", "all", "no_tools"]),
-            )
+            # Strands' own subagent tool as shipped (vended-tools/subagent.mdx quickstart).
+            from strands.vended_tools.subagent import subagent
             catalog.add_tools([
                 *core,
                 *research_tools,
                 create_tool_catalog(catalog, tools_dir),
                 ask_user,
-                panel_subagent,
+                subagent,
             ])
             from agent.api.core.teaching import create_learned_skill_tools
             def skill_tools() -> list[Any]:

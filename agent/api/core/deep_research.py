@@ -310,7 +310,7 @@ def build_squad_agent(
             "write": True,
             "edit": True,
             "programmatic_tool_caller": {"timeout": None},
-            "subagent": {"max_depth": 1},
+            "subagent": True,
         },
         builtin_plugins=[],
         caching=False,

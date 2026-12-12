@@ -27,8 +27,6 @@ from strands.session import SnapshotSessionManager
 from strands.vended_plugins.goal import GoalLoop, JudgeConfig
 from strands.hooks import HookProvider, HookRegistry
 from strands.hooks.events import BeforeToolCallEvent, AfterToolCallEvent
-from strands.tools.mcp import MCPClient
-from strands.types.tools import AgentTool
 
 from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory, brain_memory
 from agent.api.core.issue_agent_storage import IssueA2ATaskStore, IssueAgentStorage
@@ -536,9 +534,8 @@ class IssueAgentRuntime:
                 learned = create_learned_skill_tools(service.identity.user_id, agent_scope,
                     lambda _: self.model_factory(agent_record["provider"], agent_record["model_id"], hosted_tools=False),
                     additional_tools=assigned)
-                from strands.multiagent.spec import AgentSpec, Choice
-                from strands.vended_tools.subagent import make_subagent
-                from strands.vended_tools.subagent.types import GENERALIST
+                # Strands' own subagent tool as shipped (vended-tools/subagent.mdx quickstart).
+                from strands.vended_tools.subagent import subagent
                 from strands_harness.tools.programmatic_tool_caller import make_programmatic_tool_caller
 
                 from agent.api.core.a2a_tools import a2a_tools
@@ -555,33 +552,9 @@ class IssueAgentRuntime:
                     provider=agent_record["provider"], model_id=agent_record["model_id"])]
                 base_issue_tools = [*assigned, *intake, *brave_tools(), *web_tools(), *learned, make_programmatic_tool_caller()]
 
-                def build_task_subagent_child(spec: AgentSpec) -> Agent:
-                    pool = {t.tool_name: t for t in base_issue_tools if hasattr(t, "tool_name")}
-                    chosen: list[AgentTool | MCPClient] = (
-                        [*pool.values(), *hosted_web_clients()] if spec.tools is None
-                        else [pool[n] for n in spec.tools if n in pool])
-                    return Agent(
-                        name=spec.name,
-                        model=self.model_factory(agent_record["provider"], agent_record["model_id"], hosted_tools=False),
-                        system_prompt=(spec.instructions or GENERALIST.instructions or ""),
-                        tools=chosen,
-                        background_tasks=True,
-                        callback_handler=None,
-                        session_manager=None,
-                        checkpointing=False,
-                        load_tools_from_directory=False,
-                        sort_tools=True,
-                        hooks=[activity],
-                    )
-
-                task_subagent = make_subagent(
-                    builder=build_task_subagent_child,
-                    presets={"generalist": GENERALIST},
-                    context=Choice(["none", "all", "no_tools"]),
-                )
                 agent = config_to_agent({"name": "Task Ren", "model": agent_record["model_id"], "prompt": prompt + MEMORY_PROTOCOL, "tools": []},
                     model=model,
-                    tools=[*base_issue_tools, *hosted_web_clients(), task_subagent, *deep_research_tools(user_id=service.identity.user_id), *connection_clients(service.identity.user_id), *mcp_app_clients(), *a2a_tools()],
+                    tools=[*base_issue_tools, *hosted_web_clients(), subagent, *deep_research_tools(user_id=service.identity.user_id), *connection_clients(service.identity.user_id), *mcp_app_clients(), *a2a_tools()],
                     description="Private canonical issue assistant",
                     memory_manager={"stores": [*agent_memory(service.identity.user_id, agent_scope),
                                                get_teaching_service().get_memory_store(service.identity.user_id, agent_scope)]},
