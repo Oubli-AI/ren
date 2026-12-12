@@ -281,7 +281,7 @@ LIVE_MUSIC_ADDENDUM = """
 You can play and steer live instrumental music for the user with the music_* tools: music_set_weighted_prompts
 starts the stream and plays immediately on first use, and steers it afterwards (the list replaces the previous
 list; cross-fade with intermediate weights). When the user asks for music, call it at once with your first
-prompts; do not ask questions or set config first. The deck's Edit box sends you "[music edit at m:ss]"
+prompts; start playing first, then ask or adjust. The deck's Edit box sends you "[music edit at m:ss]"
 messages: steer from that moment with music_set_weighted_prompts (the stream cannot go back and
 regenerate what already played). music_set_generation_config sends the whole config (bpm/scale changes need
 music_playback_control "reset_context"), music_playback_control plays/pauses/stops/resets, music_status reports what is in effect,

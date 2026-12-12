@@ -26,6 +26,7 @@ from agent.api.core.dreaming import (
     dream_versions,
     folder,
     undo_dream,
+    write_page,
 )
 from agent.api.core.memory import (
     CATEGORIES,
@@ -107,7 +108,8 @@ async def memory_stores(request: Request, identity: Identity) -> dict[str, Any]:
     counts: dict[str, int] = {}
     for key in keys:
         parts = key.split("/")
-        if parts[-1].endswith(".md") and (len(parts) == 3 or (len(parts) == 4 and parts[1] == "brain")):
+        if parts[-1].endswith(".md") and not parts[-1].startswith(".") and (
+                len(parts) == 3 or (len(parts) == 4 and parts[1] == "brain")):
             name = "/".join(parts[1:-1])
             counts[name] = counts.get(name, 0) + 1
     stores = [{"name": name, "description": DESCRIPTIONS[name], "count": counts.get(name, 0)} for name in CATEGORIES]
@@ -123,7 +125,7 @@ async def memory_entries(request: Request, identity: Identity, store: str) -> di
     view = _view(user_id, name)
     entries = []
     for key in sorted(await view.list("")):
-        if not key.endswith(".md"):
+        if not key.endswith(".md") or key.startswith("."):
             continue
         data = await view.read(key)
         if data is not None:
@@ -149,7 +151,7 @@ async def memory_update(request: Request, identity: Identity, body: EntryUpdate)
     if await view.read(key) is None:
         raise HTTPException(404, "memory entry not found")
     try:
-        await view.write(key, body.content.encode("utf-8"))
+        await write_page(view, key, body.content.encode("utf-8"))
     except StorageError as error:
         raise HTTPException(503, f"memory storage failed: {error}") from error
     return {"store": name, "key": key}
@@ -163,7 +165,7 @@ async def memory_delete(request: Request, identity: Identity, store: str, key: s
     checked = _key(key)
     if await view.read(checked) is None:
         raise HTTPException(404, "memory entry not found")
-    await view.delete(checked)
+    await write_page(view, checked, None)
     return {"store": name, "key": checked, "deleted": True}
 
 

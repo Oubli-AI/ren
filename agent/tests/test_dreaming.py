@@ -22,6 +22,7 @@ from agent.api.core import dreaming, panel_storage
 from agent.api.core.memory import memory_manager_config
 
 WORDS = ("dolphin", "birthday", "gift", "css", "flight", "seat", "mom", "friday")
+SCHEMA = "memory/brain/wiki/schema.md"
 
 
 class Scripted(Model):
@@ -113,16 +114,25 @@ def test_the_memory_tool_works_as_anthropics_docs_specify() -> None:
         with pytest.raises(ValueError, match="did not appear verbatim"):
             await command("u1", "panel", "str_replace", "/memories/panel/seat.md", old_str="aisle", new_str="x")
         await command("u1", "panel", "insert", "/memories/panel/seat.md", insert_line=1, insert_text="Flies from Ogden.")
-        assert await command("u1", "panel", "view", "/memories/panel/seat.md") == (
+        viewed = await command("u1", "panel", "view", "/memories/panel/seat.md")
+        assert viewed.startswith(
             "Here's the content of /memories/panel/seat.md with line numbers:\n     1\t# Seat\n     2\tFlies from Ogden.\n"
-            "     3\tPrefers an window seat. (2026-11-20, panel, confirmed)")
-        assert await command("u1", "panel", "view", "/memories/panel/seat.md", view_range=[2, 2]) == (
-            "Here's the content of /memories/panel/seat.md with line numbers:\n     2\tFlies from Ogden.")
+            "     3\tPrefers an window seat. (2026-11-20, panel, confirmed)\nEarlier versions, oldest first: "
+            "/memories/panel/.seat.")
+        (first, second) = viewed.rsplit(": ", 1)[1].split(", ")
+        assert await command("u1", "panel", "view", first) == (
+            f"Here's the content of {first} with line numbers:\n     1\t# Seat\n"
+            "     2\tPrefers an aisle seat. (2026-11-20, panel, confirmed)")
+        assert "window" in (await command("u1", "panel", "view", second))
+        assert (await command("u1", "panel", "view", "/memories/panel/seat.md", view_range=[2, 2])).startswith(
+            "Here's the content of /memories/panel/seat.md with line numbers:\n     2\tFlies from Ogden.\nEarlier")
         await command("u1", "panel", "rename", old_path="/memories/panel/seat.md", new_path="/memories/panel/travel.md")
-        assert (await command("u1", "build", "view", "/memories")).endswith("\n/memories/panel\n/memories/panel/travel.md")
+        assert (await command("u1", "build", "view", "/memories")).endswith(
+            "\n/memories/panel\n/memories/panel/travel.md\n/memories/wiki\n/memories/wiki/log.md")
         for path, error in (("/memories/shared/mom.md", "read-only"), ("/memories/../secrets.env", "outside"),
                             ("/memories/panel/%2e%2e/x.md", "outside"), ("/etc/passwd", "outside"),
-                            ("/memories/panel/Travel Plans.md", "name a memory file")):
+                            ("/memories/panel/Travel Plans.md", "name a memory file"),
+                            ("/memories/panel/.seat.20261120T000000000000.md", "name a memory file")):
             with pytest.raises(ValueError, match=error):
                 await command("u1", "panel", "create", path, file_text="x")
         with pytest.raises(ValueError, match="at most 100 kB"):
@@ -131,12 +141,23 @@ def test_the_memory_tool_works_as_anthropics_docs_specify() -> None:
             await command("u1", "panel", "view", "/memories/panel/none.md")
         assert await command("u1", "panel", "delete", "/memories/panel/travel.md") == \
             "Successfully deleted /memories/panel/travel.md"
-        assert await _keys("memory/brain/") == []
+        kept = await _keys("memory/brain/")
+        assert [key for key in kept if not key.rsplit("/", 1)[1].startswith(".")] == ["memory/brain/wiki/log.md"]
+        assert len(kept) == 5  # the log, and the page as it read before each of its 4 changes
+        log = (await _read("memory/brain/wiki/log.md") or "").split("\n")
+        assert log[:2] == ["# Log", ""] and [line.split("] ", 1)[1] for line in log[2:]] == [
+            "create | panel/seat.md", "edit | panel/seat.md", "edit | panel/seat.md",
+            "rename | panel/seat.md to panel/travel.md", "delete | panel/travel.md"]
+        assert await command("u1", "panel", "view", "/memories/wiki/log.md")
+        with pytest.raises(ValueError, match="read-only"):
+            await command("u1", "panel", "create", "/memories/wiki/index.md", file_text="x")
+        with pytest.raises(ValueError, match="read-only"):
+            await command("u1", "wiki", "create", "/memories/wiki/log.md", file_text="x")
 
     asyncio.run(run())
 
 
-def test_every_model_call_carries_the_index_and_each_turn_is_journaled() -> None:
+def test_each_user_turn_carries_the_best_matching_pages_and_each_turn_is_journaled() -> None:
     main, aux = Scripted("Sure.", "Again."), Scripted()
     agent = Agent(model=main, aux_model=aux, memory_manager=dreaming.brain_memory("u1", "panel"), callback_handler=None)
 
@@ -153,8 +174,7 @@ def test_every_model_call_carries_the_index_and_each_turn_is_journaled() -> None
 
     asyncio.run(run())
     assert aux.calls == 0 and main.calls == 2
-    assert "<memory_index>" in main.seen[1] and "- /memories/shared/mom.md" in main.seen[1]
-    assert "dolphin art" not in main.seen[1] and "airports" not in main.seen[1]
+    assert "<memory>" in main.seen[1] and "Mom loves dolphin art." in main.seen[1] and "airports" not in main.seen[1]
 
 
 def test_the_index_is_capped_like_claude_codes_memory_md() -> None:
@@ -165,6 +185,8 @@ def test_the_index_is_capped_like_claude_codes_memory_md() -> None:
         index = await dreaming.memory_index("u1")
         assert index.count("\n- ") == 199 and index.endswith("... and 5 more: view /memories to see them all.")
         assert (await dreaming.index_block("u1")).startswith("<memory_index>\n")
+        await storage.write("memory/brain/wiki/index.md", b"# Index\n- [[shared/topic-000]]: a topic")
+        assert "\n# Index\n- [[shared/topic-000]]: a topic\n</memory_index>" in await dreaming.index_block("u1")
 
     asyncio.run(run())
 
@@ -214,7 +236,11 @@ def test_a_dream_waits_for_approval_and_keeps_the_journal_as_transcripts(monkeyp
         pending = await dreaming.pending_dream("u1")
         assert pending is not None and pending[0] == version
         assert pending[1]["topics"]["memory/brain/shared/mom.md"]["before"] is None
-        assert await _review(version) == ["memory/brain/shared/mom.md", "memory/brain/panel/gift-ideas.md"]
+        assert pending[1]["topics"][SCHEMA]["after"] == dreaming.SCHEMA_SEED  # the rule page comes up for review too
+        assert await _review(version) == ["memory/brain/shared/mom.md", "memory/brain/panel/gift-ideas.md", SCHEMA]
+        log = (await _read("memory/brain/wiki/log.md") or "").split("\n")
+        assert [line.split("] ", 1)[1] for line in log[2:]] == [
+            "ingest | shared/mom.md", "ingest | panel/gift-ideas.md", "ingest | wiki/schema.md"]
         await asyncio.gather(*dreaming._tasks)  # the approved topics are embedded in the background
         assert await dreaming.pending_dream("u1") is None
         found = await dreaming.agent_memory("u1", "A brand new agent")[0].search("dolphins gift for mom")
@@ -223,7 +249,10 @@ def test_a_dream_waits_for_approval_and_keeps_the_journal_as_transcripts(monkeyp
 
     asyncio.run(run())
     sent = json.loads(model.seen[0])[0]["content"][0]["text"]
-    assert sent.startswith("Agent: panel\nIts own store: brain/panel\nTopics in brain/panel: none yet\n")
+    assert sent.startswith(dreaming.SCHEMA_SEED + "\n\nAgent: panel\nIts own store: brain/panel\nPages in brain/panel: none yet\n"
+                           "Pages in brain/shared: none yet\nPages in brain/people: none yet\n")
+    checkup = json.loads(model.seen[-1])[0]["content"][0]["text"]
+    assert "Wiki: 0 bytes. Its sources: " in checkup and checkup.endswith("Check the wiki now.")
     assert "-note]\nUser's mom loves dolphins; birthday Friday" in sent and "-turn]\nuser: Gift ideas under $50?" in sent
 
 
@@ -244,7 +273,9 @@ def test_only_approved_topics_that_still_read_as_before_reach_memory_and_undo_pu
         assert version is not None
         await storage.write("memory/brain/shared/old-plan.md", b"# Old plan\nFly to Porto.")  # edited meanwhile
         applied = await _review(version, wrong={"memory/brain/shared/seat.md": "I never said that"})
-        assert applied == ["memory/brain/shared/mom.md"]
+        assert applied == ["memory/brain/shared/mom.md", SCHEMA]
+        (kept,) = [key for key in await _keys("memory/brain/shared/") if "/.mom." in key]
+        assert await _read(kept) == "# Mom\nHer birthday is 2026-11-20."  # the page as it read before
         assert await _read("memory/brain/shared/mom.md") == "# Mom\nHer birthday is 2026-11-21."
         assert await _read("memory/brain/shared/old-plan.md") == "# Old plan\nFly to Porto."
         assert await _read("memory/brain/shared/seat.md") is None
@@ -253,6 +284,26 @@ def test_only_approved_topics_that_still_read_as_before_reach_memory_and_undo_pu
         assert await dreaming.undo_dream("u1") == version
         assert await _read("memory/brain/shared/mom.md") == "# Mom\nHer birthday is 2026-11-20."
         assert await dreaming.undo_dream("u1") is None
+
+    asyncio.run(run())
+
+
+def test_the_checkup_follows_in_the_same_version_and_the_log_stays_the_apps(monkeypatch: pytest.MonkeyPatch) -> None:
+    _dreams_with(monkeypatch,
+                 [("add_memory", {"entries": ["# Seat\nPrefers an aisle seat."], "stores": ["brain/panel"]})], "Filed.",
+                 [("add_memory", {"entries": ["# Checkup\nAll in order. Open question: home airport?",
+                                              "# Log\nrewritten"], "stores": ["brain/wiki", "brain/wiki"]})])
+
+    async def run() -> None:
+        await dreaming.agent_memory("u1", "panel")[1].add("Prefers an aisle seat")
+        version = await dreaming.dream("u1")
+        assert version is not None
+        assert await _review(version) == ["memory/brain/panel/seat.md", "memory/brain/wiki/checkup.md", SCHEMA]
+        log = await _read("memory/brain/wiki/log.md") or ""
+        assert "] lint | wiki/checkup.md" in log and "rewritten" not in log
+        brain = dreaming.agent_memory("u1", "panel")[0]
+        assert all(entry.metadata["path"] != "wiki/log.md" for entry in await brain.search("ingest lint seat checkup"))
+        assert (await dreaming.index_block("u1")).startswith("<memory_index>\n")
 
     asyncio.run(run())
 
@@ -318,7 +369,7 @@ def test_a_failed_dream_keeps_that_agents_journal_and_still_files_the_others(mon
         version = await dreaming.dream("u1")
         assert version is not None
         assert [key.split("/")[2] for key in await _keys("memory/journal/")] == ["build"]
-        assert await _review(version) == ["memory/brain/search/seat.md"]
+        assert await _review(version) == ["memory/brain/search/seat.md", SCHEMA]
 
     asyncio.run(run())
 
@@ -380,6 +431,7 @@ def test_a_review_teaches_every_later_dream(monkeypatch: pytest.MonkeyPatch) -> 
     model = _dreams_with(monkeypatch,
         [("add_memory", {"entries": ["# Travel\nThe user flies from SLC."], "stores": ["brain/panel"]})],
         "Done.",
+        "All in order.",  # the checkup
         [("add_memory", {"entries": ["# Travel\nThe user flies from Ogden."], "stores": ["brain/panel"]}),
          ("add_memory", {"entries": ["# Airports\nAsk before storing an airport."], "stores": ["brain/dreaming"]})],
     )
@@ -388,7 +440,7 @@ def test_a_review_teaches_every_later_dream(monkeypatch: pytest.MonkeyPatch) -> 
         await dreaming.agent_memory("u1", "panel")[1].add("flies from SLC")
         version = await dreaming.dream("u1")
         assert version is not None
-        assert await _review(version, wrong={"memory/brain/panel/travel.md": "Ogden, not SLC"}) == []
+        assert await _review(version, wrong={"memory/brain/panel/travel.md": "Ogden, not SLC"}) == [SCHEMA]
         second = await dreaming.dream("u1")
         assert second is not None and sorted(await _review(second)) == ["memory/brain/dreaming/airports.md",
                                                                         "memory/brain/panel/travel.md"]
@@ -397,11 +449,12 @@ def test_a_review_teaches_every_later_dream(monkeypatch: pytest.MonkeyPatch) -> 
         await dreaming.dream("u1")
 
     asyncio.run(run())
-    review = json.loads(model.seen[2])[0]["content"][0]["text"]
+    review = json.loads(model.seen[3])[0]["content"][0]["text"]
     assert "Agent: dreaming\nIts own store: brain/dreaming\n" in review
     assert "- memory/brain/panel/travel.md: wrong. Ogden, not SLC" in review
     later = json.loads(model.seen[-1])[0]["content"][0]["text"]
-    assert later.startswith("How this user wants their memory kept, from their reviews of earlier dreams:\n# Airports")
+    assert later.startswith(dreaming.SCHEMA_SEED + "\n\nHow this user wants their memory kept, from their reviews of "
+                            "earlier dreams:\n# Airports")
 
 
 def test_a_subagent_inherits_its_parents_search_and_memory_tool() -> None:
@@ -442,7 +495,7 @@ def test_an_outside_agent_writes_its_own_folder_over_mcp() -> None:
                                                  raise_on_error=False)).is_error
 
     asyncio.run(run())
-    assert asyncio.run(_keys("memory/brain/")) == ["memory/brain/elevenlabs-voice/calls.md"]
+    assert asyncio.run(_keys("memory/brain/")) == ["memory/brain/elevenlabs-voice/calls.md", "memory/brain/wiki/log.md"]
 
 
 def test_the_panels_old_stores_fold_into_the_brain_once() -> None:

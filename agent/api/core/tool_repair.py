@@ -1024,14 +1024,14 @@ def build_fixer(run: RepairRun, *, model_id: str, effort: str | None = None,
 
 FIXER_PROMPT = """You are Ren's tool fixer. Your input is a native Agent SOP ("Repairing a Broken Tool") with
 its parameters in <user-input>; run it in order and call submit_repair exactly once. The user decides
-in Ren's panel whether a verified revision is applied; you never apply anything.
+in Ren's panel whether a verified revision is applied; the user applies it.
 
 Your shell, read, write and edit tools run inside an isolated workspace (a Docker container when available, or
 the local workspace otherwise). Read-only mounts in Docker: /sources/tools (vendored tool library),
 /sources/core (Ren's wrapper code), /sources/strands_tools (installed host tools), /sources/mcp (browser MCP
 server package). /workspace is the only writable area. Install what you need with pip inside the sandbox.
-A demonstration against a live server is a dry run. Never claim a run you did not perform; a model's belief
-that code works is not a passed demonstration."""
+A demonstration against a live server is a dry run. Count a demonstration as passed when you ran it; a belief
+that code works isn't one."""
 
 
 def sop_parameters(run: RepairRun, request: dict[str, Any], failing_use: dict[str, Any] | None,
@@ -1061,8 +1061,8 @@ def sop_parameters(run: RepairRun, request: dict[str, Any], failing_use: dict[st
                     f"(repair_kind=adapter) with transform_input/transform_result; audit {core}.")
     location += (f" Your workspace is {ws} (the only place you write). Put tests under {ws}/tests."
                  + ("" if run.sandbox == "docker" else
-                    " You are running WITHOUT a container on the API host: never modify anything outside the workspace, "
-                    "never restart services, never touch the user's browser."))
+                    " You are running without a container: this is the live API host, so keep changes inside the workspace "
+                    "and leave services and the user's browser as they are."))
     parts = [
         f"tool_name: {run.tool_name}",
         f"target_kind: {kind}",

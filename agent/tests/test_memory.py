@@ -78,17 +78,17 @@ def _first_user_text(messages: list[dict[str, Any]]) -> str:
     return "".join(block.get("text", "") for block in messages[0]["content"])
 
 
-def test_stores_are_native_file_stores_people_first_tasks_then_the_brain() -> None:
+def test_stores_are_native_file_stores_the_brain_first_then_people_and_tasks() -> None:
     config = mem.memory_manager_config("u1")
     names = [store.name for store in config["stores"]]
-    assert names == ["brain/people", "context", "tasks", "brain", "journal/panel"]
+    assert names == ["brain", "journal/panel", "brain/people", "context", "tasks"]
     assert all(isinstance(store, FileMemoryStore) for store in config["stores"])
-    assert isinstance(config["stores"][0], mem.People)
+    assert isinstance(config["stores"][2], mem.People)
     # Nothing is distilled during a conversation: only the journal takes each turn, for the dream.
     assert [store.name for store in config["stores"] if store.extraction] == ["journal/panel"]
     # The Context widget fills `context` and `remember_person` fills `people`; add_memory writes only tasks.
     assert config["add_tool_config"] == {"stores": ["tasks"]}
-    assert config["injection"] is dreaming.INDEX_INJECTION
+    assert "injection" not in config  # the SDK's default injection
 
 
 def test_project_and_issue_stores_attach_only_when_scoped() -> None:
@@ -114,7 +114,7 @@ def test_users_are_isolated_and_chat_and_live_share_the_same_files() -> None:
 
 def test_live_tools_are_the_native_search_and_add_plus_the_memory_tool() -> None:
     assert [tool.tool_name for tool in mem.live_memory_tools("u1")] == [
-        "search_memory", "add_memory", "remember_person", "memory", "journal"
+        "search_memory", "add_memory", "memory", "journal", "remember_person"
     ]
     assert mem.people_store("u1", writable=False).get_tools() == []
 
@@ -137,12 +137,12 @@ def test_remember_person_merges_by_heading_and_is_injected_and_shared_over_mcp()
         assert "- contact: +1 801-555-0100" in found[0].content
         assert "- applies to: Running, Austin trip" in found[0].content
 
-        # A person is a topic of the brain, so every agent's index lists them.
+        # A person is a page of the brain, so it arrives with a turn that names them.
         model = Scripted()
         agent = Agent(model=model, memory_manager=mem.memory_manager_config("u1"), callback_handler=None)
         await agent.invoke_async("Plan a Saturday run with Dana")
         sent = _first_user_text(model.seen[0])
-        assert "<memory_index>" in sent and "- /memories/people/dana-kim.md" in sent
+        assert "<memory>" in sent and "# Dana Kim" in sent
 
         # Outside agents (OpenCode, ElevenLabs) read and write the same people store over /memory/mcp.
         app = memory_mcp.server.http_app(path="/mcp")
@@ -177,7 +177,7 @@ def test_add_memory_writes_the_store_the_model_names() -> None:
     asyncio.run(run())
 
 
-def test_injection_is_the_index_alone_with_no_embedding() -> None:
+def test_injection_brings_the_best_matching_pages_brain_first_with_no_embedding() -> None:
     async def seed() -> None:
         await dreaming.memory_command("u1", "panel", "create", "/memories/panel/flights.md",
                                       file_text="# Flights\nPrefers aisle seats on flights")
@@ -189,9 +189,9 @@ def test_injection_is_the_index_alone_with_no_embedding() -> None:
     agent = Agent(model=model, memory_manager=mem.memory_manager_config("u1"), callback_handler=None)
     asyncio.run(agent.invoke_async("Find me flights"))
     sent = _first_user_text(model.seen[0])
-    assert "- /memories/panel/flights.md" in sent and "aisle seats" not in sent and "Lisbon" not in sent
+    assert sent.index("Prefers aisle seats") < sent.index("Book flights to Lisbon")
     # Injection is ephemeral: nothing is written into the durable conversation.
-    assert "<memory_index>" not in json.dumps(agent.messages)
+    assert "<memory>" not in json.dumps(agent.messages)
 
 
 def test_writes_across_threads_land_in_one_file() -> None:
@@ -204,7 +204,7 @@ def test_writes_across_threads_land_in_one_file() -> None:
 
 def test_directive_names_every_store_and_forbids_acting_on_tasks() -> None:
     assert all(f"- {name}:" in mem.MEMORY_DIRECTIVE for name in mem.CATEGORIES)
-    assert "never your current" in mem.MEMORY_DIRECTIVE and "remember_person" in mem.MEMORY_DIRECTIVE
+    assert "not your current" in mem.MEMORY_DIRECTIVE and "remember_person" in mem.MEMORY_DIRECTIVE
     assert mem.MEMORY_DIRECTIVE.endswith(dreaming.MEMORY_PROTOCOL)
 
 
@@ -234,7 +234,8 @@ def test_memory_api_add_list_edit_delete_round_trip(client: TestClient) -> None:
     listed = client.get("/memory/entries", params={"store": "brain/panel"}).json()["entries"]
     assert listed == [{"store": "brain/panel", "key": "tone.md", "content": "# Tone\nToo wordy; keep it short"}]
     assert client.put("/memory/entries", json={"store": "feedback", "key": "tone.md", "content": "# Tone\nShort"}).status_code == 200
-    assert client.get("/memory/search", params={"q": "short"}).json()["results"][0]["content"] == "# Tone\nShort"
+    # The page as it read before is kept beside it, hidden from the Memory panel (BM25 in production skips it).
+    assert "# Tone\nShort" in [hit["content"] for hit in client.get("/memory/search", params={"q": "short"}).json()["results"]]
     counts = {s["name"]: s["count"] for s in client.get("/memory/stores").json()["stores"]}
     assert counts == {"tasks": 0, "brain/panel": 1}
     assert client.delete("/memory/entries", params={"store": "feedback", "key": "tone.md"}).json()["deleted"]

@@ -52,7 +52,7 @@ async def test_first_frame_is_an_image_turn_and_later_frames_ride_with_notes():
 
 def test_observer_is_silent_during_the_demo_and_talks_in_the_debrief():
     prompt = teaching_observe._OBSERVER_PROMPT
-    assert "stay completely silent" in prompt and "Speak only when they speak to you" in prompt
+    assert "stay quiet" in prompt and "Speak only when they speak to you" in prompt
     assert "talk back" not in prompt
     # The debrief: understanding -> corrections -> questions -> implementation plan -> finish_observation.
     assert "[demonstration finished]" in prompt
