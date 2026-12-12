@@ -1,62 +1,30 @@
-"""Native Mistral and Responses provider request formatting via plain Strands SDK models."""
+"""Mistral and OpenAI on Strands' own OpenAIResponsesModel: request formatting via the plain SDK model."""
 
 import copy
 
 import pytest
-from strands.models.mistral import MistralModel
 from strands.models.openai_responses import OpenAIResponsesModel
 
 from agent.api.core import config as app_config
 from agent.api.core.panel_agent import build_model
 
 
-@pytest.mark.parametrize("tool_count", [1, 2])
-@pytest.mark.parametrize("inline_context", [False, True])
-@pytest.mark.parametrize("context", [None, "Browser context for this request", "User steering note"])
-def test_tool_results_precede_injected_user_text(monkeypatch, tool_count, inline_context, context):
+def test_mistral_runs_on_strands_responses_model(monkeypatch):
     monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "offline-test-key")
     monkeypatch.setenv("MISTRAL_API_KEY", "offline-test-key")
-    model = build_model("mistral", "mistral-vibe-cli-latest")
-    ids = [f"call0000{i}" for i in range(tool_count)]
-    tool_result_blocks = [
-        {"toolResult": {"toolUseId": id, "status": "success", "content": [{"text": "done"}]}}
-        for id in ids
-    ]
-    if context and inline_context:
-        trailing = [{"role": "user", "content": [*tool_result_blocks, {"text": context}]}]
-    else:
-        trailing = [
-            {"role": "user", "content": tool_result_blocks},
-            *([{"role": "user", "content": [{"text": context}]}] if context else []),
-        ]
-    messages = [
-        {"role": "user", "content": [{"text": "Check the browser"}]},
-        {"role": "assistant", "content": [
-            {"reasoningContent": {"reasoningText": {"text": "Inspecting first"}}},
-            *[{"toolUse": {"toolUseId": id, "name": "inspect", "input": {}}} for id in ids],
-        ]},
-        *trailing,
-    ]
-    original = copy.deepcopy(messages)
-    assert type(model) is MistralModel
-    request = model.format_request(messages, system_prompt="Be helpful")
-    formatted = request["messages"]
-    assert [message["role"] for message in formatted] == [
-        "system", "user", "assistant", *(["tool"] * tool_count), *(["user"] if context else [])
-    ]
-    assert formatted[2]["content"] == [{"type": "thinking", "thinking": [{"type": "text", "text": "Inspecting first"}]}]
-    assert [message["tool_call_id"] for message in formatted if message["role"] == "tool"] == ids
-    if context:
-        assert formatted[-1]["content"] == context
-    assert messages == original
+    model = build_model("mistral", "deepseek-v4-1-flash-1017")
+    assert type(model) is OpenAIResponsesModel
+    assert model.client_args["base_url"] == "https://api.mistral.ai/v1"
+    assert model.config["model_id"] == "deepseek-v4-1-flash-1017"
+    assert model.config["stateful"] is False
 
 
-@pytest.mark.parametrize("provider", ["openai"])
+@pytest.mark.parametrize(("provider", "model_id"), [("openai", "gpt-5"), ("mistral", "zai-glm-5-4")])
 @pytest.mark.parametrize("tool_count", [1, 2])
-def test_responses_function_outputs_precede_injected_context(monkeypatch, provider, tool_count):
+def test_responses_function_outputs_precede_injected_context(monkeypatch, provider, model_id, tool_count):
     monkeypatch.setattr(app_config, f"{provider.upper()}_API_KEY", "offline-test-key", raising=False)
     monkeypatch.setenv(f"{provider.upper()}_API_KEY", "offline-test-key")
-    model = build_model(provider, "gpt-5")
+    model = build_model(provider, model_id)
     messages = [
         {"role": "user", "content": [{"text": "Check"}]},
         {"role": "assistant", "content": [
@@ -76,104 +44,3 @@ def test_responses_function_outputs_precede_injected_context(monkeypatch, provid
         "user", *(["function_call"] * tool_count), *(["function_call_output"] * tool_count), "user",
     ]
     assert messages == original
-
-
-class _Chunk:
-    def __init__(self, **kw):
-        self.__dict__.update(kw)
-
-
-def _event(content=None, finish_reason=None, usage=None, tool_calls=None):
-    delta = _Chunk(content=content, tool_calls=tool_calls)
-    choice = _Chunk(delta=delta, finish_reason=finish_reason)
-    return _Chunk(data=_Chunk(choices=[choice], usage=usage))
-
-
-class _FakeStream:
-    def __init__(self, events):
-        self._events = list(events)
-
-    def __aiter__(self):
-        return self
-
-    async def __anext__(self):
-        if not self._events:
-            raise StopAsyncIteration
-        return self._events.pop(0)
-
-
-class _FakeClient:
-    captured: dict = {}
-    events: list = []
-
-    def __init__(self, **kwargs):
-        _FakeClient.captured["client_args"] = kwargs
-        self.chat = self
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-    async def stream_async(self, **request):
-        _FakeClient.captured["request"] = request
-        return _FakeStream(_FakeClient.events)
-
-
-def test_stored_reasoning_is_replayed_as_thinking_chunks(monkeypatch):
-    monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "offline-test-key")
-    monkeypatch.setenv("MISTRAL_API_KEY", "offline-test-key")
-    model = build_model("mistral", "mistral-medium-3-5")
-    assert type(model) is MistralModel
-    request = model.format_request([
-        {"role": "user", "content": [{"text": "17*23?"}]},
-        {"role": "assistant", "content": [
-            {"reasoningContent": {"reasoningText": {"text": "17*20=340, 17*3=51"}}},
-            {"text": "391"},
-        ]},
-        {"role": "user", "content": [{"text": "times 3"}]},
-    ])
-    assert request["messages"][1] == {
-        "role": "assistant",
-        "content": [
-            {"type": "thinking", "thinking": [{"type": "text", "text": "17*20=340, 17*3=51"}]},
-            {"type": "text", "text": "391"},
-        ],
-    }
-
-
-@pytest.mark.asyncio
-async def test_native_mistral_model_streams_think_chunks_as_reasoning_content(monkeypatch):
-    import strands.models.mistral as strands_mistral
-
-    monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "offline-test-key")
-    monkeypatch.setenv("MISTRAL_API_KEY", "offline-test-key")
-
-    think = _Chunk(type="thinking", thinking=[_Chunk(type="text", text="let me think")])
-    text_chunk = _Chunk(type="text", text="The answer")
-    usage = _Chunk(prompt_tokens=3, completion_tokens=5, total_tokens=8)
-    _FakeClient.events = [
-        _event(content=[think]),
-        _event(content=[_Chunk(type="thinking", thinking=[], closed=True), text_chunk]),
-        _event(content=" is 391."),
-        _event(finish_reason="stop", usage=usage),
-    ]
-    monkeypatch.setattr(strands_mistral, "Mistral", _FakeClient)
-
-    model = build_model("mistral", "mistral-small-latest")
-    assert type(model) is MistralModel
-    events = [e async for e in model.stream([{"role": "user", "content": [{"text": "17*23?"}]}])]
-
-    reasoning = "".join(
-        e["contentBlockDelta"]["delta"]["reasoningContent"]["text"]
-        for e in events if "contentBlockDelta" in e and "reasoningContent" in e["contentBlockDelta"]["delta"]
-    )
-    text = "".join(
-        e["contentBlockDelta"]["delta"]["text"]
-        for e in events if "contentBlockDelta" in e and "text" in e["contentBlockDelta"]["delta"]
-    )
-    assert reasoning == "let me think"
-    assert text == "The answer is 391."
-    assert events[-2] == {"messageStop": {"stopReason": "end_turn"}}
-    assert events[-1]["metadata"]["usage"]["totalTokens"] == 8
