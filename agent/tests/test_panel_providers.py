@@ -281,6 +281,9 @@ def test_gemini_xai_mistral_hosted_tools(monkeypatch):
     mistral = panel_agent.build_model("mistral", "mistral-large-latest")
     assert not any("tool" in key for key in mistral.config)
     assert panel_agent.NATIVE_PROVIDER_CAPABILITIES["mistral"]["hosted_tools_default"] == ()
+    assert mistral.client_args["async_client"].follow_redirects is True
+    # Gemini keeps google-genai's own native transport (no httpx_async_client override).
+    assert gemini._custom_client._api_client._http_options.httpx_async_client is None
 
 
 @pytest.mark.parametrize("provider", panel_agent.PROVIDERS)

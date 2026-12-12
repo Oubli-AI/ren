@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from strands.storage import InMemoryStorage, LocalFileStorage, Storage
+from strands.storage.local_file_storage import _INTERNAL_PREFIX as STRANDS_INTERNAL_PREFIX
 from strands.storage.search import KeywordSearchStrategy, SearchStrategy
 from strands.storage.search.bm25 import Bm25SearchStrategy
 from strands.storage.storage import (
@@ -41,10 +42,8 @@ from strands.types.exceptions import StorageError
 
 logger = logging.getLogger(__name__)
 
-#: Exclude local SQLite FTS5 index files when syncing with Hugging Face Buckets.
-HF_SYNC_EXCLUDE: list[str] = [".__strands_*", "**/.__strands_*"]
-#: Only sync panel sessions/memory/journals (never large unrelated workspace/ artifacts).
-HF_SYNC_INCLUDE: list[str] = ["panel/*"]
+#: Exclude Strands' local internal files (SQLite FTS5 indexes, atomic write temps) when syncing with HF Buckets.
+HF_SYNC_EXCLUDE: list[str] = [f"{STRANDS_INTERNAL_PREFIX}*", f"**/{STRANDS_INTERNAL_PREFIX}*"]
 
 
 def _path(value: str, *, prefix: bool = False) -> str:
@@ -123,6 +122,7 @@ class HuggingFaceSyncedStorage(_NotifyingLocalStorage):
             raise ValueError("HF_BUCKET_ID must be 'namespace/bucket-name'")
         self.bucket_id = bucket_id
         self.bucket_uri = f"hf://buckets/{bucket_id}"
+        self.panel_bucket_uri = f"hf://buckets/{bucket_id}/panel"
         self._token: str | bool = token or False
         self._client = client if client is not None else HfApi(token=self._token)
         self._dirty = False
@@ -133,10 +133,11 @@ class HuggingFaceSyncedStorage(_NotifyingLocalStorage):
             search_strategy=search_strategy or Bm25SearchStrategy(),
             on_mutate=self._schedule_push,
         )
+        self._panel_dir = os.path.join(self._base_dir, "panel")
 
     def ensure_bucket(self, *, hydrate: bool = True) -> None:
         """Create the private HF bucket if missing and optionally hydrate local storage via ``sync_bucket``."""
-        Path(self._base_dir).mkdir(parents=True, exist_ok=True)
+        Path(self._panel_dir).mkdir(parents=True, exist_ok=True)
         try:
             self._client.create_bucket(self.bucket_id, private=True, exist_ok=True, token=self._token)
         except Exception as error:
@@ -145,15 +146,14 @@ class HuggingFaceSyncedStorage(_NotifyingLocalStorage):
             self.pull_sync()
 
     def pull_sync(self) -> None:
-        """Delta-pull remote bucket contents into local storage (non-destructive, panel/ only, excludes FTS5 DBs)."""
-        Path(self._base_dir).mkdir(parents=True, exist_ok=True)
+        """Delta-pull ``hf://buckets/<bucket_id>/panel`` into local ``panel/`` (non-destructive)."""
+        Path(self._panel_dir).mkdir(parents=True, exist_ok=True)
         try:
             with self._sync_thread_lock:
                 self._client.sync_bucket(
-                    self.bucket_uri,
-                    self._base_dir,
+                    self.panel_bucket_uri,
+                    self._panel_dir,
                     delete=False,
-                    include=HF_SYNC_INCLUDE,
                     exclude=HF_SYNC_EXCLUDE,
                     quiet=True,
                     token=self._token,
@@ -202,14 +202,14 @@ class HuggingFaceSyncedStorage(_NotifyingLocalStorage):
                 pool.submit(asyncio.run, _index_all()).result()
 
     def push_sync(self) -> None:
-        """Delta-push local storage changes to the HF Bucket via Xet chunk deduplication (panel/ only)."""
+        """Delta-push local ``panel/`` changes to ``hf://buckets/<bucket_id>/panel`` via Xet chunk deduplication."""
+        Path(self._panel_dir).mkdir(parents=True, exist_ok=True)
         with self._sync_thread_lock:
             self._dirty = False
             self._client.sync_bucket(
-                self._base_dir,
-                self.bucket_uri,
+                self._panel_dir,
+                self.panel_bucket_uri,
                 delete=False,
-                include=HF_SYNC_INCLUDE,
                 exclude=HF_SYNC_EXCLUDE,
                 quiet=True,
                 token=self._token,

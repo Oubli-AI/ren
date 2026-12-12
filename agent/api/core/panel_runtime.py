@@ -633,11 +633,15 @@ class SessionRun:
                 # No await between reading native messages and pairing the cursor.
                 # These are completed messages, NOT a projection of in-flight text.
                 messages = _wire(self.agent.messages) if self.agent is not None else self.messages
-            from agent.api.core.mcp_apps import enrich_snapshot_messages
+            try:
+                from agent.api.core.mcp_apps import enrich_snapshot_messages
+                enriched = enrich_snapshot_messages(copy.deepcopy(messages))
+            except ImportError:
+                enriched = copy.deepcopy(messages)
 
             return {"version": 1, "session_id": self.session_id, "run_id": self.run_id,
                     "status": self.status, "active": self.active, "sequence": self.sequence,
-                    "replay_after": cursor, "messages": enrich_snapshot_messages(copy.deepcopy(messages)),
+                    "replay_after": cursor, "messages": enriched,
                     "history_incomplete": incomplete, "replay_status": "gap" if incomplete else "complete",
                     "input": copy.deepcopy(self.input) if replaying and not incomplete else None,
                     "checkpoint": copy.deepcopy(self.checkpoint), "interrupts": copy.deepcopy(self.interrupts),
@@ -829,8 +833,6 @@ class SessionRun:
             await self._translate({"tool_stream_event": {"tool_use": tool_use, "data": payload["event"]}})
 
     async def _tool_result(self, result: dict[str, Any], path: tuple[str, ...], *, name: str | None = None) -> None:
-        from agent.api.core.mcp_apps import describe_tool_app
-
         tool_id = result.get("toolUseId", "")
         key = (path, tool_id)
         payload = _wire(result)
@@ -843,7 +845,11 @@ class SessionRun:
             extra["structured_content"] = result["structuredContent"]
         if isinstance(result.get("metadata"), Mapping) and result["metadata"]:
             extra["metadata"] = result["metadata"]
-        mcp_app = describe_tool_app(resolved_name, result.get("structuredContent"))
+        try:
+            from agent.api.core.mcp_apps import describe_tool_app
+            mcp_app = describe_tool_app(resolved_name, result.get("structuredContent"))
+        except ImportError:
+            mcp_app = None
         if mcp_app is not None:
             extra["mcp_app"] = mcp_app
         await self._emit("tool_result", node_path=path, id=tool_id, name=resolved_name,

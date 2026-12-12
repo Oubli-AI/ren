@@ -43,18 +43,27 @@ async def project_identity(request: Request) -> ProjectIdentity:
     if not url or not key:
         raise HTTPException(503, "Supabase is not configured")
     token = authorization[7:]
-    from agent.api.core.provider_clients import shared_http_client
+    from supabase_auth.errors import AuthApiError, AuthInvalidJwtError, AuthRetryableError
+    from agent.api.core.provider_clients import get_supabase_anon_client
 
     try:
-        response = await shared_http_client().get(
-            f"{url}/auth/v1/user",
-            headers={"apikey": key, "Authorization": authorization},
-        )
-        if response.status_code in (401, 403):
+        client = await get_supabase_anon_client(url=url, key=key)
+        response = await client.auth.get_claims(jwt=token)
+        if not response or not isinstance(response, dict):
             raise HTTPException(401, "Session expired; sign in again")
-        response.raise_for_status()
-        user_id = str(UUID(response.json()["id"]))
-    except (httpx.HTTPError, KeyError, ValueError) as error:
+        sub = (response.get("claims") or {}).get("sub")
+        if not sub:
+            raise HTTPException(401, "Session expired; sign in again")
+        user_id = str(UUID(str(sub)))
+    except HTTPException:
+        raise
+    except AuthInvalidJwtError as error:
+        raise HTTPException(401, "Session expired; sign in again") from error
+    except AuthApiError as error:
+        if error.status in (401, 403):
+            raise HTTPException(401, "Session expired; sign in again") from error
+        raise HTTPException(503, "Unable to verify project access") from error
+    except (AuthRetryableError, httpx.HTTPError, KeyError, ValueError) as error:
         raise HTTPException(503, "Unable to verify project access") from error
     return ProjectIdentity(user_id, token, url, key)
 
