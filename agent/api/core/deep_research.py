@@ -55,7 +55,6 @@ from strands.vended_tools.swarm import make_swarm
 from strands_harness import create_harness
 
 from agent.api.core import config as app_config
-from agent.api.core.brave_tools import brave_tools
 from agent.api.core.context_agent import OPENCODE_BUILD, Application, computer_client, register_application_tool
 from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
 from agent.api.core.grid import GRID_JSON, GRID_MARKDOWN, grid_block_html, grid_from_json
@@ -275,7 +274,7 @@ def build_squad_agent(
         repetitive_handoff_min_unique_agents=3,
     )
     tools: list[AgentTool | MCPClient] = [
-        graph, swarm, *brave_tools(), *([places_search] if app_config.APIFY_TOKEN else []), *hosted_web_clients(),
+        graph, swarm, *([places_search] if app_config.APIFY_TOKEN else []), *hosted_web_clients(),
         installed_http_request(), *connection_clients(user_id), *mcp_app_clients(), *local_computer_clients()]
     if outcome in REPORT_OUTCOMES:
         tools.append(render_workflow)

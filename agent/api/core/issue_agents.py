@@ -333,7 +333,6 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
     from strands_harness import build_system_prompt, create_harness
 
     from agent.api.core.a2a_tools import a2a_tools
-    from agent.api.core.brave_tools import brave_tools
     from agent.api.core.media_understanding import media_tools
     from agent.api.core.web_tools import hosted_web_clients, web_tools
     from agent.api.core.panel_storage import get_user_session_storage
@@ -379,7 +378,6 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
             *assigned,
             installed_http_request(),
             *media,
-            *brave_tools(),
             *web_tools(),
             *hosted_web_clients(),
             *deep_research_tools(user_id=user_id),
@@ -539,7 +537,6 @@ class IssueAgentRuntime:
                 from strands_harness.tools.programmatic_tool_caller import make_programmatic_tool_caller
 
                 from agent.api.core.a2a_tools import a2a_tools
-                from agent.api.core.brave_tools import brave_tools
                 from agent.api.core.web_tools import hosted_web_clients, web_tools
                 from agent.api.core.deep_research_tools import DEEP_RESEARCH_TOOL_NAMES, deep_research_tools
                 from agent.api.core.connections import connection_clients
@@ -550,7 +547,7 @@ class IssueAgentRuntime:
                 # natively by a multimodal lead (view_media), else described by RON_MEDIA_MODEL (understand_media).
                 intake = [installed_http_request(), *media_tools(lambda: service.identity,
                     provider=agent_record["provider"], model_id=agent_record["model_id"])]
-                base_issue_tools = [*assigned, *intake, *brave_tools(), *web_tools(), *learned, make_programmatic_tool_caller()]
+                base_issue_tools = [*assigned, *intake, *web_tools(), *learned, make_programmatic_tool_caller()]
 
                 agent = config_to_agent({"name": "Task Ren", "model": agent_record["model_id"], "prompt": prompt + MEMORY_PROTOCOL, "tools": []},
                     model=model,

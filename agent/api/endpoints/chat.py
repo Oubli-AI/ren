@@ -95,13 +95,6 @@ input when a required decision or permission is genuinely missing.
 - shell: run shell commands on the host.
 - environment: read and manage environment variables.
 - http_request: make HTTP requests (any method, auth, JSON).
-- brave_answer: AI-generated web-grounded answer with citations via Brave Answers.
-- brave_web_search: search live web pages and discussions via Brave Search.
-- brave_news_search: search current news articles via Brave Search.
-- brave_image_search: search images via Brave Search.
-- brave_video_search: search videos via Brave Search.
-- brave_local_search: search local places and POIs (with AI descriptions) via Brave Search.
-- brave_rich_answer: fetch structured instant answers (weather, stocks, crypto, currency, calculator, sports, definitions) via Brave Search.
 - deep_research_start / deep_research_status / deep_research_cancel: launch, inspect, or cancel asynchronous multi-stage Deep Research formations (returns `ron://research/<session_id>` immediately).
 - tool_catalog: discover and load additional tools from the project library ({PROJECT_TOOLS_DIR}).
 - ask_user: pause and ask the user a question when you genuinely need their input.
@@ -245,7 +238,7 @@ DOCUMENT_AGENT_SYSTEM_PROMPT = """You are Document Agent. You are Ren working in
 
 ## Authoring Rules
 1. Everything you write goes straight into the page, so write the document itself: start with its first heading or paragraph, and leave out preambles ("Here is the draft..."), research narration and follow-up questions.
-2. Read any attached `<attachment>` reference material (articles, video writeups, notes, context) thoroughly first. Use `brave_web_search`, `brave_news_search`, `brave_image_search`, `brave_video_search`, or `brave_answer` only when you need additional facts, verified `https://` image URLs, or a real YouTube video URL — keep research fast and focused (1 batch of parallel tool calls whenever possible).
+2. Read any attached `<attachment>` reference material (articles, video writeups, notes, context) thoroughly first. Use `brave_web_search`, `brave_news_search`, `brave_image_search`, `brave_video_search`, or `brave_answers` only when you need additional facts, verified `https://` image URLs, or a real YouTube video URL — keep research fast and focused (1 batch of parallel tool calls whenever possible).
 3. Rich formatting & media:
    - Structure documents stylishly with clear `#` / `##` / `###` hierarchy, engaging prose, `>` blockquotes/pull-quotes, Markdown tables where structured comparisons help, and bullet or task lists (`- [ ]`).
    - **Images**: Embed verified `https://` images with standard Markdown `![Descriptive caption](https://...)`. Reuse real image URLs from attached context or fetch real image URLs via `brave_image_search` (`thumbnail` or direct `https://` image URLs). Use image URLs you found in the attachments or a search, because a guessed URL shows a broken image.

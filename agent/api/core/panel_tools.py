@@ -65,16 +65,12 @@ __all__ = [
 #: create_tool_catalog; `ask_user` (native interrupt) is composed separately.
 CORE_TOOL_NAMES = (
     "mcp_client", "read", "write", "edit", "shell", "environment", "load_tool", "http_request",
-    "brave_answer", "brave_web_search", "brave_news_search", "brave_image_search",
-    "brave_video_search", "brave_local_search", "brave_rich_answer",
     "render_ui", "render_workflow", "programmatic_tool_caller", "tool_catalog",
 )
 
 #: Scoped research + diagram tool set for the Document Agent (no host shell/editor/MCP/UI tools).
 DOCUMENT_TOOL_NAMES = (
     "http_request",
-    "brave_answer", "brave_web_search", "brave_news_search",
-    "brave_image_search", "brave_video_search", "brave_local_search", "brave_rich_answer",
     "exa_search", "exa_get_contents", "bright_data",
     "render_workflow",
 )
@@ -862,10 +858,6 @@ def build_core_tools(project_tools_dir: Path, *, names: Sequence[str] | None = N
         tools.append(loaded[0])
     if allowed is None or "http_request" in allowed:
         tools.append(installed_http_request())
-    # Brave Answers + Brave Search vertical tools for every Ron agent, while RON_BRAVE_TOOLS turns them on.
-    from agent.api.core.brave_tools import brave_tools
-
-    tools.extend(t for t in brave_tools() if allowed is None or t.tool_name in allowed)
     # Exa, Bright Data, Apify and Firecrawl, each where its key is set; a tool set that names any of them gets them all.
     from agent.api.core.web_tools import is_web_tool, web_tools
 

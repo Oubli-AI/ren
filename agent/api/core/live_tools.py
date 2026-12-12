@@ -98,10 +98,8 @@ def live_host_tools(tools_dir: Path) -> list[AgentTool]:
             raise RuntimeError(f"strands_tools.{name} did not export a tool named {name!r}")
         tools.append(loaded[0])
     # Brave (while RON_BRAVE_TOOLS turns it on), Exa and Bright Data, as the text agent carries them.
-    from agent.api.core.brave_tools import brave_tools
     from agent.api.core.web_tools import web_tools
 
-    tools.extend(brave_tools())
     tools.extend(web_tools())
     from agent.api.core.render_ui_tool import render_ui_tools
 
