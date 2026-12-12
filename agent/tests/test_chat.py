@@ -5,6 +5,7 @@ validation) and the /chat agent turn endpoint's key-guard behavior.
 """
 
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -97,6 +98,25 @@ def test_models_endpoint_isolates_one_provider_failure(monkeypatch):
     assert "catalogue offline" in body["errors"]["mistral"]
 
 
+def test_models_endpoint_lists_providers_at_the_same_time(monkeypatch):
+    _clear_provider_keys(monkeypatch)
+    monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "mistral-test")
+    monkeypatch.setattr(app_config, "XAI_API_KEY", "xai-test")
+    # Each listing waits for the other to start: one after another, neither would ever pass.
+    both_started = threading.Barrier(2, timeout=10)
+
+    def catalogue(provider):
+        both_started.wait()
+        return [{"id": f"{provider}-model", "owned_by": provider, "provider": provider}]
+
+    monkeypatch.setattr(chat_endpoint, "list_provider_models", catalogue)
+
+    res = client.get("/models")
+
+    assert res.status_code == 200
+    assert [item["provider"] for item in res.json()["data"]] == panel_agent.configured_providers()
+
+
 def test_models_endpoint_502_when_every_provider_fails(monkeypatch):
     _clear_provider_keys(monkeypatch)
     monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "mistral-test")
@@ -141,7 +161,7 @@ def test_chat_providers_allowlist_limits_picker_catalogue_and_chat(monkeypatch):
     assert panel_agent.configured_providers() == ["nim", "mistral"]
     assert client.get("/config").json()["providers"] == {"nim": True, "mistral": True}
     body = client.get("/models").json()
-    assert listed == ["nim", "mistral"]
+    assert sorted(listed) == ["mistral", "nim"]
     assert [item["provider"] for item in body["data"]] == ["nim", "mistral"]
     assert (body["default_provider"], body["default_model"]) == ("mistral", app_config.MISTRAL_DEFAULT_MODEL)
     for provider, model in (("gemini", "gemini-flash-lite-latest"), ("", "gemini-flash-lite-latest"), ("xai", "grok-4.3")):
