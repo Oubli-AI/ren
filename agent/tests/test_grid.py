@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from datetime import UTC, datetime, timedelta
 import io
 import json
 import zipfile
@@ -12,8 +13,8 @@ import pytest
 
 from agent.api.core.document_export import export_document
 from agent.api.core.grid import (
-    GRID_MARKDOWN, XLSX_MEDIA_TYPE, column_letter, column_types, grid_block_html, grid_from_json, grid_markdown, grid_xlsx,
-    normalize_grid,
+    GRID_MARKDOWN, XLSX_MEDIA_TYPE, GridCondition, column_letter, column_types, grid_block_html, grid_from_json, grid_markdown, grid_xlsx,
+    normalize_grid, row_matches,
 )
 from agent.api.core.media_understanding import html_to_markdown, markdown_to_html
 from agent.api.endpoints.projects import DocumentUpdate, GridExport, export_grid
@@ -138,6 +139,37 @@ def test_a_sheet_keeps_a_link_a_forms_tests_and_its_buttons_through_the_fence() 
         {"name": "Copy", "to": "Archive"},
     ]
     assert grid_from_json(grid_markdown(grid).removeprefix("```grid\n").removesuffix("\n```")) == grid
+
+
+def test_a_sheet_keeps_its_group_its_charts_and_a_report_slice_through_the_fence() -> None:
+    grid = normalize_grid({"sheets": [{
+        "name": "Plan", "rows": [["Task", "Stage", "After"], ["Launch", "Doing", None]],
+        "fields": {"After": {"type": "after"}, "Task": {"type": "parent"}},
+        "slices": [{"name": "Open", "where": [{"column": "Stage", "op": "filled"}], "all": True}, {"name": "Mine", "all": "yes"}],
+        "group": " Stage ",
+        "charts": [{"kind": "pie", "by": "Stage"}, {"kind": "line", "by": "Stage", "of": "Cost"}, {"kind": "radar", "by": "Stage"}, {"kind": "bar"}],
+    }]})
+    assert grid is not None
+    sheet = grid["sheets"][0]
+    assert sheet.get("fields") == {"After": {"type": "after"}, "Task": {"type": "parent"}}
+    assert sheet.get("slices") == [{"name": "Open", "where": [{"column": "Stage", "op": "filled"}], "all": True}, {"name": "Mine", "where": []}]
+    assert sheet.get("group") == "Stage"
+    assert sheet.get("charts") == [{"kind": "pie", "by": "Stage"}, {"kind": "line", "by": "Stage", "of": "Cost"}]
+    assert grid_from_json(grid_markdown(grid).removeprefix("```grid\n").removesuffix("\n```")) == grid
+
+
+def test_a_date_is_tested_against_a_day_counted_from_today() -> None:
+    columns = [("Due", "date")]
+
+    def day(days: int) -> str:
+        return (datetime.now(UTC) + timedelta(days=days)).date().isoformat()
+
+    def passes(due: str, where: list[GridCondition]) -> bool:
+        return row_matches(where, columns, [due], [due])
+
+    assert passes(day(0), [{"column": "Due", "op": "=", "value": "today"}])
+    assert passes(day(3), [{"column": "Due", "op": "<", "value": "today+7"}, {"column": "Due", "op": ">", "value": "Today"}])
+    assert not passes(day(-40), [{"column": "Due", "op": ">=", "value": "today-30"}])
 
 
 def test_a_grid_the_editor_calculated_reads_back_as_the_grid_not_what_it_shows() -> None:
