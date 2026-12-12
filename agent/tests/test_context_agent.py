@@ -395,3 +395,14 @@ def test_context_agent_documents_phone_logs_in_the_background_via_native_harness
             agent.cleanup()
 
     asyncio.run(run())
+
+
+def test_a_page_pins_under_applications_and_replaces_its_own_pin(client: TestClient) -> None:
+    user = "6f1c2d3e-4a5b-4c6d-8e7f-0123456789ab"
+    pin = {"user_id": user, "name": "Budget", "location": "ron://documents/3b1e"}
+    assert client.post("/context/applications", json={**pin, "location": "https://elsewhere.example"}).status_code == 422
+    first = client.post("/context/applications", json=pin).json()["application"]
+    assert (first["kind"], first["location"]) == ("web", "ron://documents/3b1e")
+    client.post("/context/applications", json={**pin, "name": "Budget 2027"})
+    listed = client.get("/context/applications", params={"user_id": user}).json()["applications"]
+    assert [item["name"] for item in listed] == ["Budget 2027"]
