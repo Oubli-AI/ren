@@ -91,7 +91,7 @@ from strands.session import SnapshotSessionManager
 
 from .panel_storage import get_user_session_storage, thread_agent_id
 from .panel_tools import serializable_event
-from .user_steering import ROOT, SUBAGENT, Steer, UserSteering, node_changes
+from .user_steering import FIXER_NAME, ROOT, SUBAGENT, Steer, UserSteering, node_changes
 
 STEERING_STATE_KEY = "panel.runtime.steering"
 _HOOK_ORDER = 200
@@ -245,6 +245,7 @@ class SessionRun:
         # The children a message can name while they run: the subagent tool's calls and the graph or swarm nodes
         # (multiagent_node_start / multiagent_node_stop). A child's unread messages expire when it stops.
         self._subagents: set[str] = set()
+        self._repairs: set[str] = set()  # revisions whose fixer is running (a child the user can message)
         self._nodes: Counter[str] = Counter()
         # In-run recovery: how many fresh agents this run has had (logged and journaled).
         self.recoveries = 0
@@ -805,6 +806,12 @@ class SessionRun:
         """
         revision = str(payload.get("revision", ""))
         tool_use = {"toolUseId": f"repair:{revision}", "name": "repair", "input": {"tool": payload.get("tool_name")}}
+        if "approval" in payload or "ready" in payload:
+            self._repairs.discard(revision)
+            if not self._repairs:
+                await self._mark_steering([steer.id for steer in self._user_steering.take(FIXER_NAME)], "expired")
+        else:
+            self._repairs.add(revision)
         if "investigating" in payload:
             info = dict(payload["investigating"])
             await self._tool_input(tool_use, ())
@@ -1095,16 +1102,27 @@ class SessionRun:
             if not self._nodes[node_id]:
                 await self._mark_steering([steer.id for steer in self._user_steering.take(node_id)], "expired")
 
+    @property
+    def user_steering(self) -> UserSteering:
+        """The user's messages to this session's agents, read at each agent's next model call."""
+        return self._user_steering
+
     def running_children(self) -> set[str]:
         """The child agents a message can name now."""
-        return {node for node, count in self._nodes.items() if count > 0} | ({SUBAGENT} if self._subagents else set())
+        children: set[str] = {node for node, count in self._nodes.items() if count > 0}
+        if self._subagents:
+            children.add(SUBAGENT)
+        if self._repairs:
+            children.add(FIXER_NAME)
+        return children
 
     async def _expire_children_locked(self) -> None:
         """As a run ends, the children that ran in it are gone: their unread messages expire."""
         self._subagents.clear()
         self._nodes.clear()
         for steer in self._user_steering.take():
-            if steer.target == ROOT:
+            # The root reads its messages at its next run; the tool fixer runs on past the run that started it.
+            if steer.target == ROOT or (steer.target == FIXER_NAME and self._repairs):
                 self._user_steering.send(steer)
             else:
                 await self._mark_steering_locked([steer.id], "expired")
@@ -1241,6 +1259,12 @@ class PanelRuntimeManager:
         elif factory is not None and session.factory is None:
             session.factory = factory
         return session
+
+    def user_steering(self, user_id: str, session_id: str) -> UserSteering | None:
+        """A loaded session's ``UserSteering`` intervention, for an agent of the session's that runs outside its
+        runs (the tool fixer), so the user can message it from the panel."""
+        session = self._sessions.get(self._key(user_id, session_id))
+        return session.user_steering if session is not None else None
 
     async def get(self, user_id: str, session_id: str, *, factory: AgentFactory | None = None) -> SessionRun | None:
         key = self._key(user_id, session_id)
