@@ -1328,18 +1328,58 @@ async function createWindow() {
     callback(true)
   })
 
-  // Ensure embedded YouTube iframes inside the reader (`ron://read`) always send a valid HTTPS
-  // Referer even when the packaged app loads from `file://` (avoids YouTube player Error 153).
+  // 1) Ensure embedded YouTube iframes inside the reader (`ron://read`) always send a valid HTTPS
+  //    Referer even when the packaged app loads from `file://` (avoids YouTube player Error 153).
+  // 2) Rewrite Sec-Fetch-Dest for subFrames so sites that block `Sec-Fetch-Dest: iframe` render in Embed Tabs.
   win.webContents.session.webRequest.onBeforeSendHeaders(
-    { urls: ['*://www.youtube-nocookie.com/embed/*', '*://www.youtube.com/embed/*'] },
+    { urls: ['*://*/*'] },
     (details, callback) => {
+      const isYouTubeEmbed = details.url.startsWith('https://www.youtube.com/embed/') ||
+        details.url.startsWith('https://www.youtube-nocookie.com/embed/')
+      if (!isYouTubeEmbed && details.resourceType !== 'subFrame') {
+        callback({ requestHeaders: details.requestHeaders })
+        return
+      }
       const requestHeaders = { ...details.requestHeaders }
-      const existing = requestHeaders["Referer"] || requestHeaders["referer"] || ''
-      if (!existing || existing.startsWith('file:')) {
-        delete requestHeaders["referer"]
-        requestHeaders["Referer"] = 'https://ren.local/'
+      if (isYouTubeEmbed) {
+        const existing = requestHeaders['Referer'] || requestHeaders['referer'] || ''
+        if (!existing || existing.startsWith('file:')) {
+          delete requestHeaders['referer']
+          requestHeaders['Referer'] = 'https://ren.local/'
+        }
+      }
+      if (details.resourceType === 'subFrame') {
+        if (requestHeaders['Sec-Fetch-Dest'] === 'iframe') {
+          requestHeaders['Sec-Fetch-Dest'] = 'document'
+        } else if (requestHeaders['sec-fetch-dest'] === 'iframe') {
+          requestHeaders['sec-fetch-dest'] = 'document'
+        }
       }
       callback({ requestHeaders })
+    },
+  )
+
+  win.webContents.session.webRequest.onHeadersReceived(
+    { urls: ['*://*/*'] },
+    (details, callback) => {
+      if (details.resourceType !== 'subFrame' || !details.responseHeaders) {
+        callback({ responseHeaders: details.responseHeaders })
+        return
+      }
+      const responseHeaders: Record<string, string[]> = {}
+      for (const [key, value] of Object.entries(details.responseHeaders)) {
+        const lower = key.toLowerCase()
+        if (lower === 'x-frame-options') continue
+        if (lower === 'content-security-policy' && Array.isArray(value)) {
+          const filtered = value
+            .map((policy) => policy.replace(/(?:^|;)\s*frame-ancestors\b[^;]*/gi, '').replace(/^;\s*/, '').trim())
+            .filter(Boolean)
+          if (filtered.length > 0) responseHeaders[key] = filtered
+          continue
+        }
+        if (value !== undefined) responseHeaders[key] = value
+      }
+      callback({ responseHeaders })
     },
   )
 
