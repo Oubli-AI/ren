@@ -54,7 +54,7 @@ BRAVE_ANSWERS_MODEL = os.getenv("BRAVE_ANSWERS_MODEL", "brave")
 
 
 def brave_tools_enabled() -> bool:
-    """Brave on Ren's agents (``brave_tools()``), the Search page's sections and answer and Discover's feed; off
+    """Brave on Ren's agents (Brave's own MCP server, ``web_tools.brave_clients``), the Search page's sections and answer and Discover's feed; off
     unless RON_BRAVE_TOOLS is set to '1'; while it is off, Exa and Apify (``core/web_search.py``) serve the pages.
 
     Suggest, spellcheck and Discover's instant answers call Brave either way.

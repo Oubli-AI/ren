@@ -326,59 +326,6 @@ def test_rich_in_feed_and_answer_endpoint():
     asyncio.run(scenario())
 
 
-def test_brave_tools_verticals_and_error_handling(monkeypatch):
-    monkeypatch.setenv("RON_BRAVE_TOOLS", "1")
-    from agent.api.core import brave_tools as bt
-    from agent.api.endpoints import discover as discover_ep
-
-    seen: list[httpx.Request] = []
-    bt.set_search_client(client(seen))
-    try:
-        assert [t.tool_name for t in bt.brave_tools()] == list(bt.BRAVE_TOOL_NAMES)
-
-        web_res = asyncio.run(bt.brave_web_search("ebike", count=25, extra_snippets=True))
-        assert web_res["query"] == "ebike"
-        assert [r["kind"] for r in web_res["results"]] == ["web", "discussion"]
-        assert seen[-1].url.params["count"] == "20" and seen[-1].url.params["extra_snippets"] == "true"
-
-        news_res = asyncio.run(bt.brave_news_search("honda", count=100, freshness="pd"))
-        assert news_res["results"][0]["kind"] == "article" and seen[-1].url.params["count"] == "50"
-
-        img_res = asyncio.run(bt.brave_image_search("ebike", count=0))
-        assert img_res["results"][0]["kind"] == "image" and seen[-1].url.params["count"] == "1"
-
-        vid_res = asyncio.run(bt.brave_video_search("ebike review"))
-        assert vid_res["results"][0]["kind"] == "video"
-
-        local_res = asyncio.run(bt.brave_local_search("bike shop", location="San Francisco, CA"))
-        assert local_res["results"][0]["ai_description"] == "A premier destination"
-
-        rich_res = asyncio.run(bt.brave_rich_answer("AAPL stock"))
-        assert rich_res["answers"][0]["card"]["symbol"] == "AAPL"
-
-        # Fallback when poi_details fails on local search
-        bt.set_search_client(client(fail={"/local/pois": httpx.Response(500, json={"error": {"detail": "poi down"}})}))
-        fallback_local = asyncio.run(bt.brave_local_search("bike shop", location="San Francisco, CA"))
-        assert fallback_local["results"][0]["kind"] == "place" and "ai_description" not in fallback_local["results"][0]
-
-        # Error formatting when unconfigured
-        bt.set_search_client(bs.BraveClient(None, limiter=bs.RateLimiter(1000)))
-        err = asyncio.run(bt.brave_web_search("ebike"))
-        assert err["status"] == "error" and "brave_web_search not_configured:" in err["content"][0]["text"]
-
-        # Shared default client with discover_ep
-        bt.set_search_client(None)
-        discover_ep._default_client = None
-        shared = bt.search_client()
-        assert shared is discover_ep._default_client
-    finally:
-        bt.set_search_client(None)
-
-
-
-
-# Shapes copied from live responses (2026-11-13): ScienceDaily's C1 dash, Brave's " ... " joins, `article` with
-# `isAccessibleForFree`, a web `faq` and `qa` (HTML), `thumbnail.original`, `is_live`/`breaking`/`language`.
 RICH_NEWS = {
     "type": "news_result", "title": "AI Futures Project pulls forecast into 2027", "url": "https://www.forbes.com/sites/a/2026/11/12/x/",
     "description": "A forecasting group now says a superhuman AI researcher could arrive next year.", "age": "19 hours ago",

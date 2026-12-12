@@ -222,7 +222,6 @@ def build_harness_from_config(
     from strands_harness.tools.programmatic_tool_caller import make_programmatic_tool_caller
     from strands_tools import load_tool as load_tool_mod
 
-    from agent.api.core.brave_tools import brave_tools
     from agent.api.core.deep_research_tools import DEEP_RESEARCH_TOOL_NAMES
     from agent.api.core.panel_tools import installed_http_request
     from agent.api.core.web_tools import hosted_web_clients, web_tools
@@ -237,7 +236,7 @@ def build_harness_from_config(
 
     existing = list(kwargs.get("tools", []))
     seen = {getattr(t, "tool_name", None) for t in existing if getattr(t, "tool_name", None)}
-    added = [*brave_tools(), *web_tools(), *hosted_web_clients(), installed_http_request(), *loaded_tool, *ptc_tools,
+    added = [*web_tools(), *hosted_web_clients(), installed_http_request(), *loaded_tool, *ptc_tools,
              *extra_tools]
     kwargs["tools"] = [*existing, *(t for t in added if getattr(t, "tool_name", None) not in seen)]
     kwargs.setdefault("load_tools_from_directory", False)

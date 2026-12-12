@@ -1,4 +1,4 @@
-"""Web search and reading tools for every Ren agent, beside the Brave tools (``config.brave_tools_enabled``).
+"""Web search and reading tools for every Ren agent, Brave's own MCP server among them (``config.brave_tools_enabled``).
 
 Exa (``exa_search``, ``exa_get_contents``) and Bright Data (``bright_data``) are the tools strands_tools vends, which
 read their own keys. ``places_search`` finds places on Google Maps through Apify (``core/web_search.apify_places``,
@@ -53,6 +53,9 @@ apify_search-actors finds an Actor, apify_fetch-actor-details gives its input sc
 storage, tasks, schedules, builds, versions, the Apify API) load once with tool_catalog(action="load", name="{APIFY_SERVER}")."""
 
 FIRECRAWL_PREFIX = "firecrawl"
+
+#: Brave's own MCP server (github.com/brave/brave-search-mcp-server), run over stdio as its README shows.
+BRAVE_MCP_SERVER = "@brave/brave-search-mcp-server@2.2.0"
 
 
 def is_web_tool(name: str) -> bool:
@@ -150,11 +153,38 @@ def close_pooled_web_clients() -> None:
     """Release the lifespan consumer on hosted web ``MCPClient``s during server shutdown."""
     from agent.api.core.provider_clients import evict_mcp_clients
 
-    evict_mcp_clients(lambda key: bool(key) and key[0] in ("apify", "firecrawl"))
+    evict_mcp_clients(lambda key: bool(key) and key[0] in ("apify", "firecrawl", "brave"))
+
+
+def brave_clients() -> list[MCPClient]:
+    """Brave's own MCP server, once per Brave key: the Search key serves every tool but ``brave_answers`` and the Answers
+    key serves ``brave_answers`` (the README's ``BRAVE_API_KEY``, ``BRAVE_MCP_ENABLED_TOOLS`` and
+    ``BRAVE_MCP_DISABLED_TOOLS``), as lifespan-owned ``MCPClient``s over stdio."""
+    from mcp import StdioServerParameters, stdio_client
+
+    from agent.api.core.provider_clients import get_mcp_client
+
+    def server(key: str, env: dict[str, str]) -> MCPClient:
+        params = StdioServerParameters(
+            command="npx", args=["-y", BRAVE_MCP_SERVER, "--transport", "stdio"], env={"BRAVE_API_KEY": key, **env})
+        return get_mcp_client(
+            ("brave", key, tuple(sorted(env.items()))),
+            lambda: MCPClient(lambda: stdio_client(params), continue_on_error=True, auto_reconnect=True),
+        )
+
+    clients: list[MCPClient] = []
+    answers_key = app_config.BRAVE_ANSWERS_API_KEY
+    if app_config.BRAVE_SEARCH_API_KEY:
+        clients.append(server(app_config.BRAVE_SEARCH_API_KEY,
+                              {"BRAVE_MCP_DISABLED_TOOLS": "brave_answers"} if answers_key else {}))
+    if answers_key:
+        clients.append(server(answers_key, {"BRAVE_MCP_ENABLED_TOOLS": "brave_answers"}))
+    return clients
 
 
 def hosted_web_clients() -> list[MCPClient]:
-    """Apify's core tools (``APIFY_CORE_TOOLS``) and Firecrawl as lifespan-owned ``MCPClient``s.
+    """Brave's own server (``brave_clients``, while ``RON_BRAVE_TOOLS=1``), Apify's core tools (``APIFY_CORE_TOOLS``) and
+    Firecrawl as lifespan-owned ``MCPClient``s.
 
     Uses Strands' native ``auto_reconnect=True``, ``continue_on_error=True``, and ``ToolProvider``
     consumer ref-counting so every agent reuses the already-initialized remote MCP sessions and
@@ -163,6 +193,8 @@ def hosted_web_clients() -> list[MCPClient]:
     from agent.api.core.provider_clients import get_mcp_client
 
     clients: list[MCPClient] = []
+    if app_config.brave_tools_enabled():
+        clients.extend(brave_clients())
     if app_config.APIFY_TOKEN and app_config.APIFY_MCP_URL:
         apify_url = str(app_config.APIFY_MCP_URL)
         apify_token = str(app_config.APIFY_TOKEN)

@@ -57,7 +57,7 @@ def test_http_request_is_strands_vended_tool() -> None:
 
 def test_web_tool_names() -> None:
     assert web.is_web_tool("exa_search") and web.is_web_tool("places_search") and web.is_web_tool("apify_call-actor")
-    assert web.is_web_tool("firecrawl_scrape") and not web.is_web_tool("brave_answer")
+    assert web.is_web_tool("firecrawl_scrape") and not web.is_web_tool("brave_answers")
     assert not web.is_web_tool("tavily_search") and not web.is_web_tool("olostep_answers")
 
 

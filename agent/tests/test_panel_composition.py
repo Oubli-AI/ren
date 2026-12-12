@@ -137,11 +137,10 @@ def test_real_constructor_defaults_stream_and_complete_cleanup(offline):
     assert kwargs["retry_strategy"]._max_attempts == 6
     names = set(agent.tool_registry.registry)
     assert "strands_manage_background_task" in names
-    # User-mandated core set is always registered, Brave's while RON_BRAVE_TOOLS=1 (off here).
-    from agent.api.core.brave_tools import BRAVE_TOOL_NAMES
+    # User-mandated core set is always registered; Brave's own MCP server joins while RON_BRAVE_TOOLS=1 (off here).
     from agent.api.core.panel_tools import CORE_TOOL_NAMES
-    assert set(CORE_TOOL_NAMES) - set(BRAVE_TOOL_NAMES) <= names
-    assert not set(BRAVE_TOOL_NAMES) & names
+    assert set(CORE_TOOL_NAMES) <= names
+    assert not any(name.startswith("brave_") for name in names)
     assert "think" not in names
     assert {"ask_user", "load_tool", "subagent", "research_review", "reasoning_swarm",
             "nested_research_review", "retrieve_offloaded_content"} <= names

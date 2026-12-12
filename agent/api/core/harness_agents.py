@@ -96,7 +96,6 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     from strands.vended_plugins.todos import Todos
 
     from agent.api.core.a2a_tools import a2a_tools
-    from agent.api.core.brave_tools import brave_tools
     from agent.api.core.deep_research_tools import DEEP_RESEARCH_TOOL_NAMES, deep_research_tools
     from agent.api.core.connections import connection_clients
     from agent.api.core.mcp_apps import mcp_app_clients
@@ -123,7 +122,7 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     existing = list(kwargs.get("tools", []))
     seen_names = {getattr(t, "tool_name", None) for t in existing if getattr(t, "tool_name", None)}
     loaded_tool = [t for t in load_tools_from_module(load_tool_mod, "load_tool") if t.tool_name == "load_tool"]
-    extra_web = [t for t in [*brave_tools(), *web_tools(), installed_http_request(), *loaded_tool] if t.tool_name not in seen_names]
+    extra_web = [t for t in [*web_tools(), installed_http_request(), *loaded_tool] if t.tool_name not in seen_names]
     seen_names.update(t.tool_name for t in extra_web)
     extra_research = [t for t in deep_research_tools(user_id=owner_id) if t.tool_name not in seen_names]
     kwargs["tools"] = [*existing, *clients, *extra_web, *hosted_web_clients(), *extra_research, *a2a_tools(),
