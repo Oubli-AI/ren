@@ -20,11 +20,15 @@ from strands.bidi.types import AudioDelta, BidiAgentInput
 from strands.types.content import TextBlock
 from strands.types.media import ImageBlock
 
+from agent.api.core import config
+
 
 def local_origin(websocket: WebSocket) -> bool:
-    """Only the local renderer may open a Live socket: these agents run host tools."""
+    """Only the local renderer, or a page origin the deployment allows (``CORS_ORIGINS``: ren mobile's bundled pages,
+    behind the server's token), may open a Live socket: these agents run host tools."""
     origin = websocket.headers.get("origin")
-    return origin in (None, "", "null", "file://") or urlparse(origin).hostname in ("localhost", "127.0.0.1", "::1")
+    return (origin in (None, "", "null", "file://", *config.CORS_ORIGINS)
+            or urlparse(origin).hostname in ("localhost", "127.0.0.1", "::1"))
 
 
 def jpeg(data: str) -> ImageBlock:

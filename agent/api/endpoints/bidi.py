@@ -14,7 +14,7 @@ import json
 import logging
 from typing import Any, Literal
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from strands.bidi.models.google import GoogleGeminiLiveModel
 
 from agent.api.core import config
@@ -52,18 +52,39 @@ async def _read_frame(websocket: WebSocket) -> Any:
     return json.loads(await websocket.receive_text())
 
 
-async def _handshake(websocket: WebSocket) -> tuple[str, list[dict[str, Any]]]:
+async def _handshake(websocket: WebSocket) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
     """Consume the renderer's opening auth/context frames. Anything else is model input."""
     frame = await _read_frame(websocket)
     pending: list[dict[str, Any]] = []
+    auth: dict[str, Any] = {}
     if isinstance(frame, dict) and frame.get("type") == "auth":
+        auth = frame
         frame = await _read_frame(websocket)
     if isinstance(frame, dict) and frame.get("type") == "context":
         context = frame.get("context") if isinstance(frame.get("context"), dict) else {}
-        return context_text(context), pending
+        return context_text(context), pending, auth
     if isinstance(frame, dict):
         pending.append(frame)
-    return "", pending
+    return "", pending, auth
+
+
+async def _issue_scope(agent_scope: str, user_id: str, auth: dict[str, Any]) -> tuple[list[Any], str]:
+    """An issue's Live agent: the issue's own tools and instructions (``issue_agents.issue_tools`` and
+    ``issue_agent_prompt``, as its Ren tab has them), acting with the caller's verified project access from the
+    renderer's auth frame, checked as ``chat._authorize_issue`` checks it."""
+    if not agent_scope.startswith("issue:"):
+        return [], ""
+    from agent.api.core.issue_agents import issue_agent_prompt, issue_tools
+    from agent.api.core.projects import ProjectService, credential_identity
+
+    token, workspace = auth.get("token"), auth.get("workspace")
+    identity = await credential_identity(f"Bearer {token}" if isinstance(token, str) and token else "",
+                                         workspace if isinstance(workspace, str) else "")
+    if not identity.guest and identity.user_id != user_id:
+        raise HTTPException(403, "The project credential belongs to another user")
+    service = ProjectService(identity)
+    issue = await service.issue(agent_scope.removeprefix("issue:"))
+    return issue_tools(service, issue), issue_agent_prompt(issue)
 
 
 async def _send(websocket: WebSocket, payload: dict[str, Any]) -> None:
@@ -109,13 +130,14 @@ async def bidi(
     agent = None
     end_reason = "the Live socket closed"
     try:
-        context, pending = await _handshake(websocket)
-        full_context = "\n\n".join(part for part in (context, await index_block(user_id or "default")) if part)
+        context, pending, auth = await _handshake(websocket)
+        issue_tools, issue_prompt = await _issue_scope(agent_scope, user_id, auth)
+        full_context = "\n\n".join(part for part in (issue_prompt, context, await index_block(user_id or "default")) if part)
         agent, prefix = await asyncio.to_thread(
             create_live_agent,
             live_model(model, voice), user_id or "default", agent_scope or "panel", browser,
             emit=_music_emitter(websocket), session_id=thread_id or None,
-            context=full_context,
+            context=full_context, extra_tools=issue_tools,
         )
         restored = len(agent.messages)
         names = list(agent.tool_names)
@@ -161,12 +183,12 @@ async def bidi(
                 messages = None if thread_id else agent.messages
                 await close_live_music(agent)
                 await asyncio.to_thread(agent.tool_registry.cleanup)
-                full_context = "\n\n".join(part for part in (context, await index_block(user_id or "default")) if part)
+                full_context = "\n\n".join(part for part in (issue_prompt, context, await index_block(user_id or "default")) if part)
                 agent, prefix = await asyncio.to_thread(
                     create_live_agent,
                     live_model(model, voice), user_id or "default", agent_scope or "panel", browser,
                     emit=_music_emitter(websocket), session_id=thread_id or None, messages=messages,
-                    context=full_context,
+                    context=full_context, extra_tools=issue_tools,
                 )
                 pending = []
     except WebSocketDisconnect:

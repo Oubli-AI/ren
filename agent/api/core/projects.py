@@ -47,9 +47,12 @@ def bound_identity(user_id: str, session_id: str) -> ProjectIdentity | None:
 
 
 async def project_identity(request: Request) -> ProjectIdentity:
-    authorization = request.headers.get("authorization", "")
+    return await credential_identity(request.headers.get("authorization", ""), request.headers.get("x-ron-workspace", ""))
+
+
+async def credential_identity(authorization: str, capability: str) -> ProjectIdentity:
+    """The project identity for an ``Authorization`` value (a ren account's session) or a guest workspace capability."""
     if not authorization:
-        capability = request.headers.get("x-ron-workspace", "")
         if re.fullmatch(r"[a-f0-9]{64}", capability):
             digest = hashlib.sha256(capability.encode()).hexdigest()
             return ProjectIdentity(str(uuid5(NAMESPACE_URL, f"ron-guest:{digest}")), digest, "", "", guest=True)
