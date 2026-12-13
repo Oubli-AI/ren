@@ -19,6 +19,7 @@ from strands.bidi.models.google import GoogleGeminiLiveModel
 
 from agent.api.core import config
 from agent.api.core.dreaming import index_block
+from agent.api.core.failure_note import describe
 from agent.api.core.live_io import LiveSocketInput, WebSocketOutput, context_text, local_origin
 from agent.api.core.live_takeover import pending_work, start_takeover
 from agent.api.core.live_tools import close_live_music, create_live_agent, live_id_of
@@ -183,7 +184,9 @@ async def bidi(
                 messages = None if thread_id else agent.messages
                 await close_live_music(agent)
                 await asyncio.to_thread(agent.tool_registry.cleanup)
-                full_context = "\n\n".join(part for part in (issue_prompt, context, await index_block(user_id or "default")) if part)
+                # A BidiAgent takes no plugins, so the fresh agent reads why the last one stopped in its system prompt.
+                full_context = "\n\n".join(part for part in (issue_prompt, context, await index_block(user_id or "default"),
+                                                             describe(error)) if part)
                 agent, prefix = await asyncio.to_thread(
                     create_live_agent,
                     live_model(model, voice), user_id or "default", agent_scope or "panel", browser,

@@ -29,6 +29,7 @@ from strands.hooks import HookProvider, HookRegistry
 from strands.hooks.events import BeforeToolCallEvent, AfterToolCallEvent
 
 from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory, brain_memory
+from agent.api.core.failure_note import FailureNote
 from agent.api.core.issue_agent_storage import IssueA2ATaskStore, IssueAgentStorage
 from agent.api.core.media_understanding import CONTEXT_READING
 from agent.api.core.panel_agent import build_model, default_selection
@@ -514,11 +515,13 @@ class IssueAgentRuntime:
             session = SnapshotSessionManager(agent_record["id"], storage=storage)
             activity = IssueToolActivity(storage, run["id"])
             goal_plugin = None
+            # Every agent of this run reports its model errors to it; a fresh one is told why the last one stopped.
+            note = FailureNote()
 
             def build() -> A2AServer:
                 nonlocal goal_plugin
                 model = self.model_factory(agent_record["provider"], agent_record["model_id"], hosted_tools=True)
-                plugins = []
+                plugins: list[Any] = [note]
                 if run["message"].startswith("/goal "):
                     goal_plugin = GoalLoop(goal=run["message"][6:].strip(), preserve_context=True,
                         judge=JudgeConfig(model=self.model_factory(agent_record["provider"], agent_record["model_id"], hosted_tools=False)))
@@ -634,6 +637,8 @@ class IssueAgentRuntime:
                 # A native A2A request must carry content (strands.multiagent.a2a.executor: "No valid content
                 # found in request message parts"), so the fresh agent is asked to go on.
                 prompt_text = CONTINUE_PROMPT
+                # The A2A task says only "Agent execution failed"; the model error, when there was one, says why.
+                note.arm(note.last_error if note.last_error is not None else "Agent execution failed")
                 message_id = f"{run['id']}-recovery-{recovery}"
             # Explicit native flush: persistence errors must not become a successful run.
             await session.save_snapshot(agents[0], is_latest=True)

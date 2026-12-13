@@ -25,6 +25,7 @@ from strands.storage import InMemoryStorage
 from strands.telemetry.metrics import EventLoopMetrics
 from strands.vended_plugins.goal import GoalLoop
 
+from agent.api.core.failure_note import FAILURE_NOTE_INJECTOR, describe
 from agent.api.core.panel_agent import TimeoutRetryStrategy
 from agent.api.core.panel_runtime import (
     REQUEST_CONTEXT_INJECTOR, STEERING_STATE_KEY, PanelRuntimeManager, ReplayOverflow, RuntimeConflict, _wire, is_model_timeout,
@@ -424,7 +425,7 @@ def test_context_overflow_respawns_seamlessly_on_the_same_session():
             for message in agents[1].messages if message["role"] == "assistant"
             for block in message["content"]
         )
-        # The fresh instance's call carries the context cut to fit the window, and no note of ours.
+        # The fresh instance's call carries the context cut to fit the window, and why the last one stopped.
         injected = _injected_text(model)
         assert "[recovery]" not in injected
         assert "[reference context shortened to fit]" in injected
@@ -435,8 +436,9 @@ def test_context_overflow_respawns_seamlessly_on_the_same_session():
         assert not [text for text in texts if "[recovery]" in text or "page text" in text]
         blocks = [block["injected"] for message in agents[1].messages for block in message["content"]
                   if "injected" in block]
-        assert [block["source"] for block in blocks] == [REQUEST_CONTEXT_INJECTOR]
+        assert [block["source"] for block in blocks] == [REQUEST_CONTEXT_INJECTOR, FAILURE_NOTE_INJECTOR]
         assert len(blocks[0]["text"]) < len(reference) // 2
+        assert "ContextWindowOverflowException" in blocks[1]["text"]
         await manager.shutdown()
 
     asyncio.run(scenario())
@@ -1309,6 +1311,12 @@ def test_any_provider_failure_respawns_on_the_same_session():
         assert session.status == "completed" and len(agents) == 2
         assert not [e for e in events if e["type"] == "error"]
         assert "[recovery]" not in _injected_text(model)
+        # The fresh agent's first call is told why the last one stopped, once.
+        assert describe(RuntimeError("503 Service Unavailable")) in _injected_text(model)
+        assert json.dumps(model.calls).count("Why it stopped") == 1
+        stored = [block["injected"]["source"] for message in agents[1].messages for block in message["content"]
+                  if "injected" in block]
+        assert stored == [FAILURE_NOTE_INJECTOR]
         await manager.shutdown()
 
     asyncio.run(scenario())

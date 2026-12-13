@@ -57,6 +57,7 @@ from strands_harness import create_harness
 from agent.api.core import config as app_config
 from agent.api.core.context_agent import OPENCODE_BUILD, Application, computer_client, register_application_tool
 from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
+from agent.api.core.failure_note import FailureNote
 from agent.api.core.grid import GRID_JSON, GRID_MARKDOWN, grid_block_html, grid_from_json
 from agent.api.core.media_understanding import EMBED_TABS_MARKDOWN, markdown_to_html
 from agent.api.core.panel_agent import (
@@ -249,6 +250,7 @@ def build_squad_agent(
     outcome: Outcome = DEFAULT_OUTCOME,
     on_application: Callable[[Application], None] | None = None,
     steering: UserSteering | None = None,
+    failure_note: FailureNote | None = None,
 ) -> Agent:
     """The run's lead: a harness agent with Strands' ``graph`` and ``swarm`` tools, which forms its own team."""
     from agent.api.core.build_agent import _context_kwargs
@@ -301,7 +303,7 @@ def build_squad_agent(
         tools=tools,
         mcp_servers=research_mcp_servers(),
         skills=skills,
-        plugins=[Todos()],
+        plugins=[Todos()] if failure_note is None else [Todos(), failure_note],
         builtin_tools={
             "*": False,
             "shell": True,
@@ -445,7 +447,7 @@ def _track_nodes(run: _Run, event: Mapping[str, object]) -> None:
             _expire(run, node_id)
 
 
-async def _execute(run: _Run, lead: Agent, task: str, respawn: Callable[[], Agent]) -> None:
+async def _execute(run: _Run, lead: Agent, task: str, respawn: Callable[[], Agent], note: FailureNote) -> None:
     saved_at = time.monotonic()
     # The save runs beside the stream, one at a time, so a slow bucket never holds the run's events.
     checkpoint: asyncio.Task[None] | None = None
@@ -467,13 +469,14 @@ async def _execute(run: _Run, lead: Agent, task: str, respawn: Callable[[], Agen
                 break
             except Exception as error:
                 # Strands' retry strategy retries throttling only; any other model failure gets a fresh lead on the
-                # same session, which the SnapshotSessionManager restores on construction, and [] continues it,
-                # every time, until the run finishes or is cancelled.
+                # same session, which the SnapshotSessionManager restores on construction, and [] continues it, told
+                # why the last lead stopped, every time, until the run finishes or is cancelled.
                 recoveries += 1
                 logger.warning("session_id=<%s>, recovery=<%d>, error=<%s> | respawning the squad lead",
                                run.meta["session_id"], recoveries, error)
                 await asyncio.to_thread(lead.cleanup)
                 lead, prompt = await asyncio.to_thread(respawn), []
+                note.arm(error, lead)
         _finish(run, "completed", None)
     except asyncio.CancelledError:
         _finish(run, "cancelled", None)
@@ -551,11 +554,12 @@ async def start_run(
             loop.call_soon_threadsafe(_append, run, event)
 
     run.steering = UserSteering(on_delivered)
+    note = FailureNote()
 
     def lead_agent() -> Agent:
         lead = build_squad_agent(
             session_id=session_id, user_id=user_id, model=build_research_model(chosen_provider, chosen_model, reasoning_effort),
-            depth=depth, outcome=outcome, on_application=on_application, steering=run.steering,
+            depth=depth, outcome=outcome, on_application=on_application, steering=run.steering, failure_note=note,
         )
         run.steering.root = lead
         return lead
@@ -563,7 +567,7 @@ async def start_run(
     lead = await asyncio.to_thread(lead_agent)
     _RUNS[(user_id, session_id)] = run
     await _save(run)
-    run.task = asyncio.create_task(_execute(run, lead, _task_text(query, context), lead_agent))
+    run.task = asyncio.create_task(_execute(run, lead, _task_text(query, context), lead_agent, note))
     return run.meta
 
 
