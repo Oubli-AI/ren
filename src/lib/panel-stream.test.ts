@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   CHAIN_TOOLS, PanelReplayOverflow, PanelSSEParser, emptyPanelState, groupThinkParts, hydratePanelSession, parsePanelEvent, readPanelStream, reconcilePanelSession, isBrowserUnavailable, isHitlApproval, repairToolTitle, isNativePart, reducePanelEvent, resolveBrowserSelection, shouldFollowPanel,
-  interruptQuestion, plainText, runningAgents, toolDisplayName, toolResultDisplay, toolResultText,
+  fixerSummary, interruptQuestion, plainText, runningAgents, toolDisplayName, toolResultDisplay, toolResultText,
   type NativePart, type PanelEvent, type PanelPart, type ToolPart,
 } from './panel-stream.ts'
 
@@ -752,20 +752,14 @@ test('tool_repair_investigating / approval / ready reduce into one investigation
   }))
   assert.equal(state.repairProposal, undefined)
   assert.deepEqual(state.repair, { tool: 'brave_web_search', rev: 'r1', state: 'investigating', kind: 'library', exceptionClass: 'KeyError', count: 2, demonstrations: [] })
-  const assistant = state.messages.find((m) => m.role === 'assistant')
-  assert.ok(assistant)
-  assert.ok(assistant.parts.some((p) => p.kind === 'activity' && p.text.startsWith('Investigating · brave_web_search failed (2× KeyError)')))
-
-  // The fixer's A2A progress streams under the synthetic root tool `repair:<rev>`.
+  // The conversation is never touched by the fixer: its stream fills `state.fixer`, re-rooted as a run of its own.
   state = reducePanelEvent(state, event(4, 'tool_input', { id: 'repair:r1', name: 'repair', input: { tool: 'brave_web_search' } }))
   state = reducePanelEvent(state, event(5, 'tool_progress', { id: 'repair:r1', name: 'repair', data: { kind: 'artifact', text: 'reproducing…' } }))
   state = reducePanelEvent(state, { ...event(6, 'text_delta', { data: 'reproducing…' }), node_path: ['repair:r1'] })
   state = reducePanelEvent(state, event(7, 'tool_result', { id: 'repair:r1', name: 'repair', status: 'success', content: [] }))
-  const parts = state.messages.find((m) => m.role === 'assistant')!.parts
-  assert.ok(CHAIN_TOOLS.has('repair'))
-  const grouped = groupThinkParts(parts, false)
-  const chain = grouped.find((item) => item.kind === 'think')
-  assert.ok(chain && chain.kind === 'think' && chain.tool.name === 'repair' && chain.steps.length === 1)
+  assert.deepEqual(state.messages, [])
+  assert.equal(state.fixer?.id, 'fixer-r1')
+  assert.deepEqual(state.fixer?.parts.map((part) => [part.kind, part.path, part.kind === 'text' ? part.text : '']), [['text', [], 'reproducing…']])
 
   // Verified artifact waiting for the user: the approval token and the parked native interrupt travel with it.
   const token = 'a'.repeat(64)
@@ -787,7 +781,7 @@ test('tool_repair_investigating / approval / ready reduce into one investigation
   assert.equal(state.repair?.demonstrations.length, 2)
   assert.ok(state.repair?.demonstrations[1])
   assert.equal(state.repair.demonstrations[1].source, 'synthetic')
-  assert.ok(state.messages.find((m) => m.role === 'assistant')!.parts.some((p) => p.kind === 'activity' && p.text.startsWith('Repair ready for your approval · brave_web_search revision r1')))
+  assert.deepEqual(state.messages, [])
 
   // Terminal: applied. The token is gone (nothing left to approve); demonstrations/diff carry over.
   state = reducePanelEvent(state, event(9, 'tool_repair_ready', {
@@ -799,7 +793,7 @@ test('tool_repair_investigating / approval / ready reduce into one investigation
   assert.equal(state.repair?.applied, true)
   assert.equal(state.repair?.approvalToken, undefined)
   assert.equal(state.repair?.demonstrations.length, 2)
-  assert.ok(state.messages.find((m) => m.role === 'assistant')!.parts.some((p) => p.kind === 'activity' && p.text.startsWith('Repair active · brave_web_search revision r1')))
+  assert.deepEqual(state.messages, [])
 
   // A new investigation of another revision starts fresh; a declined outcome is terminal too.
   state = reducePanelEvent(state, event(10, 'tool_repair_investigating', { tool: 'brave_web_search', rev: 'r2', kind: 'library', count: 1 }))
@@ -1082,24 +1076,20 @@ test('Strands citation events and metadata serverToolCalls become one Chain of T
   assert.deepEqual(chain.serverToolCalls, calls)
 })
 
-test('the fixer keeps one card when the event that opened it has rolled off, and its pieces join', () => {
-  const at = (sequence: number, type: string, payload: Record<string, unknown>) =>
-    event(sequence, type, { node_path: ['repair:r1'], ...payload })
-  let state = emptyPanelState('session')
-  state = reducePanelEvent(state, at(1, 'reasoning_delta', { data: 'Reading ' }))
-  state = reducePanelEvent(state, event(2, 'text_delta', { data: 'main answer' }))
-  state = reducePanelEvent(state, at(3, 'reasoning_delta', { data: 'the tool.' }))
-  state = reducePanelEvent(state, at(4, 'tool_input', { id: 'fx-1', name: 'shell', input: { command: 'echo hi' } }))
-  state = reducePanelEvent(state, at(5, 'tool_result', { id: 'fx-1', status: 'success', content: [{ text: 'hi' }] }))
-  state = reducePanelEvent(state, at(6, 'reasoning_delta', { data: 'It works.' }))
-  const items = groupThinkParts(state.messages[0]!.parts, false, new Set(['repair:r1']))
-  assert.deepEqual(items.map((item) => item.kind === 'think' ? `think:${item.tool.name}` : item.part.kind), ['think:repair', 'text'])
-  const card = items[0]
-  assert.ok(card?.kind === 'think')
-  assert.equal(card.tool.finished, false)
-  assert.deepEqual(card.steps.map((step) => step.kind === 'tool' ? `tool:${step.tool.name}` : `${step.kind}:${step.text}`),
-    ['reasoning:Reading the tool.', 'tool:shell', 'reasoning:It works.'])
-  assert.equal(card.steps.at(-1)?.active, true)
+test('the fixer never alters the main run: the main text and reasoning stay whole while it streams', () => {
+  let state = reducePanelEvent(emptyPanelState('session'), event(1, 'run_started', {}))
+  let sequence = 1
+  for (const [main, kind] of [['**Plan**\n\nI will ', 'reasoning_delta'], ['check it.', 'reasoning_delta'], ['- two **bo', 'text_delta'], ['ld**\n', 'text_delta']] as const) {
+    state = reducePanelEvent(state, event(++sequence, kind, { data: main, cycle: 1, model_attempt: 1 }))
+    state = reducePanelEvent(state, { ...event(++sequence, kind, { data: 'fixer ' }), node_path: ['repair:r1'] })
+  }
+  state = reducePanelEvent(state, { ...event(++sequence, 'tool_input', { id: 'fx-1', name: 'shell', input: { command: 'pytest -q' } }), node_path: ['repair:r1'] })
+  assert.deepEqual(state.messages[0]!.parts.map((part) => [part.kind, part.kind === 'tool' ? part.name : part.text]),
+    [['reasoning', '**Plan**\n\nI will check it.'], ['text', '- two **bold**\n']])
+  assert.deepEqual(state.fixer?.parts.map((part) => [part.kind, part.path]), [['reasoning', []], ['text', []], ['tool', []]])
+  const repair = { tool: 'flaky', rev: 'r1', state: 'investigating' as const, demonstrations: [] }
+  assert.equal(fixerSummary(repair, state.fixer), 'Running shell pytest -q')
+  assert.equal(fixerSummary({ ...repair, state: 'approval' }, state.fixer), 'Fix ready, approve it?')
 })
 
 test('plainText shows values as lines, never JSON', () => {
