@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   DOCUMENT_TEMPLATES, TEMPLATE_CATEGORIES, findTemplate, instantiateTemplate, isSkillDocument, searchTemplates,
 } from './document-templates.ts'
+import { normalizeGrid, starterGrid } from './grid.ts'
 import { normalizeWorkflow } from './workflow.ts'
 
 const NOW = new Date(2026, 10, 7, 9, 30) // Saturday 7 Nov 2026, local time
@@ -13,7 +14,7 @@ test('every template has a unique id, a known category and the brief’s set is 
   const idsSeen = DOCUMENT_TEMPLATES.map((template) => template.id)
   assert.equal(new Set(idsSeen).size, idsSeen.length)
   for (const template of DOCUMENT_TEMPLATES) assert.ok(TEMPLATE_CATEGORIES.includes(template.category), template.id)
-  assert.deepEqual(idsSeen, ['blank', 'meeting-notes', 'weekly-status', 'retrospective', 'project-brief', 'okrs', 'prd',
+  assert.deepEqual(idsSeen, ['blank', 'spreadsheet', 'meeting-notes', 'weekly-status', 'retrospective', 'project-brief', 'okrs', 'prd',
     'design-doc', 'adr', 'bug-report', 'research-notes', 'daily-plan', 'reading-notes', 'agent-skill'])
 })
 
@@ -21,7 +22,7 @@ test('templates are real structure built only from blocks the page editor loads'
   // StarterKit (h1–h3, p, lists, blockquote, hr, marks), task lists, tables, code blocks and the workflow block.
   const allowed = new Set(['h2', 'h3', 'p', 'em', 'strong', 'ul', 'ol', 'li', 'blockquote', 'hr', 'pre', 'code',
     'table', 'tbody', 'tr', 'th', 'td', 'workflow-block'])
-  for (const template of DOCUMENT_TEMPLATES.filter((item) => item.id !== 'blank')) {
+  for (const template of DOCUMENT_TEMPLATES.filter((item) => item.id !== 'blank' && item.id !== 'spreadsheet')) {
     const { content } = instantiateTemplate(template, NOW, ids)
     const tags = [...content.matchAll(/<([a-z][a-z0-9-]*)\b/g)].map((match) => {
       assert.ok(match[1])
@@ -35,6 +36,14 @@ test('templates are real structure built only from blocks the page editor loads'
       assert.equal((content.match(new RegExp(`<${tag}[\\s>]`, 'g')) ?? []).length, (content.match(new RegExp(`</${tag}>`, 'g')) ?? []).length, `${template.id} <${tag}>`)
     }
   }
+})
+
+test('a spreadsheet page is one spreadsheet block holding the starter sheet', () => {
+  const { title, content } = instantiateTemplate(findTemplate('spreadsheet')!, NOW, ids)
+  const held = /^<grid-block data-grid="([^"]*)"><\/grid-block>$/.exec(content)?.[1] ?? ''
+  const unescaped: unknown = JSON.parse(held.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'))
+  assert.deepEqual(normalizeGrid(unescaped), starterGrid())
+  assert.equal(title, starterGrid().title)
 })
 
 test('titles carry the date where the page is about a day, week or quarter', () => {
