@@ -1,17 +1,11 @@
-"""Two-tier native Strands byte storage: fast local NVMe hot path + durable Hugging Face Bucket sync.
+"""Native Strands byte storage (Hugging Face Buckets, local files or in-memory) and user-scoped thread sessions.
 
-Hot-path storage uses Strands' native ``LocalFileStorage`` with SQLite FTS5 ``Bm25SearchStrategy``
-(<1 ms reads, writes, and full-text search; zero external network round-trips per turn).
+Long-term memory lives in ``core/memory.py`` and ``core/dreaming.py`` on top of :func:`get_user_session_storage`.
 
-When ``PANEL_STORAGE=huggingface``, ``HuggingFaceSyncedStorage`` (a ``LocalFileStorage`` subclass)
-pairs that local NVMe store with native Hugging Face Buckets via ``HfApi.sync_bucket`` (Xet 64 KB
-chunk-deduplicated delta sync):
-- **Boot**: ``create_bucket(..., private=True, exist_ok=True)`` verifies credentials/bucket at
-  startup, then pulls any newer files from ``hf://buckets/<bucket_id>`` to local disk and indexes
-  them through public ``Bm25SearchStrategy.index()`` (excluding ``.__strands_*`` SQLite index files).
-- **Runtime**: every write/delete hits local disk immediately (<1 ms) and triggers a
-  background ``HfApi.sync_bucket`` push off the hot path, started right away.
-- **Shutdown**: ``flush_panel_storage()`` runs one final synchronous push before process exit.
+With ``PANEL_STORAGE=huggingface`` every read, write, delete and listing goes to the bucket itself
+(``HuggingFaceBucketStorage``), so the server, the phone's agents and every desktop share one live copy.
+Hugging Face mode uses huggingface_hub==1.20.1. Configuration is read from the environment only, on first
+factory use. No dotenv or local Hugging Face credential files are loaded by this module.
 """
 
 from __future__ import annotations
@@ -22,17 +16,16 @@ import hashlib
 import logging
 import os
 import threading
+from collections import OrderedDict
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from tempfile import TemporaryDirectory
+from typing import Any, TypeVar
 
 from strands.storage import InMemoryStorage, LocalFileStorage, Storage
-from strands.storage.local_file_storage import _INTERNAL_PREFIX as STRANDS_INTERNAL_PREFIX
 from strands.storage.search import KeywordSearchStrategy, SearchStrategy
 from strands.storage.search.bm25 import Bm25SearchStrategy
 from strands.storage.storage import (
-    _NAMESPACED,
     StorageSearchResult,
     _NamespacedStorage,
     _normalize_key,
@@ -42,8 +35,7 @@ from strands.types.exceptions import StorageError
 
 logger = logging.getLogger(__name__)
 
-#: Exclude Strands' local internal files (SQLite FTS5 indexes, atomic write temps) when syncing with HF Buckets.
-HF_SYNC_EXCLUDE: list[str] = [f"{STRANDS_INTERNAL_PREFIX}*", f"**/{STRANDS_INTERNAL_PREFIX}*"]
+T = TypeVar("T")
 
 
 def _path(value: str, *, prefix: bool = False) -> str:
@@ -56,202 +48,229 @@ def _path(value: str, *, prefix: bool = False) -> str:
     return normalized
 
 
-class _NotifyingLocalStorage(LocalFileStorage):
-    """Native ``LocalFileStorage`` whose writes/deletes notify a root sync callback.
+async def _run_sync(operation: Callable[[], T]) -> T:
+    """Offload all blocking work, retaining write ownership on cancellation.
 
-    Preserves ``LocalFileStorage`` identity and ``base_dir`` across ``.namespace()`` calls so
-    Strands' ``Bm25SearchStrategy`` SQLite FTS5 indexing works natively at every namespace level.
+    Cancelling to_thread does not stop its worker. Wait until it finishes before
+    propagating cancellation so a memory lock cannot be released mid-upload.
+    """
+    task = asyncio.create_task(asyncio.to_thread(operation))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        if not task.cancelled():
+            task.exception()  # Retrieve any worker failure; cancellation wins.
+        raise
+
+
+#: Default bound of the content-addressed read cache (bytes of cached object data).
+DEFAULT_CACHE_BYTES = 64 * 1024 * 1024
+
+
+class HuggingFaceBucketStorage:
+    """Native ``Storage`` over an HF Bucket, using the public synchronous API.
+
+    Only EntryNotFoundError means a missing object. Authentication failures,
+    missing buckets, generic 404s, transfer errors and local I/O failures surface
+    as StorageError.
+
+    Like ``InMemoryStorage(search_strategy=)``, ``write`` indexes through the
+    ``SearchStrategy`` and ``search`` delegates to it (default
+    ``KeywordSearchStrategy``). Reads are cached by the bucket's content hash
+    (``BucketFile.xet_hash``) as reported by the latest ``list_bucket_tree``: a
+    key whose hash is unchanged is served from memory; our own writes and deletes
+    invalidate immediately, and a foreign writer is seen on the next listing.
     """
 
-    def __init__(
-        self,
-        base_dir: str | Path,
-        *,
-        sandbox: Any = None,
-        search_strategy: SearchStrategy[Any] | None = None,
-        on_mutate: Callable[[], None] | None = None,
-    ) -> None:
-        super().__init__(str(base_dir), sandbox=sandbox, search_strategy=search_strategy)
-        self._on_mutate = on_mutate
-
-    async def write(self, key: str, data: bytes) -> None:
-        await super().write(key, data)
-        if self._on_mutate is not None:
-            self._on_mutate()
-
-    async def delete(self, key: str) -> None:
-        await super().delete(key)
-        if self._on_mutate is not None:
-            self._on_mutate()
-
-    def namespace(self, prefix: str) -> _NotifyingLocalStorage:
-        normalized = _normalize_prefix(prefix).rstrip("/")
-        sub_dir = os.path.join(self._base_dir, *normalized.split("/")) if normalized else self._base_dir
-        scoped = _NotifyingLocalStorage(
-            sub_dir,
-            sandbox=self._sandbox,
-            search_strategy=self._search_strategy,
-            on_mutate=self._on_mutate,
-        )
-        scoped._namespaced = _NAMESPACED  # type: ignore[attr-defined]
-        return scoped
-
-
-class HuggingFaceSyncedStorage(_NotifyingLocalStorage):
-    """Two-tier native storage: ``LocalFileStorage`` + ``Bm25SearchStrategy`` synced to an HF Bucket.
-
-    All reads, writes, deletes, listings, and BM25 searches execute locally in <1 ms. Durable
-    long-term persistence uses ``huggingface_hub.HfApi.sync_bucket`` (Xet chunk-deduplicated):
-    delta-pull at startup, background push after mutations, and final flush on shutdown.
-    """
-
-    def __init__(
-        self,
-        bucket_id: str,
-        local_dir: str | Path,
-        *,
-        token: str | None = None,
-        client: Any = None,
-        search_strategy: SearchStrategy[Any] | None = None,
-    ) -> None:
+    def __init__(self, bucket_id: str, *, token: str | None = None, client: Any = None,
+                 search_strategy: SearchStrategy[Any] | None = None,
+                 cache_bytes: int = DEFAULT_CACHE_BYTES) -> None:
         from huggingface_hub import HfApi
 
         if not bucket_id or len(bucket_id.split("/")) != 2 or any(
             not part.strip() or part in (".", "..") for part in bucket_id.split("/")
         ):
             raise ValueError("HF_BUCKET_ID must be 'namespace/bucket-name'")
+        if cache_bytes < 0:
+            raise ValueError("cache_bytes must be >= 0")
         self.bucket_id = bucket_id
-        self.bucket_uri = f"hf://buckets/{bucket_id}"
-        self.panel_bucket_uri = f"hf://buckets/{bucket_id}/panel"
+        # False prevents HfApi from falling back to cached local credentials.
         self._token: str | bool = token or False
         self._client = client if client is not None else HfApi(token=self._token)
-        self._dirty = False
-        self._sync_thread_lock = threading.Lock()
-        self._sync_task: asyncio.Task[None] | None = None
-        super().__init__(
-            local_dir,
-            search_strategy=search_strategy or Bm25SearchStrategy(),
-            on_mutate=self._schedule_push,
-        )
-        self._panel_dir = os.path.join(self._base_dir, "panel")
+        self._search_strategy: SearchStrategy[Any] = search_strategy or KeywordSearchStrategy()
+        self._cache_bytes = cache_bytes
+        # key -> (xet_hash, data); insertion order is the LRU order.
+        self._cache: OrderedDict[str, tuple[str, bytes]] = OrderedDict()
+        self._cached_bytes = 0
+        # key -> xet_hash from the most recent listing (None when never listed).
+        self._hashes: dict[str, str] | None = None
+        self._cache_lock = threading.Lock()
 
-    def ensure_bucket(self, *, hydrate: bool = True) -> None:
-        """Create the private HF bucket if missing and optionally hydrate local storage via ``sync_bucket``."""
-        Path(self._panel_dir).mkdir(parents=True, exist_ok=True)
+    # --- cache -------------------------------------------------------------------
+
+    def _remember(self, key: str, digest: str, data: bytes) -> None:
+        if self._cache_bytes == 0 or len(data) > self._cache_bytes:
+            return
+        with self._cache_lock:
+            previous = self._cache.pop(key, None)
+            if previous is not None:
+                self._cached_bytes -= len(previous[1])
+            self._cache[key] = (digest, data)
+            self._cached_bytes += len(data)
+            while self._cached_bytes > self._cache_bytes and self._cache:
+                _, (_, evicted) = self._cache.popitem(last=False)
+                self._cached_bytes -= len(evicted)
+
+    def _forget(self, key: str) -> None:
+        with self._cache_lock:
+            previous = self._cache.pop(key, None)
+            if previous is not None:
+                self._cached_bytes -= len(previous[1])
+            if self._hashes is not None:
+                self._hashes.pop(key, None)
+
+    def _cached(self, key: str) -> bytes | None:
+        """The cached bytes when the latest listing still reports the same content hash."""
+        with self._cache_lock:
+            if self._hashes is None or key not in self._cache:
+                return None
+            digest = self._hashes.get(key)
+            cached_digest, data = self._cache[key]
+            if digest is None or digest != cached_digest:
+                self._cache.pop(key)
+                self._cached_bytes -= len(data)
+                return None
+            self._cache.move_to_end(key)
+            return data
+
+    def _record_listing(self, files: builtins.list[Any], prefix: str) -> None:
+        with self._cache_lock:
+            hashes = dict(self._hashes or {})
+            for key in [key for key in hashes if key.startswith(prefix)]:
+                hashes.pop(key)
+            for entry in files:
+                digest = getattr(entry, "xet_hash", None)
+                if digest:
+                    hashes[entry.path] = str(digest)
+            self._hashes = hashes
+
+    def ensure_bucket(self) -> None:
+        """Create the bucket (private) when it does not exist yet; blocking, call once at startup.
+
+        Raises:
+            StorageError: If the bucket cannot be created or inspected.
+        """
         try:
             self._client.create_bucket(self.bucket_id, private=True, exist_ok=True, token=self._token)
         except Exception as error:
             raise StorageError(f"HF Bucket {self.bucket_id!r} is unavailable") from error
-        if hydrate:
-            self.pull_sync()
 
-    def pull_sync(self) -> None:
-        """Delta-pull ``hf://buckets/<bucket_id>/panel`` into local ``panel/`` (non-destructive)."""
-        Path(self._panel_dir).mkdir(parents=True, exist_ok=True)
+    # --- Storage -----------------------------------------------------------------
+
+    async def write(self, key: str, data: bytes) -> None:
+        key = _path(key)
+        payload = bytes(data)
+        self._forget(key)
         try:
-            with self._sync_thread_lock:
-                self._client.sync_bucket(
-                    self.panel_bucket_uri,
-                    self._panel_dir,
-                    delete=False,
-                    exclude=HF_SYNC_EXCLUDE,
-                    quiet=True,
-                    token=self._token,
-                )
+            await _run_sync(lambda: self._client.batch_bucket_files(
+                self.bucket_id, add=[(payload, key)], token=self._token,
+            ))
         except Exception as error:
-            logger.warning("bucket=<%s>, error=<%s> | initial HF bucket pull skipped; using local state",
-                           self.bucket_id, error)
-            return
-        self._warm_bm25_sync()
+            raise StorageError(f"HF Bucket write failed for {key!r}") from error
+        await self._search_strategy.index(self, key, payload)
 
-    def _warm_bm25_sync(self) -> None:
-        """Index pulled markdown files through public ``Bm25SearchStrategy.index()``."""
-        strategy = self._search_strategy
-        if not isinstance(strategy, Bm25SearchStrategy):
-            return
-        root = Path(self._base_dir)
-        entries: list[tuple[Path, str, bytes]] = []
-        for md_file in root.rglob("*.md"):
-            rel_parts = md_file.relative_to(root).parts
-            if any(part.startswith(".") for part in rel_parts):
-                continue
-            try:
-                data = md_file.read_bytes()
-            except OSError:
-                continue
-            for idx, part in enumerate(rel_parts):
-                if part == "memory" and idx + 1 < len(rel_parts):
-                    store_dir = root.joinpath(*rel_parts[: idx + 2])
-                    rel_key = "/".join(rel_parts[idx + 2 :])
-                    if rel_key:
-                        entries.append((store_dir, rel_key, data))
-                    break
-        if not entries:
-            return
+    async def read(self, key: str) -> bytes | None:
+        from huggingface_hub.errors import EntryNotFoundError
 
-        async def _index_all() -> None:
-            for store_dir, rel_key, data in entries:
-                await strategy.index(LocalFileStorage(str(store_dir), search_strategy=strategy), rel_key, data)
+        key = _path(key)
+        cached = self._cached(key)
+        if cached is not None:
+            return cached
+
+        def download() -> tuple[bytes, str | None]:
+            # The API downloads to disk. Keep creation/read/cleanup off-loop too,
+            # use a fresh path, and never turn a missing local download into None.
+            with TemporaryDirectory(prefix="panel-bucket-") as directory:
+                target = Path(directory) / "object"
+                self._client.download_bucket_files(
+                    self.bucket_id, [(key, target)],
+                    raise_on_missing_files=True, token=self._token,
+                )
+                data = target.read_bytes()
+            with self._cache_lock:
+                digest = self._hashes.get(key) if self._hashes is not None else None
+            return data, digest
 
         try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            asyncio.run(_index_all())
-        else:
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                pool.submit(asyncio.run, _index_all()).result()
+            data, digest = await _run_sync(download)
+        except EntryNotFoundError:
+            self._forget(key)
+            return None
+        except Exception as error:
+            raise StorageError(f"HF Bucket read failed for {key!r}") from error
+        if digest:
+            self._remember(key, digest, data)
+        return data
 
-    def push_sync(self) -> None:
-        """Delta-push local ``panel/`` changes to ``hf://buckets/<bucket_id>/panel`` via Xet chunk deduplication."""
-        Path(self._panel_dir).mkdir(parents=True, exist_ok=True)
-        with self._sync_thread_lock:
-            self._dirty = False
-            self._client.sync_bucket(
-                self._panel_dir,
-                self.panel_bucket_uri,
-                delete=False,
-                exclude=HF_SYNC_EXCLUDE,
-                quiet=True,
-                token=self._token,
-            )
+    async def delete(self, key: str) -> None:
+        from huggingface_hub.errors import EntryNotFoundError
 
-    def _schedule_push(self) -> None:
-        self._dirty = True
+        key = _path(key)
+        self._forget(key)
+
+        def delete() -> None:
+            # paths-info omits missing files but fails on missing/inaccessible
+            # buckets. Both obtaining and exhausting this lazy iterator are I/O.
+            entries = builtins.list(self._client.get_bucket_paths_info(
+                self.bucket_id, [key], token=self._token,
+            ))
+            if any(entry.path == key for entry in entries):
+                self._client.batch_bucket_files(self.bucket_id, delete=[key], token=self._token)
+
         try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        if self._sync_task is not None and not self._sync_task.done():
-            return
+            await _run_sync(delete)
+        except EntryNotFoundError:
+            pass
+        except Exception as error:
+            raise StorageError(f"HF Bucket delete failed for {key!r}") from error
 
-        async def _push() -> None:
-            try:
-                while self._dirty:
-                    await asyncio.to_thread(self.push_sync)
-            except asyncio.CancelledError:
-                raise
-            except Exception as error:
-                self._dirty = True
-                logger.warning("bucket=<%s>, error=<%s> | background HF bucket sync failed; will retry",
-                               self.bucket_id, error)
+    async def list(self, query: str = "") -> builtins.list[str]:
+        from huggingface_hub import BucketFile
 
-        self._sync_task = loop.create_task(_push(), name=f"hf-bucket-sync-{self.bucket_id}")
+        prefix = _path(query, prefix=True)
 
-    async def flush_sync(self) -> None:
-        """Let an in-flight push finish, then push any changes still not on the bucket."""
-        task = self._sync_task
-        self._sync_task = None
-        if task is not None and not task.done():
-            await task
-        if self._dirty:
-            try:
-                await asyncio.to_thread(self.push_sync)
-            except Exception as error:
-                logger.warning("bucket=<%s>, error=<%s> | shutdown HF bucket sync failed", self.bucket_id, error)
+        def listing() -> builtins.list[Any]:
+            return [
+                entry for entry in self._client.list_bucket_tree(
+                    self.bucket_id, prefix=prefix or None, recursive=True, token=self._token,
+                )
+                if isinstance(entry, BucketFile) and entry.path.startswith(prefix)
+            ]
+
+        try:
+            files = await _run_sync(listing)
+        except Exception as error:
+            raise StorageError(f"HF Bucket listing failed for prefix {prefix!r}") from error
+        self._record_listing(files, prefix)
+        return sorted({entry.path for entry in files})
+
+    async def search(self, query: str) -> builtins.list[StorageSearchResult]:
+        return await self._search_strategy.search(self, query)
+
+    def namespace(self, prefix: str) -> _ScopedStorage:
+        return _ScopedStorage(self, prefix)
 
 
 class _ScopedStorage(_NamespacedStorage):
-    """Scoped storage wrapper for non-filesystem backends (``InMemoryStorage``)."""
+    """Scoped storage for non-filesystem backends (the bucket, ``InMemoryStorage``): Strands' keyword search over
+    the scope, leaving out hidden files (a page's earlier versions), as ``Bm25SearchStrategy.index`` does."""
 
     _namespaced = None
     _keyword_strategy = KeywordSearchStrategy()
@@ -277,7 +296,8 @@ class _ScopedStorage(_NamespacedStorage):
         strategy = getattr(self._storage, "_search_strategy", None)
         if strategy is not None and getattr(strategy, "requires_host_fs", False):
             return await super().search(query)
-        return await self._keyword_strategy.search(self, query)
+        return [result for result in await self._keyword_strategy.search(self, query)
+                if not result.key.rsplit("/", 1)[-1].startswith(".")]
 
     def namespace(self, prefix: str) -> _ScopedStorage:
         return _ScopedStorage(self._storage, self._prefix + _path(prefix, prefix=True))
@@ -287,22 +307,18 @@ _factory_lock = threading.Lock()
 _storage: Storage | None = None
 
 
-def _default_local_dir(suffix: str = "") -> str:
-    configured = os.environ.get("PANEL_STORAGE_DIR", "").strip()
-    if configured:
-        return configured
-    root = Path.home() / ".ron" / "storage"
-    return str(root / suffix) if suffix else str(root)
-
-
-def get_panel_storage(*, hydrate: bool = True) -> Storage:
+def get_panel_storage() -> Storage:
     """Return the process singleton; environment changes require a restart.
 
-    - ``PANEL_STORAGE=huggingface``: two-tier native ``HuggingFaceSyncedStorage`` (local NVMe
-      ``LocalFileStorage`` + SQLite FTS5 ``Bm25SearchStrategy`` on the hot path, synced via
-      native ``HfApi.sync_bucket`` to ``HF_BUCKET_ID`` for durable long-term memory & storage).
+    - ``PANEL_STORAGE=huggingface``: native ``HuggingFaceBucketStorage`` on ``HF_BUCKET_ID``, live on the bucket, so
+      every process reads what the others wrote and a delete reaches them all. Requires ``HF_TOKEN``; the bucket is
+      ensured here (``main.py`` calls this in the lifespan so misconfiguration fails at boot).
     - ``PANEL_STORAGE=local`` (or ``file``): native ``LocalFileStorage`` + ``Bm25SearchStrategy``.
     - ``PANEL_STORAGE=memory``: native ``InMemoryStorage`` (unit tests).
+
+    Raises:
+        ValueError: On an unknown mode, a malformed bucket id or a missing token.
+        StorageError: When the bucket cannot be created or reached.
     """
     global _storage
     with _factory_lock:
@@ -311,39 +327,23 @@ def get_panel_storage(*, hydrate: bool = True) -> Storage:
             if mode == "memory":
                 _storage = InMemoryStorage()
             elif mode in ("local", "file"):
-                _storage = LocalFileStorage(_default_local_dir(), search_strategy=Bm25SearchStrategy())
+                base_dir = os.environ.get("PANEL_STORAGE_DIR", "").strip() or str(Path.home() / ".ron" / "storage")
+                _storage = LocalFileStorage(base_dir, search_strategy=Bm25SearchStrategy())
             elif mode == "huggingface":
                 token = os.environ.get("HF_TOKEN", "").strip()
                 if not token:
                     raise ValueError("PANEL_STORAGE=huggingface requires HF_TOKEN")
-                bucket_id = os.environ.get("HF_BUCKET_ID", "")
-                local_dir = _default_local_dir(f"hf-{hashlib.sha256(bucket_id.encode()).hexdigest()[:12]}")
-                synced = HuggingFaceSyncedStorage(bucket_id, local_dir, token=token)
-                synced.ensure_bucket(hydrate=hydrate)
-                _storage = synced
+                hf_storage = HuggingFaceBucketStorage(os.environ.get("HF_BUCKET_ID", ""), token=token)
+                hf_storage.ensure_bucket()
+                _storage = hf_storage
             else:
                 raise ValueError("PANEL_STORAGE must be 'memory', 'local', or 'huggingface'")
         return _storage
 
 
-def start_background_hydration() -> asyncio.Task[None] | None:
-    """Pull remote HF bucket ``panel/*`` files in the background so server boot never blocks."""
-    storage = _storage
-    if not isinstance(storage, HuggingFaceSyncedStorage):
-        return None
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return None
-    return loop.create_task(asyncio.to_thread(storage.pull_sync), name="hf-bucket-hydrate")
-
-
 async def flush_panel_storage() -> None:
-    """Flush any pending two-tier HF Bucket sync and close local BM25 connections on shutdown."""
-    storage = _storage
-    if isinstance(storage, HuggingFaceSyncedStorage):
-        await storage.flush_sync()
-    strategy = getattr(storage, "_search_strategy", None)
+    """Close the local BM25 index on shutdown (``PANEL_STORAGE=local``); bucket writes are already on the bucket."""
+    strategy = getattr(_storage, "_search_strategy", None)
     if isinstance(strategy, Bm25SearchStrategy):
         try:
             await strategy.close()
@@ -360,14 +360,6 @@ def _user_scope(user_id: str) -> str:
 def get_scoped_storage(scope: str) -> Storage:
     """Return a root ``Storage`` isolated under ``scope`` without marking ``_NAMESPACED``."""
     root = get_panel_storage()
-    if isinstance(root, _NotifyingLocalStorage):
-        scoped_dir = os.path.join(root.base_dir, *scope.split("/"))
-        return _NotifyingLocalStorage(
-            scoped_dir,
-            sandbox=root._sandbox,
-            search_strategy=root._search_strategy,
-            on_mutate=root._on_mutate,
-        )
     if isinstance(root, LocalFileStorage):
         scoped_dir = os.path.join(root.base_dir, *scope.split("/"))
         return LocalFileStorage(
@@ -381,10 +373,9 @@ def get_scoped_storage(scope: str) -> Storage:
 def get_user_session_storage(user_id: str) -> Storage:
     """Return a user-isolated ``Storage`` for sessions, memory stores, and context offloading.
 
-    When the root storage is a native ``LocalFileStorage`` (including ``HuggingFaceSyncedStorage``),
-    constructs a fresh user-rooted ``LocalFileStorage`` / ``_NotifyingLocalStorage`` sharing the
-    same ``Bm25SearchStrategy`` so ``FileMemoryStore``, ``SnapshotSessionManager``, and
-    ``ContextOffloader`` can each take their own native ``.namespace()`` subdirectory.
+    On a native ``LocalFileStorage`` root, a user-rooted ``LocalFileStorage`` sharing its ``Bm25SearchStrategy``;
+    otherwise (the bucket, in-memory) a ``_ScopedStorage``. Either way ``FileMemoryStore``,
+    ``SnapshotSessionManager`` and ``ContextOffloader`` each take their own native ``.namespace()``.
     """
     return get_scoped_storage(_user_scope(user_id))
 

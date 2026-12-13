@@ -291,10 +291,11 @@ into an AI Elements `ChainOfThought` block ("Memory" / "Task" / "Recalled";
 * `PANEL_STORAGE=huggingface` is the production authority: it **requires** `HF_TOKEN`
   and `HF_BUCKET_ID=namespace/bucket-name`, creates the private bucket on first use
   (`HfApi.create_bucket(exist_ok=True)`), and never falls back to memory; `main.py` warms
-  it in the lifespan so misconfiguration fails at boot. `HuggingFaceSyncedStorage` pairs
-  Strands' native `LocalFileStorage` + SQLite FTS5 `Bm25SearchStrategy` on the hot path
-  (<1 ms local reads/writes/search) with durable `HfApi.sync_bucket` delta sync (initial
-  pull at startup, background push right after each change, final flush at shutdown).
+  it in the lifespan so misconfiguration fails at boot. `HuggingFaceBucketStorage`
+  implements the native `Storage` Protocol live on the bucket (every read, write, delete and
+  listing, so the server, the phone's agents and every desktop share one copy) with a pluggable
+  `search_strategy` (default `KeywordSearchStrategy`) and a bounded read cache keyed by the
+  bucket's `xet_hash` from the latest listing (own writes and deletes invalidate immediately).
   Restart after changing storage environment settings.
 * Session snapshots, runtime journals and cross-session memory are user-scoped.
 * Memory search is keyword-based over the scoped namespace, not vector search.
