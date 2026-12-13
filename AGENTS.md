@@ -47,7 +47,7 @@ agent/                  Python backend and agent stack
       tool_observation.py  Provenance, redaction, trace_attributes, and evals exporter helpers for tool_repair (native Strands ToolExecutor owns telemetry/metrics)
       harness_agents.py Specialist agents: create_harness from the harness portable config, Supabase harness_agents, A2A at /a2a/agents/<id>
       tool_repair.py    CAT-50/51: per-user tool fixer (trigger hook, harness child in a DockerSandbox, user-scoped revisions, activate/rollback)
-      panel_storage.py  Two-tier native storage: LocalFileStorage + Bm25SearchStrategy on the hot path, HfApi.sync_bucket durable sync for PANEL_STORAGE=huggingface, journal + long-term stores, memory config
+      panel_storage.py  HuggingFace Buckets storage, live and shared by every process (SearchStrategy, xet-hash cache, ensure_bucket), journal + long-term stores, memory config
       provider_clients.py  Lifespan-owned HTTP/2 shared_http_client, Supabase and MCP clients + async startup metadata warm-up (model SDK clients are not pooled)
       context_windows.py   each model's real context window from startup-warmed provider metadata (cached_context_window in build_model)
       panel_a2a.py      Native Strands A2A server/client (mounted by default at PANEL_A2A_URL)
@@ -133,7 +133,7 @@ tools, Squad, spreadsheets, Build, voice, providers and the browser.
   - `test_panel_tools.py` — tool catalog, vendored imports, MCP management.
   - `test_panel_composition.py` / `test_panel_api.py` / `test_panel_end_to_end.py` — composition root and HTTP→Strands→SSE integration, fully offline.
   - `test_panel_browser.py` — browser targets, `BrowserAvailabilityHook`, `mcp.json` parity.
-  - `test_panel_storage.py` / `test_memory.py` / `test_tool_observation.py` / `test_tool_repair.py` — two-tier local+HF storage (`LocalFileStorage` + `Bm25SearchStrategy` + `HfApi.sync_bucket`), native memory stores, facts extraction on a scripted `aux_model`, tasks-free injection, the `/memory` API, lazy failure-only provenance/redaction + native `event_loop_metrics`, per-user tool repair (`agent/tests/evals/` is the on-demand paid eval).
+  - `test_panel_storage.py` / `test_memory.py` / `test_tool_observation.py` / `test_tool_repair.py` — HF bucket storage (live reads/writes, xet-hash cache) and local `LocalFileStorage` + `Bm25SearchStrategy`, native memory stores, facts extraction on a scripted `aux_model`, tasks-free injection, the `/memory` API, lazy failure-only provenance/redaction + native `event_loop_metrics`, per-user tool repair (`agent/tests/evals/` is the on-demand paid eval).
   - `test_panel_prompt.py` — per-browser system-prompt composition.
   - `test_discover.py` — Brave-backed Discover feed: normalizers, per-section error isolation, rate limiter, plan-entitlement mapping, HTTP surface (`httpx.MockTransport`, no network).
   - `test_search.py` — browser search fan-out: level→preset request builders (model override, shopping frozen config + domain filter), Agent API SSE parser, endpoint fan-out and per-source error isolation, key non-leakage.

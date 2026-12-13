@@ -28,8 +28,8 @@ Layout, under the user's storage scope (``panel/users/<sha256(user_id)>/``):
 
 ren's API is the one dreamer (:func:`run_dreams`): a dream runs once a user has journaled nothing for
 ``RON_MEMORY_IDLE_SECONDS`` and no earlier dream waits for review. Any process that journals marks the user under
-``panel/dreams-pending/``. The brain is searched locally via Strands' native ``FileMemoryStore`` + ``Bm25SearchStrategy``
-(SQLite FTS5, zero external embedding calls on the hot path).
+``panel/dreams-pending/``. The brain lives on the one shared storage (the bucket in production) and is searched with
+Strands' native ``FileMemoryStore`` and its storage's search strategy.
 """
 
 from __future__ import annotations
@@ -272,7 +272,7 @@ def folder(agent: str) -> str:
 
 
 def _brain(user_id: str) -> Storage:
-    """Native storage namespace for the user's brain (``LocalFileStorage`` + ``Bm25SearchStrategy`` in production)."""
+    """Native storage namespace for the user's brain (on the shared bucket in production)."""
     return get_user_session_storage(user_id).namespace("memory/brain")
 
 
