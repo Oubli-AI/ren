@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from agent.api.core.failure_note import describe
 from agent.api.endpoints import bidi
 
 
@@ -48,3 +49,5 @@ def test_a_failed_live_run_continues_on_a_fresh_agent_with_the_conversation(monk
     # No thread, so nothing was saved: the fresh agent gets the failed one's conversation as messages.
     assert built[1][1]["messages"] == [{"role": "user", "content": [{"text": "hello"}]}]
     assert built[1][0].messages[-1] == {"role": "user", "content": [{"text": "hello"}]}
+    # A BidiAgent takes no plugins: the fresh one reads why the last one stopped in its system prompt.
+    assert built[1][1]["context"].endswith(describe(RuntimeError("Live provider error")))

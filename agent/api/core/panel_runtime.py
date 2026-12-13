@@ -89,6 +89,7 @@ from strands.vended_plugins.context_injector import ContextInjector, InjectionCo
 
 from strands.session import SnapshotSessionManager
 
+from .failure_note import FailureNote
 from .panel_storage import get_user_session_storage, thread_agent_id
 from .panel_tools import serializable_event
 from .user_steering import FIXER_NAME, ROOT, SUBAGENT, Steer, UserSteering, node_changes
@@ -213,6 +214,8 @@ class SessionRun:
         # Delivers each steering message to the agent it names (the root or a running child) at that agent's next
         # model call; one instance for the session, so it outlives a respawned agent.
         self._user_steering = UserSteering(self._steering_delivered)
+        # Tells each fresh instance why the one before it stopped; one instance for the session, like steering.
+        self._failure_note = FailureNote()
         self.recovery_required = False
         self._history: deque[dict[str, Any]] = deque()
         self._encoded_history: deque[str] = deque()
@@ -268,9 +271,10 @@ class SessionRun:
         return {
             "agent_id": self.agent_id,
             "session_manager": self.session_manager,
-            # Native ephemeral per-call context (browser context and the recovery note), on every
-            # model call of the tool loop, like strands_harness's Todos injector.
-            "plugins": [ContextInjector(self._render_context, trigger="userTurn", name=REQUEST_CONTEXT_INJECTOR)],
+            # Native per-call context: the browser context on each user turn, and why the last instance stopped on a
+            # fresh instance's first model call.
+            "plugins": [ContextInjector(self._render_context, trigger="userTurn", name=REQUEST_CONTEXT_INJECTOR),
+                        self._failure_note],
             "interventions": [self._user_steering],
             "hooks": [self],
             "callback_handler": self._callback,
@@ -981,6 +985,7 @@ class SessionRun:
             await self._respawn(*recovery)
             if self._answered():
                 return None
+            self._failure_note.arm(recovery[1], self.agent)
         return await self._stream(self._run_input)
 
     async def _execute(self, restart: bool = False) -> None:

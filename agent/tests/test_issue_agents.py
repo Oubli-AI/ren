@@ -11,6 +11,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 
 from agent.api.core import issue_agents
+from agent.api.core.failure_note import describe
 from agent.api.core.issue_agent_storage import IssueAgentStorage
 from agent.api.core.issue_agents import IssueAgentRuntime, issue_tools
 from agent.api.core.projects import ProjectIdentity, project_identity
@@ -246,6 +247,7 @@ def test_a_model_failure_respawns_the_task_agent_on_the_same_session(monkeypatch
         # The fresh agent restored the failed turn from the session; A2A needs a message to start its turn.
         sent = json.dumps(models[1].calls[0]['messages'])
         assert sent.count('finish the task') == 1 and 'Continue where you stopped.' in sent
+        assert json.dumps(describe(RuntimeError('503 Service Unavailable')))[1:-1] in sent
         await runtime.shutdown()
 
     asyncio.run(scenario())

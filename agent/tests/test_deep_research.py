@@ -26,13 +26,14 @@ from strands.multiagent import Status
 from strands.multiagent.base import MultiAgentResult, NodeResult
 from strands.session import SnapshotSessionManager
 from strands.storage import InMemoryStorage
-from strands.types.exceptions import StorageError
+from strands.types.exceptions import EventLoopException, StorageError
 from strands.types.streaming import StreamEvent
 from strands.vended_plugins.todos import Todos
 
 from agent.api.core import config as app_config
 from agent.api.core import deep_research, panel_storage
 from agent.api.core.deep_research_tools import deep_research_tools
+from agent.api.core.failure_note import describe
 from agent.api.endpoints import deep_research as deep_research_endpoints
 
 #: The two agents the scripted lead's graph starts, the first running before the second.
@@ -224,8 +225,8 @@ async def test_a_build_outcome_needs_the_computer_a_mobile_app_an_account_and_th
         listeners.append(kwargs["on_application"])
         return build(**kwargs)
 
-    async def hold(run: Any, lead: Agent, task: str, respawn: Any) -> None:
-        del run, lead, task, respawn
+    async def hold(run: Any, lead: Agent, task: str, respawn: Any, note: Any) -> None:
+        del run, lead, task, respawn, note
 
     monkeypatch.setattr(deep_research, "build_squad_agent", capture)
     monkeypatch.setattr(deep_research, "_execute", hold)
@@ -280,6 +281,8 @@ async def test_a_model_failure_respawns_the_lead_on_the_same_session(
     # The graph ran once: the fresh lead restored it from the session and went on from there.
     assert model.nodes == ["researcher", "writer"]
     assert any("toolResult" in block for message in leads[1].messages for block in message["content"])
+    # The fresh lead was told why the last one stopped.
+    assert describe(EventLoopException(RuntimeError("503 Service Unavailable"))) in json.dumps(leads[1].messages)
 
 
 @pytest.mark.asyncio
