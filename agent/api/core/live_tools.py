@@ -26,7 +26,7 @@ import importlib
 import json
 import os
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -180,6 +180,7 @@ def create_live_agent(
     session_id: str | None = None,
     context: str = "",
     messages: Messages | None = None,
+    extra_tools: Sequence[Any] = (),
 ) -> tuple[BidiAgent, str]:
     """``BidiAgent(tools=[browser MCPClient, *tools])``; the registry owns the client's lifecycle.
 
@@ -193,7 +194,8 @@ def create_live_agent(
     The renderer's capability for ``/music/*`` is ``agent.live_id``, a fresh random per-socket id (the
     ``agent_id`` is now shared across the user's agents, so it can no longer key a socket). ``emit`` is
     the renderer socket sender; when given, the Live Music tools stream ``music_*`` frames through it and
-    ``bidi.py`` closes the Lyria session with ``close_live_music`` after ``run``.
+    ``bidi.py`` closes the Lyria session with ``close_live_music`` after ``run``. ``extra_tools`` are the
+    scope's own tools (an issue's, from ``bidi._issue_scope``).
     """
     from strands.session import SnapshotSessionManager
 
@@ -235,7 +237,7 @@ def create_live_agent(
         session_kwargs["hooks"] = hooks
     system_prompt = live_system_prompt(browser) + music_addendum + (f"\n\n{context}" if context else "")
     try:
-        agent = BidiAgent(model=model, tools=[client, *tools, *music_tools], messages=messages,
+        agent = BidiAgent(model=model, tools=[client, *tools, *music_tools, *extra_tools], messages=messages,
                           system_prompt=system_prompt, **session_kwargs)
         # The thread's restored snapshot carries the last writer's prompt (BidiAgent.load_snapshot); Live keeps its own.
         agent.system_prompt = system_prompt
