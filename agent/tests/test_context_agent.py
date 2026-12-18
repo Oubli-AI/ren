@@ -320,7 +320,7 @@ def test_a_pending_dream_shows_before_and_after_and_reaches_memory_only_when_app
         "memory/brain/panel/travel.md": {"before": None, "after": "# Travel\nThe user flies from SLC."},
         "memory/brain/panel/old.md": {"before": "# Old", "after": None}}}).encode()))
     dream = client.get("/context/dream", params={"user_id": "u1"}).json()["dream"]
-    assert dream == {"version": version, "topics": [
+    assert dream == {"version": version, "checkup": False, "topics": [
         {"key": "memory/brain/panel/travel.md", "text": "# Travel\nThe user flies from SLC.", "before": None},
         {"key": "memory/brain/panel/old.md", "text": None, "before": "# Old"}]}
     assert asyncio.run(storage.read("memory/brain/panel/travel.md")) is None  # nothing reaches memory before review

@@ -254,8 +254,8 @@ test('phoneTurn names the apps, what Ren did, the calls and texts, and the graph
 
 test('a dream notice names each topic by its heading and the agent whose folder it is in, and sends the checklist', async () => {
   assert.equal(dreamTime('20261117T201500123456'), '2026-11-17T20:15:00Z')
-  assert.deepEqual(dreamTopicLabel({ key: 'memory/brain/panel/travel.md', text: '# Travel plans\nFlies from SLC.' }), { title: 'Travel plans', agent: 'panel' })
-  assert.deepEqual(dreamTopicLabel({ key: 'memory/brain/search-page/old-flights.md', text: null }), { title: 'old flights', agent: 'search-page' })
+  assert.deepEqual(dreamTopicLabel({ key: 'memory/brain/panel/travel.md', text: '# Travel plans\nFlies from SLC.', before: null }), { title: 'Travel plans', agent: 'panel' })
+  assert.deepEqual(dreamTopicLabel({ key: 'memory/brain/search-page/old-flights.md', text: null, before: '# Old flights' }), { title: 'old flights', agent: 'search-page' })
   const sent: { url: string; body: string }[] = []
   const fetcher = (async (url: string, init?: RequestInit) => {
     sent.push({ url, body: String(init?.body ?? '') })

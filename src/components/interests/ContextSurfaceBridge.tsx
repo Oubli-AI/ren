@@ -61,6 +61,7 @@ export type ContextSurfaceRelayedAction =
   | { type: 'context:run-now'; agent: SpecialistAgent }
   | { type: 'context:mark-run-seen'; runId: string }
   | { type: 'context:set-reviewing-dream'; reviewing: boolean }
+  | { type: 'context:hide-dream' }
   | { type: 'context:review-dream'; topics: TopicReview[] }
   | { type: 'context:ask'; question: string }
   | { type: 'context:cancel' }
@@ -92,10 +93,7 @@ function buildSnapshot() {
     contextAgent.replyDrafts.length > 0 ||
     runNotifications(contextAgent.runs).length > 0 ||
     Boolean(contextAgent.dream)
-  const noticeWide =
-    contextAgent.replyDrafts.length === 0 &&
-    runNotifications(contextAgent.runs).length === 0 &&
-    Boolean(contextAgent.dream && contextAgent.reviewingDream)
+  const noticeWide = Boolean(contextAgent.dream && contextAgent.reviewingDream)
   const hasLabels = interests.nodes.length > 0
 
   return {
@@ -349,6 +347,10 @@ export function ContextSurfaceBridge() {
               return
             case 'context:set-reviewing-dream':
               context.setReviewingDream(action.reviewing)
+              reply(requestId, true)
+              return
+            case 'context:hide-dream':
+              context.hideDream()
               reply(requestId, true)
               return
             case 'context:review-dream':
