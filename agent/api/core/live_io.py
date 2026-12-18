@@ -69,8 +69,10 @@ def context_text(context: dict[str, Any] | None) -> str:
 class LiveSocketInput:
     """Renderer socket: text, audio and screen frames go to the model; control frames stay here."""
 
-    def __init__(self, websocket: WebSocket, pending: list[dict[str, Any]] | None = None) -> None:
+    def __init__(self, websocket: WebSocket, pending: list[dict[str, Any]] | None = None, *, video: bool = False) -> None:
         self._websocket = websocket
+        # Duplex takes continuous 1 FPS video (https://aistudio.google.com/docs/live-api/duplex): every frame goes on.
+        self._video = video
         self._pending = list(pending or [])
         self._agent: Any = None
         self._frame: ImageBlock | None = None  # newest screen/camera frame
@@ -133,6 +135,8 @@ class LiveSocketInput:
             video = (frame.get("realtime_input") or {}).get("video")
             if video:
                 self._frame = jpeg(video["source"]["bytes"])
+                if self._video:
+                    return self._frame
                 if self._sharing_started:
                     self._sharing_started = False
                     return self._frame

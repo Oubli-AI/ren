@@ -1,7 +1,7 @@
-"""Panel Live: the documented ``strands.bidi.BidiAgent`` on ``GoogleGeminiLiveModel``.
+"""Panel Live: the documented ``strands.bidi.BidiAgent`` on Gemini Live 1 or Gemini Live 1 Duplex.
 
-https://strandsagents.com/docs/user-guide/sdk/bidi/models/google/ : the model is built with
-``model_id``, ``voice`` and ``client_args``, nothing else. The tool set is ``core.live_tools``: the
+Both run on Google's Live Interactions API through ``core.live_interactions`` (a Strands ``BidiModel``; Duplex is
+served only there), built with ``model_id``, ``voice``, ``client_args`` and ``params``. The tool set is ``core.live_tools``: the
 text agent's tools minus those ``BidiAgent`` cannot run or Gemini Live cannot declare. The browser is
 the Electron MCP server (``electron-playwright-mcp``) for the selected target, a native ``MCPClient``
 passed in ``tools``.
@@ -15,11 +15,11 @@ import logging
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
-from strands.bidi.models.google import GoogleGeminiLiveModel
 
 from agent.api.core import config
 from agent.api.core.dreaming import index_block
 from agent.api.core.failure_note import describe
+from agent.api.core.live_interactions import DUPLEX, GeminiLiveInteractionsModel
 from agent.api.core.live_io import LiveSocketInput, WebSocketOutput, context_text, local_origin
 from agent.api.core.live_takeover import pending_work, start_takeover
 from agent.api.core.live_tools import close_live_music, create_live_agent, live_id_of
@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-MODELS = ("gemini-live-1",)
+MODELS = ("gemini-live-1", DUPLEX)
 DEFAULT_MODEL = MODELS[0]
 VOICES = ("Puck", "Charon", "Kore", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr")
 
@@ -38,13 +38,12 @@ async def live_settings() -> dict:
     return {"models": list(MODELS), "voices": list(VOICES), "efforts": []}
 
 
-# Gemini Live 1 thinks at its highest level; its tools default to NON_BLOCKING, which thinking requires
-# (https://aistudio.google.com/docs/live-api/tools).
-THINKING = {"thinking_config": {"thinking_level": "HIGH"}}
+# Both models think at their highest level, "high" (https://aistudio.google.com/docs/live-api/live-interactions).
+THINKING = {"generation_config": {"thinking_level": "high"}}
 
 
-def live_model(model: str, voice: str) -> GoogleGeminiLiveModel:
-    return GoogleGeminiLiveModel(
+def live_model(model: str, voice: str) -> GeminiLiveInteractionsModel:
+    return GeminiLiveInteractionsModel(
         model_id=model, voice=voice, client_args={"api_key": config.GEMINI_API_KEY}, params=THINKING
     )
 
@@ -167,7 +166,7 @@ async def bidi(
         while True:
             try:
                 await agent.run(
-                    inputs=[LiveSocketInput(websocket, pending)],
+                    inputs=[LiveSocketInput(websocket, pending, video=model == DUPLEX)],
                     outputs=[WebSocketOutput(websocket)],
                 )
                 break

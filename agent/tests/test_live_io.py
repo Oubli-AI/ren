@@ -101,3 +101,16 @@ async def test_context_frame_is_a_text_turn():
         {"type": "context", "context": {"page_url": "https://example.com"}})})
     value = await LiveSocketInput(socket)()
     assert isinstance(value, TextBlock) and "page_url: https://example.com" in value.text
+
+
+@pytest.mark.asyncio
+async def test_duplex_gets_every_frame():
+    """Duplex takes continuous 1 FPS video, so every frame goes on, not only the first."""
+    frames = [b"\xff\xd8one\xff\xd9", b"\xff\xd8two\xff\xd9"]
+    socket, _ = await socket_with(*[
+        {"type": "websocket.receive", "text": json.dumps(
+            {"realtime_input": {"video": {"format": "jpeg", "source": {"bytes": base64.b64encode(data).decode()}}}})}
+        for data in frames
+    ])
+    stream = LiveSocketInput(socket, video=True)
+    assert [await stream(), await stream()] == [ImageBlock(format="jpeg", source={"bytes": data}) for data in frames]
