@@ -3,7 +3,6 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
-import { homedir } from 'node:os'
 import { extname, join, normalize, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
@@ -14,6 +13,7 @@ import {
   type AutomationTab,
 } from 'electron-playwright-mcp'
 import { CURSOR_SVG, CURSOR_TIP } from '../src/lib/agent-cursor'
+import { normalizeApiBaseUrl } from '../src/lib/api-origin'
 import { internalTitleForUrl } from '../src/lib/internal-routes'
 import {
   SINGLE_SPLIT_STATE,
@@ -1328,12 +1328,18 @@ async function createWindow() {
     callback(true)
   })
 
+  // 0) Requests to Ren on the server (its API, WebSockets and Build's preview frames) carry the hub's token, which
+  //    Caddy checks there; Electron's webRequest covers every one of them, the page code included.
   // 1) Ensure embedded YouTube iframes inside the reader (`ron://read`) always send a valid HTTPS
   //    Referer even when the packaged app loads from `file://` (avoids YouTube player Error 153).
   // 2) Rewrite Sec-Fetch-Dest for subFrames so sites that block `Sec-Fetch-Dest: iframe` render in Embed Tabs.
   win.webContents.session.webRequest.onBeforeSendHeaders(
     { urls: ['*://*/*'] },
     (details, callback) => {
+      if (renServerToken && details.url.startsWith(`${REN_SERVER}/`)) {
+        callback({ requestHeaders: { ...details.requestHeaders, 'X-Ren-Token': renServerToken } })
+        return
+      }
       const isYouTubeEmbed = details.url.startsWith('https://www.youtube.com/embed/') ||
         details.url.startsWith('https://www.youtube-nocookie.com/embed/')
       if (!isYouTubeEmbed && details.resourceType !== 'subFrame') {
@@ -1703,13 +1709,16 @@ function serveRenderer(): Promise<string> {
   })
 }
 
-// Ren.app starts ren's backend from the checkout it was built from (`renRepo`, electron-builder's extraMetadata) when
-// nothing answers on its port, as `npm run electron:dev` does; a backend Ren.app started stops with it and restarts on
-// unexpected exit (e.g. launching at login before Wi-Fi/DNS is ready).
-const BACKEND_PORT = 8765
-const BACKEND_RESTART_DELAY_MS = 2000
-let backend: ChildProcess | null = null
-let backendRestartTimer: NodeJS.Timeout | null = null
+// Ren runs on the server (VITE_API_BASE_URL). Ren.app starts only ren desktop's link to Ren's hub from the checkout it
+// was built from (`renRepo`, electron-builder's extraMetadata): `agent/desktop_link.py` serves this window's browser
+// tabs to the server's Ren over FastMCP, the way the phone attaches, and runs no agent, shell or file tool. The link
+// stops with Ren.app and starts again on unexpected exit (e.g. launching at login before Wi-Fi/DNS is ready).
+const LINK_RESTART_DELAY_MS = 2000
+/** Ren's API: the server's origin in a built app, the address the renderer was built with. */
+const REN_SERVER = normalizeApiBaseUrl(import.meta.env.VITE_API_BASE_URL)
+let renServerToken: string | null = null
+let desktopLink: ChildProcess | null = null
+let linkRestartTimer: NodeJS.Timeout | null = null
 let appQuitting = false
 
 function builtFrom(): string | null {
@@ -1718,72 +1727,43 @@ function builtFrom(): string | null {
     ? meta.renRepo : null
 }
 
-function backendPathEnv(): string {
-  const extra = ['/opt/homebrew/bin', '/usr/local/bin', join(homedir(), '.local', 'bin'), '/usr/local/sbin']
-  const current = (process.env['PATH'] ?? '').split(':').filter(Boolean)
-  return [...extra.filter((dir) => !current.includes(dir)), ...current].join(':')
+/** The hub's token from the checkout's `.env`; the server's Ren takes it as `X-Ren-Token`. */
+function renToken(repo: string): string | null {
+  const env = join(repo, '.env')
+  const match = existsSync(env) ? /^REN_HUB_TOKEN=(.*)$/m.exec(readFileSync(env, 'utf8')) : null
+  const token = match?.[1]?.trim().replace(/^(['"])(.*)\1$/, '$2')
+  return token ? token : null
 }
 
-function isBackendHealthy(): Promise<boolean> {
-  return fetch(`http://127.0.0.1:${BACKEND_PORT}/health`).then((response) => response.ok, () => false)
-}
-
-function waitForBackendReady(child: ChildProcess): Promise<void> {
-  return new Promise((resolve) => {
-    let settled = false
-    const finish = () => {
-      if (settled) return
-      settled = true
-      clearInterval(poll)
-      child.removeListener('exit', finish)
-      resolve()
-    }
-    child.once('exit', finish)
-    const check = () => {
-      if (settled || child.exitCode !== null || child.signalCode !== null) {
-        finish()
-        return
-      }
-      void isBackendHealthy().then((ok) => { if (ok) finish() })
-    }
-    const poll = setInterval(check, 250)
-    check()
-  })
-}
-
-async function startBackend(waitForReady = true): Promise<void> {
-  if (appQuitting || backend) return
-  const answering = await isBackendHealthy()
-  const repo = builtFrom()
-  if (answering || !repo) return
+function startDesktopLink(repo: string): void {
+  if (appQuitting || desktopLink) return
   const logsDir = app.getPath('logs')
   mkdirSync(logsDir, { recursive: true })
-  const log = openSync(join(logsDir, 'backend.log'), 'a')
-  const child = spawn('/bin/bash', ['deploy/local/dev-backend.sh'], {
+  const log = openSync(join(logsDir, 'desktop-link.log'), 'a')
+  const child = spawn(join(repo, 'venv', 'bin', 'python'), ['-m', 'agent.desktop_link'], {
     cwd: repo,
-    env: { ...process.env, PATH: backendPathEnv(), API_HOST: '127.0.0.1', API_PORT: String(BACKEND_PORT) },
+    env: process.env,
     stdio: ['ignore', log, log],
   })
   closeSync(log)
-  backend = child
+  desktopLink = child
   child.once('exit', () => {
-    if (backend === child) backend = null
-    if (appQuitting || backendRestartTimer) return
-    backendRestartTimer = setTimeout(() => {
-      backendRestartTimer = null
-      void startBackend(false)
-    }, BACKEND_RESTART_DELAY_MS)
+    if (desktopLink === child) desktopLink = null
+    if (appQuitting || linkRestartTimer) return
+    linkRestartTimer = setTimeout(() => {
+      linkRestartTimer = null
+      startDesktopLink(repo)
+    }, LINK_RESTART_DELAY_MS)
   })
-  if (waitForReady) await waitForBackendReady(child)
 }
 
 app.on('will-quit', () => {
   appQuitting = true
-  if (backendRestartTimer) {
-    clearTimeout(backendRestartTimer)
-    backendRestartTimer = null
+  if (linkRestartTimer) {
+    clearTimeout(linkRestartTimer)
+    linkRestartTimer = null
   }
-  backend?.kill()
+  desktopLink?.kill()
   oauthServer?.close()
   oauthServer = null
 })
@@ -1866,7 +1846,11 @@ app.whenReady().then(async () => {
   if (!singleInstance) return
   if (app.isPackaged) {
     process.env['ELECTRON_RENDERER_URL'] = await serveRenderer()
-    await startBackend()
+    const repo = builtFrom()
+    if (repo) {
+      renServerToken = renToken(repo)
+      startDesktopLink(repo)
+    }
   }
   void ensureMcpAppSandbox().catch((err) => console.error('MCP App sandbox startup error:', err))
   setDockIcon()
@@ -1996,7 +1980,8 @@ const agentBrowserTabs: AgentBrowserTabs = {
   close: (id) => tabsManager.close(id),
   navigate: (id, url) => { tabsManager.navigateTab(id, url, true) },
   keep: async (name, markdown) => {
-    const answer = await fetch(`http://127.0.0.1:${BACKEND_PORT}/pages/${name}`, markdown === null ? { method: 'DELETE' } : { method: 'PUT', body: markdown })
+    const headers = renServerToken ? { 'X-Ren-Token': renServerToken } : undefined
+    const answer = await fetch(`${REN_SERVER}/pages/${name}`, markdown === null ? { method: 'DELETE', headers } : { method: 'PUT', body: markdown, headers })
     if (!answer.ok) throw new Error(`The server didn't take the page (HTTP ${answer.status}).`)
   },
   back: () => tabsManager.goBackActive(),

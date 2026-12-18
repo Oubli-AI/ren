@@ -50,7 +50,7 @@ from websockets.typing import Subprotocol
 
 from strands.tools.mcp import MCPClient, MCPServerConfig
 
-from agent.api.core.panel_browser import browser_server_config, default_browser
+from agent.api.core.panel_browser import browser_stdio_env, default_browser
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +93,7 @@ def _browser_server() -> FastMCP:
     """The electron-playwright-mcp server on the user's window, configured the way the panel agent's is."""
     from electron_playwright_mcp.server import create_mcp
 
-    env = {str(key): str(value) for key, value in next(iter(browser_server_config(default_browser()).values()))["env"].items()}  # type: ignore[union-attr]
+    env = browser_stdio_env(default_browser())
     previous = {key: os.environ.get(key) for key in env}
     os.environ.update(env)
     try:
@@ -117,8 +117,10 @@ def _answer(messages: list[dict[str, Any]]) -> str:
     return ""
 
 
-def create_ren_mcp(app: ASGIApp, *, browser: FastMCP | None = None) -> FastMCP:
-    """Ren desktop's MCP server over [app], the API it is mounted in. ``browser`` replaces the browser server in tests."""
+def create_ren_mcp(app: ASGIApp | str, *, browser: FastMCP | None = None, headers: dict[str, str] | None = None) -> FastMCP:
+    """Ren desktop's MCP server over [app]: the API it is mounted in, or the URL of Ren's API on the server (with
+    ``headers``) when it runs on the user's computer (``agent/desktop_link.py``). ``browser`` replaces the browser
+    server in tests."""
     server = FastMCP(
         "ren-desktop",
         instructions=(
@@ -132,8 +134,12 @@ def create_ren_mcp(app: ASGIApp, *, browser: FastMCP | None = None) -> FastMCP:
 
     @asynccontextmanager
     async def api() -> AsyncIterator[httpx.AsyncClient]:
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://ren-desktop", timeout=None) as client:
-            yield client
+        if isinstance(app, str):
+            async with httpx.AsyncClient(base_url=app, headers=headers, timeout=None) as client:
+                yield client
+        else:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://ren-desktop", timeout=None) as client:
+                yield client
 
     def checked(response: httpx.Response) -> Any:
         if response.is_error:
