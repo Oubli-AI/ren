@@ -161,7 +161,8 @@ LIVE_MUSIC_BUCKET = os.getenv("RON_LIVE_MUSIC_BUCKET", "music")
 ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY") or os.getenv("XI_API_KEY")
 #: RON_MUSIC_GENERATION=0 removes the batch generation tools from every agent.
 MUSIC_GENERATION_ENABLED = os.getenv("RON_MUSIC_GENERATION", "1") != "0"
-MISTRAL_DEFAULT_MODEL = os.getenv("MISTRAL_MODEL") or "mistral-large-latest"
+# Mistral 5 Flash (https://docs.mistral.ai/models/mistral-5-flash), every agent's default (Tim, 2026-12-17).
+MISTRAL_DEFAULT_MODEL = os.getenv("MISTRAL_MODEL") or "mistral-5-flash"
 
 XAI_NATIVE_TOOLS_ENABLED = os.getenv("XAI_NATIVE_TOOLS_ENABLED", "true").lower() == "true"
 

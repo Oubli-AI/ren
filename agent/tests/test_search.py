@@ -119,7 +119,7 @@ def test_native_strands_harness_configs_and_progressive_efforts(monkeypatch, tmp
     expected_efforts = {"fast": "low", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh"}
     for level, config_effort in expected_efforts.items():
         cfg = sa.load_search_harness_config(level)
-        assert cfg["model"] == "mistral/mistral-large-latest"
+        assert cfg["model"] == "mistral/mistral-5-flash"
         assert cfg["effort"] == config_effort
         assert cfg["instructions"] and len(cfg["instructions"]) > 80
         assert "xAI" not in cfg["instructions"] and "x_search" not in cfg["instructions"]
@@ -131,7 +131,7 @@ def test_native_strands_harness_configs_and_progressive_efforts(monkeypatch, tmp
             session_dir=tmp_path,
         )
         assert type(agent.model) is OpenAIResponsesModel
-        assert agent.model.config["model_id"] == "mistral-large-latest"
+        assert agent.model.config["model_id"] == "mistral-5-flash"
         assert not any(name.startswith("x_") or name == "web_search" for name in agent.tool_names)
         assert "subagent" in set(agent.tool_names)
         assert "manage_background_task" in set(agent.tool_names)
@@ -141,13 +141,13 @@ def test_native_strands_harness_configs_and_progressive_efforts(monkeypatch, tmp
         assert agent._session_manager is not None
 
     shop_cfg = sa.load_search_harness_config("shopping")
-    assert shop_cfg["model"] == "mistral/mistral-large-latest"
+    assert shop_cfg["model"] == "mistral/mistral-5-flash"
     assert "xAI" not in shop_cfg["instructions"]
     assert shop_cfg["effort"] == "medium"
     assert shop_cfg["session"] is False
     shop_agent = sa.build_shopping_harness(location={"location": "Seattle, WA"}, country="US")
     assert type(shop_agent.model) is OpenAIResponsesModel
-    assert shop_agent.model.config["model_id"] == "mistral-large-latest"
+    assert shop_agent.model.config["model_id"] == "mistral-5-flash"
     assert {"exa_search", "places_search"} <= set(shop_agent.tool_names)
     assert "Seattle, WA" in (shop_agent.system_prompt or "")
 
@@ -372,8 +372,8 @@ def test_new_search_is_brave_answers_plus_glm_shopping_and_follow_up_is_the_glm_
     assert by_initial["agent.sources"][0]["results"][0]["snippet"] == "ThermoJet heating"
     assert by_initial["agent.done"][0]["model"] == "brave/brave"
     # Shopping is the default shopping agent, run directly.
-    assert built and built[0]["provider"] == "mistral" and built[0]["model_id"] == "mistral-large-latest"
-    assert by_initial["shopping.done"][0]["model"] == "mistral/mistral-large-latest"
+    assert built and built[0]["provider"] == "mistral" and built[0]["model_id"] == "mistral-5-flash"
+    assert by_initial["shopping.done"][0]["model"] == "mistral/mistral-5-flash"
     shopping_sources = [item for batch in by_initial.get("shopping.sources", []) for item in batch["results"]]
     kinds = {item["url"]: item.get("kind") for item in shopping_sources}
     assert kinds.get("https://www.seattlecoffeegear.com/breville-bambino-plus") == "online"
@@ -392,9 +392,9 @@ def test_new_search_is_brave_answers_plus_glm_shopping_and_follow_up_is_the_glm_
     ]
     assert fake_agent.prompts == ["Does it have a 3-way solenoid valve?"]
     assert "Follow-up answer for: Does it have a 3-way solenoid valve?" in by_follow["agent.delta"][0]["text"]
-    assert by_follow["agent.done"][0]["model"] == "mistral/mistral-large-latest" and by_follow["agent.done"][0]["effort"] is None
+    assert by_follow["agent.done"][0]["model"] == "mistral/mistral-5-flash" and by_follow["agent.done"][0]["effort"] is None
     # Its shopping subagent still streams into the shopping lane.
-    assert by_follow["shopping.delta"] and by_follow["shopping.done"][0]["model"] == "mistral/mistral-large-latest"
+    assert by_follow["shopping.delta"] and by_follow["shopping.done"][0]["model"] == "mistral/mistral-5-flash"
 
 
 def test_a_failing_answer_lane_does_not_stop_shopping(monkeypatch):

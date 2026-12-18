@@ -845,8 +845,8 @@ def test_fixer_defaults_to_active_provider_with_harness_builtins(monkeypatch):
         fixer.cleanup()
 
 
-def test_fixer_runs_inkling_2_small_at_max_on_nim():
-    assert tool_repair._resolve_fixer_selection(None) == ("nim", "thinkingmachines/inkling-2-small", "max")
+def test_fixer_runs_mistral_5_flash():
+    assert tool_repair._resolve_fixer_selection(None) == ("mistral", "mistral-5-flash", None)
 
 
 def test_fixer_reads_the_users_messages_through_the_sessions_steering():
@@ -856,7 +856,7 @@ def test_fixer_reads_the_users_messages_through_the_sessions_steering():
     run = tool_repair.RepairRun(user_id="alice", session_id="s1", tool_name="flaky", revision="r2",
                                 workspace=tool_repair.config.SESSION_STORAGE_DIR / "repairs" / "x" / "r2",
                                 manifest={"target_kind": "library"})
-    fixer = tool_repair.build_fixer(run, provider="nim", model_id="thinkingmachines/inkling-2-small", effort="max",
+    fixer = tool_repair.build_fixer(run, provider="mistral", model_id="mistral-5-flash", effort=None,
                                     build_model=lambda *a, **k: ScriptedModel([]), sandbox_factory=_fake_sandbox,
                                     steering=steering)
     try:
@@ -1119,7 +1119,7 @@ def test_every_ron_agent_carries_native_a2a_tools(monkeypatch, tmp_path):
     assert a.a2a_tools() == [] and tool_repair.fixer_a2a_provider() is None
 
 
-def test_fixer_runs_inkling_whatever_the_session_chose(library, monkeypatch):
+def test_fixer_runs_mistral_5_flash_whatever_the_session_chose(library, monkeypatch):
     """The fixer runs Inkling 2 Small on NIM at max, whichever provider the failing session used."""
     cfg = tool_repair.RepairConfig.from_env()
     assert cfg.enabled is True
@@ -1142,7 +1142,7 @@ def test_fixer_runs_inkling_whatever_the_session_chose(library, monkeypatch):
             model=ScriptedModel([("flaky", {"record": {}}), ("flaky", {"record": {}})]),
             tools=[load_library_tool(library, library / "demo" / "flaky.py", "flaky")],
             hooks=[
-                service.trigger(user_id="alice", session_id="sess-mistral", provider="mistral", model_id="mistral-large-latest", effort="high"),
+                service.trigger(user_id="alice", session_id="sess-mistral", provider="nim", model_id="thinkingmachines/inkling-2-small", effort="max"),
             ],
             callback_handler=None,
             load_tools_from_directory=False,
@@ -1152,5 +1152,5 @@ def test_fixer_runs_inkling_whatever_the_session_chose(library, monkeypatch):
         await service.wait("alice", "flaky")
 
     asyncio.run(scenario())
-    assert ("nim", "thinkingmachines/inkling-2-small", "max") in seen
-    assert not any(provider == "mistral" for provider, _, _ in seen)
+    assert ("mistral", "mistral-5-flash", None) in seen
+    assert not any(provider == "nim" for provider, _, _ in seen)

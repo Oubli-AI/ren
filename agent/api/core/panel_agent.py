@@ -369,7 +369,7 @@ GEMINI_FALLBACK_MODELS = (
 
 #: Documented Mistral example id used when live listing is unavailable.
 MISTRAL_BASE_URL = "https://api.mistral.ai/v1"
-MISTRAL_FALLBACK_MODELS = ("mistral-large-latest",)
+MISTRAL_FALLBACK_MODELS = ("mistral-5-flash", "mistral-5-nano")
 
 _MISTRAL_PREFIXES = (
     "mistral",

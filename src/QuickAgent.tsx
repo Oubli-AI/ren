@@ -18,7 +18,7 @@ import { ContextPicker } from '@/components/agent-panel/ContextPicker'
 import { ComposerAttachmentTray } from '@/components/agent-panel/PromptAttachments'
 import { useComposerAttachments } from '@/components/agent-panel/useComposerAttachments'
 import { MODEL_SELECTOR_CLASS } from '@/components/agent-panel/AgentPanel'
-import { ELEVENLABS_SELECTION, ModelSelector, useAgentModels, withElevenLabs, type AgentModelSelection } from '@/components/agent-panel/ModelSelector'
+import { DEFAULT_SELECTION, ModelSelector, useAgentModels, withElevenLabs, type AgentModelSelection } from '@/components/agent-panel/ModelSelector'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { PROPERTY_ITEM, PROPERTY_POPOVER, PROPERTY_SEARCH } from '@/components/projects/IssueProperties'
@@ -81,8 +81,8 @@ function QuickPrompt() {
   const user = useAuthStore((state) => state.user?.id || 'default')
   const attachments = useComposerAttachments(articleDraftKey(user, 'panel', 'quick'), user)
   const { refresh: refreshModels, ...modelCatalogue } = useAgentModels()
-  // The ElevenLabs agents are the default configuration, here as in the panel.
-  const [selection, setSelection] = useState<AgentModelSelection>(ELEVENLABS_SELECTION)
+  // Opens on the backend's default model (Mistral 5 Flash); the owner's ElevenLabs agents stay a choice.
+  const [selection, setSelection] = useState<AgentModelSelection>(DEFAULT_SELECTION)
   const [agent, setAgent] = useState<AgentChoice>(RON_AGENT)
   const [specialists, setSpecialists] = useState<AgentChoice[]>([])
   const projects = useProjectsStore().projects
