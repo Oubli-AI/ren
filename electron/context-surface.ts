@@ -319,7 +319,7 @@ export class ContextSurface {
       zoom,
       isExpanded: this.state.layout.isExpanded,
       hasNotice: this.state.layout.hasNotice,
-      noticeWidthCss: this.state.layout.noticeWide ? 392 : undefined,
+      noticeWidthCss: this.state.layout.noticeWide ? 580 : undefined,
       noticeHeightCss: this.noticeHeightCss,
       orbHovered: this.orbHovered,
       pillWidthCss: this.pillWidthCss,

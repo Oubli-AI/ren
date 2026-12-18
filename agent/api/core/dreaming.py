@@ -45,7 +45,7 @@ from collections import defaultdict
 from collections.abc import Coroutine, Mapping
 from datetime import UTC, datetime
 from itertools import groupby
-from typing import Final, Literal, TypedDict
+from typing import Final, Literal, NotRequired, TypedDict
 
 from strands import Agent, tool
 from strands.memory import MemoryManager
@@ -244,6 +244,17 @@ class DreamRecord(TypedDict):
     status: Literal["pending", "applied", "dismissed", "undone"]
     topics: dict[str, TopicChange]
     applied: list[str]
+    #: The wiki checkup, reviewed on its own after the dream that filed the journals.
+    checkup: NotRequired[bool]
+
+
+class PageChange(TypedDict):
+    """One change an agent made itself with the memory tool, kept for the user to see (``memory/changes/``)."""
+    agent: str
+    op: str
+    key: str
+    before: str | None
+    after: str | None
 
 
 _tasks: set[asyncio.Future[object]] = set()
@@ -305,6 +316,16 @@ async def log_change(storage: Storage, *events: str) -> None:
     day = datetime.now(UTC).strftime("%Y-%m-%d")
     old = (await storage.read(LOG) or b"# Log\n").decode("utf-8", "replace")
     await storage.write(LOG, (old + "".join(f"\n## [{day}] {event}" for event in events)).encode("utf-8"))
+
+
+async def _changed(user_id: str, agent: str, op: str, key: str, before: bytes | None, after: bytes | None) -> None:
+    """Keep one change an agent made with the memory tool, as it read before and after, for the user to see."""
+    def text(data: bytes | None) -> str | None:
+        return None if data is None else data.decode("utf-8", "replace")
+
+    change = PageChange(agent=agent, op=op, key=key, before=text(before), after=text(after))
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%f")
+    await get_user_session_storage(user_id).write(f"memory/changes/{stamp}.json", json.dumps(change).encode("utf-8"))
 
 
 async def _keep(storage: Storage, key: str) -> None:
@@ -387,8 +408,10 @@ async def memory_command(user_id: str, agent: str, command: str, path: str = "",
             key = _path(path, agent, write=True)
             if await storage.read(key) is not None:
                 raise ValueError(f"Error: File {path} already exists")
-            await storage.write(key, _sized(file_text or ""))
+            created = _sized(file_text or "")
+            await storage.write(key, created)
             await log_change(storage, f"create | {key}")
+            await _changed(user_id, agent, "create", key, None, created)
             return f"File created successfully at: {path}"
         if command in ("str_replace", "insert"):
             key = _path(path, agent, write=True)
@@ -404,23 +427,29 @@ async def memory_command(user_id: str, agent: str, command: str, path: str = "",
                     lines = [str(number) for number, line in enumerate(text.split("\n"), 1) if old_str in line]
                     raise ValueError(f"No replacement was performed. Multiple occurrences of old_str `{old_str}` in "
                                      f"lines: {', '.join(lines)}. Please ensure it is unique")
-                await write_page(storage, key, _sized(text.replace(old_str, new_str or "", 1)))
+                edited = _sized(text.replace(old_str, new_str or "", 1))
+                await write_page(storage, key, edited)
                 await log_change(storage, f"edit | {key}")
+                await _changed(user_id, agent, "edit", key, data, edited)
                 return "The memory file has been edited."
             lines = text.split("\n")
             if insert_line is None or not 0 <= insert_line <= len(lines):
                 raise ValueError(f"Error: Invalid `insert_line` parameter: {insert_line}. It should be within the range "
                                  f"of lines of the file: [0, {len(lines)}]")
             lines[insert_line:insert_line] = (insert_text or "").split("\n")
-            await write_page(storage, key, _sized("\n".join(lines)))
+            edited = _sized("\n".join(lines))
+            await write_page(storage, key, edited)
             await log_change(storage, f"edit | {key}")
+            await _changed(user_id, agent, "edit", key, data, edited)
             return f"The file {path} has been edited."
         if command == "delete":
             key = _path(path, agent, write=True)
-            if await storage.read(key) is None:
+            data = await storage.read(key)
+            if data is None:
                 raise ValueError(f"Error: The path {path} does not exist")
             await write_page(storage, key, None)
             await log_change(storage, f"delete | {key}")
+            await _changed(user_id, agent, "delete", key, data, None)
             return f"Successfully deleted {path}"
         if command == "rename":
             old, new = _path(old_path, agent, write=True), _path(new_path, agent, write=True)
@@ -432,6 +461,7 @@ async def memory_command(user_id: str, agent: str, command: str, path: str = "",
             await storage.write(new, data)
             await write_page(storage, old, None)
             await log_change(storage, f"rename | {old} to {new}")
+            await _changed(user_id, agent, "rename", f"{old} to {new}", data, data)
             return f"Successfully renamed {old_path} to {new_path}"
     raise ValueError(f"Error: unknown command {command!r}.")
 
@@ -668,8 +698,8 @@ async def dream(user_id: str) -> str | None:
 
     A journal is filed in batches of :data:`DREAM_BATCH_CHARS`, and a batch's entries move to the transcripts once
     it is filed. An agent whose filing fails keeps the rest of its journal for the next dream; the others are still
-    filed. When anything would change, a checkup of the whole wiki follows in the same version, and the first such
-    version also carries the rule page.
+    filed. The first version that changes anything also carries the rule page. Once the user approves a version,
+    :func:`checkup` checks the whole wiki in a version of its own.
     """
     async with _locks[user_id]:
         storage = get_user_session_storage(user_id)
@@ -705,31 +735,50 @@ async def dream(user_id: str) -> str | None:
                 logger.warning("dream failed for agent %s: %s", agent, error)
         if not any(key.endswith(".md") for key in await storage.list("memory/journal/")):
             await get_panel_storage().delete(_pending_key(user_id))
-        if changes:
-            stores = [*common.values(), *(Proposal(user_id, name, changes) for name in folders)]
-            sizes: list[int] = []
-            for prefix in ("memory/brain/", "memory/transcripts/", "memory/context/"):
-                keys = [key for key in await storage.list(prefix) if key.endswith(".md") and not _hidden(key)]
-                sizes.append(sum(len(data or b"") for data in await asyncio.gather(*(storage.read(key) for key in keys))))
-            try:
-                await _file(user_id, f"Wiki: {sizes[0]:,} bytes. Its sources: {sizes[1]:,} bytes of transcripts and "
-                            + f"{sizes[2]:,} bytes of saved context.\n", "Check the wiki now.", stores, CHECKUP_PROMPT)
-            except Exception as error:  # noqa: BLE001 - the material added stays up for review
-                logger.warning("checkup failed: %s", error)
-            if f"memory/brain/{SCHEMA}" not in changes and await storage.read(f"memory/brain/{SCHEMA}") is None:
-                changes[f"memory/brain/{SCHEMA}"] = SCHEMA_SEED
-        befores = await asyncio.gather(*(storage.read(key) for key in changes))
-        topics: dict[str, TopicChange] = {}
-        for (key, after), data in zip(changes.items(), befores, strict=True):
-            before = None if data is None else data.decode("utf-8", "replace")
-            if after != before:
-                topics[key] = TopicChange(before=before, after=after)
-        if not topics:
+        if changes and f"memory/brain/{SCHEMA}" not in changes and await storage.read(f"memory/brain/{SCHEMA}") is None:
+            changes[f"memory/brain/{SCHEMA}"] = SCHEMA_SEED
+        return await _propose(storage, changes)
+
+
+async def checkup(user_id: str) -> str | None:
+    """Check the whole wiki once the user approved what a dream filed, as a version of its own for review. Returns
+    it, or ``None`` if nothing would change or a dream still waits for review."""
+    async with _locks[user_id]:
+        storage = get_user_session_storage(user_id)
+        if await pending_dream(user_id) is not None:
             return None
-        version = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%f")
-        record = DreamRecord(status="pending", topics=topics, applied=[])
-        await storage.write(f"memory/dreams/{version}.json", json.dumps(record).encode("utf-8"))
-        return version
+        changes: dict[str, str | None] = {}
+        folders = sorted({key.split("/")[2] for prefix in ("memory/brain/", "memory/transcripts/")
+                          for key in await storage.list(prefix) if key.endswith(".md")} - {DREAMING, SHARED, PEOPLE, SOURCES, WIKI})
+        stores = [Proposal(user_id, name, changes) for name in (SHARED, PEOPLE, SOURCES, WIKI, *folders)]
+        sizes: list[int] = []
+        for prefix in ("memory/brain/", "memory/transcripts/", "memory/context/"):
+            keys = [key for key in await storage.list(prefix) if key.endswith(".md") and not _hidden(key)]
+            sizes.append(sum(len(data or b"") for data in await asyncio.gather(*(storage.read(key) for key in keys))))
+        try:
+            await _file(user_id, f"Wiki: {sizes[0]:,} bytes. Its sources: {sizes[1]:,} bytes of transcripts and "
+                        + f"{sizes[2]:,} bytes of saved context.\n", "Check the wiki now.", stores, CHECKUP_PROMPT)
+        except Exception as error:  # noqa: BLE001 - a failed checkup leaves the approved wiki as it is
+            logger.warning("checkup failed: %s", error)
+        return await _propose(storage, changes, checkup=True)
+
+
+async def _propose(storage: Storage, changes: dict[str, str | None], *, checkup: bool = False) -> str | None:
+    """Write ``changes`` that differ from the live pages as a pending version for the user's review."""
+    befores = await asyncio.gather(*(storage.read(key) for key in changes))
+    topics: dict[str, TopicChange] = {}
+    for (key, after), data in zip(changes.items(), befores, strict=True):
+        before = None if data is None else data.decode("utf-8", "replace")
+        if after != before:
+            topics[key] = TopicChange(before=before, after=after)
+    if not topics:
+        return None
+    version = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%f")
+    record = DreamRecord(status="pending", topics=topics, applied=[])
+    if checkup:
+        record["checkup"] = True
+    await storage.write(f"memory/dreams/{version}.json", json.dumps(record).encode("utf-8"))
+    return version
 
 
 async def _set(user_id: str, key: str, text: str | None) -> None:
@@ -763,6 +812,8 @@ async def apply_dream(user_id: str, version: str, review: list[tuple[str, bool, 
             await log_change(_brain(user_id), *(
                 f"{'lint' if key.endswith(f'/{WIKI}/checkup.md') else 'ingest'} | {key.removeprefix('memory/brain/')}"
                 for key in record["applied"]))
+    if record["applied"] and not record.get("checkup"):
+        _background(checkup(user_id))
     wrong = [(key, comment) for key, marked, comment in review if not marked and key in record["topics"]]
     if wrong:
         items = "\n".join(f"- {key}: wrong" + (f". {comment.strip()}" if comment.strip() else "") for key, comment in wrong)

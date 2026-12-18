@@ -159,6 +159,9 @@ function installStoreActionForwarders() {
       useContextAgentStore.setState({ reviewingDream: reviewing })
       void sendAction({ type: 'context:set-reviewing-dream', reviewing })
     },
+    hideDream: () => {
+      void sendAction({ type: 'context:hide-dream' })
+    },
     reviewDream: async (topics) => {
       await sendAction({ type: 'context:review-dream', topics })
     },

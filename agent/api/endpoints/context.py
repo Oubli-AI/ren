@@ -304,15 +304,15 @@ class DreamReview(BaseModel):
 @router.get("/dream")
 async def newest_dream(user_id: Identifier = "default") -> dict[str, Any]:
     """The dream that waits for the user's review: each topic it would change, as the dream wrote it (``text``, null
-    when it deletes the topic) and as it reads now (``before``). The Context widget's notification; null when there
-    is none."""
+    when it deletes the topic) and as it reads now (``before``), and whether it is the wiki's checkup. The Context
+    widget's notification; null when there is none."""
     from agent.api.core.dreaming import pending_dream
 
     found = await pending_dream(user_id)
     if found is None:
         return {"dream": None}
     version, record = found
-    return {"dream": {"version": version, "topics": [
+    return {"dream": {"version": version, "checkup": record.get("checkup", False), "topics": [
         {"key": key, "text": change["after"], "before": change["before"]} for key, change in record["topics"].items()]}}
 
 

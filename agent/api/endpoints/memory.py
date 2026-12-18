@@ -10,6 +10,8 @@ Loopback only: never add ``/memory`` to the ngrok allowlist.
 
 from __future__ import annotations
 
+import asyncio
+import json
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -183,11 +185,20 @@ async def memory_search(request: Request, identity: Identity, q: str, max_result
 
 @router.get("/memory/dreams")
 async def memory_dreams(request: Request, identity: Identity) -> dict[str, Any]:
-    """The dreams the user approved, newest first: each topic that reached memory and how it read before."""
+    """The dreams the user approved, newest first: each topic that reached memory, how it read before and after."""
     storage = get_user_session_storage(_owner(request, identity))
-    return {"dreams": [{"version": version, "changed": [{"key": key, "before": record["topics"][key]["before"]}
-                                                         for key in record["applied"]]}
+    return {"dreams": [{"version": version, "changed": [{"key": key, **record["topics"][key]} for key in record["applied"]]}
                        for version, record in reversed(await dream_versions(storage)) if record["status"] == "applied"]}
+
+
+@router.get("/memory/changes")
+async def memory_changes(request: Request, identity: Identity) -> dict[str, Any]:
+    """The changes agents made themselves with the memory tool, newest first: each page as it read before and after."""
+    storage = get_user_session_storage(_owner(request, identity))
+    keys = sorted((key for key in await storage.list("memory/changes/") if key.endswith(".json")), reverse=True)
+    records = await asyncio.gather(*(storage.read(key) for key in keys))
+    return {"changes": [{"time": key.rsplit("/", 1)[-1].removesuffix(".json"), **json.loads(data)}
+                        for key, data in zip(keys, records, strict=True) if data]}
 
 
 @router.post("/memory/dreams")

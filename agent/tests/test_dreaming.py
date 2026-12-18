@@ -252,7 +252,7 @@ def test_a_dream_waits_for_approval_and_keeps_the_journal_as_transcripts(monkeyp
     assert sent.startswith(dreaming.SCHEMA_SEED + "\n\nAgent: panel\nIts own store: brain/panel\nPages in brain/panel: none yet\n"
                            "Pages in brain/shared: none yet\nPages in brain/people: none yet\n")
     checkup = json.loads(model.seen[-1])[0]["content"][0]["text"]
-    assert "Wiki: 0 bytes. Its sources: " in checkup and checkup.endswith("Check the wiki now.")
+    assert "bytes of transcripts and " in checkup and checkup.endswith("Check the wiki now.")  # after the approval
     assert "-note]\nUser's mom loves dolphins; birthday Friday" in sent and "-turn]\nuser: Gift ideas under $50?" in sent
 
 
@@ -288,7 +288,7 @@ def test_only_approved_topics_that_still_read_as_before_reach_memory_and_undo_pu
     asyncio.run(run())
 
 
-def test_the_checkup_follows_in_the_same_version_and_the_log_stays_the_apps(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_checkup_is_its_own_review_after_approval_and_the_log_stays_the_apps(monkeypatch: pytest.MonkeyPatch) -> None:
     _dreams_with(monkeypatch,
                  [("add_memory", {"entries": ["# Seat\nPrefers an aisle seat."], "stores": ["brain/panel"]})], "Filed.",
                  [("add_memory", {"entries": ["# Checkup\nAll in order. Open question: home airport?",
@@ -298,12 +298,35 @@ def test_the_checkup_follows_in_the_same_version_and_the_log_stays_the_apps(monk
         await dreaming.agent_memory("u1", "panel")[1].add("Prefers an aisle seat")
         version = await dreaming.dream("u1")
         assert version is not None
-        assert await _review(version) == ["memory/brain/panel/seat.md", "memory/brain/wiki/checkup.md", SCHEMA]
+        assert await _review(version) == ["memory/brain/panel/seat.md", SCHEMA]
+        await asyncio.gather(*dreaming._tasks)
+        pending = await dreaming.pending_dream("u1")
+        assert pending is not None and pending[1].get("checkup") is True
+        assert list(pending[1]["topics"]) == ["memory/brain/wiki/checkup.md"]
+        assert await _review(pending[0]) == ["memory/brain/wiki/checkup.md"]
+        await asyncio.gather(*dreaming._tasks)
+        assert await dreaming.pending_dream("u1") is None  # an approved checkup starts no other checkup
         log = await _read("memory/brain/wiki/log.md") or ""
         assert "] lint | wiki/checkup.md" in log and "rewritten" not in log
         brain = dreaming.agent_memory("u1", "panel")[0]
         assert all(entry.metadata["path"] != "wiki/log.md" for entry in await brain.search("ingest lint seat checkup"))
         assert (await dreaming.index_block("u1")).startswith("<memory_index>\n")
+
+    asyncio.run(run())
+
+
+def test_an_agents_own_memory_writes_are_kept_before_and_after() -> None:
+    async def run() -> None:
+        await dreaming.memory_command("u1", "panel", "create", "/memories/panel/seat.md", file_text="# Seat\nAisle.")
+        await dreaming.memory_command("u1", "panel", "str_replace", "/memories/panel/seat.md",
+                                      old_str="Aisle.", new_str="Window.")
+        await dreaming.memory_command("u1", "panel", "delete", "/memories/panel/seat.md")
+        keys = await _keys("memory/changes/")
+        changes = [json.loads(await _read(key) or "{}") for key in keys]
+        assert [(change["op"], change["before"], change["after"]) for change in changes] == [
+            ("create", None, "# Seat\nAisle."), ("edit", "# Seat\nAisle.", "# Seat\nWindow."),
+            ("delete", "# Seat\nWindow.", None)]
+        assert {change["agent"] for change in changes} == {"panel"} and {change["key"] for change in changes} == {"panel/seat.md"}
 
     asyncio.run(run())
 
@@ -441,6 +464,7 @@ def test_a_review_teaches_every_later_dream(monkeypatch: pytest.MonkeyPatch) -> 
         version = await dreaming.dream("u1")
         assert version is not None
         assert await _review(version, wrong={"memory/brain/panel/travel.md": "Ogden, not SLC"}) == [SCHEMA]
+        await asyncio.gather(*dreaming._tasks)  # the checkup of what was approved
         second = await dreaming.dream("u1")
         assert second is not None and sorted(await _review(second)) == ["memory/brain/dreaming/airports.md",
                                                                         "memory/brain/panel/travel.md"]
