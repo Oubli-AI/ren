@@ -20,7 +20,6 @@ import base64
 import json
 import logging
 import os
-from pathlib import Path
 from typing import Any, Literal
 from xml.sax.saxutils import quoteattr
 
@@ -291,7 +290,7 @@ CALL_CODECS = {"PCMU": (audioop.ulaw2lin, audioop.lin2ulaw), "PCMA": (audioop.al
 #: the TeXML application whose voice URL is `/call/answer` (`TELNYX_TEXML_APPLICATION`); Telnyx routes a number to one
 #: connection or application (https://developers.telnyx.com/api-reference/phone-numbers/update-a-phone-number).
 NUMBER = "+17608769757"
-ANSWERING = Path(os.getenv("SESSION_STORAGE_DIR", ".")) / "answering.json"
+ANSWERING = config.SESSION_STORAGE_DIR / "answering.json"
 
 
 class TelnyxMediaFormat(BaseModel):

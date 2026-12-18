@@ -1205,6 +1205,9 @@ def create_panel_agent(
             # Batch music generation (Lyria 3.5 / Clip via the Interactions API, ElevenLabs Music); saves to the songs library.
             from agent.api.core.music_generation import music_generation_tools
             catalog.add_tools(music_generation_tools(user_id))
+            # Vibe's studio (songs, sounds, speech, voices), kept in the user's Vibe library.
+            from agent.api.core.studio import VibeTools
+            catalog.add_tools(VibeTools(user_id).tools)
             plugins: list[Any] = []
             # Harness builtin plugin Todos (strands_harness.plugins) keeps the task list in agent.state —
             # session-snapshotted and re-injected before every model call — so a stall-respawned instance resumes

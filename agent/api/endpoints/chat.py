@@ -990,6 +990,8 @@ async def get_models() -> dict[str, Any]:
         "data": models,
         "default_model": default_model,
         "default_provider": default_provider,
+        # Each provider's own default, for a picker that starts on one provider (the phone's Settings › Agents).
+        "defaults": {provider: provider_default_model(provider) for provider in ready},
         "errors": errors,
     }
 

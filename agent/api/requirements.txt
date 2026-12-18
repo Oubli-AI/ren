@@ -18,6 +18,9 @@ supabase==2.31.0
 # Ren's number: Telnyx's SDK switches who answers it; a call's G.711 audio converts with audioop (the standard library's
 # through Python 3.12, its PyPI continuation after)
 telnyx==4.193.0
+
+# Vibe's studio (core/studio.py): ElevenLabs' voice design, speech, music and sound effects (not the ElevenLabs agents)
+elevenlabs==2.75.0
 audioop-lts==0.2.2; python_version >= "3.13"
 
 # Data Validation
@@ -33,7 +36,7 @@ python-dotenv==1.2.1
 # AI/LLM Dependencies
 openai==2.50.0
 anthropic==2.15.0
-google-genai==2.24.0
+google-genai==2.34.0
 
 # Strands Agent Framework
 # Run bash deploy/prepare-strands.sh first; install requirements from the repo root.

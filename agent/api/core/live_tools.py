@@ -144,6 +144,7 @@ def build_live_tools(
     from agent.api.core.a2a_tools import a2a_tools
     from agent.api.core.harness_agents import create_harness_tools
     from agent.api.core.music_generation import music_generation_tools
+    from agent.api.core.studio import VibeTools
     from agent.api.core.connections import connection_clients
     from agent.api.core.mcp_apps import mcp_app_clients
     from agent.api.core.ren_mcp import local_computer_servers
@@ -155,6 +156,7 @@ def build_live_tools(
         *a2a_tools(),
         *create_harness_tools(user_id),
         *music_generation_tools(user_id),
+        *VibeTools(user_id).tools,
         *deep_research_tools(user_id=user_id),
     ]
     from agent.api.core.web_tools import brave_servers, hosted_web_clients
