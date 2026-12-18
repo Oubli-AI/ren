@@ -135,6 +135,13 @@ def test_the_server_reaches_the_users_window_through_the_hub(clean_env, monkeypa
     assert client._prefix == "user"
 
 
+def test_the_cloud_window_stays_beside_the_server(clean_env, monkeypatch):
+    monkeypatch.setenv("RON_BROWSER_VIA_HUB", "1")
+    monkeypatch.setenv("REN_HUB_URL", "ws://hub:8300")
+    assert browser_server_config("cloud")["cloud_browser"]["command"] == ELECTRON_MCP_COMMAND
+    assert panel_browser.browser_client_factory("cloud")()._prefix == "cloud_browser"
+
+
 def test_without_the_hub_the_browser_server_runs_here(clean_env, monkeypatch):
     monkeypatch.setenv("RON_BROWSER_VIA_HUB", "1")
     monkeypatch.delenv("REN_HUB_URL", raising=False)

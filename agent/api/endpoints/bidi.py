@@ -42,6 +42,7 @@ from agent.api.core.failure_note import describe
 from agent.api.core.live_io import LiveSocketInput, WebSocketOutput, context_text, local_origin
 from agent.api.core.live_takeover import pending_work, start_takeover
 from agent.api.core.live_tools import close_live_music, create_live_agent, live_id_of
+from agent.api.core.panel_browser import default_browser
 from agent.api.core.ren_mcp import phone_clients, phone_prompt_section, work_prompt, workspace_prompt_section, workspace_servers
 
 logger = logging.getLogger(__name__)
@@ -148,7 +149,7 @@ async def bidi(
     websocket: WebSocket,
     model: str = DEFAULT_MODEL,
     voice: str = "Kore",
-    browser: Literal["user", "cloud"] = "user",
+    browser: Literal["user", "cloud"] | None = None,
     user_id: str = "default",
     agent_scope: str = "panel",
     session_id: str = "",
@@ -172,13 +173,15 @@ async def bidi(
     try:
         context, pending, auth = await _handshake(websocket)
         issue_tools, issue_prompt = await _issue_scope(agent_scope, user_id, auth)
+        # The desktop drives its own window; the phone uses the server's browser.
+        target = browser or ("user" if device == "desktop" else default_browser())
         if device == "phone":
             tools, prompt = phone_tools(work)
             issue_tools, issue_prompt = [*issue_tools, *tools], issue_prompt + prompt
         full_context = "\n\n".join(part for part in (issue_prompt, context, await index_block(user_id or "default")) if part)
         agent, prefix = await asyncio.to_thread(
             create_live_agent,
-            live_model(model, voice), user_id or "default", agent_scope or "panel", browser,
+            live_model(model, voice), user_id or "default", agent_scope or "panel", target,
             emit=_music_emitter(websocket), session_id=thread_id or None,
             context=full_context, extra_tools=issue_tools,
         )
@@ -231,7 +234,7 @@ async def bidi(
                                                              describe(error)) if part)
                 agent, prefix = await asyncio.to_thread(
                     create_live_agent,
-                    live_model(model, voice), user_id or "default", agent_scope or "panel", browser,
+                    live_model(model, voice), user_id or "default", agent_scope or "panel", target,
                     emit=_music_emitter(websocket), session_id=thread_id or None, messages=messages,
                     context=full_context, extra_tools=issue_tools,
                 )
@@ -427,7 +430,7 @@ async def call(websocket: WebSocket) -> None:
     audio: GoogleGeminiLiveAudioConfig = {"input": {"sample_rate": CALL_RATE}}
 
     def build(messages: Any = None, failure: str = "") -> tuple[BidiAgent, str]:
-        return create_live_agent(live_model(DEFAULT_MODEL, choice.voice, audio), choice.user_id, "panel", "user",
+        return create_live_agent(live_model(DEFAULT_MODEL, choice.voice, audio), choice.user_id, "panel", default_browser(),
                                  context=context + (f"\n\n{failure}" if failure else ""), messages=messages, extra_tools=tools)
 
     agent, _ = await asyncio.to_thread(build)
