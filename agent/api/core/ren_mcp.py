@@ -48,7 +48,7 @@ from starlette.types import ASGIApp
 from websockets.asyncio.client import connect as ws_connect
 from websockets.typing import Subprotocol
 
-from strands.tools.mcp import MCPClient
+from strands.tools.mcp import MCPClient, MCPServerConfig
 
 from agent.api.core.panel_browser import browser_server_config, default_browser
 
@@ -327,6 +327,16 @@ def local_computer_clients() -> list[MCPClient]:
             ),
         )
     ]
+
+
+def local_computer_servers() -> dict[str, MCPServerConfig]:
+    """Desktop Commander on the user's computer through the hub, as an ``MCPServerConfig`` for an agent's Strands MCP
+    router; none when this backend isn't joined to a hub."""
+    url = hub_url()
+    if url is None:
+        return {}
+    return {LOCAL_SERVER: {"url": hub_http_url(url), "headers": {"Authorization": f"Bearer {hub_token()}"},
+                           "tool_filters": {"allowed": [_LOCAL_TOOLS]}}}
 
 
 def local_prompt_section(*, staged: bool = True) -> str:

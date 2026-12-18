@@ -19,7 +19,7 @@ from typing import Any
 from collections.abc import Callable
 
 from strands import tool
-from strands.tools.mcp import MCPClient
+from strands.tools.mcp import MCPClient, MCPServerConfig
 from strands.tools.mcp.mcp_tasks import DEFAULT_TASK_CONFIG
 from strands.types.tools import AgentTool
 
@@ -156,35 +156,45 @@ def close_pooled_web_clients() -> None:
     evict_mcp_clients(lambda key: bool(key) and key[0] in ("apify", "firecrawl", "brave"))
 
 
-def brave_clients() -> list[MCPClient]:
+def brave_servers() -> dict[str, MCPServerConfig]:
     """Brave's own MCP server, once per Brave key: the Search key serves every tool but ``brave_answers`` and the Answers
     key serves ``brave_answers`` (the README's ``BRAVE_API_KEY``, ``BRAVE_MCP_ENABLED_TOOLS`` and
-    ``BRAVE_MCP_DISABLED_TOOLS``), as lifespan-owned ``MCPClient``s over stdio."""
+    ``BRAVE_MCP_DISABLED_TOOLS``), as stdio ``MCPServerConfig``s; none unless ``RON_BRAVE_TOOLS=1``."""
+    def server(key: str, env: dict[str, str]) -> MCPServerConfig:
+        return {"command": "npx", "args": ["-y", BRAVE_MCP_SERVER, "--transport", "stdio"],
+                "env": {"BRAVE_API_KEY": key, **env}}
+
+    servers: dict[str, MCPServerConfig] = {}
+    if not app_config.brave_tools_enabled():
+        return servers
+    answers_key = app_config.BRAVE_ANSWERS_API_KEY
+    if app_config.BRAVE_SEARCH_API_KEY:
+        servers["brave"] = server(app_config.BRAVE_SEARCH_API_KEY,
+                                  {"BRAVE_MCP_DISABLED_TOOLS": "brave_answers"} if answers_key else {})
+    if answers_key:
+        servers["brave_answers"] = server(answers_key, {"BRAVE_MCP_ENABLED_TOOLS": "brave_answers"})
+    return servers
+
+
+def brave_clients() -> list[MCPClient]:
+    """``brave_servers()`` as lifespan-owned ``MCPClient``s."""
     from mcp import StdioServerParameters, stdio_client
 
     from agent.api.core.provider_clients import get_mcp_client
 
-    def server(key: str, env: dict[str, str]) -> MCPClient:
-        params = StdioServerParameters(
-            command="npx", args=["-y", BRAVE_MCP_SERVER, "--transport", "stdio"], env={"BRAVE_API_KEY": key, **env})
+    def client(config: MCPServerConfig) -> MCPClient:
+        params = StdioServerParameters(command=config["command"], args=config["args"], env=config["env"])
         return get_mcp_client(
-            ("brave", key, tuple(sorted(env.items()))),
+            ("brave", tuple(sorted(config["env"].items()))),
             lambda: MCPClient(lambda: stdio_client(params), continue_on_error=True, auto_reconnect=True),
         )
 
-    clients: list[MCPClient] = []
-    answers_key = app_config.BRAVE_ANSWERS_API_KEY
-    if app_config.BRAVE_SEARCH_API_KEY:
-        clients.append(server(app_config.BRAVE_SEARCH_API_KEY,
-                              {"BRAVE_MCP_DISABLED_TOOLS": "brave_answers"} if answers_key else {}))
-    if answers_key:
-        clients.append(server(answers_key, {"BRAVE_MCP_ENABLED_TOOLS": "brave_answers"}))
-    return clients
+    return [client(config) for config in brave_servers().values()]
 
 
-def hosted_web_clients() -> list[MCPClient]:
-    """Brave's own server (``brave_clients``, while ``RON_BRAVE_TOOLS=1``), Apify's core tools (``APIFY_CORE_TOOLS``) and
-    Firecrawl as lifespan-owned ``MCPClient``s.
+def hosted_web_clients(*, brave: bool = True) -> list[MCPClient]:
+    """Brave's own server (``brave_clients``, while ``RON_BRAVE_TOOLS=1``; ``brave=False`` leaves it to an agent's Strands
+    MCP router), Apify's core tools (``APIFY_CORE_TOOLS``) and Firecrawl as lifespan-owned ``MCPClient``s.
 
     Uses Strands' native ``auto_reconnect=True``, ``continue_on_error=True``, and ``ToolProvider``
     consumer ref-counting so every agent reuses the already-initialized remote MCP sessions and
@@ -193,7 +203,7 @@ def hosted_web_clients() -> list[MCPClient]:
     from agent.api.core.provider_clients import get_mcp_client
 
     clients: list[MCPClient] = []
-    if app_config.brave_tools_enabled():
+    if brave:
         clients.extend(brave_clients())
     if app_config.APIFY_TOKEN and app_config.APIFY_MCP_URL:
         apify_url = str(app_config.APIFY_MCP_URL)
