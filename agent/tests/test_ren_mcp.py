@@ -207,3 +207,20 @@ def test_agents_built_without_the_catalog_get_only_the_computers_tools_from_the_
     finally:
         server.should_exit = True
         thread.join(10)
+
+
+def test_a_phone_conversation_has_rens_own_computer_and_phone_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent.api.core import config, ren_mcp
+
+    monkeypatch.setattr(config, "COMPUTER_MCP_URL", "http://computer:8080/computer/mcp")
+    monkeypatch.setattr(config, "COMPUTER_MCP_TOKEN", "compose-network")
+    monkeypatch.setenv("TELNYX_MCP_AUTHORIZATION", "Bearer line")
+    monkeypatch.setenv("TELNYX_TEXML_APPLICATION", "311")
+    servers = ren_mcp.workspace_servers()
+    assert {name: server["prefix"] for name, server in servers.items()} == {"computer": "computer", "telnyx": "telnyx"}
+    assert servers["telnyx"]["headers"] == {"Authorization": "Bearer line"}
+    prompt = ren_mcp.workspace_prompt_section()
+    assert "`computer_*`" in prompt and "`telnyx_*`" in prompt and "/v2/texml/calls/311" in prompt
+    monkeypatch.delenv("TELNYX_MCP_AUTHORIZATION")
+    monkeypatch.setattr(config, "COMPUTER_MCP_URL", "")
+    assert ren_mcp.workspace_servers() == {} and ren_mcp.workspace_prompt_section() == ""

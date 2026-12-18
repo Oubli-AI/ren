@@ -413,6 +413,52 @@ and the phone's own browser (`{PHONE_SERVER}_browser_tabs`, `{PHONE_SERVER}_brow
 answers it on the phone."""
 
 
+#: Ren's phone line: Telnyx's MCP server for texts and calls on Ren's number (OubliTelnyxMCP).
+LINE_URL: Final = "https://oubli-catolabs.fastmcp.app/mcp"
+NUMBER: Final = "+17608769757"
+
+
+def workspace_servers() -> dict[str, Any]:
+    """Ren's own computer on the server (Desktop Commander in the workspace desktop, ``computer_*``) and Ren's phone
+    line (``telnyx_*``), which a conversation from the phone or a call to Ren's number has; each only when its settings
+    are set (``RON_COMPUTER_MCP_*``, ``TELNYX_MCP_AUTHORIZATION``)."""
+    from agent.api.core import config
+
+    servers: dict[str, Any] = {}
+    if config.COMPUTER_MCP_URL and config.COMPUTER_MCP_TOKEN:
+        servers["computer"] = {"url": config.COMPUTER_MCP_URL, "prefix": "computer",
+                               "headers": {"Authorization": f"Bearer {config.COMPUTER_MCP_TOKEN}"}}
+    if line := os.getenv("TELNYX_MCP_AUTHORIZATION"):
+        servers["telnyx"] = {"url": LINE_URL, "prefix": "telnyx", "headers": {"Authorization": line}}
+    return servers
+
+
+def workspace_clients() -> list[MCPClient]:
+    """``workspace_servers`` as lifespan-owned ``MCPClient``s for an agent's ``tools``."""
+    from agent.api.core.provider_clients import get_mcp_client
+
+    return [get_mcp_client(("workspace", name, server["url"]), lambda server=server: MCPClient(
+        url=server["url"], headers=server["headers"], prefix=server["prefix"], continue_on_error=True, auto_reconnect=True))
+        for name, server in workspace_servers().items()]
+
+
+def workspace_prompt_section() -> str:
+    """``## Ren's computer and phone line`` for the instructions of an agent that has ``workspace_servers``."""
+    servers = workspace_servers()
+    parts = []
+    if "computer" in servers:
+        parts.append("Ren's own computer on the server, with its desktop (display :1), terminal and files, is `computer_*` "
+                     "(Desktop Commander); it is not the user's computer.")
+    if "telnyx" in servers:
+        parts.append(f"Ren's phone line {NUMBER} is `telnyx_*` (Telnyx's API through CodeMode search/get_schema/execute): "
+                     f'texts and MMS with Telnyx `POST /v2/messages` from "{NUMBER}"; texts sent to the number are '
+                     "`phone_number_texts`; a live voice call out is Telnyx "
+                     f'`POST /v2/texml/calls/{os.getenv("TELNYX_TEXML_APPLICATION", "")}` from "{NUMBER}" with `To`; '
+                     "its default voice URL connects the callee to you, and `Url` set to that URL plus "
+                     "`&direction=outbound&purpose=...&context=...` gives the call its goal.")
+    return "\n\n## Ren's computer and phone line\n" + "\n".join(parts) if parts else ""
+
+
 def work_prompt(folder: str | None) -> str:
     """Work mode's instructions: work in [folder] on the user's computer through its `local_*` tools; none when off."""
     if not folder:

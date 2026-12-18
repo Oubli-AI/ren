@@ -34,6 +34,7 @@ from strands.bidi.types.agent import BidiAgentInput
 from strands.bidi.types.events import BidiAudioDeltaEvent, BidiBargeInEvent, BidiOutputEvent
 from strands.bidi.types.media import AudioDelta
 from strands.types.tools import ToolContext
+from strands.vended_tools import make_mcp_router
 
 from agent.api.core import config
 from agent.api.core.dreaming import index_block
@@ -41,7 +42,7 @@ from agent.api.core.failure_note import describe
 from agent.api.core.live_io import LiveSocketInput, WebSocketOutput, context_text, local_origin
 from agent.api.core.live_takeover import pending_work, start_takeover
 from agent.api.core.live_tools import close_live_music, create_live_agent, live_id_of
-from agent.api.core.ren_mcp import phone_clients, phone_prompt_section, work_prompt
+from agent.api.core.ren_mcp import phone_clients, phone_prompt_section, work_prompt, workspace_prompt_section, workspace_servers
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +80,10 @@ def end_conversation(tool_context: ToolContext[BidiAgent]) -> str:
 
 def phone_tools(work: str | None) -> tuple[list[Any], str]:
     """The phone's tools and instructions for a conversation started on the phone or a call to Ren's number."""
-    return [*phone_clients(), end_conversation], phone_prompt_section(staged=False) + work_prompt(work)
+    # Desktop Commander's input schemas reach Gemini Live only through Strands' MCP router (live_tools).
+    servers = workspace_servers()
+    return ([*phone_clients(), *([make_mcp_router(servers=servers)] if servers else []), end_conversation],
+            phone_prompt_section(staged=False) + workspace_prompt_section() + work_prompt(work))
 
 
 async def _read_frame(websocket: WebSocket) -> Any:
