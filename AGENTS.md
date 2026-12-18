@@ -147,6 +147,8 @@ tools, Squad, spreadsheets, Build, voice, providers and the browser.
 
 ## Code style and conventions
 
+- **Zero custom wrappers.** There are to be absolutely zero custom wrappers in any implementation. All implementations
+  are direct, unless the specific SDK itself provides the wrapper as its native way.
 - **TypeScript**: strict mode; `noUnusedLocals`/`noUnusedParameters` — unused symbols fail `npm run typecheck`. Keep `@/*` and `@catalyst/*` aliases synchronized in `tsconfig.json` and `electron.vite.config.ts`. `src/components/ai-elements/theapp` is excluded from typechecking.
 - **Renderer state**: Zustand 5 stores in `src/stores/` (many persisted to localStorage). UI kit: Tailwind 3 + shadcn (`components.json`) + Radix/Headless UI + the Catalyst kit (`@catalyst`).
 - **Python**: follow the existing module style in `agent/api/`; env-driven config lives in `agent/api/core/config.py` (loads `.env` from the repo root). Ground Strands work in `agent/docs/strands/` and the installed SDK, not assumptions.
