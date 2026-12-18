@@ -21,6 +21,7 @@ import json
 import logging
 import os
 from typing import Any, Literal
+from urllib.parse import urlencode
 from xml.sax.saxutils import quoteattr
 
 from fastapi import APIRouter, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
@@ -385,8 +386,10 @@ async def answer_with(choice: Answering) -> None:
 @router.api_route("/call/answer", methods=["GET", "POST"])
 async def answer(request: Request) -> Response:
     """The TeXML that connects an inbound or outbound call to `/call/stream` as a bidirectional stream (TeXML `<Connect>`
-    and `<Stream>`, https://developers.telnyx.com/docs/voice/programmable-voice/texml-verbs/stream.md)."""
-    stream = quoteattr(f"wss://{request.url.netloc}/call/stream?{request.url.query}")
+    and `<Stream>`, https://developers.telnyx.com/docs/voice/programmable-voice/texml-verbs/stream.md). The server's proxy
+    takes the stream's token out of the URL, so no log keeps it, and passes it in `X-Call-Token`."""
+    query = "&".join(part for part in (urlencode({"token": request.headers.get("x-call-token", "")}), request.url.query) if part)
+    stream = quoteattr(f"wss://{request.url.netloc}/call/stream?{query}")
     return Response(
         f'<?xml version="1.0" encoding="UTF-8"?><Response><Connect><Stream url={stream} '
         'bidirectionalMode="rtp" bidirectionalCodec="PCMU" codec="PCMU"/></Connect></Response>',

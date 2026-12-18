@@ -145,3 +145,10 @@ def test_a_call_to_rens_number_is_heard_and_answered_as_telnyx_media() -> None:
     asyncio.run(say(BidiBargeInEvent()))
     assert len(base64.b64decode(socket.sent[0]["media"]["payload"])) == 160
     assert socket.sent[1] == {"event": "clear"}
+
+
+def test_the_call_texml_streams_to_ren_with_the_token_the_proxy_took_from_the_url() -> None:
+    app = FastAPI()
+    app.include_router(bidi.router)
+    texml = TestClient(app).post("/call/answer?direction=outbound&purpose=book", headers={"X-Call-Token": "t0k"}).text
+    assert 'url="wss://testserver/call/stream?token=t0k&amp;direction=outbound&amp;purpose=book"' in texml
