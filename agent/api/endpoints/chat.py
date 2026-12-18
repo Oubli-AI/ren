@@ -60,7 +60,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 #: surfaces served by the running Electron app. Browser targets, their server
 #: configs and the availability policy are owned by panel_browser; the prompt
 #: loads the selected server through tool_catalog(action="load", name=<server>).
-from agent.api.core.ren_mcp import local_prompt_section, phone_prompt_section  # noqa: E402
+from agent.api.core.ren_mcp import local_prompt_section, phone_prompt_section, work_prompt  # noqa: E402
 from agent.api.core.panel_browser import (  # noqa: E402
     ELECTRON_MCP_COMMAND,
     default_browser,
@@ -185,9 +185,9 @@ provides `HF_TOKEN` and `HF_BUCKET_ID`, so use them without asking for the token
 Write the ledger there at meaningful checkpoints and read it back when resuming."""
 
 
-def _compose(browser: str, *, staged: bool = True) -> str:
-    return (AGENT_SYSTEM_PROMPT_BASE + browser_prompt_section(browser) + phone_prompt_section() + local_prompt_section(staged=staged)
-            + WORKSPACE_ADDENDUM)
+def _compose(browser: str, *, staged: bool = True, phone: bool = False) -> str:
+    return (AGENT_SYSTEM_PROMPT_BASE + browser_prompt_section(browser) + phone_prompt_section(staged=not phone)
+            + local_prompt_section(staged=staged) + WORKSPACE_ADDENDUM)
 
 
 #: Live (BidiAgent) deltas from the text agent: the browser server is pre-loaded and declared, and the
@@ -229,9 +229,9 @@ def live_system_prompt(browser: str) -> str:
 #: Backwards-compatible default prompt (default browser) for main.py's A2A card.
 AGENT_SYSTEM_PROMPT = AGENT_SYSTEM_PROMPT_BASE + browser_prompt_section(default_browser()) + WORKSPACE_ADDENDUM
 
-def system_prompt_for(browser: str | None = None) -> str:
-    """Full prompt for one browser target (default: `default_browser()`)."""
-    return _compose(default_browser() if browser is None else browser)
+def system_prompt_for(browser: str | None = None, *, phone: bool = False) -> str:
+    """Full prompt for one browser target (default: `default_browser()`); ``phone`` for a chat started on the phone."""
+    return _compose(default_browser() if browser is None else browser, phone=phone)
 
 
 DOCUMENT_AGENT_SYSTEM_PROMPT = """You are Document Agent. You are Ren working inside one page of Ren Documents, writing polished, publication-ready Markdown directly for that page.
@@ -310,6 +310,11 @@ class ChatRequest(BaseModel):
     #: Browser target for this chat. Pinned into the immutable session selection on the
     #: first turn (None -> default_browser()); a different value later is a 409.
     browser: Literal["user", "cloud"] | None = None
+    #: The device this chat started on, pinned on the first turn: a chat started on the phone has the phone's tools
+    #: from its first message.
+    device: Literal["desktop", "phone"] = "desktop"
+    #: Work mode: a folder on the user's own computer to work in through its ``local_*`` tools, pinned on the first turn.
+    work: str | None = Field(default=None, max_length=1024)
     options: RuntimeOptions | None = None
     action: Literal["message", "checkpoint_resume", "interrupt_response"] = "message"
     interrupt_responses: list[InterruptResponse] | None = None
@@ -401,6 +406,7 @@ async def _create_runtime_agent(*, user_id, session_id, selection, options, runt
         return await _create_build_agent(user_id=user_id, session_id=session_id, selection=selection,
                                          options=options, runtime_options=runtime_options, browser=browser)
     target = selection.get("agent") or {}
+    phone = selection.get("device") == "phone"
     service = repair_service()
     if service is not None:
         # The service's trigger is a native HookProvider; create_panel_agent recognises it among the
@@ -438,11 +444,11 @@ async def _create_runtime_agent(*, user_id, session_id, selection, options, runt
     destination_prompt = (
         DOCUMENT_AGENT_SYSTEM_PROMPT + agent_prompt
         if destination == "document"
-        else system_prompt_for(browser=browser) + {
+        else system_prompt_for(browser=browser, phone=phone) + {
             "panel": "",
             "search": "\nYou are Search Agent. Research the user's question, verify claims with search tools, and cite original sources.",
             "context": context_agent_prompt(user_id),
-        }[destination] + agent_prompt
+        }[destination] + agent_prompt + work_prompt(selection.get("work"))
     )
     if destination == "context":
         # Native harness-sdk BackgroundTasksConfig (_BackgroundTasks / InProcessTaskManager): Context Agent's journal
@@ -459,6 +465,7 @@ async def _create_runtime_agent(*, user_id, session_id, selection, options, runt
         options=options, runtime_options=runtime_options,
         browser=browser,
         agent_scope=destination,
+        phone=phone,
     )
 
 
@@ -759,6 +766,8 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
         # selection, an explicit different value is rejected by the runtime (409).
         if "browser" in request.model_fields_set or not existing:
             selection["browser"] = request.browser or default_browser()
+        if not existing:
+            selection.update(device=request.device, work=request.work)
         options = request.options.model_dump() if request.options is not None else (
             existing.options if existing else RuntimeOptions().model_dump()
         )

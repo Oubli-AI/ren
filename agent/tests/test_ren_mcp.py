@@ -130,6 +130,27 @@ def test_the_phone_is_in_the_catalog_and_the_prompt_only_when_a_hub_is_set(monke
     assert client._tool_filters == {"rejected": [ren_mcp._OWN_TOOLS, ren_mcp._LOCAL_TOOLS]}
 
 
+def test_a_chat_started_on_the_phone_has_the_phones_tools_from_its_first_message(monkeypatch):
+    monkeypatch.delenv("REN_HUB_URL", raising=False)
+    assert ren_mcp.phone_clients() == []
+
+    monkeypatch.setenv("REN_HUB_URL", "wss://hub.example/hub/")
+    monkeypatch.setenv("REN_HUB_TOKEN", "desk-token")
+    section = ren_mcp.phone_prompt_section(staged=False)
+    assert "tool_catalog" not in section and "phone_request_approval" in section
+    assert section in chat._compose("user", phone=True)
+    assert 'tool_catalog(action="load", name="phone")' not in chat._compose("user", phone=True)
+    [client] = ren_mcp.phone_clients()
+    assert client._prefix == "phone"
+    assert client._tool_filters == {"rejected": [ren_mcp._OWN_TOOLS, ren_mcp._LOCAL_TOOLS]}
+
+
+def test_work_mode_points_the_agent_at_the_folder_on_the_users_computer():
+    assert ren_mcp.work_prompt(None) == ""
+    prompt = ren_mcp.work_prompt("~/code/site")
+    assert "## Work mode" in prompt and "~/code/site" in prompt and "local_edit_block" in prompt
+
+
 def test_the_users_computer_is_in_the_catalog_and_the_prompts_only_when_a_hub_is_set(monkeypatch):
     monkeypatch.delenv("REN_HUB_URL", raising=False)
     assert ren_mcp.local_server_config() == {}

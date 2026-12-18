@@ -365,21 +365,67 @@ tools are `local_*`: files (`local_read_file`, `local_write_file`, `local_edit_b
 overwriting the user's own files. When none of these tools are listed, the computer isn't connected: say so."""
 
 
-def phone_prompt_section() -> str:
-    """``## Phone`` for the panel agent's instructions when the desktop is joined to the hub; empty otherwise."""
+def phone_clients() -> list[MCPClient]:
+    """The phone's tools under ``phone_`` through the hub, as a lifespan-owned ``MCPClient`` for an agent's ``tools``
+    from its first message (a chat started on the phone); none when this backend isn't joined to a hub."""
+    url = hub_url()
+    if url is None:
+        return []
+    from agent.api.core.provider_clients import get_mcp_client
+
+    http_url = hub_http_url(url)
+    token = hub_token()
+    return [
+        get_mcp_client(
+            ("phone", http_url, token),
+            lambda: MCPClient(
+                url=http_url,
+                headers={"Authorization": f"Bearer {token}"},
+                prefix=PHONE_SERVER,
+                continue_on_error=True,
+                auto_reconnect=True,
+                tool_filters={"rejected": [_OWN_TOOLS, _LOCAL_TOOLS]},
+            ),
+        )
+    ]
+
+
+def phone_prompt_section(*, staged: bool = True) -> str:
+    """``## Phone`` for the panel agent's instructions when the backend is joined to the hub; empty otherwise.
+    ``staged`` agents load the phone's tools from the catalog first; a chat started on the phone has them already."""
     if hub_url() is None:
         return ""
-    return f"""
-
-## Phone
-The user's phone runs ren mobile and is reachable as one MCP server. Load it when a task needs the phone:
+    reach = f"""Load it when a task needs the phone:
 
 tool_catalog(action="load", name="{PHONE_SERVER}")
 
-After load, `{PHONE_SERVER}_hub_peers` says whether the phone is attached. Its tools are prefixed `{PHONE_SERVER}_`:
-inbound texts/MMS to Ren's Telnyx number (`{PHONE_SERVER}_number_texts`), phone texts (`{PHONE_SERVER}_sms_list`,
+After load, `{PHONE_SERVER}_hub_peers`""" if staged else f"""This chat started on the phone, so its tools are already
+yours. `{PHONE_SERVER}_hub_peers`"""
+    return f"""
+
+## Phone
+The user's phone runs ren mobile and is reachable as one MCP server. {reach} says whether the phone
+is attached. Its tools are prefixed `{PHONE_SERVER}_`: inbound texts/MMS to Ren's Telnyx number (`{PHONE_SERVER}_number_texts`), phone texts (`{PHONE_SERVER}_sms_list`,
 `{PHONE_SERVER}_sms_send`), calls, contacts (`{PHONE_SERVER}_contacts_search`, `{PHONE_SERVER}_contact_save`),
 calendar, reminders, notifications (`{PHONE_SERVER}_notifications_list`, `{PHONE_SERVER}_notification_reply`), apps,
 and the phone's own browser (`{PHONE_SERVER}_browser_tabs`, `{PHONE_SERVER}_browser_open`, `{PHONE_SERVER}_browser_read`,
 ...). Before an action on the phone that sends, calls, buys or deletes, call `{PHONE_SERVER}_request_approval`; the user
 answers it on the phone."""
+
+
+def work_prompt(folder: str | None) -> str:
+    """Work mode's instructions: work in [folder] on the user's computer through its `local_*` tools; none when off."""
+    if not folder:
+        return ""
+    return f"""
+
+## Work mode
+You are working on the user's own computer, in {folder}, the way a coding agent works in a terminal. The computer's
+files, terminal and processes are your `local_*` tools (Desktop Commander on that computer); your own shell and file
+tools run on Ren's workspace computer, not the user's, so use the `local_*` tools for this work. If you have no
+`local_*` tools, the user's computer isn't connected to Ren: say so and stop.
+- Look before you change: `local_list_directory`, `local_start_search`, `local_read_file`.
+- Change files with `local_edit_block` (an exact, small replacement) and `local_write_file` (new files).
+- Run commands, builds and tests with `local_start_process`; follow long ones with `local_read_process_output` and
+  `local_interact_with_process`.
+- Finish the task, check it works, then say what you changed and what you ran."""
