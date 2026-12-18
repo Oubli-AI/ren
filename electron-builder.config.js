@@ -1,7 +1,8 @@
 // Ren.app: `npm run app` builds it into release/. Its Info.plist declares http, https and HTML files
 // (CFBundleURLTypes, CFBundleDocumentTypes), which is what macOS reads to list a web browser, and Electron can make an
-// app the default only for the schemes its bundle declares (app.setAsDefaultProtocolClient). The app runs ren's backend
-// from this checkout (`renRepo`, read by electron/main.ts), so build it where the backend's venv is.
+// app the default only for the schemes its bundle declares (app.setAsDefaultProtocolClient). Ren itself runs on the
+// server the checkout's .env names (VITE_API_BASE_URL); the app runs only ren desktop's link to Ren's hub from this
+// checkout (`renRepo`, read by electron/main.ts), so build it where the checkout's venv is.
 const { execFileSync } = require('node:child_process')
 const { existsSync } = require('node:fs')
 const { dirname, join, resolve } = require('node:path')

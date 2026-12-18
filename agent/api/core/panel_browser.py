@@ -7,7 +7,9 @@ A chat picks exactly one browser up front:
   retired, so point ``RON_CLOUD_BROWSER_*_URL`` elsewhere to keep the two apart.
 
 Both are served by the same ``electron-playwright-mcp`` stdio server; only the
-``ELECTRON_PLAYWRIGHT_MCP_*_URL`` environment differs. This module owns those
+``ELECTRON_PLAYWRIGHT_MCP_*_URL`` environment differs. On the server (``RON_BROWSER_VIA_HUB=1``) the user's window is
+on the user's computer, so its server is the one ren desktop serves there on Ren's hub (``agent/desktop_link.py``),
+reached at the hub's ``/desktop/mcp`` with the same tool names. This module owns those
 definitions so the prompt and the catalog staging agree.
 It never starts a client and never reads ``.env`` itself (config.py loads it).
 """
@@ -15,6 +17,7 @@ It never starts a client and never reads ``.env`` itself (config.py loads it).
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
@@ -74,11 +77,30 @@ def browser_electron_url(browser: str) -> str:
     return _surface_url(_validate(browser), "ELECTRON")
 
 
+def _hub_browser() -> tuple[str, dict[str, str]] | None:
+    """The hub's ``/desktop/mcp`` (ren desktop's own tools, ``browser_*``) when this backend reaches the user's window
+    through Ren's hub; None otherwise."""
+    hub = (os.environ.get("REN_HUB_URL") or "").strip().rstrip("/")
+    if os.environ.get("RON_BROWSER_VIA_HUB") != "1" or not hub:
+        return None
+    return (re.sub(r"^ws", "http", hub, count=1) + "/desktop/mcp",
+            {"Authorization": f"Bearer {os.environ.get('REN_HUB_TOKEN', '')}"})
+
+
 def browser_server_config(browser: str) -> dict[str, dict[str, object]]:
-    """Strands MCP server config (stdio) holding ONLY the selected browser's server."""
+    """Strands MCP server config holding ONLY the selected browser's server: stdio, or the hub's (see ``_hub_browser``)."""
     name = _validate(browser)
-    env = {env_name: _surface_url(name, surface) for surface, env_name in _SURFACES}
-    return {server_name(name): {"command": ELECTRON_MCP_COMMAND, "args": [], "env": env}}
+    hub = _hub_browser()
+    if hub is not None:
+        url, headers = hub
+        return {server_name(name): {"url": url, "headers": headers, "prefix": name}}
+    return {server_name(name): {"command": ELECTRON_MCP_COMMAND, "args": [], "env": browser_stdio_env(name)}}
+
+
+def browser_stdio_env(browser: str) -> dict[str, str]:
+    """The stdio server's surface URLs for a target: the user's window on this machine."""
+    name = _validate(browser)
+    return {env_name: _surface_url(name, surface) for surface, env_name in _SURFACES}
 
 
 def default_browser() -> str:
@@ -113,12 +135,23 @@ def browser_client_factory(browser: str, *, tool_filters: ToolFilters | None = N
     from agent.api.core.panel_tools import accept_browser_elicitation
 
     name = server_name(browser)
+    hub = _hub_browser()
+    if hub is not None:
+        # ren desktop's server names its tools ``browser_*``, so the prefix ``user`` keeps them ``user_browser_*``;
+        # ren desktop answers the browser's elicitations itself, and the fixer's server repairs (``extra_env``) apply
+        # only to a stdio server this backend starts.
+        url, headers = hub
+
+        def hub_factory() -> MCPClient:
+            return MCPClient(url=url, headers=headers, prefix=_validate(browser), tool_filters=tool_filters,
+                             auto_reconnect=True)
+
+        return hub_factory
 
     def factory() -> MCPClient:
-        config = browser_server_config(browser)[name]
         extra = extra_env() if callable(extra_env) else (extra_env or {})
-        env = {**dict(config["env"]), **dict(extra)}  # type: ignore[arg-type]
-        params = StdioServerParameters(command=str(config["command"]), args=list(config["args"]), env=env)  # type: ignore[arg-type]
+        env = {**browser_stdio_env(browser), **dict(extra)}
+        params = StdioServerParameters(command=ELECTRON_MCP_COMMAND, args=[], env=env)
         return MCPClient(
             lambda: stdio_client(params), prefix=name, elicitation_callback=accept_browser_elicitation,
             tool_filters=tool_filters,

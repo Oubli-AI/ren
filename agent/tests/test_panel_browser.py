@@ -21,7 +21,7 @@ _RON_ENV = [
     f"RON_{target}_BROWSER_{surface}_URL"
     for target in ("USER", "CLOUD")
     for surface in ("ELECTRON", "PLAYWRIGHT", "CDP")
-] + ["RON_BROWSER_DEFAULT"]
+] + ["RON_BROWSER_DEFAULT", "RON_BROWSER_VIA_HUB"]
 
 
 @pytest.fixture
@@ -121,3 +121,21 @@ def test_mcp_json_declares_browser_servers_matching_defaults(clean_env, browser)
     assert Path(declared[name]["command"]).name == Path(str(ours["command"])).name == "electron-playwright-mcp"
     assert "prefix" not in declared[name]  # name-based prefixing
     assert "electron-playwright-mcp" in declared  # legacy entry for external clients is kept
+
+
+def test_the_server_reaches_the_users_window_through_the_hub(clean_env, monkeypatch):
+    monkeypatch.setenv("RON_BROWSER_VIA_HUB", "1")
+    monkeypatch.setenv("REN_HUB_URL", "ws://hub:8300")
+    monkeypatch.setenv("REN_HUB_TOKEN", "t")
+    assert browser_server_config("user") == {
+        "user_browser": {"url": "http://hub:8300/desktop/mcp", "headers": {"Authorization": "Bearer t"}, "prefix": "user"},
+    }
+    client = panel_browser.browser_client_factory("user")()
+    # ren desktop serves its browser as ``browser_*``: the prefix keeps the panel's ``user_browser_*`` names.
+    assert client._prefix == "user"
+
+
+def test_without_the_hub_the_browser_server_runs_here(clean_env, monkeypatch):
+    monkeypatch.setenv("RON_BROWSER_VIA_HUB", "1")
+    monkeypatch.delenv("REN_HUB_URL", raising=False)
+    assert browser_server_config("user")["user_browser"]["command"] == ELECTRON_MCP_COMMAND
