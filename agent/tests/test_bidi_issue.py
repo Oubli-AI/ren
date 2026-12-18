@@ -48,7 +48,7 @@ def live(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     monkeypatch.setattr(bidi, "index_block", nothing)
     monkeypatch.setattr(bidi, "close_live_music", nothing)
     monkeypatch.setattr(bidi, "live_id_of", lambda agent: "live-1")
-    monkeypatch.setattr(bidi, "live_model", lambda model, voice: None)
+    monkeypatch.setattr(bidi, "live_model", lambda model, voice, audio=None: None)
     monkeypatch.setattr(projects, "credential_identity", identity)
     monkeypatch.setattr(projects.ProjectService, "issue", issue)
     return built
@@ -102,3 +102,46 @@ def test_the_deployments_page_origin_may_open_live(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(config, "CORS_ORIGINS", ["https://appassets.androidplatform.net"])
     assert live_io.local_origin(socket_from("https://appassets.androidplatform.net"))
     assert not live_io.local_origin(socket_from("https://example.com"))
+
+
+def test_live_from_the_phone_has_the_phones_tools_and_any_google_voice(live: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
+    phone = SimpleNamespace(tool_name="phone")
+    monkeypatch.setattr(bidi, "phone_clients", lambda: [phone])
+    monkeypatch.setattr(bidi, "phone_prompt_section", lambda staged: "\n\n## Phone")
+    app = FastAPI()
+    app.include_router(bidi.router)
+    with TestClient(app).websocket_connect("/bidi?device=phone&work=~/code&voice=Algieba&user_id=user-1") as socket:
+        socket.send_json({"type": "context", "context": {}})
+        ready = socket.receive_json()
+    assert ready["type"] == "ready" and ready["voice"] == "Algieba"
+    assert live[0]["extra_tools"][:2] == [phone, bidi.end_conversation]
+    assert "## Phone" in live[0]["context"] and "~/code" in live[0]["context"]
+
+
+def test_a_call_to_rens_number_is_heard_and_answered_as_telnyx_media() -> None:
+    import audioop
+    import base64
+
+    silence = base64.b64encode(audioop.lin2ulaw(b"\0\0" * 160, 2)).decode()
+
+    class Socket:
+        sent: list[dict[str, Any]] = []
+
+        async def receive_text(self) -> str:
+            return '{"event": "media", "media": {"payload": "%s"}}' % silence
+
+        async def send_json(self, frame: dict[str, Any]) -> None:
+            self.sent.append(frame)
+
+    import asyncio
+
+    from strands.bidi.types.events import BidiAudioDeltaEvent, BidiBargeInEvent
+
+    socket: Any = Socket()
+    heard = asyncio.run(bidi.CallAudio(socket, "PCMU")())
+    assert heard.source["bytes"] == b"\0\0" * 160
+    say = bidi.Call(socket, "PCMU")
+    asyncio.run(say(BidiAudioDeltaEvent(audio=base64.b64encode(b"\0\0" * 480).decode(), format="pcm", sample_rate=24000, channels=1, content_id="a")))
+    asyncio.run(say(BidiBargeInEvent()))
+    assert len(base64.b64decode(socket.sent[0]["media"]["payload"])) == 160
+    assert socket.sent[1] == {"event": "clear"}

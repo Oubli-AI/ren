@@ -15,6 +15,11 @@ markdown-it-py==4.2.0
 # Supabase (stored harness specialist agents)
 supabase==2.31.0
 
+# Ren's number: Telnyx's SDK switches who answers it; a call's G.711 audio converts with audioop (the standard library's
+# through Python 3.12, its PyPI continuation after)
+telnyx==4.193.0
+audioop-lts==0.2.2; python_version >= "3.13"
+
 # Data Validation
 pydantic==2.12.5
 
