@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-MODELS = ("gemini-4-live",)
+MODELS = ("gemini-live-1",)
 DEFAULT_MODEL = MODELS[0]
 VOICES = ("Puck", "Charon", "Kore", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr")
 
@@ -38,7 +38,7 @@ async def live_settings() -> dict:
     return {"models": list(MODELS), "voices": list(VOICES), "efforts": []}
 
 
-# Gemini 4 Live thinks at its highest level; its tools default to NON_BLOCKING, which thinking requires
+# Gemini Live 1 thinks at its highest level; its tools default to NON_BLOCKING, which thinking requires
 # (https://aistudio.google.com/docs/live-api/tools).
 THINKING = {"thinking_config": {"thinking_level": "HIGH"}}
 

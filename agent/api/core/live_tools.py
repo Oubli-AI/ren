@@ -8,6 +8,9 @@ fixed when the socket starts, and it holds only tools the bidi loop can run:
 * The browser is the selected target's native ``MCPClient`` (``electron-playwright-mcp``),
   passed directly in ``tools`` with all of its tools; every server's tools reach Live as the
   server declares them (Strands ``MCPClient`` + ``GoogleGeminiLiveModel``, nothing filtered).
+* Brave's server and Desktop Commander on the user's computer are reached through Strands' MCP router
+  (``make_mcp_router``), whose one tool connects, lists and calls at run time: ``GoogleGeminiLiveModel``
+  validates each declared tool's schema with ``genai.types.Schema``, which refuses theirs.
 * The text agent's host tools, memory tools, learned skills and formations, minus four
   tools that cannot work on ``BidiAgent``. ``think`` is text-only. ``ask_user`` is a tool
   interrupt, and the bidi loop raises "tool interrupts are not supported in bidi".
@@ -35,6 +38,7 @@ from strands.tools.loader import load_tools_from_module
 from strands.types.content import Messages
 from strands.tools.mcp import MCPClient
 from strands.types.tools import AgentTool
+from strands.vended_tools import make_mcp_router
 
 from agent.api.core import config
 from agent.api.core.panel_agent import (
@@ -142,7 +146,7 @@ def build_live_tools(
     from agent.api.core.music_generation import music_generation_tools
     from agent.api.core.connections import connection_clients
     from agent.api.core.mcp_apps import mcp_app_clients
-    from agent.api.core.ren_mcp import local_computer_clients
+    from agent.api.core.ren_mcp import local_computer_servers
 
     tools = [
         *host,
@@ -153,9 +157,13 @@ def build_live_tools(
         *music_generation_tools(user_id),
         *deep_research_tools(user_id=user_id),
     ]
-    from agent.api.core.web_tools import hosted_web_clients
+    from agent.api.core.web_tools import brave_servers, hosted_web_clients
 
-    return [*tools, *hosted_web_clients(), *connection_clients(user_id), *mcp_app_clients(), *local_computer_clients()]
+    # Brave's server and Desktop Commander on the user's computer through Strands' MCP router: Gemini Live refuses
+    # their tools' input schemas when they are declared one by one (strands/bidi/models/google.py, Schema).
+    routed = {**brave_servers(), **local_computer_servers()}
+    return [*tools, *hosted_web_clients(brave=False), *connection_clients(user_id), *mcp_app_clients(),
+            *([make_mcp_router(servers=routed)] if routed else [])]
 
 
 def live_music_tools(emit: Callable[[dict[str, Any]], Awaitable[None]] | None, user_id: str = "default") -> tuple[list[AgentTool], str, Any]:

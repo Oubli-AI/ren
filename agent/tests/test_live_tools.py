@@ -62,3 +62,20 @@ def test_live_browser_client_keeps_every_tool():
     assert client._prefix == "user_browser"
     assert not client._tool_filters
     assert client._background_thread is None
+
+
+def test_brave_reaches_live_through_the_mcp_router(monkeypatch):
+    """Brave's server is one ``mcp_router`` tool on Live, whose spec Gemini Live accepts."""
+    from strands.bidi.models.google import GoogleGeminiLiveModel
+
+    from agent.api.core import config
+
+    monkeypatch.setenv("RON_BRAVE_TOOLS", "1")
+    monkeypatch.setattr(config, "BRAVE_SEARCH_API_KEY", "search-key")
+    monkeypatch.setattr(config, "BRAVE_ANSWERS_API_KEY", "answers-key")
+    tools = build_live_tools("live-test-user", "panel")
+    routers = [value for value in tools if value.tool_name == "mcp_router"]
+    assert len(routers) == 1
+    assert "brave" in routers[0].tool_spec["description"]
+    model = GoogleGeminiLiveModel(model_id="gemini-live-1", client_args={"api_key": "test"})
+    assert model._format_tools_for_live_api([routers[0].tool_spec])
