@@ -1011,6 +1011,7 @@ def create_panel_agent(
     hooks: Sequence[HookProvider] = (),
     browser: str | None = None,
     agent_scope: str = "panel",
+    phone: bool = False,
 ) -> Agent:
     user_id = (user_id or "").strip() or "default"
     """Compose a native 1.56 agent; callers offload this synchronous constructor.
@@ -1069,11 +1070,14 @@ def create_panel_agent(
     browser_server = server_name(selected_browser)
     from agent.api.core.ren_mcp import (
         LOCAL_SERVER, PHONE_SERVER, hub_client_factory, hub_server_config, local_client_factory, local_server_config,
+        phone_clients,
+        workspace_clients,
     )
 
     # The phone (ren mobile) and the user's own computer (Desktop Commander there) are two more servers the agent can
-    # stage, when this backend is joined to Ren's hub.
-    phone_server = {} if is_document else hub_server_config()
+    # stage, when this backend is joined to Ren's hub. A chat started on the phone ([phone]) has the phone's tools from
+    # its first message instead.
+    phone_server = {} if is_document or phone else hub_server_config()
     local_server = {} if is_document else local_server_config()
     # Apify's tools beyond the core ones every agent has (web_tools.APIFY_CORE_TOOLS), staged on demand like the
     # browser and the phone: their schemas are ~130,000 tokens, too many to send with every model call.
@@ -1088,6 +1092,7 @@ def create_panel_agent(
         *extra_lifespan_mcp,
         *hosted_web_clients(),
         *(() if is_document else (*connection_clients(user_id), *mcp_app_clients())),
+        *((*phone_clients(), *workspace_clients()) if phone and not is_document else ()),
     ]))
 
     apify_server = {} if is_document else apify_server_config()
@@ -1201,6 +1206,9 @@ def create_panel_agent(
             # Batch music generation (Lyria 3.5 / Clip via the Interactions API, ElevenLabs Music); saves to the songs library.
             from agent.api.core.music_generation import music_generation_tools
             catalog.add_tools(music_generation_tools(user_id))
+            # Vibe's studio (songs, sounds, speech, voices), kept in the user's Vibe library.
+            from agent.api.core.studio import VibeTools
+            catalog.add_tools(VibeTools(user_id).tools)
             plugins: list[Any] = []
             # Harness builtin plugin Todos (strands_harness.plugins) keeps the task list in agent.state —
             # session-snapshotted and re-injected before every model call — so a stall-respawned instance resumes

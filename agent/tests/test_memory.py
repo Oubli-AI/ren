@@ -102,6 +102,8 @@ def test_users_are_isolated_and_chat_and_live_share_the_same_files() -> None:
     async def run() -> None:
         await dreaming.memory_command("u1", "panel", "create", "/memories/panel/drinks.md",
                                       file_text="# Drinks\nLikes tea")
+        version = (await dreaming.pending_dream("u1") or ("", {}))[0]  # an agent's write waits for approval
+        await dreaming.apply_dream("u1", version, [("memory/brain/panel/drinks.md", True, "")])
         live = mem.live_memory_tools("u1")
         search = next(tool for tool in live if tool.tool_name == "search_memory")
         found = await search(query="tea")  # type: ignore[operator]  # DecoratedFunctionTool.__call__
@@ -181,6 +183,8 @@ def test_injection_brings_the_best_matching_pages_brain_first_with_no_embedding(
     async def seed() -> None:
         await dreaming.memory_command("u1", "panel", "create", "/memories/panel/flights.md",
                                       file_text="# Flights\nPrefers aisle seats on flights")
+        version = (await dreaming.pending_dream("u1") or ("", {}))[0]  # an agent's write waits for approval
+        await dreaming.apply_dream("u1", version, [("memory/brain/panel/flights.md", True, "")])
         manager = MemoryManager(**mem.memory_manager_config("u1"))
         await manager.add("# Flights todo\nBook flights to Lisbon", MemoryAddOptions(stores=["tasks"]))
 

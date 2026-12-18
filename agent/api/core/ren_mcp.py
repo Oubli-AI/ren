@@ -50,7 +50,7 @@ from websockets.typing import Subprotocol
 
 from strands.tools.mcp import MCPClient, MCPServerConfig
 
-from agent.api.core.panel_browser import browser_server_config, default_browser
+from agent.api.core.panel_browser import browser_stdio_env, default_browser
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +93,7 @@ def _browser_server() -> FastMCP:
     """The electron-playwright-mcp server on the user's window, configured the way the panel agent's is."""
     from electron_playwright_mcp.server import create_mcp
 
-    env = {str(key): str(value) for key, value in next(iter(browser_server_config(default_browser()).values()))["env"].items()}  # type: ignore[union-attr]
+    env = browser_stdio_env(default_browser())
     previous = {key: os.environ.get(key) for key in env}
     os.environ.update(env)
     try:
@@ -117,8 +117,10 @@ def _answer(messages: list[dict[str, Any]]) -> str:
     return ""
 
 
-def create_ren_mcp(app: ASGIApp, *, browser: FastMCP | None = None) -> FastMCP:
-    """Ren desktop's MCP server over [app], the API it is mounted in. ``browser`` replaces the browser server in tests."""
+def create_ren_mcp(app: ASGIApp | str, *, browser: FastMCP | None = None, headers: dict[str, str] | None = None) -> FastMCP:
+    """Ren desktop's MCP server over [app]: the API it is mounted in, or the URL of Ren's API on the server (with
+    ``headers``) when it runs on the user's computer (``agent/desktop_link.py``). ``browser`` replaces the browser
+    server in tests."""
     server = FastMCP(
         "ren-desktop",
         instructions=(
@@ -132,8 +134,12 @@ def create_ren_mcp(app: ASGIApp, *, browser: FastMCP | None = None) -> FastMCP:
 
     @asynccontextmanager
     async def api() -> AsyncIterator[httpx.AsyncClient]:
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://ren-desktop", timeout=None) as client:
-            yield client
+        if isinstance(app, str):
+            async with httpx.AsyncClient(base_url=app, headers=headers, timeout=None) as client:
+                yield client
+        else:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://ren-desktop", timeout=None) as client:
+                yield client
 
     def checked(response: httpx.Response) -> Any:
         if response.is_error:
@@ -359,21 +365,113 @@ tools are `local_*`: files (`local_read_file`, `local_write_file`, `local_edit_b
 overwriting the user's own files. When none of these tools are listed, the computer isn't connected: say so."""
 
 
-def phone_prompt_section() -> str:
-    """``## Phone`` for the panel agent's instructions when the desktop is joined to the hub; empty otherwise."""
+def phone_clients() -> list[MCPClient]:
+    """The phone's tools under ``phone_`` through the hub, as a lifespan-owned ``MCPClient`` for an agent's ``tools``
+    from its first message (a chat started on the phone); none when this backend isn't joined to a hub."""
+    url = hub_url()
+    if url is None:
+        return []
+    from agent.api.core.provider_clients import get_mcp_client
+
+    http_url = hub_http_url(url)
+    token = hub_token()
+    return [
+        get_mcp_client(
+            ("phone", http_url, token),
+            lambda: MCPClient(
+                url=http_url,
+                headers={"Authorization": f"Bearer {token}"},
+                prefix=PHONE_SERVER,
+                continue_on_error=True,
+                auto_reconnect=True,
+                tool_filters={"rejected": [_OWN_TOOLS, _LOCAL_TOOLS]},
+            ),
+        )
+    ]
+
+
+def phone_prompt_section(*, staged: bool = True) -> str:
+    """``## Phone`` for the panel agent's instructions when the backend is joined to the hub; empty otherwise.
+    ``staged`` agents load the phone's tools from the catalog first; a chat started on the phone has them already."""
     if hub_url() is None:
         return ""
-    return f"""
-
-## Phone
-The user's phone runs ren mobile and is reachable as one MCP server. Load it when a task needs the phone:
+    reach = f"""Load it when a task needs the phone:
 
 tool_catalog(action="load", name="{PHONE_SERVER}")
 
-After load, `{PHONE_SERVER}_hub_peers` says whether the phone is attached. Its tools are prefixed `{PHONE_SERVER}_`:
-inbound texts/MMS to Ren's Telnyx number (`{PHONE_SERVER}_number_texts`), phone texts (`{PHONE_SERVER}_sms_list`,
+After load, `{PHONE_SERVER}_hub_peers`""" if staged else f"""Its tools are already yours.
+`{PHONE_SERVER}_hub_peers`"""
+    return f"""
+
+## Phone
+The user's phone runs ren mobile and is reachable as one MCP server. {reach} says whether the phone
+is attached. Its tools are prefixed `{PHONE_SERVER}_`: inbound texts/MMS to Ren's Telnyx number (`{PHONE_SERVER}_number_texts`), phone texts (`{PHONE_SERVER}_sms_list`,
 `{PHONE_SERVER}_sms_send`), calls, contacts (`{PHONE_SERVER}_contacts_search`, `{PHONE_SERVER}_contact_save`),
 calendar, reminders, notifications (`{PHONE_SERVER}_notifications_list`, `{PHONE_SERVER}_notification_reply`), apps,
 and the phone's own browser (`{PHONE_SERVER}_browser_tabs`, `{PHONE_SERVER}_browser_open`, `{PHONE_SERVER}_browser_read`,
 ...). Before an action on the phone that sends, calls, buys or deletes, call `{PHONE_SERVER}_request_approval`; the user
 answers it on the phone."""
+
+
+#: Ren's phone line: Telnyx's MCP server for texts and calls on Ren's number (OubliTelnyxMCP).
+LINE_URL: Final = "https://oubli-catolabs.fastmcp.app/mcp"
+NUMBER: Final = "+17608769757"
+
+
+def workspace_servers() -> dict[str, Any]:
+    """Ren's own computer on the server (Desktop Commander in the workspace desktop, ``computer_*``) and Ren's phone
+    line (``telnyx_*``), which a conversation from the phone or a call to Ren's number has; each only when its settings
+    are set (``RON_COMPUTER_MCP_*``, ``TELNYX_MCP_AUTHORIZATION``)."""
+    from agent.api.core import config
+
+    servers: dict[str, Any] = {}
+    if config.COMPUTER_MCP_URL and config.COMPUTER_MCP_TOKEN:
+        servers["computer"] = {"url": config.COMPUTER_MCP_URL, "prefix": "computer",
+                               "headers": {"Authorization": f"Bearer {config.COMPUTER_MCP_TOKEN}"}}
+    if line := os.getenv("TELNYX_MCP_AUTHORIZATION"):
+        servers["telnyx"] = {"url": LINE_URL, "prefix": "telnyx", "headers": {"Authorization": line}}
+    return servers
+
+
+def workspace_clients() -> list[MCPClient]:
+    """``workspace_servers`` as lifespan-owned ``MCPClient``s for an agent's ``tools``."""
+    from agent.api.core.provider_clients import get_mcp_client
+
+    return [get_mcp_client(("workspace", name, server["url"]), lambda server=server: MCPClient(
+        url=server["url"], headers=server["headers"], prefix=server["prefix"], continue_on_error=True, auto_reconnect=True))
+        for name, server in workspace_servers().items()]
+
+
+def workspace_prompt_section() -> str:
+    """``## Ren's computer and phone line`` for the instructions of an agent that has ``workspace_servers``."""
+    servers = workspace_servers()
+    parts = []
+    if "computer" in servers:
+        parts.append("Ren's own computer on the server, with its desktop (display :1), terminal and files, is `computer_*` "
+                     "(Desktop Commander); it is not the user's computer.")
+    if "telnyx" in servers:
+        parts.append(f"Ren's phone line {NUMBER} is `telnyx_*` (Telnyx's API through CodeMode search/get_schema/execute): "
+                     f'texts and MMS with Telnyx `POST /v2/messages` from "{NUMBER}"; texts sent to the number are '
+                     "`phone_number_texts`; a live voice call out is Telnyx "
+                     f'`POST /v2/texml/calls/{os.getenv("TELNYX_TEXML_APPLICATION", "")}` from "{NUMBER}" with `To`; '
+                     "its default voice URL connects the callee to you, and `Url` set to that URL plus "
+                     "`&direction=outbound&purpose=...&context=...` gives the call its goal.")
+    return "\n\n## Ren's computer and phone line\n" + "\n".join(parts) if parts else ""
+
+
+def work_prompt(folder: str | None) -> str:
+    """Work mode's instructions: work in [folder] on the user's computer through its `local_*` tools; none when off."""
+    if not folder:
+        return ""
+    return f"""
+
+## Work mode
+You are working on the user's own computer, in {folder}, the way a coding agent works in a terminal. The computer's
+files, terminal and processes are your `local_*` tools (Desktop Commander on that computer); your own shell and file
+tools run on Ren's workspace computer, not the user's, so use the `local_*` tools for this work. If you have no
+`local_*` tools, the user's computer isn't connected to Ren: say so and stop.
+- Look before you change: `local_list_directory`, `local_start_search`, `local_read_file`.
+- Change files with `local_edit_block` (an exact, small replacement) and `local_write_file` (new files).
+- Run commands, builds and tests with `local_start_process`; follow long ones with `local_read_process_output` and
+  `local_interact_with_process`.
+- Finish the task, check it works, then say what you changed and what you ran."""

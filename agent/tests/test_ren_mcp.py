@@ -130,6 +130,27 @@ def test_the_phone_is_in_the_catalog_and_the_prompt_only_when_a_hub_is_set(monke
     assert client._tool_filters == {"rejected": [ren_mcp._OWN_TOOLS, ren_mcp._LOCAL_TOOLS]}
 
 
+def test_a_chat_started_on_the_phone_has_the_phones_tools_from_its_first_message(monkeypatch):
+    monkeypatch.delenv("REN_HUB_URL", raising=False)
+    assert ren_mcp.phone_clients() == []
+
+    monkeypatch.setenv("REN_HUB_URL", "wss://hub.example/hub/")
+    monkeypatch.setenv("REN_HUB_TOKEN", "desk-token")
+    section = ren_mcp.phone_prompt_section(staged=False)
+    assert "tool_catalog" not in section and "phone_request_approval" in section
+    assert section in chat._compose("user", phone=True)
+    assert 'tool_catalog(action="load", name="phone")' not in chat._compose("user", phone=True)
+    [client] = ren_mcp.phone_clients()
+    assert client._prefix == "phone"
+    assert client._tool_filters == {"rejected": [ren_mcp._OWN_TOOLS, ren_mcp._LOCAL_TOOLS]}
+
+
+def test_work_mode_points_the_agent_at_the_folder_on_the_users_computer():
+    assert ren_mcp.work_prompt(None) == ""
+    prompt = ren_mcp.work_prompt("~/code/site")
+    assert "## Work mode" in prompt and "~/code/site" in prompt and "local_edit_block" in prompt
+
+
 def test_the_users_computer_is_in_the_catalog_and_the_prompts_only_when_a_hub_is_set(monkeypatch):
     monkeypatch.delenv("REN_HUB_URL", raising=False)
     assert ren_mcp.local_server_config() == {}
@@ -186,3 +207,20 @@ def test_agents_built_without_the_catalog_get_only_the_computers_tools_from_the_
     finally:
         server.should_exit = True
         thread.join(10)
+
+
+def test_a_phone_conversation_has_rens_own_computer_and_phone_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent.api.core import config, ren_mcp
+
+    monkeypatch.setattr(config, "COMPUTER_MCP_URL", "http://computer:8080/computer/mcp")
+    monkeypatch.setattr(config, "COMPUTER_MCP_TOKEN", "compose-network")
+    monkeypatch.setenv("TELNYX_MCP_AUTHORIZATION", "Bearer line")
+    monkeypatch.setenv("TELNYX_TEXML_APPLICATION", "311")
+    servers = ren_mcp.workspace_servers()
+    assert {name: server["prefix"] for name, server in servers.items()} == {"computer": "computer", "telnyx": "telnyx"}
+    assert servers["telnyx"]["headers"] == {"Authorization": "Bearer line"}
+    prompt = ren_mcp.workspace_prompt_section()
+    assert "`computer_*`" in prompt and "`telnyx_*`" in prompt and "/v2/texml/calls/311" in prompt
+    monkeypatch.delenv("TELNYX_MCP_AUTHORIZATION")
+    monkeypatch.setattr(config, "COMPUTER_MCP_URL", "")
+    assert ren_mcp.workspace_servers() == {} and ren_mcp.workspace_prompt_section() == ""
