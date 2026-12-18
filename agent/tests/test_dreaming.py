@@ -101,34 +101,28 @@ def test_every_agent_reads_the_whole_brain_and_writes_its_own_folder_and_journal
 
 
 def test_the_memory_tool_works_as_anthropics_docs_specify() -> None:
+    waits = "\n(Waiting for the user's approval: memory does not hold this yet.)"
+
     async def run() -> None:
         command = dreaming.memory_command
         assert (await command("u1", "panel", "view", "/memories")).endswith("excluding hidden items:\n")
         assert await command("u1", "panel", "create", "/memories/panel/seat.md",
                              file_text="# Seat\nPrefers an aisle seat. (2026-11-20, panel, confirmed)") == \
-            "File created successfully at: /memories/panel/seat.md"
+            "File created at /memories/panel/seat.md. It waits for the user's approval before it is in memory."
         with pytest.raises(ValueError, match="already exists"):
             await command("u1", "panel", "create", "/memories/panel/seat.md", file_text="x")
-        assert await command("u1", "panel", "str_replace", "/memories/panel/seat.md", old_str="aisle",
-                             new_str="window") == "The memory file has been edited."
+        assert await command("u1", "panel", "str_replace", "/memories/panel/seat.md", old_str="aisle", new_str="window") \
+            == "The memory file has been edited. The edit waits for the user's approval before it is in memory."
         with pytest.raises(ValueError, match="did not appear verbatim"):
             await command("u1", "panel", "str_replace", "/memories/panel/seat.md", old_str="aisle", new_str="x")
         await command("u1", "panel", "insert", "/memories/panel/seat.md", insert_line=1, insert_text="Flies from Ogden.")
-        viewed = await command("u1", "panel", "view", "/memories/panel/seat.md")
-        assert viewed.startswith(
+        assert await command("u1", "panel", "view", "/memories/panel/seat.md") == (
             "Here's the content of /memories/panel/seat.md with line numbers:\n     1\t# Seat\n     2\tFlies from Ogden.\n"
-            "     3\tPrefers an window seat. (2026-11-20, panel, confirmed)\nEarlier versions, oldest first: "
-            "/memories/panel/.seat.")
-        (first, second) = viewed.rsplit(": ", 1)[1].split(", ")
-        assert await command("u1", "panel", "view", first) == (
-            f"Here's the content of {first} with line numbers:\n     1\t# Seat\n"
-            "     2\tPrefers an aisle seat. (2026-11-20, panel, confirmed)")
-        assert "window" in (await command("u1", "panel", "view", second))
-        assert (await command("u1", "panel", "view", "/memories/panel/seat.md", view_range=[2, 2])).startswith(
-            "Here's the content of /memories/panel/seat.md with line numbers:\n     2\tFlies from Ogden.\nEarlier")
+            f"     3\tPrefers an window seat. (2026-11-20, panel, confirmed){waits}")
+        assert (await command("u1", "panel", "view", "/memories/panel/seat.md", view_range=[2, 2])) == (
+            f"Here's the content of /memories/panel/seat.md with line numbers:\n     2\tFlies from Ogden.{waits}")
         await command("u1", "panel", "rename", old_path="/memories/panel/seat.md", new_path="/memories/panel/travel.md")
-        assert (await command("u1", "build", "view", "/memories")).endswith(
-            "\n/memories/panel\n/memories/panel/travel.md\n/memories/wiki\n/memories/wiki/log.md")
+        assert (await command("u1", "build", "view", "/memories")).endswith("\n/memories/panel\n/memories/panel/travel.md")
         for path, error in (("/memories/shared/mom.md", "read-only"), ("/memories/../secrets.env", "outside"),
                             ("/memories/panel/%2e%2e/x.md", "outside"), ("/etc/passwd", "outside"),
                             ("/memories/panel/Travel Plans.md", "name a memory file"),
@@ -138,16 +132,29 @@ def test_the_memory_tool_works_as_anthropics_docs_specify() -> None:
         with pytest.raises(ValueError, match="at most 100 kB"):
             await command("u1", "panel", "create", "/memories/panel/big.md", file_text="x" * 100_001)
         with pytest.raises(ValueError, match="does not exist"):
-            await command("u1", "panel", "view", "/memories/panel/none.md")
+            await command("u1", "panel", "view", "/memories/panel/seat.md")
+        # Nothing the agent wrote is in memory until the user approves it.
+        travel, text = "memory/brain/panel/travel.md", "# Seat\nFlies from Ogden.\nPrefers an window seat. (2026-11-20, panel, confirmed)"
+        assert await _keys("memory/brain/") == []
+        version, record = await dreaming.pending_dream("u1") or ("", {})
+        assert record == {"status": "pending", "applied": [], "agents": True,
+                          "topics": {travel: {"before": None, "after": text, "agent": "panel", "op": "rename"}}}
+        assert await _review(version) == [travel] and await _read(travel) == text
+        await command("u1", "panel", "str_replace", "/memories/panel/travel.md", old_str="window", new_str="aisle")
+        assert await _read(travel) == text
+        assert await _review((await dreaming.pending_dream("u1") or ("", {}))[0]) == [travel]
+        viewed = await command("u1", "panel", "view", "/memories/panel/travel.md")
+        assert "aisle" in viewed and "\nEarlier versions, oldest first: /memories/panel/.travel." in viewed
+        assert "window" in await command("u1", "panel", "view", viewed.rsplit(": ", 1)[1])
         assert await command("u1", "panel", "delete", "/memories/panel/travel.md") == \
-            "Successfully deleted /memories/panel/travel.md"
+            "Deleted /memories/panel/travel.md. The deletion waits for the user's approval."
+        assert await _review((await dreaming.pending_dream("u1") or ("", {}))[0]) == [travel]
         kept = await _keys("memory/brain/")
         assert [key for key in kept if not key.rsplit("/", 1)[1].startswith(".")] == ["memory/brain/wiki/log.md"]
-        assert len(kept) == 5  # the log, and the page as it read before each of its 4 changes
+        assert len(kept) == 3  # the log, and the page as it read before each of its 2 approved changes
         log = (await _read("memory/brain/wiki/log.md") or "").split("\n")
         assert log[:2] == ["# Log", ""] and [line.split("] ", 1)[1] for line in log[2:]] == [
-            "create | panel/seat.md", "edit | panel/seat.md", "edit | panel/seat.md",
-            "rename | panel/seat.md to panel/travel.md", "delete | panel/travel.md"]
+            "rename | panel/travel.md", "edit | panel/travel.md", "delete | panel/travel.md"]
         assert await command("u1", "panel", "view", "/memories/wiki/log.md")
         with pytest.raises(ValueError, match="read-only"):
             await command("u1", "panel", "create", "/memories/wiki/index.md", file_text="x")
@@ -315,18 +322,39 @@ def test_the_checkup_is_its_own_review_after_approval_and_the_log_stays_the_apps
     asyncio.run(run())
 
 
-def test_an_agents_own_memory_writes_are_kept_before_and_after() -> None:
+def test_an_agents_own_memory_writes_wait_in_the_review_before_and_after(monkeypatch: pytest.MonkeyPatch) -> None:
+    checkups: list[str] = []
+
+    async def no_checkup(user_id: str) -> None:
+        checkups.append(user_id)
+
+    monkeypatch.setattr(dreaming, "checkup", no_checkup)
+    seat = "memory/brain/panel/seat.md"
+
     async def run() -> None:
-        await dreaming.memory_command("u1", "panel", "create", "/memories/panel/seat.md", file_text="# Seat\nAisle.")
+        storage = panel_storage.get_user_session_storage("u1")
+        await storage.write(seat, b"# Seat\nAisle.")
         await dreaming.memory_command("u1", "panel", "str_replace", "/memories/panel/seat.md",
                                       old_str="Aisle.", new_str="Window.")
+        first = (await dreaming.pending_dream("u1") or ("", {}))[0]
+        await dreaming.memory_command("u1", "panel", "create", "/memories/panel/food.md", file_text="# Food\nTacos.")
+        version, record = await dreaming.pending_dream("u1") or ("", {})
+        # Each write gives the waiting version a new name, so a review only applies what it showed.
+        assert version != first and await _keys("memory/dreams/") == [f"memory/dreams/{version}.json"]
+        assert await dreaming.apply_dream("u1", first, [(seat, True, "")]) == []
+        assert record["topics"] == {
+            seat: {"before": "# Seat\nAisle.", "after": "# Seat\nWindow.", "agent": "panel", "op": "edit"},
+            "memory/brain/panel/food.md": {"before": None, "after": "# Food\nTacos.", "agent": "panel", "op": "create"}}
+        assert await dreaming.dream("u1") is None  # a dream waits for the review like any other
+        # Putting a page back as it was takes it out of the review.
+        await dreaming.memory_command("u1", "panel", "delete", "/memories/panel/food.md")
+        version, record = await dreaming.pending_dream("u1") or ("", {})
+        assert list(record["topics"]) == [seat] and await _read(seat) == "# Seat\nAisle."
+        assert await _review(version) == [seat] and await _read(seat) == "# Seat\nWindow."
+        assert checkups == []  # approving agents' own changes runs no checkup
         await dreaming.memory_command("u1", "panel", "delete", "/memories/panel/seat.md")
-        keys = await _keys("memory/changes/")
-        changes = [json.loads(await _read(key) or "{}") for key in keys]
-        assert [(change["op"], change["before"], change["after"]) for change in changes] == [
-            ("create", None, "# Seat\nAisle."), ("edit", "# Seat\nAisle.", "# Seat\nWindow."),
-            ("delete", "# Seat\nWindow.", None)]
-        assert {change["agent"] for change in changes} == {"panel"} and {change["key"] for change in changes} == {"panel/seat.md"}
+        assert await dreaming.apply_dream("u1", (await dreaming.pending_dream("u1") or ("", {}))[0], []) == []
+        assert await _read(seat) == "# Seat\nWindow."  # dismissed: memory stays as it was
 
     asyncio.run(run())
 
@@ -508,7 +536,8 @@ def test_an_outside_agent_writes_its_own_folder_over_mcp() -> None:
             async with client({"X-Ren-User": "u1", "X-Ren-Agent": "ElevenLabs Voice"}) as voice:
                 created = await voice.call_tool("memory", {"command": "create", "path": "/memories/elevenlabs-voice/calls.md",
                                                            "file_text": "# Calls\nPrefers texts to calls."})
-                assert created.data == "File created successfully at: /memories/elevenlabs-voice/calls.md"
+                assert created.data == ("File created at /memories/elevenlabs-voice/calls.md. It waits for the user's "
+                                        "approval before it is in memory.")
                 denied = await voice.call_tool("memory", {"command": "create", "path": "/memories/shared/calls.md",
                                                           "file_text": "x"}, raise_on_error=False)
                 assert denied.is_error
@@ -519,7 +548,8 @@ def test_an_outside_agent_writes_its_own_folder_over_mcp() -> None:
                                                  raise_on_error=False)).is_error
 
     asyncio.run(run())
-    assert asyncio.run(_keys("memory/brain/")) == ["memory/brain/elevenlabs-voice/calls.md", "memory/brain/wiki/log.md"]
+    assert asyncio.run(_keys("memory/brain/")) == []
+    assert list((asyncio.run(dreaming.pending_dream("u1")) or ("", {}))[1]["topics"]) == ["memory/brain/elevenlabs-voice/calls.md"]
 
 
 def test_the_panels_old_stores_fold_into_the_brain_once() -> None:
