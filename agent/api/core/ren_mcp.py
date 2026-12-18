@@ -399,8 +399,8 @@ def phone_prompt_section(*, staged: bool = True) -> str:
 
 tool_catalog(action="load", name="{PHONE_SERVER}")
 
-After load, `{PHONE_SERVER}_hub_peers`""" if staged else f"""This chat started on the phone, so its tools are already
-yours. `{PHONE_SERVER}_hub_peers`"""
+After load, `{PHONE_SERVER}_hub_peers`""" if staged else f"""Its tools are already yours.
+`{PHONE_SERVER}_hub_peers`"""
     return f"""
 
 ## Phone

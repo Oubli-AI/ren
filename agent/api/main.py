@@ -24,6 +24,7 @@ from agent.api.endpoints import projects
 from agent.api.endpoints import discover
 from agent.api.endpoints import search
 from agent.api.endpoints import bidi
+from agent.api.endpoints import vibe
 from agent.api.endpoints import memory
 from agent.api.endpoints import teaching, teaching_observe
 from agent.api.endpoints import tool_repairs
@@ -189,6 +190,7 @@ app.include_router(projects.router, tags=["projects"])
 app.include_router(discover.router, tags=["discover"])
 app.include_router(search.router, tags=["search"])
 app.include_router(bidi.router, tags=["bidi"])
+app.include_router(vibe.router, tags=["vibe"])
 app.include_router(memory.router, tags=["memory"])
 app.include_router(teaching.router, tags=["teaching"])
 app.include_router(teaching_observe.router, tags=["teaching"])
