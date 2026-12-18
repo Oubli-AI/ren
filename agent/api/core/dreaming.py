@@ -14,14 +14,15 @@ Layout, under the user's storage scope (``panel/users/<sha256(user_id)>/``):
 * ``memory/brain/<agent>/<topic>.md``: what one agent has learned; ``memory/brain/shared/`` holds what every agent
   should know, ``memory/brain/people/`` one page per person, ``memory/brain/sources/`` one summary per source and
   ``memory/brain/wiki/`` the index, overview, rule page, checkup and log. Every agent reads the whole tree as
-  ``/memories`` with its ``memory`` tool and writes only its own folder, during the conversation. Each change keeps
-  the page as it read before beside it, as ``.<topic>.<time>.md`` (hidden: never searched or listed).
+  ``/memories`` with its ``memory`` tool and writes only its own folder, during the conversation. Its writes wait in
+  the review (``memory/dreams/``) like a dream's, and reach the brain only once the user approves them. Each change
+  keeps the page as it read before beside it, as ``.<topic>.<time>.md`` (hidden: never searched or listed).
 * ``memory/journal/<agent>/<time>-<note|turn>.md``: what happened since the last dream. Turns come from native
   extraction with no extractor, where the SDK hands each invocation's messages to ``add_messages`` and no model is
   called. A dream moves what it read to ``memory/transcripts/<agent>/``, which is kept: the ground truth a dream
   checks memory against.
 * ``memory/dreams/<time>.json``: one version per dream, holding every topic it would change as it read before and
-  as the dream wrote it. A version is ``pending`` until the user reviews it; only the topics the user approves reach
+  as the dream wrote it, and the changes agents made with their memory tool since. A version is ``pending`` until the user reviews it; only the topics the user approves reach
   the brain (:func:`apply_dream`), each only if it still reads as it did when the dream ran, and any applied version
   can be undone (:func:`undo_dream`).
 * ``memory/brain/dreaming/``: the dreaming agent's own folder, what the user's reviews of its dreams taught it.
@@ -115,8 +116,9 @@ MEMORY_TOOL: Final = (
     "/memories/wiki (index.md lists every page with a one-line summary; overview.md, schema.md on how this memory "
     "is kept, log.md of changes), /memories/shared (what every agent knows about the user), /memories/people (one "
     "page per person), /memories/sources (one summary per source) and one folder per agent. You can read every "
-    "file and write only your own folder, {own}, one topic per file named like travel-preferences.md. Viewing a "
-    "file lists its earlier versions. Commands: view (a directory, or a file with optional view_range [start, end]), "
+    "file and write only your own folder, {own}, one topic per file named like travel-preferences.md. What you "
+    "write waits for the user's approval before it is in memory; until then you read it back as you wrote it. "
+    "Viewing a file lists its earlier versions. Commands: view (a directory, or a file with optional view_range [start, end]), "
     "create (path, file_text), str_replace (path, old_str, new_str), insert (path, insert_line, insert_text), "
     "delete (path) and rename (old_path, new_path)."
 )
@@ -238,6 +240,9 @@ later dream follows it."""
 class TopicChange(TypedDict):
     before: str | None
     after: str | None
+    #: The agent that wrote it with its memory tool, and how (create, edit, delete, rename); a dream's own have none.
+    agent: NotRequired[str]
+    op: NotRequired[str]
 
 
 class DreamRecord(TypedDict):
@@ -246,15 +251,8 @@ class DreamRecord(TypedDict):
     applied: list[str]
     #: The wiki checkup, reviewed on its own after the dream that filed the journals.
     checkup: NotRequired[bool]
-
-
-class PageChange(TypedDict):
-    """One change an agent made itself with the memory tool, kept for the user to see (``memory/changes/``)."""
-    agent: str
-    op: str
-    key: str
-    before: str | None
-    after: str | None
+    #: Only agents' own memory-tool changes, so approving it runs no checkup.
+    agents: NotRequired[bool]
 
 
 _tasks: set[asyncio.Future[object]] = set()
@@ -318,14 +316,44 @@ async def log_change(storage: Storage, *events: str) -> None:
     await storage.write(LOG, (old + "".join(f"\n## [{day}] {event}" for event in events)).encode("utf-8"))
 
 
-async def _changed(user_id: str, agent: str, op: str, key: str, before: bytes | None, after: bytes | None) -> None:
-    """Keep one change an agent made with the memory tool, as it read before and after, for the user to see."""
-    def text(data: bytes | None) -> str | None:
-        return None if data is None else data.decode("utf-8", "replace")
+async def _waiting(user_id: str) -> dict[str, str | None]:
+    """The pages the version waiting for review would change, by brain key, as it would write them."""
+    found = await pending_dream(user_id)
+    return {} if found is None else {key.removeprefix("memory/brain/"): change["after"]
+                                     for key, change in found[1]["topics"].items()}
 
-    change = PageChange(agent=agent, op=op, key=key, before=text(before), after=text(after))
-    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%f")
-    await get_user_session_storage(user_id).write(f"memory/changes/{stamp}.json", json.dumps(change).encode("utf-8"))
+
+async def _read(user_id: str, key: str) -> bytes | None:
+    """A page as the agent that wrote it sees it: as its change waiting for review writes it, else as it reads."""
+    waiting = await _waiting(user_id)
+    if key in waiting:
+        text = waiting[key]
+        return None if text is None else text.encode("utf-8")
+    return await _brain(user_id).read(key)
+
+
+async def _wait(user_id: str, agent: str, op: str, key: str, after: bytes | None) -> None:
+    """Put an agent's change to one page in the version waiting for review (a new one when none waits), as the page
+    reads now and as the agent wrote it. The version is written anew under a new name each time, never changed in
+    place, so a review only ever applies what it showed."""
+    storage = get_user_session_storage(user_id)
+    found = await pending_dream(user_id)
+    old, record = found if found is not None else (None, DreamRecord(status="pending", topics={}, applied=[], agents=True))
+    full, text = f"memory/brain/{key}", None if after is None else after.decode("utf-8", "replace")
+    if full in record["topics"]:
+        before = record["topics"][full]["before"]
+    else:
+        live = await storage.read(full)
+        before = None if live is None else live.decode("utf-8", "replace")
+    if text == before:
+        record["topics"].pop(full, None)
+    else:
+        record["topics"][full] = TopicChange(before=before, after=text, agent=agent, op=op)
+    version = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%f")
+    if record["topics"]:
+        await storage.write(f"memory/dreams/{version}.json", json.dumps(record).encode("utf-8"))
+    if old is not None and old != version:
+        await storage.delete(f"memory/dreams/{old}.json")
 
 
 async def _keep(storage: Storage, key: str) -> None:
@@ -378,14 +406,16 @@ async def memory_command(user_id: str, agent: str, command: str, path: str = "",
     storage = _brain(user_id)
     if command == "view":
         key = _path(path, agent, write=False)
-        topics = await _topics(storage)
+        waiting = await _waiting(user_id)
+        topics = sorted({*await _topics(storage), *(page for page, text in waiting.items() if text is not None)}
+                        - {page for page, text in waiting.items() if text is None})
         if not key or f"{key}/" in {f"{topic.split('/')[0]}/" for topic in topics}:
             shown = [topic for topic in topics if not key or topic.startswith(f"{key}/")]
             folders = sorted({topic.split("/")[0] for topic in shown}) if not key else []
             listing = [f"{ROOT}/{name}" for name in folders] + [f"{ROOT}/{topic}" for topic in shown]
             return (f"Here're the files and directories up to 2 levels deep in {path}, excluding hidden items:\n"
                     + "\n".join(sorted(listing)))
-        data = await storage.read(key) if key.endswith(".md") else None
+        data = await _read(user_id, key) if key.endswith(".md") else None
         if data is None:
             if key.count("/") == 0:
                 return f"Here're the files and directories up to 2 levels deep in {path}, excluding hidden items:\n"
@@ -402,20 +432,18 @@ async def memory_command(user_id: str, agent: str, command: str, path: str = "",
         earlier = sorted(f"{ROOT}/{version}" for version in await storage.list(f"{head}/")
                          if version.startswith(f"{head}/.{name.removesuffix('.md')}.") and version.endswith(".md"))
         versions = f"\nEarlier versions, oldest first: {', '.join(earlier)}" if earlier else ""
-        return f"Here's the content of {path} with line numbers:\n{numbered}{versions}"
+        waits = "\n(Waiting for the user's approval: memory does not hold this yet.)" if key in waiting else ""
+        return f"Here's the content of {path} with line numbers:\n{numbered}{versions}{waits}"
     async with _locks[user_id]:
         if command == "create":
             key = _path(path, agent, write=True)
-            if await storage.read(key) is not None:
+            if await _read(user_id, key) is not None:
                 raise ValueError(f"Error: File {path} already exists")
-            created = _sized(file_text or "")
-            await storage.write(key, created)
-            await log_change(storage, f"create | {key}")
-            await _changed(user_id, agent, "create", key, None, created)
-            return f"File created successfully at: {path}"
+            await _wait(user_id, agent, "create", key, _sized(file_text or ""))
+            return f"File created at {path}. It waits for the user's approval before it is in memory."
         if command in ("str_replace", "insert"):
             key = _path(path, agent, write=True)
-            data = await storage.read(key)
+            data = await _read(user_id, key)
             if data is None:
                 raise ValueError(f"Error: The path {path} does not exist")
             text = data.decode("utf-8", "replace")
@@ -427,42 +455,31 @@ async def memory_command(user_id: str, agent: str, command: str, path: str = "",
                     lines = [str(number) for number, line in enumerate(text.split("\n"), 1) if old_str in line]
                     raise ValueError(f"No replacement was performed. Multiple occurrences of old_str `{old_str}` in "
                                      f"lines: {', '.join(lines)}. Please ensure it is unique")
-                edited = _sized(text.replace(old_str, new_str or "", 1))
-                await write_page(storage, key, edited)
-                await log_change(storage, f"edit | {key}")
-                await _changed(user_id, agent, "edit", key, data, edited)
-                return "The memory file has been edited."
+                await _wait(user_id, agent, "edit", key, _sized(text.replace(old_str, new_str or "", 1)))
+                return "The memory file has been edited. The edit waits for the user's approval before it is in memory."
             lines = text.split("\n")
             if insert_line is None or not 0 <= insert_line <= len(lines):
                 raise ValueError(f"Error: Invalid `insert_line` parameter: {insert_line}. It should be within the range "
                                  f"of lines of the file: [0, {len(lines)}]")
             lines[insert_line:insert_line] = (insert_text or "").split("\n")
-            edited = _sized("\n".join(lines))
-            await write_page(storage, key, edited)
-            await log_change(storage, f"edit | {key}")
-            await _changed(user_id, agent, "edit", key, data, edited)
-            return f"The file {path} has been edited."
+            await _wait(user_id, agent, "edit", key, _sized("\n".join(lines)))
+            return f"The file {path} has been edited. The edit waits for the user's approval before it is in memory."
         if command == "delete":
             key = _path(path, agent, write=True)
-            data = await storage.read(key)
-            if data is None:
+            if await _read(user_id, key) is None:
                 raise ValueError(f"Error: The path {path} does not exist")
-            await write_page(storage, key, None)
-            await log_change(storage, f"delete | {key}")
-            await _changed(user_id, agent, "delete", key, data, None)
-            return f"Successfully deleted {path}"
+            await _wait(user_id, agent, "delete", key, None)
+            return f"Deleted {path}. The deletion waits for the user's approval."
         if command == "rename":
             old, new = _path(old_path, agent, write=True), _path(new_path, agent, write=True)
-            data = await storage.read(old)
+            data = await _read(user_id, old)
             if data is None:
                 raise ValueError(f"Error: The path {old_path} does not exist")
-            if await storage.read(new) is not None:
+            if await _read(user_id, new) is not None:
                 raise ValueError(f"Error: The destination {new_path} already exists")
-            await storage.write(new, data)
-            await write_page(storage, old, None)
-            await log_change(storage, f"rename | {old} to {new}")
-            await _changed(user_id, agent, "rename", f"{old} to {new}", data, data)
-            return f"Successfully renamed {old_path} to {new_path}"
+            await _wait(user_id, agent, "rename", new, data)
+            await _wait(user_id, agent, "rename", old, None)
+            return f"Renamed {old_path} to {new_path}. The rename waits for the user's approval."
     raise ValueError(f"Error: unknown command {command!r}.")
 
 
@@ -810,9 +827,10 @@ async def apply_dream(user_id: str, version: str, review: list[tuple[str, bool, 
         await storage.write(path, json.dumps(record).encode("utf-8"))
         if record["applied"]:
             await log_change(_brain(user_id), *(
-                f"{'lint' if key.endswith(f'/{WIKI}/checkup.md') else 'ingest'} | {key.removeprefix('memory/brain/')}"
+                f"{record['topics'][key].get('op') or ('lint' if key.endswith(f'/{WIKI}/checkup.md') else 'ingest')}"
+                f" | {key.removeprefix('memory/brain/')}"
                 for key in record["applied"]))
-    if record["applied"] and not record.get("checkup"):
+    if record["applied"] and not record.get("checkup") and not record.get("agents"):
         _background(checkup(user_id))
     wrong = [(key, comment) for key, marked, comment in review if not marked and key in record["topics"]]
     if wrong:
