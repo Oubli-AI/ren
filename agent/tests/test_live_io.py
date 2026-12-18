@@ -112,5 +112,18 @@ async def test_duplex_gets_every_frame():
             {"realtime_input": {"video": {"format": "jpeg", "source": {"bytes": base64.b64encode(data).decode()}}}})}
         for data in frames
     ])
-    stream = LiveSocketInput(socket, video=True)
+    stream = LiveSocketInput(socket, duplex=True)
     assert [await stream(), await stream()] == [ImageBlock(format="jpeg", source={"bytes": data}) for data in frames]
+
+
+@pytest.mark.asyncio
+async def test_duplex_refuses_typing_and_later_context_and_keeps_listening():
+    """Duplex takes no typed turns once connected; a typed message gets a warning instead of ending the session."""
+    socket, send = await socket_with(
+        {"type": "websocket.receive", "text": json.dumps({"text": "hello"})},
+        {"type": "websocket.receive", "text": json.dumps({"type": "context", "context": {"page_url": "https://example.com"}})},
+        {"type": "websocket.receive", "text": json.dumps({"audio_delta": {"source": {"bytes": "AAA="}}})},
+    )
+    assert await LiveSocketInput(socket, duplex=True)() == AudioDelta(format="pcm", source={"bytes": b"\0\0"})
+    warnings = [json.loads(call.args[0]["text"]) for call in send.await_args_list if call.args[0]["type"] == "websocket.send"]
+    assert [warning["code"] for warning in warnings] == ["duplex_no_text"]

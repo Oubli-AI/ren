@@ -13,19 +13,23 @@ export type LiveModelId = 'gemini-live-1' | 'gemini-live-duplex-1'
 export const REGULAR_LIVE_MODEL: LiveModelId = 'gemini-live-1'
 export const DUPLEX_LIVE_MODEL: LiveModelId = 'gemini-live-duplex-1'
 // Both run on Google's Live Interactions API at thinking level high (agent/api/endpoints/bidi.py MODELS, THINKING).
+// The panel speaks with Gemini Live 1; Duplex is Teach Ren, Ask Ren's voice and Play Ren (owner 2026-12-18).
 export const DEFAULT_LIVE_MODEL: LiveModelId = REGULAR_LIVE_MODEL
 
-/** Mirrors `MODELS` in agent/api/endpoints/bidi.py. */
+/** The panel's picker: what `GET /bidi/settings` lists (agent/api/endpoints/bidi.py). */
 export const LIVE_MODELS: readonly { id: LiveModelId; label: string; description: string; thinking: boolean }[] = [
   { id: REGULAR_LIVE_MODEL, label: 'Gemini Live 1', description: 'Thinks at High.', thinking: false },
-  { id: DUPLEX_LIVE_MODEL, label: 'Gemini Live 1 Duplex', description: 'Listens while it talks. Voice only, no typing.', thinking: false },
 ]
+
+/** Why a Duplex conversation opened: Ask Ren's voice or Play Ren (`purpose` on `/bidi`). */
+export type DuplexPurpose = 'ask' | 'play'
 
 export function isLiveModel(value: unknown): value is LiveModelId {
   return typeof value === 'string' && LIVE_MODELS.some((model) => model.id === value)
 }
 
-export const liveModelLabel = (id: LiveModelId): string => LIVE_MODELS.find((model) => model.id === id)?.label ?? id
+export const liveModelLabel = (id: LiveModelId): string =>
+  id === DUPLEX_LIVE_MODEL ? 'Gemini Live 1 Duplex' : LIVE_MODELS.find((model) => model.id === id)?.label ?? id
 export const supportsEffort = (id: LiveModelId): boolean => LIVE_MODELS.find((model) => model.id === id)?.thinking ?? false
 
 export type ReasoningEffort = 'low' | 'medium' | 'high'
@@ -86,7 +90,8 @@ export function isMicUnavailableError(cause: unknown): boolean {
 }
 
 export type VoiceStatus = 'idle' | 'connecting' | 'ready'
-export type VoiceSource = 'screen' | 'camera' | null
+/** `page`: the browser tab Ren is looking at, one screenshot a second (Ask Ren's voice, Play Ren). */
+export type VoiceSource = 'screen' | 'camera' | 'page' | null
 /** Mirrors `PersonaState` from the AI Elements persona without importing React. */
 export type PersonaStateLike = 'idle' | 'listening' | 'thinking' | 'speaking' | 'asleep'
 
@@ -103,6 +108,6 @@ const ACTIVITY_LABEL: Record<PersonaStateLike, string> = {
 export function personaCaption(status: VoiceStatus, activity: PersonaStateLike, mic: boolean, source: VoiceSource): string {
   if (status === 'idle') return 'Not connected'
   if (status === 'connecting') return 'Connecting…'
-  const sharing = source === 'screen' ? 'Sharing screen' : source === 'camera' ? 'Sharing camera' : null
+  const sharing = source === 'screen' ? 'Sharing screen' : source === 'camera' ? 'Sharing camera' : source === 'page' ? 'Seeing this page' : null
   return [ACTIVITY_LABEL[activity], sharing, mic ? 'Mic on' : 'Mic muted'].filter(Boolean).join(' · ')
 }

@@ -37,7 +37,7 @@ export function BrowserLayout({ children }: BrowserLayoutProps) {
 }
 
 function BrowserLayoutContent({ children }: BrowserLayoutProps) {
-  const { isPanelOpen, startAskRon, openPanel, sendToAgentPanel } = useAgentUi()
+  const { isPanelOpen, startAskRon, startDuplex, openPanel, sendToAgentPanel } = useAgentUi()
   // The shortcut's prompt window (Option+Space): a new chat with the agent it names, on its model, with its prompt and context.
   useEffect(() => window.electron?.quickAgent?.onSend((value) => {
     const request = parseQuickAgentRequest(value)
@@ -114,7 +114,12 @@ function BrowserLayoutContent({ children }: BrowserLayoutProps) {
         setIsExternalMode(isExternal)
       })
 
-      const askRonCleanup = window.electron.browser.onAskRon(({ selectionText, sourceUrl, x, y }) => {
+      const askRonCleanup = window.electron.browser.onAskRon(({ selectionText, sourceUrl, x, y, mode }) => {
+        // Voice is a Gemini Live 1 Duplex conversation about this page; Text is the panel's Ask Ren.
+        if (mode === 'voice') {
+          startDuplex('ask', { page_url: sourceUrl, ...(selectionText ? { selected_text: selectionText } : {}) })
+          return
+        }
         startAskRon(selectionText, sourceUrl)
         setContextMenu({
           x: x ?? 0,
@@ -130,7 +135,7 @@ function BrowserLayoutContent({ children }: BrowserLayoutProps) {
       }
     }
     return undefined
-  }, [startAskRon])
+  }, [startAskRon, startDuplex])
 
   // Global shortcuts: ⌘J Ask Ron, ⌘K Search, ⌘\ sidebar, ⌘L address bar.
   const runShortcut = useRef<(shortcut: ChromeShortcut, selectionText?: string, sourceUrl?: string) => void>(() => {})

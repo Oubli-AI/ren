@@ -175,8 +175,8 @@ const electronAPI = {
       return () => ipcRenderer.removeListener('browser:external-mode', handler)
     },
 
-    onAskRon: (callback: (data: { selectionText: string; sourceUrl: string; x?: number; y?: number }) => void) => {
-      const handler = (_: unknown, data: { selectionText: string; sourceUrl: string; x?: number; y?: number }) => callback(data)
+    onAskRon: (callback: (data: { selectionText: string; sourceUrl: string; x?: number; y?: number; mode?: 'text' | 'voice' }) => void) => {
+      const handler = (_: unknown, data: { selectionText: string; sourceUrl: string; x?: number; y?: number; mode?: 'text' | 'voice' }) => callback(data)
       ipcRenderer.on('agent:ask-ron', handler)
       return () => ipcRenderer.removeListener('agent:ask-ron', handler)
     },

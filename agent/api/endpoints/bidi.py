@@ -1,7 +1,6 @@
-"""Panel Live: the documented ``strands.bidi.BidiAgent`` on ``GoogleGeminiLiveModel``.
-
-https://strandsagents.com/docs/user-guide/sdk/bidi/models/google/ : the model is built with
-``model_id``, ``voice`` and ``client_args``, nothing else. The tool set is ``core.live_tools``: the
+"""Panel Live: the documented ``strands.bidi.BidiAgent`` on ``GeminiLiveInteractionsModel`` (``core/live_interactions``),
+Google's Live Interactions API as a Strands custom provider. The panel, the phone's voice and Ren's number speak with
+Gemini Live 1; Gemini Live 1 Duplex is Ask Ren's voice and Play Ren (owner 2026-12-18), and Teach Ren's. The tool set is ``core.live_tools``: the
 text agent's tools minus those ``BidiAgent`` cannot run or Gemini Live cannot declare. The browser is
 the Electron MCP server (``electron-playwright-mcp``) for the selected target, a native ``MCPClient``
 passed in ``tools``.
@@ -28,8 +27,6 @@ from fastapi import APIRouter, HTTPException, Request, Response, WebSocket, WebS
 from pydantic import BaseModel, Field
 from strands import tool
 from strands.bidi import BidiAgent
-from strands.bidi.models.configs import GoogleGeminiLiveAudioConfig
-from strands.bidi.models.google import GoogleGeminiLiveModel
 from strands.bidi.types.agent import BidiAgentInput
 from strands.bidi.types.events import BidiAudioDeltaEvent, BidiBargeInEvent, BidiOutputEvent
 from strands.bidi.types.media import AudioDelta
@@ -39,6 +36,7 @@ from strands.vended_tools import make_mcp_router
 from agent.api.core import config
 from agent.api.core.dreaming import index_block
 from agent.api.core.failure_note import describe
+from agent.api.core.live_interactions import DUPLEX, GeminiLiveInteractionsModel
 from agent.api.core.live_io import LiveSocketInput, WebSocketOutput, context_text, local_origin
 from agent.api.core.live_takeover import pending_work, start_takeover
 from agent.api.core.live_tools import close_live_music, create_live_agent, live_id_of
@@ -48,7 +46,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-MODELS = ("gemini-live-1",)
+MODELS = ("gemini-live-1", DUPLEX)
 DEFAULT_MODEL = MODELS[0]
 #: The desktop picker's voices. Gemini Live 1 speaks any of Google's preset voices
 #: (https://aistudio.google.com/docs/live-api/capabilities), so a socket may ask for another, as the phone's Vibe does.
@@ -57,17 +55,28 @@ VOICES = ("Puck", "Charon", "Kore", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr")
 
 @router.get("/bidi/settings")
 async def live_settings() -> dict:
-    return {"models": list(MODELS), "voices": list(VOICES), "efforts": []}
+    # The panel's picker: the panel speaks with Gemini Live 1; Duplex is opened by Ask Ren's voice and Play Ren.
+    return {"models": [DEFAULT_MODEL], "voices": list(VOICES), "efforts": []}
 
 
-# Gemini Live 1 thinks at its highest level; its tools default to NON_BLOCKING, which thinking requires
-# (https://aistudio.google.com/docs/live-api/tools).
-THINKING = {"thinking_config": {"thinking_level": "HIGH"}}
+#: What Ren does when Duplex opens. Duplex takes no typed turn to start on, so Google's way is to tell it in the system
+#: instruction to speak first (https://aistudio.google.com/docs/live-api/duplex, "Greet-first pattern without text turns").
+DUPLEX_OPENINGS = {
+    "ask": "The user asked you about this page by voice (Ask Ren). Speak first: greet them in a few words and ask what "
+           "they want to know about it. You see the page as they browse.",
+    "play": "The user opened Play Ren to play a game against you. Speak first: greet them and ask which game. For a "
+            "board or puzzle game in a browser tab, watch the board on their screen and make your own moves with your "
+            "browser tools; for a voice game such as trivia, 20 questions or riddles, play it out loud. Play to win, "
+            "keep score and keep it fun.",
+}
+
+# Both models think at their highest level, "high" (https://aistudio.google.com/docs/live-api/live-interactions).
+THINKING = {"generation_config": {"thinking_level": "high"}}
 
 
-def live_model(model: str, voice: str, audio: GoogleGeminiLiveAudioConfig | None = None) -> GoogleGeminiLiveModel:
-    return GoogleGeminiLiveModel(
-        model_id=model, voice=voice, client_args={"api_key": config.GEMINI_API_KEY}, params=THINKING, audio=audio
+def live_model(model: str, voice: str) -> GeminiLiveInteractionsModel:
+    return GeminiLiveInteractionsModel(
+        model_id=model, voice=voice, client_args={"api_key": config.GEMINI_API_KEY}, params=THINKING
     )
 
 
@@ -155,6 +164,7 @@ async def bidi(
     conversation_id: str = "",
     device: Literal["desktop", "phone"] = "desktop",
     work: str | None = None,
+    purpose: Literal["panel", "ask", "play"] = "panel",
 ) -> None:
     if not local_origin(websocket):
         await websocket.close(code=1008)
@@ -175,6 +185,8 @@ async def bidi(
         if device == "phone":
             tools, prompt = phone_tools(work)
             issue_tools, issue_prompt = [*issue_tools, *tools], issue_prompt + prompt
+        if model == DUPLEX:
+            issue_prompt = "\n\n".join(part for part in (issue_prompt, DUPLEX_OPENINGS.get(purpose, "")) if part)
         full_context = "\n\n".join(part for part in (issue_prompt, context, await index_block(user_id or "default")) if part)
         agent, prefix = await asyncio.to_thread(
             create_live_agent,
@@ -209,7 +221,7 @@ async def bidi(
         while True:
             try:
                 await agent.run(
-                    inputs=[LiveSocketInput(websocket, pending)],
+                    inputs=[LiveSocketInput(websocket, pending, duplex=model == DUPLEX)],
                     outputs=[WebSocketOutput(websocket)],
                 )
                 break
@@ -287,9 +299,10 @@ async def _maybe_take_over(websocket: WebSocket, agent: Any, thread_id: str, use
 
 # A call to Ren's number reaches Ren as Telnyx's media stream: G.711 at 8 kHz both ways, each frame base64 in JSON
 # (https://developers.telnyx.com/docs/voice/programmable-voice/media-streaming.md). Gemini Live takes the caller's audio
-# at its sample rate (Strands' `GoogleGeminiLiveAudioConfig` input) and talks PCM at 24 kHz only, so its voice is brought
-# to the call's rate.
+# at 16 kHz PCM (https://aistudio.google.com/docs/live-api/live-interactions, `input_stream` "audio/pcm;rate=16000") and
+# talks PCM at 24 kHz, so the caller's voice is brought up to 16 kHz and Ren's down to the call's rate.
 CALL_RATE = 8000
+LIVE_INPUT_RATE = 16000
 CALL_CODECS = {"PCMU": (audioop.ulaw2lin, audioop.lin2ulaw), "PCMA": (audioop.alaw2lin, audioop.lin2alaw)}
 #: Ren's number. ElevenLabs' voice agent answers it on its SIP connection (`TELNYX_ELEVENLABS_CONNECTION`), Ren through
 #: the TeXML application whose voice URL is `/call/answer` (`TELNYX_TEXML_APPLICATION`); Telnyx routes a number to one
@@ -321,11 +334,12 @@ class TelnyxFrame(BaseModel):
 
 
 class CallAudio:
-    """The caller's voice, one Telnyx media frame at a time, as 16-bit PCM at the call's rate."""
+    """The caller's voice, one Telnyx media frame at a time, as 16-bit PCM at 16 kHz."""
 
     def __init__(self, websocket: WebSocket, encoding: Literal["PCMU", "PCMA"]) -> None:
         self.websocket = websocket
         self.decode = CALL_CODECS[encoding][0]
+        self.state: Any = None
 
     async def start(self, agent: Any) -> None:
         return
@@ -337,7 +351,9 @@ class CallAudio:
         while True:
             frame = TelnyxFrame.model_validate_json(await self.websocket.receive_text())
             if frame.media is not None:
-                return AudioDelta(format="pcm", source={"bytes": self.decode(base64.b64decode(frame.media.payload), 2)})
+                pcm, self.state = audioop.ratecv(self.decode(base64.b64decode(frame.media.payload), 2), 2, 1,
+                                                 CALL_RATE, LIVE_INPUT_RATE, self.state)
+                return AudioDelta(format="pcm", source={"bytes": pcm})
 
 
 class Call:
@@ -424,10 +440,8 @@ async def call(websocket: WebSocket) -> None:
     tools, prompt = phone_tools(None)
     context = "\n".join(lines) + prompt + "\n\n" + await index_block(choice.user_id)
     encoding = start.media_format.encoding
-    audio: GoogleGeminiLiveAudioConfig = {"input": {"sample_rate": CALL_RATE}}
-
     def build(messages: Any = None, failure: str = "") -> tuple[BidiAgent, str]:
-        return create_live_agent(live_model(DEFAULT_MODEL, choice.voice, audio), choice.user_id, "panel", "user",
+        return create_live_agent(live_model(DEFAULT_MODEL, choice.voice), choice.user_id, "panel", "user",
                                  context=context + (f"\n\n{failure}" if failure else ""), messages=messages, extra_tools=tools)
 
     agent, _ = await asyncio.to_thread(build)
