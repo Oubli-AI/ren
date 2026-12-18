@@ -1071,6 +1071,7 @@ def create_panel_agent(
     from agent.api.core.ren_mcp import (
         LOCAL_SERVER, PHONE_SERVER, hub_client_factory, hub_server_config, local_client_factory, local_server_config,
         phone_clients,
+        workspace_clients,
     )
 
     # The phone (ren mobile) and the user's own computer (Desktop Commander there) are two more servers the agent can
@@ -1091,7 +1092,7 @@ def create_panel_agent(
         *extra_lifespan_mcp,
         *hosted_web_clients(),
         *(() if is_document else (*connection_clients(user_id), *mcp_app_clients())),
-        *(phone_clients() if phone and not is_document else ()),
+        *((*phone_clients(), *workspace_clients()) if phone and not is_document else ()),
     ]))
 
     apify_server = {} if is_document else apify_server_config()
