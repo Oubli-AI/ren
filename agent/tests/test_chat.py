@@ -209,6 +209,8 @@ def test_xai_efforts_are_documented_not_probed(monkeypatch, model, expected):
     "mistral-medium-latest",
     "mistral-large-4-0",
     "mistral-large-latest",
+    "mistral-5-flash",
+    "mistral-5-nano",
     "zai-glm-5-3",
 ])
 def test_mistral_efforts_match_native_sdk(monkeypatch, model):

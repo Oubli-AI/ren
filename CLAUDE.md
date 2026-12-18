@@ -29,7 +29,7 @@ Tim owns ren desktop and ren mobile and decides every change. These rules apply 
 - As little code as possible. Reuse what exists. Simple over clever.
 - Never remove a feature Tim built, or any part of one, unless Tim himself says in his own words to remove that feature. "Simpler" or "don't over-engineer" is about how you build, never a reason to cut.
 - Build for both ren desktop (Oubli-AI/ren) and ren mobile (Oubli-AI/ren-mobile).
-- The ElevenLabs agents are the default everywhere.
+- Mistral 5 Flash (`mistral-5-flash`) is the default everywhere, for every agent (Tim, 2026-12-17). The ElevenLabs agents stay a choice.
 - Back every technical claim with the doc page or source you read. If the docs don't say, write "unverified" and propose a test.
 
 ### Talking to Tim

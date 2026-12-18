@@ -965,8 +965,8 @@ class RepairAdapter(HookProvider):
         event.result = await value if asyncio.iscoroutine(value) else value
 
 
-FIXER_PROVIDER, FIXER_MODEL, FIXER_EFFORT = "nim", "thinkingmachines/inkling-2-small", "max"
-"""The fixer's model (Tim, 2026-12-12): Inkling 2 Small on NVIDIA NIM at max reasoning."""
+FIXER_PROVIDER, FIXER_MODEL, FIXER_EFFORT = "mistral", "mistral-5-flash", None
+"""The fixer's model (Tim, 2026-12-17): Mistral 5 Flash, the default for everything, on the model's own reasoning."""
 
 def _resolve_fixer_selection(evidence: RepairEvidence) -> tuple[str, str, str | None]:
     """``(provider, model_id, effort)`` for a fixer run."""
