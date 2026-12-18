@@ -30,8 +30,10 @@ The checkout is ignored by Git/rsync and reconstructed from the pinned remote.
 Preparation refuses mismatched revisions/origins and never resets an existing checkout.
 The SDK source is not modified.
 
-The panel Live agent and Teach Ron import `strands.bidi.BidiAgent` and
-`strands.bidi.models.google.GoogleGeminiLiveModel` from that editable checkout.
+The panel Live agent and Teach Ron import `strands.bidi.BidiAgent` from that editable checkout and run it on
+`core/live_interactions.py`'s `GeminiLiveInteractionsModel`, a Strands `BidiModel` subclass (Strands' "Custom
+providers") on Google's Live Interactions API, because Strands' own Gemini Live model connects only through
+BidiGenerateContent and Gemini Live 1 Duplex is served only on Live Interactions.
 `experimental/bidi` is only the upstream deprecation shim; Ron does not import it.
 There is no tracked `live_bidi` duplicate. Do not edit the clone by hand; the bidi
 package is used exactly as pinned upstream. The text panel, issue agents and
@@ -546,12 +548,14 @@ acceptance.
 
 `WebSocket /bidi` (`agent/api/endpoints/bidi.py`, `core/live_tools.py`,
 `core/live_io.py`) runs one documented `strands.bidi.BidiAgent` per socket on
-`GoogleGeminiLiveModel(model_id, voice, client_args)` from the pinned, **unpatched** SDK
-(owner 2026-11-20: Strands only; https://strandsagents.com/docs/user-guide/sdk/bidi/models/google/).
-Settings are query parameters and every one is validated: `model` (`gemini-live-1` only,
-at thinking level High through the model's `params`), `voice`
+`GeminiLiveInteractionsModel(model_id, voice, client_args, params)` (`core/live_interactions.py`; owner 2026-12-18:
+both models on Live Interactions, https://aistudio.google.com/docs/live-api/live-interactions).
+Settings are query parameters and every one is validated: `model` (`gemini-live-1` or `gemini-live-duplex-1`,
+at thinking level high through the model's `params`; Duplex takes no typed turns and gets every shared frame), `voice`
 (prebuilt Gemini voices), `agent_scope` (`panel|search|build|issue:<uuid>`), `browser`
-(`user|cloud`), `conversation_id`/`session_id`, `user_id`. `GET /bidi/settings` advertises them.
+(`user|cloud`), `conversation_id`/`session_id`, `user_id`, and `purpose` (`panel|ask|play`: on Duplex, `ask` and `play`
+add `DUPLEX_OPENINGS`' line so Ren speaks first about the page or the game). `GET /bidi/settings` advertises them
+(its `models` lists only Gemini Live 1, the panel's model; Duplex opens from Ask Ren's Voice, Play Ren and Teach Ren).
 
 - **Origin.** The socket is refused (1008, before accept) unless the `Origin` is loopback,
   Electron's `null`/`file://`, or absent.

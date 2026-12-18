@@ -282,13 +282,14 @@ function attachPageContextMenu(tab: TabRecord): void {
         const bounds = view.getBounds()
         const x = Math.round(bounds.x + mouse.x)
         const y = Math.round(bounds.y + mouse.y)
+        const ask = (mode: 'text' | 'voice') => () => {
+          if (view.webContents.isDestroyed() || tabsManager.activeTabId !== tab.id ||
+              view.webContents.getURL() !== sourceUrl) return
+          mainWindow?.webContents.send('agent:ask-ron', { selectionText: selected, sourceUrl, x, y, mode })
+        }
         Menu.buildFromTemplate([{
           label: 'Ask Ren about selection',
-          click: () => {
-            if (view.webContents.isDestroyed() || tabsManager.activeTabId !== tab.id ||
-                view.webContents.getURL() !== sourceUrl) return
-            mainWindow?.webContents.send('agent:ask-ron', { selectionText: selected, sourceUrl, x, y })
-          },
+          submenu: [{ label: 'Text', click: ask('text') }, { label: 'Voice', click: ask('voice') }],
         }]).popup({ window: mainWindow, x, y })
       }).catch(() => { /* Navigation can destroy the frame before selection is read. */ })
     })
@@ -337,18 +338,17 @@ function attachPageContextMenu(tab: TabRecord): void {
     if (/^https?:/i.test(pageUrl)) contextItems.push({ label: 'This page', click: () => sendContextAdd({ kind: 'link', title: pageTitle, url: pageUrl }) })
     contextItems.push({ label: 'Screenshot of this page', click: () => sendContextAdd({ kind: 'screenshot', title: pageTitle, url: pageUrl }) })
     template.push({ label: 'Add to Ren context', submenu: contextItems })
-    template.push({
-      label: 'Ask Ren',
-      click: () => {
-        const bounds = view.getBounds()
-        mainWindow?.webContents.send('agent:ask-ron', {
-          selectionText: selection,
-          sourceUrl: tab.url || view.webContents.getURL(),
-          x: bounds.x + params.x,
-          y: bounds.y + params.y,
-        })
-      },
-    })
+    const askRen = (mode: 'text' | 'voice') => () => {
+      const bounds = view.getBounds()
+      mainWindow?.webContents.send('agent:ask-ron', {
+        selectionText: selection,
+        sourceUrl: tab.url || view.webContents.getURL(),
+        x: bounds.x + params.x,
+        y: bounds.y + params.y,
+        mode,
+      })
+    }
+    template.push({ label: 'Ask Ren', submenu: [{ label: 'Text', click: askRen('text') }, { label: 'Voice', click: askRen('voice') }] })
     if (interestMenu.interests.length > 0) {
       const stories: Electron.MenuItemConstructorOptions[] = interestMenu.stories.map((story) => ({
         label: story.title.length > 64 ? `${story.title.slice(0, 61)}…` : story.title,

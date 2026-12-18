@@ -5,10 +5,10 @@ import {
   drainPcmChunks, frameSize, packPcm16, pipRect,
 } from './teaching-media.ts'
 
-test('frameSize caps the longest edge at 1600 and never upscales', () => {
-  assert.deepEqual(frameSize({ width: 3200, height: 1800 }), { width: FRAME_MAX_EDGE, height: 900 })
+test('frameSize caps the longest edge at 1280 and never upscales', () => {
+  assert.deepEqual(frameSize({ width: 3200, height: 1800 }), { width: FRAME_MAX_EDGE, height: 720 })
   assert.deepEqual(frameSize({ width: 1200, height: 800 }), { width: 1200, height: 800 })
-  assert.deepEqual(frameSize({ width: 900, height: 2400 }), { width: 600, height: FRAME_MAX_EDGE })
+  assert.deepEqual(frameSize({ width: 900, height: 2400 }), { width: 480, height: FRAME_MAX_EDGE })
   assert.deepEqual(frameSize({ width: 0, height: 0 }), { width: 0, height: 0 })
 })
 

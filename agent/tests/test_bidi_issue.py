@@ -139,7 +139,8 @@ def test_a_call_to_rens_number_is_heard_and_answered_as_telnyx_media() -> None:
 
     socket: Any = Socket()
     heard = asyncio.run(bidi.CallAudio(socket, "PCMU")())
-    assert heard.source["bytes"] == b"\0\0" * 160
+    # 20 ms of 8 kHz call audio arrives as 20 ms at Live's 16 kHz input rate.
+    assert heard.source["bytes"] == audioop.ratecv(b"\0\0" * 160, 2, 1, 8000, 16000, None)[0]
     say = bidi.Call(socket, "PCMU")
     asyncio.run(say(BidiAudioDeltaEvent(audio=base64.b64encode(b"\0\0" * 480).decode(), format="pcm", sample_rate=24000, channels=1, content_id="a")))
     asyncio.run(say(BidiBargeInEvent()))

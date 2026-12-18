@@ -69,8 +69,11 @@ def context_text(context: dict[str, Any] | None) -> str:
 class LiveSocketInput:
     """Renderer socket: text, audio and screen frames go to the model; control frames stay here."""
 
-    def __init__(self, websocket: WebSocket, pending: list[dict[str, Any]] | None = None) -> None:
+    def __init__(self, websocket: WebSocket, pending: list[dict[str, Any]] | None = None, *, duplex: bool = False) -> None:
         self._websocket = websocket
+        # Duplex takes continuous 1 FPS video and no typed turns once connected
+        # (https://aistudio.google.com/docs/live-api/duplex): every frame goes on, typing is refused here.
+        self._duplex = duplex
         self._pending = list(pending or [])
         self._agent: Any = None
         self._frame: ImageBlock | None = None  # newest screen/camera frame
@@ -108,7 +111,7 @@ class LiveSocketInput:
             kind = frame.get("type")
             if kind == "context":
                 text = context_text(frame.get("context") if isinstance(frame.get("context"), dict) else None)
-                if text:
+                if text and not self._duplex:
                     return TextBlock(text)
                 continue
             if kind == "video_start":
@@ -127,12 +130,20 @@ class LiveSocketInput:
                 continue  # auth and other renderer control frames
             if "audio_delta" in frame:
                 return AudioDelta(format="pcm", source={"bytes": base64.b64decode(frame["audio_delta"]["source"]["bytes"])})
+            if "text" in frame and self._duplex:
+                await self._websocket.send_text(json.dumps({
+                    "type": "warning", "code": "duplex_no_text",
+                    "message": "Gemini Live 1 Duplex takes no typing. Say it out loud.",
+                }))
+                continue
             if "text" in frame:
                 text = TextBlock(str(frame["text"]))
                 return [text, self._frame] if self._frame is not None else text
             video = (frame.get("realtime_input") or {}).get("video")
             if video:
                 self._frame = jpeg(video["source"]["bytes"])
+                if self._duplex:
+                    return self._frame
                 if self._sharing_started:
                     self._sharing_started = False
                     return self._frame
@@ -140,70 +151,31 @@ class LiveSocketInput:
 
 
 class LessonStopped(Exception):
-    """Raised by ``TeachingObserveInput`` to end ``BidiAgent.run`` once the stop grace period expires."""
-
-
-#: Text turn sent when the user presses "Finish demonstration": screen sharing has ended and the
-#: spoken debrief begins in the same Live session (SOP step 2).
-DEBRIEF_REQUEST = (
-    "[demonstration finished] Screen sharing has ended; no more frames will arrive. Begin the "
-    "spoken debrief now, out loud, in this order. 1) State your understanding of what the user "
-    "wants to achieve and how they judge a good result: the goal, the inputs, the decisions they "
-    "made and why, and what success looks like. Ask whether that is right and wait; apply their "
-    "corrections and journal them. 2) Ask every question you still have, one at a time, and "
-    "journal each answer. 3) Reveal your implementation plan: how you will produce the same "
-    "outcome faster and more automatically with your own tools (http_request and web search, "
-    "the browser only where no API exists, shell and editor, environment for secrets, render_ui "
-    "for an interactive result with embedded players, thumbs up/down, ranking and a feedback box, "
-    "add_memory and search_memory to remember their feedback for next time), which existing "
-    "tools, MCP servers, skills or specialist agents you would reuse, and what would be new. Ask "
-    "whether they agree, apply changes, and journal the agreed plan. When the user confirms there "
-    "is nothing more, call finish_observation."
-)
-#: Text turn sent when the user ends the conversation; the observer settles the journal and calls finish_observation.
-STOP_REQUEST = (
-    "The user has ended the lesson. Journal every remaining detail of the demonstration and the "
-    "debrief now, then call finish_observation with the final summary."
-)
+    """Raised by ``TeachingObserveInput`` to end ``BidiAgent.run`` when the user ends the lesson."""
 
 
 class TeachingObserveInput:
-    """Teach Ren studio frames as documented ``BidiAgent`` inputs.
+    """Teach Ren studio frames as documented ``BidiAgent`` inputs, for Gemini Live 1 Duplex.
 
-    The studio sends ``frame``, ``note``, ``audio``, ``audio_stream_end``, ``finish_demo`` and
-    ``stop``. A screen frame is an ``ImageBlock``, which Strands sends as a complete user turn, so the
-    observer gets the first frame and then the newest one with each note and with ``finish_demo``.
-    ``audio_stream_end`` has no Strands input: Gemini's voice activity detection ends the turn.
-    ``finish_demo`` (the user pressed "Finish demonstration") ends screen sharing and sends
-    ``DEBRIEF_REQUEST`` once: the same Live session continues as a spoken conversation with no time
-    limit. ``BidiAgent.cancel()`` only acts after a tool group, so ``stop`` asks the observer to call
-    ``finish_observation`` (whose ``cancel()`` ends the run natively) and raises ``LessonStopped``
-    after ``stop_grace_seconds`` if it has not.
+    The studio sends ``frame``, ``audio``, ``finish_demo`` and ``stop``. Duplex takes continuous 1 FPS screen frames
+    and no typed turns once connected (https://aistudio.google.com/docs/live-api/duplex), so every frame goes on as an
+    ``ImageBlock`` (``input.video.append``) until ``finish_demo`` ends sharing; the user then says out loud that they
+    are done and the observer starts the spoken debrief. ``stop`` ends the lesson: the journal is saved entry by entry.
     """
 
-    def __init__(self, websocket: WebSocket, *, stop_grace_seconds: float = 20.0) -> None:
+    def __init__(self, websocket: WebSocket) -> None:
         self._websocket = websocket
-        self._agent: Any = None
-        self._stop_grace_seconds = stop_grace_seconds
-        self._frame: ImageBlock | None = None
         self.stop_requested = False
         self.debriefing = False
-        self.counts = {"frames": 0, "audio": 0, "notes": 0}
+        self.counts = {"frames": 0, "audio": 0}
 
     async def start(self, agent: Any) -> None:
-        self._agent = agent
         await self._websocket.send_text(json.dumps({"type": "ready", "audio": True}))
-
-    def _with_frame(self, text: str) -> BidiAgentInput:
-        return [TextBlock(text), self._frame] if self._frame is not None else TextBlock(text)
 
     async def stop(self) -> None:
         return
 
     async def __call__(self) -> BidiAgentInput:
-        if self.stop_requested:
-            await asyncio.sleep(self._stop_grace_seconds)
-            raise LessonStopped("observer did not call finish_observation within the stop grace period")
         while True:
             frame = json.loads(await self._websocket.receive_text())
             if not isinstance(frame, dict):
@@ -212,29 +184,18 @@ class TeachingObserveInput:
             if kind == "frame" and isinstance(frame.get("data"), str) and frame["data"]:
                 if self.debriefing:
                     continue  # sharing has ended; a frame still in flight is not evidence
-                first = self._frame is None
-                self._frame = jpeg(frame["data"])
                 self.counts["frames"] += 1
-                if first:
-                    return self._frame
-                continue
-            if kind == "finish_demo":
-                if self.debriefing:
-                    continue
+                return jpeg(frame["data"])
+            if kind == "finish_demo" and not self.debriefing:
                 self.debriefing = True
                 await self._websocket.send_text(json.dumps({"type": "debrief"}))
-                message = self._with_frame(DEBRIEF_REQUEST)
-                self._frame = None
-                return message
-            if kind == "note" and isinstance(frame.get("text"), str) and frame["text"].strip():
-                self.counts["notes"] += 1
-                return self._with_frame(frame["text"].strip())
+                continue
             if kind == "audio" and isinstance(frame.get("data"), str) and frame["data"]:
                 self.counts["audio"] += 1
                 return AudioDelta(format="pcm", source={"bytes": base64.b64decode(frame["data"])})
             if kind == "stop":
                 self.stop_requested = True
-                return TextBlock(STOP_REQUEST)
+                raise LessonStopped("the user ended the lesson")
 
 
 class WebSocketOutput:
