@@ -762,10 +762,10 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
             )
         if "reasoning_effort" in request.model_fields_set or not existing:
             selection["reasoning_effort"] = request.reasoning_effort
-        # The renderer always sends `browser`; an omitted field never changes a pinned
-        # selection, an explicit different value is rejected by the runtime (409).
+        # An omitted field never changes a pinned selection, an explicit different value is rejected by the
+        # runtime (409). A chat started on the desktop drives the desktop's own window; any other uses the server's.
         if "browser" in request.model_fields_set or not existing:
-            selection["browser"] = request.browser or default_browser()
+            selection["browser"] = request.browser or ("user" if request.device == "desktop" else default_browser())
         if not existing:
             selection.update(device=request.device, work=request.work)
         options = request.options.model_dump() if request.options is not None else (
