@@ -370,14 +370,14 @@ function SplitSlotGlyph({
  *  a quiet wash on hover. The focus ring is drawn inset so the scrolling strip never clips it. */
 const tabRowClass = (isActive: boolean, isGroupedAnchor = false, isDragging = false) =>
   cn(
-    'group relative flex cursor-default select-none items-center rounded-lg border transition-colors duration-150 ease-out',
+    'group relative flex cursor-default select-none items-center rounded-lg border transition-all duration-150 ease-smooth',
     'focus-visible:ring-inset focus-visible:ring-offset-0',
     isDragging
-      ? 'border-dashed border-blurple-500/45 bg-blurple-600/[0.04] text-ink-secondary dark:border-blurple-400/45 dark:bg-blurple-400/[0.06] dark:text-ink-inverse-secondary'
+      ? 'border-dashed border-ember-500/50 bg-ember-600/[0.06] text-ink-secondary dark:border-ember-400/50 dark:bg-ember-400/[0.08] dark:text-ink-inverse-secondary'
       : isActive
-        ? 'border-surface-200 bg-surface-0 text-ink dark:border-surface-700/70 dark:bg-surface-800 dark:text-ink-inverse'
+        ? 'border-surface-200 bg-surface-0 text-ink shadow-subtle dark:border-white/[0.11] dark:bg-surface-850/90 dark:text-ink-inverse dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
         : isGroupedAnchor
-          ? 'border-surface-200/80 bg-surface-0/60 text-ink dark:border-surface-700/55 dark:bg-surface-800/55 dark:text-ink-inverse'
+          ? 'border-surface-200/80 bg-surface-0/60 text-ink dark:border-white/[0.07] dark:bg-surface-850/55 dark:text-ink-inverse'
           : cn('border-transparent text-ink-secondary dark:text-ink-inverse-secondary', CHROME_HOVER),
   )
 
@@ -571,7 +571,7 @@ export function TabBar() {
   return (
     <div className="flex h-9 items-center gap-1.5 px-3 pb-1.5" role="tablist" aria-label="Open tabs">
       {/* Brand anchor while the sidebar (which carries the wordmark) is closed. */}
-      <RenWordmark className="mr-1.5 text-[20px] text-ink dark:text-ink-inverse" />
+      <RenWordmark className="mr-2.5 text-[21px] text-ink dark:text-ink-inverse" />
       <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-none">
         <AnimatePresence mode="popLayout" initial={false}>
           {groupedTabs.map((tab) => {
@@ -632,13 +632,13 @@ export function TabBar() {
                         : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
                   )}
                 />
-                {/* Active indicator: a 2px volt rule along the foot of the tab (muted when another split pane holds focus). */}
+                {/* Active indicator: luminous 2px electric-orange meridian bar along the foot of the tab. */}
                 {(isActive || isGroupedAnchor) && (
                   <span
                     aria-hidden
                     className={cn(
-                      'pointer-events-none absolute inset-x-3 -bottom-px h-0.5 rounded-full',
-                      isActive ? 'bg-volt' : 'bg-blurple-600/35 dark:bg-blurple-400/35',
+                      'pointer-events-none absolute inset-x-3 -bottom-px h-[2px] rounded-full',
+                      isActive ? 'bg-ember-500 shadow-[0_0_10px_rgba(255,107,26,0.85)]' : 'bg-ember-500/35',
                     )}
                   />
                 )}

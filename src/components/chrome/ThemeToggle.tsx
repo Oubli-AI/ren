@@ -22,9 +22,9 @@ const ICONS: Record<ThemeName, LucideIcon | typeof GlassIcon> = {
 }
 
 const HINTS: Record<ThemeName, string> = {
-  light: 'Crisp paper, ink type',
-  dark: 'Blue-black ink, easy on the eyes',
-  glass: 'Blue glass over your desktop. Websites stay opaque.',
+  light: 'Warm alabaster paper, obsidian ink',
+  dark: 'Smoked obsidian glass, electric orange',
+  glass: 'Smoked obsidian glass over your desktop. Websites stay opaque.',
   system: 'Follows your system appearance',
 }
 

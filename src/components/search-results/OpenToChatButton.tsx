@@ -146,7 +146,7 @@ export function OpenToChatButtonWithAgent({
 function getAgentDisplayName(agentId: string): string {
   switch (agentId) {
     case 'ron':
-      return 'Ren'
+      return 'Oubli'
     case 'researcher':
       return 'Researcher'
     case 'browser':

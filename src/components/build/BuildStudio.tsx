@@ -40,9 +40,9 @@ const POLL_MS = 4000
  */
 function askBlockedReason(chat: WorkspaceChat): string {
   if (chat.recoveryRequired) return 'This conversation stopped before it finished. Start a new chat to keep building.'
-  if (chat.status === 'running') return 'Ren is working. You can ask again when this run ends.'
-  if (chat.status === 'interrupted') return 'Ren is waiting for your answer in the chat.'
-  if (chat.status === 'checkpointed') return 'Ren paused at a checkpoint. Resume it in the chat first.'
+  if (chat.status === 'running') return 'Oubli is working. You can ask again when this run ends.'
+  if (chat.status === 'interrupted') return 'Oubli is waiting for your answer in the chat.'
+  if (chat.status === 'checkpointed') return 'Oubli paused at a checkpoint. Resume it in the chat first.'
   return ''
 }
 
@@ -126,7 +126,7 @@ export function BuildStudio({ chat, userId, onAsked }: {
   const ask = useCallback(async (prompt: string) => {
     setAskNotice('')
     const sent = await chat.sendMessage(prompt, 'message', undefined, () => onAsked?.())
-    if (!sent) setAskNotice('Ren couldn’t take that message. Check the chat, then try again.')
+    if (!sent) setAskNotice('Oubli couldn’t take that message. Check the chat, then try again.')
   }, [chat, onAsked])
 
   const running = working && insights.commands.some((command) => command.state === 'running')

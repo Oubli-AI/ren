@@ -141,7 +141,7 @@ export async function runAgentBrowserTool(tabs: AgentBrowserTabs, name: string, 
   /** Runs `call` (a `ren.*` call) in the tab's page and returns what it answered. */
   const inPage = async (id: string, call: string): Promise<Record<string, unknown>> => {
     const contents = tabs.view(id)?.webContents
-    if (!contents || contents.isDestroyed()) throw new Error("This tab shows one of Ren's own pages. Use browser_navigate to go to a website.")
+    if (!contents || contents.isDestroyed()) throw new Error("This tab shows one of Oubli's own pages. Use browser_navigate to go to a website.")
     const answer: unknown = await contents.executeJavaScript(`${PAGE_SCRIPT}\n${call}`)
     if (typeof answer !== 'string') throw new Error("The page couldn't be read.")
     const parsed = record(JSON.parse(answer))
@@ -201,7 +201,7 @@ export async function runAgentBrowserTool(tabs: AgentBrowserTabs, name: string, 
       }
       if (!tabs.view(id)) {
         const current = tabs.list().find((entry) => entry.id === id)
-        return JSON.stringify({ tab: id, url: current?.url, title: current?.title, text: "One of Ren's own pages. Use browser_navigate to go to a website." })
+        return JSON.stringify({ tab: id, url: current?.url, title: current?.title, text: "One of Oubli's own pages. Use browser_navigate to go to a website." })
       }
       await settled(id)
       const page = markdown(await inPage(id, 'ren.read()'))

@@ -19,7 +19,7 @@ export const DESTINATIONS: readonly Destination[] = [
   { id: 'execute', label: 'Execute', icon: Columns3, hint: 'Projects and issues' },
   { id: 'documents', label: 'Documents', icon: FileText, hint: 'Your pages' },
   { id: 'calendar', label: 'Calendar', icon: Calendar, hint: 'Dates and schedule' },
-  { id: 'vibe', label: 'Vibe', icon: Music2, hint: 'Talk with Ren' },
+  { id: 'vibe', label: 'Vibe', icon: Music2, hint: 'Talk with Oubli' },
   { id: 'build', label: 'Build', icon: Hammer, hint: 'Build Agent workbench' },
 ]
 

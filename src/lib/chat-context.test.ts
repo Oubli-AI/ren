@@ -122,8 +122,8 @@ test('what the agent reads: issue fields with plain-text description, project ro
   }
   const transcript = threadContent(thread)
   assert.match(transcript, /^Previous chat "Trip planning" · 4 messages/)
-  assert.match(transcript, /User: Find flights to Lisbon\n\nRen: TAP has one at 9am\.$/)
-  assert.match(threadContent(thread, 115), /\[1 earlier turn omitted\]\n\nRen: TAP/)
+  assert.match(transcript, /User: Find flights to Lisbon\n\nOubli: TAP has one at 9am\.$/)
+  assert.match(threadContent(thread, 115), /\[1 earlier turn omitted\]\n\nOubli: TAP/)
   assert.equal(threadItem(thread, NOW).ref?.sessionId, 's')
 })
 

@@ -72,13 +72,13 @@ function formatPaneOrigin(url: string | undefined): string | null {
   if (!url || url === 'about:blank') return null
   if (url.startsWith('ron://')) {
     const route = (url.slice('ron://'.length).split(/[/?#]/, 1)[0] ?? '').toLowerCase()
-    if (!route || route === 'home') return 'ren'
+    if (!route || route === 'home') return 'oubli'
     if (route === 'project' || route === 'projects' || route === 'execute' || route === 'board') {
-      return 'ren · projects'
+      return 'oubli · projects'
     }
-    if (route === 'documents') return 'ren · docs'
-    if (route === 'read') return 'ren · reader'
-    return `ren · ${route}`
+    if (route === 'documents') return 'oubli · docs'
+    if (route === 'read') return 'oubli · reader'
+    return `oubli · ${route}`
   }
   try {
     const parsed = new URL(url)

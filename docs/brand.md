@@ -1,125 +1,94 @@
-# Ren — brand identity
+# Oubli — brand identity
 
-Ren is a local-first agentic browser for people who make things: builders, creators, and anyone who
-wants their browser to automate the boring parts. The product and its agent share one human name.
+Oubli is a local-first, editorial agentic browser for people who make things: builders, researchers,
+and creators who want their browser to handle the busywork so their mind stays clear.
 
 ## Name
 
-**Ren.** Short, global, gender-neutral, and the most popular boys' name in Japan through the 2020s.
-人 *rén* is "person" (the human in the loop), 連 *ren* is "connect", 錬 *ren* is "to forge". It is one
-letter away from Ron, the name it replaces, so existing users recognise it at once.
+**Oubli.** French for *forgetting* — the relief of letting go. Oubli's agent remembers, researches,
+coordinates, and builds in the background so you can forget everything except the work in front of you.
 
-- Product: **Ren**. Agent: **Ren** ("Ask Ren", "Teach Ren", "Ren is working").
-- Wordmark: lowercase **ren.** with a volt full stop (`RenWordmark`).
-- Tagline: *The browser that builds.* Build agent hook: *Let Ren cook.*
+- Product: **Oubli**. Agent: **Oubli** ("Ask Oubli", "Teach Oubli", "Oubli is working").
+- Wordmark: thin architectural uppercase **O U B L I** set in exact Panchang outlines (`default` 300 tracked +240, `hairline` 200 tracked +360) with an Electric Orange final *I* (`OubliWordmark` / `RenWordmark`), unifying every surface directly with the Sign-In and Opening mastheads.
+- Tagline: *Forget the busywork.* Build agent hook: *Let Oubli cook.*
 - Internal identifiers keep the `ron` spelling: the `ron://` scheme, `ron-*` storage keys, `RON_*`
   env vars, Python modules, API routes and component file names. They are persisted or wired into
-  other processes; renaming them would lose user state. Only what people read says Ren.
+  other processes; renaming them would lose user state. Only what people read says Oubli.
 
 ## Voice
 
-Short, confident, warm. Verbs first. Sentence case everywhere. No exclamation marks, no emoji in the
-chrome, never "AI-powered", "magic" or "supercharge". A little attitude in heroes and empty states
-only ("Let Ren cook.", "Nothing here yet. Make something."). Errors say what happened and what to do.
+Editorial, crisp, calm, confident. Verbs first. Sentence case for body and UI; tracked uppercase for
+micro-indices and mastheads. No filler buzzwords ("AI-powered", "magic", "supercharge"). Errors say
+what happened and what to do.
 
-## Colour — Ink & Volt
+## Colour — Obsidian Smoke & Electric Orange
 
-One electric colour, used with intent: primary actions, focus, selection, active state, agent
-activity, data highlights. Everything else is ink and paper. Orange does not exist in Ren.
+One electric colour, used with conviction: primary actions, focus rings, active indicators, agent
+activity, editorial highlights, and the signature meridian split. Everything else is smoked obsidian
+and warm alabaster paper.
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| Volt (`blurple`) | 600 `#5543FF` | 400 `#8D98FE` | primary, focus ring, active, links |
-| Ink | `#0B0C17` | `#F5F5FA` | text, ink buttons, sticker outlines |
-| Paper (`surface-0` / `surface-900`) | `#FFFFFF` | `#10121C` | content |
-| Chrome (`--ron-chrome`) | `#F1F2F6` | `#0B0C15` | tab strip, toolbar, sidebar |
-| Hairline | ink 9% | paper 8% | borders |
-| Success | `#01B568` | | done, connected |
-| Signal (`amber`/`yellow`) | `#E6C103` | | warnings: yellow, never orange |
-| Danger | `#EF2D4A` | | errors, destructive |
+| Electric Orange (`ember` / `volt`) | 600 `#F05206` | 400 `#FF832B` / 500 `#FF6B1A` | primary, focus ring, active, luminous CTA |
+| Ink | `#111114` | `#F5F3EF` | text, ink buttons, hairlines |
+| Ground (`surface-0` / `surface-900`) | `#FAF9F7` | `#101115` | smoked obsidian / warm alabaster content |
+| Chrome (`--ron-chrome`) | `#EFECE7` | `#090A0D` | tab strip, toolbar, sidebar |
+| Hairline | ink 9% | bone 8% | crisp architectural 1px rules |
+| Success | `#1EB96B` | `#26D07C` | done, connected |
+| Warning (`amber`/`yellow`) | `#D99B08` | `#F5B71B` | warnings: rich gold, distinct from electric orange |
+| Danger | `#E6323C` | `#F5555D` | errors, destructive |
 
-Blurple scale (OKLCH hue 277): 50 `#F5F6FE` · 100 `#E9ECFE` · 200 `#D3DAFE` · 300 `#B3BDFF` ·
-400 `#8D98FE` · 500 `#676AFE` · 600 `#5543FF` · 700 `#4533D8` · 800 `#3429A7` · 900 `#251F78` ·
-950 `#130F4B`. `indigo`, `violet`, `purple` and `ember` classes resolve to it; `zinc`, `slate`,
-`gray`, `neutral`, `stone` resolve to the cool ink neutrals; `amber`, `orange`, `yellow` resolve to
-signal yellow. Use `text-volt` / `bg-volt` when the shade must follow the theme (600 on paper,
-400 on ink). Never hard-code hex or `rgb()` in components: use the scales, the shadcn tokens
-(`bg-primary`, `text-muted-foreground`, `border-border`) or `rgb(var(--ren-volt) / a)`.
+Electric Orange scale: 50 `#FFF5EC` · 100 `#FFE7D1` · 200 `#FFCCA0` · 300 `#FFA763` · 400 `#FF832B` ·
+500 `#FF6B1A` · 600 `#F05206` · 700 `#C93E04` · 800 `#9F3108` · 900 `#7E2A0C` · 950 `#451304`.
+`ember`, `volt`, `blurple`, `indigo`, `violet`, `purple` and `orange` classes resolve to it; `zinc`,
+`slate`, `gray`, `neutral`, `stone` resolve to smoked obsidian neutrals; `amber` and `yellow` resolve
+to signal gold. Use `text-volt` / `bg-volt` (or `text-ember` / `bg-ember`) when the shade must follow
+the theme (600 on alabaster, 400 on obsidian).
 
 ## Type
 
-- **Display**: Bricolage Grotesque Variable (opsz, wdth, wght). Headings 700–800, tracking
-  −0.025em to −0.045em, line-height 0.92–1.1. `.ren-display` is the poster cut (800, 86% width).
-- **UI**: Inter Variable 400/500/600, 13–14px for controls and body, 12px for secondary.
-- **Mono**: JetBrains Mono 400/500/600 for code, numbers in data, and tag labels.
-- Scale: `text-display-2xl … display-sm` for heroes and page titles; one display heading per view.
+All fonts are self-hosted in `src/assets/fonts/` (`src/styles/fonts.css`):
 
-## Shape and depth
+- **Masthead**: Panchang (200/300 ultra-tracked uppercase `O U B L I`, 700/800 sculptural wordmark).
+- **Display**: Clash Display (400/500/600/700). Headings 600–700, tracking −0.025em to −0.035em, line-height 0.94–1.08.
+- **UI & Body**: Switzer (300–800 + italic), 13–14px for controls and body, 12px for secondary.
+- **Mono**: Fragment Mono (400 + italic) for code, numbers in data, shortcuts, and editorial tag labels.
 
-- Radius: 8px controls (`rounded-lg`), 12px cards (`rounded-xl`), 16–20px panels and dialogs,
-  full pills for chips and segmented controls.
-- Borders are 1px hairlines (`border-surface-200 dark:border-surface-800`).
-- Flat surfaces. Shadow only on layers that float (menus, dialogs, panels): `shadow-float`.
-- Selected / active: a solid fill (ink pill, or volt for primary), not a glow.
-- Motion: 150–220ms, `ease-out-expo`; no decorative pulsing; agent activity uses shimmer text.
+## Shape, Smoked Glass & Depth
 
-## Motifs — street-gallery details
-
-Use one per screen, two at most, never on dense data UI (tables, boards, editors):
-
-1. **Tag label** — `.tag-label` (+ `.tag-label-slash` for the volt `//`): mono caps micro-label
-   above a section or hero, e.g. `// PROJECTS`.
-2. **Sticker** — `.sticker` / `.sticker-volt`: ink outline, hard offset shadow, rotated −2°. For
-   NEW / LIVE / BETA and hero badges. `.sticker-flat` removes the tilt inside dense rows.
-3. **Spray halo** — `.spray-halo`: a soft volt bloom behind a hero heading or empty-state mark.
-4. **Marker** — `<Marker>`: a hand-drawn volt underline under one word of a hero heading.
-5. **Halftone** — `.halftone`: printed-dot texture behind a hero, faded at the edges.
-6. **The volt dot** — the logotype's full stop, ending a one-word line (`Build.`, as in the opening).
+- Radius: 8px controls (`rounded-lg`), 12px cards (`rounded-xl`), 18–22px smoked glass monoliths and dialogs, full pills for docks and focus capsules.
+- Smoked glass surfaces (`.oubli-glass` / `.ren-glass` / `.ron-glass-panel`): translucent smoked obsidian with subtle 1px top specular highlight (`inset 0 1px 0 rgba(255,255,255,0.08)`), deep soft shadow, and restrained electric orange edge glow on primary action hover/focus.
+- Motion: 150–240ms, `ease-out-expo` (`cubic-bezier(0.19, 1, 0.22, 1)`).
 
 ## Logo
 
-The logo is the name: lowercase **ren.** with a volt full stop, nothing else. It is Bricolage Grotesque
-(opsz 96, wght 800, wdth 92) stored as outlines in `src/components/brand/logotype.ts` (shaped with
-HarfBuzz, outlined with fontTools, hand-spaced), so it is identical everywhere, including before fonts
-load and in the app icon.
+The logo is thin architectural uppercase **O U B L I** set in exact Panchang outlines (`Panchang 300`
+for crisp UI/chrome sizing and `Panchang 200` hairline for monumental heroes) with the final `I`
+ignited in Electric Orange, stored as vector outlines in `src/components/brand/logotype.ts` so it
+renders identically before fonts load.
 
-- `RenWordmark`: the logotype in a line, ink in `currentColor`, volt dot (`dotClassName` turns it white
-  on a volt ground). Sized like text: its letters are as tall as the font size's x-height.
-- `RenMark` `tile`: the white logotype on the volt gradient tile, for squares (panel headers, the URL bar,
-  avatars). `glyph`: the logotype alone, fitted to the square.
-- App icon `public/ren-app-icon.png` (the tile; set as the macOS Dock icon by `setDockIcon` in
-  `electron/main.ts`); favicon `public/ren-mark.svg`.
-
-Minimum sizes: 14px for the wordmark, 16px for the tile. Never recolour, outline, stretch, rotate or
-add effects to it, and never set the name in another typeface as a logo.
+- `OubliWordmark` (aliased as `RenWordmark`): inline thin tracked `O U B L I` logotype in `currentColor` with Electric Orange `I` (`variant="default" | "hairline"`).
+- `OubliMark` (aliased as `RenMark`): `tile` — a miniature twin of the Sign-In poster: 50/50 Electric Orange & Smoked Obsidian split tile with a sculptural matte-obsidian dark-matter cloud straddling the meridian seam and the centered thin Panchang `O` floating in warm alabaster; `glyph` — the thin `O U B L I` logotype fitted to the square.
+- `OubliIcon` (aliased as `RenIcon`): wide architectural Panchang `O` straddling a subtle meridian axis with a centered dark-matter core point on the 24-unit icon grid.
+- App icon `public/ren-app-icon.png` (kept at that path for Electron build config; rendered with the real raymarched 3D WebGL2 Dark-Matter sculpture over the 50/50 Sign-In split and thin Panchang `O`); favicon `public/ren-mark.svg` (matching vector mark).
 
 ## Opening
 
-A first-time user's first screen is the opening sequence (`src/components/brand/OpeningSequence.tsx`),
-about sixteen seconds on an ink stage whatever the theme:
+A first-time user's first screen is the **Oubli Meridian Opening** (`src/components/brand/OpeningSequence.tsx`),
+an editorial full-viewport installation inspired by sculptural dark matter on a 50/50 electric orange & smoked
+obsidian canvas:
 
-1. Each word of the sidebar after Home (Discover, Squad, Execute, Documents, Calendar, Vibe, Build) is acted
-   out by its own SVG scene for 1.7 s (`OpeningScenes.tsx`): a compass and constellation, a team forming
-   around its lead, a card crossing the board, a page writing itself, this month with today lit, a voice orb
-   and its sound, and an app built from code. The word cuts in under its scene.
-2. Home lands: the `ren` outlines draw and fill, the dot drops in, the search box opens and types "Ask me
-   anything. I dare you.", and the line *More life. Less everything else.* says what having all of ren
-   brings a person.
-3. **Let's go** (or Enter) floods the screen volt from the dot and dissolves into the app, which opens on
-   the sign-in page in Create account mode.
-
-Skip or Esc leaves at once; Enter during the scenes jumps to Home. It plays once, on a fresh
-install (no `ron-first-run-v1`), and is marked seen (`ron-intro-seen-v1`) when it ends; the `#intro`
-hash replays it (`src/lib/intro.ts`). Reduced motion shows Home still. The app behind it is
-`inert` while it plays.
+1. A real-time WebGL2 sculptural dark-matter smoke plume drifts over the exact vertical split between luminous
+   electric orange (`#FF6B1A`) and deep smoked obsidian (`#14151A`), reacting subtly to pointer parallax.
+2. Across the meridian sits ultra-tracked `O  U  B  L  I` (`Panchang 200`), framed by four-corner editorial
+   metadata (geometric `oubli` mark top-left, hairline rule + live cycling capabilities top-right, and a
+   centered hairline bottom axis `skip ——— ( ▸ ) ——— enter oubli`).
+3. Clicking the meridian trigger (or pressing Enter) smoothly parts the split curtains with an electric orange
+   ignition flash straight into the app. Skip or Esc exits immediately; reduced motion renders the complete
+   editorial frame with a crisp static sculptural dark-matter emblem.
 
 ## Themes
 
-- **Light**: paper content on a cool chrome, ink text, volt accents.
-- **Dark**: blue-black ink surfaces (`surface-900` content on `#0B0C15` chrome), white ink, volt 400.
-- **Glass**: a blue-toned translucent shell. Ice-blue tint (`234 240 255`) over a light desktop,
-  deep navy (`15 22 61`) over a dark one, with blurple refraction hairlines; never grey or black.
-  Rules and tokens: "GLASS THEME" in `src/index.css`; native material: `electron/window-material.ts`.
-
-Every component must read correctly in all three. Glass works through tokens: pages use
-`bg-surface-0 dark:bg-surface-900`, floating panels add `.ron-glass-panel`, menus use `bg-popover`.
+- **Dark (default)**: Smoked obsidian surfaces (`#101115` on `#090A0D` chrome), warm bone ink (`#F5F3EF`), electric orange (`#FF832B` / `#FF6B1A`) with smoked glass depth.
+- **Light**: Warm alabaster paper (`#FAF9F7` on `#EFECE7` chrome), deep carbon ink (`#111114`), electric orange (`#F05206`).
+- **Glass**: Smoked obsidian translucent shell over native macOS vibrancy (warm charcoal veil in Dark, soft frosted alabaster in Light) with hairline edges and electric orange focus sparks.

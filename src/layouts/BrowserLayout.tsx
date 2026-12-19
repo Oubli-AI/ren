@@ -155,7 +155,7 @@ function BrowserLayoutContent({ children }: BrowserLayoutProps) {
     }
     openPanel()
     window.setTimeout(() => {
-      const composer = document.querySelector<HTMLTextAreaElement>('section textarea[aria-label="Message Ren"], section textarea[aria-label="Steer the active run"]')
+      const composer = document.querySelector<HTMLTextAreaElement>('section textarea[aria-label="Message Oubli"], section textarea[aria-label="Message Ren"], section textarea[aria-label="Steer the active run"]')
       composer?.focus()
     }, 320)
   }
@@ -255,7 +255,7 @@ function BrowserLayoutContent({ children }: BrowserLayoutProps) {
       <Sidebar />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <div ref={chromeRef} className="ron-toolbar relative z-[100] flex-shrink-0 border-b border-surface-200 dark:border-surface-800">
+        <div ref={chromeRef} className="ron-toolbar relative z-[100] flex-shrink-0 border-b border-surface-200 dark:border-white/[0.065]">
           <ChromeToolbar />
           {!isSidebarOpen && <TabBar />}
         </div>

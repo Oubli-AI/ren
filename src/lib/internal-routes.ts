@@ -74,5 +74,5 @@ export function internalTitleForUrl(url: string): string {
     try { return new URL(url).searchParams.get('title') || 'Article' }
     catch { return 'Article' }
   }
-  return 'Ren'
+  return 'Oubli'
 }

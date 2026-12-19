@@ -31,7 +31,7 @@ export const QUICK_AGENT_HASH = '#quick'
 
 const EASE = [0.16, 1, 0.3, 1] as const
 const agentKey = (agent: AgentChoice) => `${agent.kind}:${agent.id}`
-const AGENT_GROUP: Record<AgentChoice['kind'], string> = { ron: 'Ren', specialist: 'Specialist', project: 'Project agent' }
+const AGENT_GROUP: Record<AgentChoice['kind'], string> = { ron: 'Oubli', specialist: 'Specialist', project: 'Project agent' }
 const hide = () => window.electron?.quickAgent?.hide()
 
 /** The agent's mark: Ren's tile, or the agent's initial on an ink square (as the panel's header draws it). */
@@ -177,7 +177,7 @@ function QuickPrompt() {
               onKeyDown={onKeyDown}
               onFocus={() => setFocused(true)}
               onBlur={() => setFocused(false)}
-              placeholder={agent.kind === 'ron' ? 'Ask Ren anything…' : `Ask ${agent.name}…`}
+              placeholder={agent.kind === 'ron' ? 'Ask Oubli anything…' : `Ask ${agent.name}…`}
               spellCheck={false}
               className="max-h-[168px] min-h-[34px] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-[3px] font-display text-[21px] font-semibold leading-[28px] tracking-[-0.015em] text-ink outline-none placeholder:font-medium placeholder:text-ink-muted focus-visible:ring-0 focus-visible:ring-offset-0 dark:text-ink-inverse dark:placeholder:text-ink-inverse-muted"
             />
@@ -230,6 +230,6 @@ export function QuickAgent() {
     document.documentElement.style.background = 'transparent'
     document.body.style.background = 'transparent'
   }, [])
-  if (!hydrated || !isInitialized) return <div role="status" aria-label="Loading Ren" />
+  if (!hydrated || !isInitialized) return <div role="status" aria-label="Loading Oubli" />
   return <QuickPrompt />
 }

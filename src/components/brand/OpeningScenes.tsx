@@ -7,8 +7,8 @@ import type { ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import { LOGOTYPE_DOT } from './logotype'
 
-const V = '#8D98FE'
-const VD = '#5543FF'
+const V = '#FF832B'
+const VD = '#FF6B1A'
 const W = '#F7F7FF'
 const SOFT = 'rgba(141,152,254,0.22)'
 const FAINT = 'rgba(141,152,254,0.10)'
@@ -29,7 +29,7 @@ export function OpeningDefs() {
         <stop offset="100%" stopColor={VD} />
       </radialGradient>
       <linearGradient id="ren-open-volt" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stopColor="#B3BDFF" />
+        <stop offset="0%" stopColor="#FFA763" />
         <stop offset="100%" stopColor={VD} />
       </linearGradient>
       <radialGradient id="ren-open-halo" cx="50%" cy="50%" r="50%">
@@ -91,7 +91,7 @@ function Discover() {
         <polygon points="200,288 214,200 200,200" fill={VD} />
         <polygon points="200,288 186,200 200,200" fill="#3B2BD0" />
       </motion.g>
-      <circle cx={C} cy={C} r={11} fill="#06071A" stroke={W} strokeWidth={3} />
+      <circle cx={C} cy={C} r={11} fill="#101115" stroke={W} strokeWidth={3} />
     </g>
   )
 }
@@ -132,7 +132,7 @@ function Squad() {
       })}
       <motion.circle cx={C} cy={C} r={44} fill="none" stroke={V} strokeWidth={1.5} initial={{ scale: 1, opacity: 0.8 }} animate={{ scale: [1, 1.7], opacity: [0.8, 0] }} transition={{ delay: 0.6, duration: 1.2, repeat: Infinity }} style={{ transformOrigin: '200px 200px' }} />
       <motion.circle cx={C} cy={C} r={40} fill="url(#ren-open-orb)" {...pop(0.3)} />
-      <motion.path d={LOGOTYPE_DOT} fill="#06071A" transform="translate(186 214) scale(0.15)" {...pop(0.5)} />
+      <motion.path d={LOGOTYPE_DOT} fill="#101115" transform="translate(186 214) scale(0.15)" {...pop(0.5)} />
     </g>
   )
 }
@@ -166,7 +166,7 @@ function Execute() {
       </motion.g>
       <motion.g {...pop(1.55)}>
         <circle cx={330} cy={182} r={14} fill="#01B568" />
-        <path d="M323 182 l5 5 l9 -10" fill="none" stroke="#06071A" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M323 182 l5 5 l9 -10" fill="none" stroke="#101115" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" />
       </motion.g>
     </g>
   )
@@ -200,7 +200,7 @@ function Documents() {
       </motion.g>
       <motion.g {...pop(0.9)}>
         <circle cx={300} cy={300} r={22} fill="url(#ren-open-orb)" filter="url(#ren-open-glow)" />
-        <path d="M291 300 h18 M300 291 v18" stroke="#06071A" strokeWidth={3} strokeLinecap="round" />
+        <path d="M291 300 h18 M300 291 v18" stroke="#101115" strokeWidth={3} strokeLinecap="round" />
       </motion.g>
     </g>
   )
@@ -237,7 +237,7 @@ function Calendar() {
         )
       })}
       <motion.circle cx={tx} cy={ty} r={15} fill={V} filter="url(#ren-open-glow)" {...pop(0.85)} />
-      <motion.text x={tx} y={ty + 5} textAnchor="middle" fill="#06071A" fontFamily={SANS} fontSize={11} fontWeight={700} {...pop(0.9)}>{now.getDate()}</motion.text>
+      <motion.text x={tx} y={ty + 5} textAnchor="middle" fill="#101115" fontFamily={SANS} fontSize={11} fontWeight={700} {...pop(0.9)}>{now.getDate()}</motion.text>
       <motion.circle cx={tx} cy={ty} r={15} fill="none" stroke={V} strokeWidth={2} initial={{ scale: 1, opacity: 0 }} animate={{ scale: [1, 2.4], opacity: [0.9, 0] }} transition={{ delay: 1, duration: 1, repeat: Infinity }} style={{ transformBox: 'fill-box', transformOrigin: 'center' }} />
       <motion.g initial={{ x: 60, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ delay: 1.05, duration: 0.6, ease: EXPO }}>
         <rect x={150} y={300} width={190} height={44} rx={22} fill={W} />
@@ -267,7 +267,7 @@ function Vibe() {
         return <motion.line key={i} x1={x1} y1={y1} stroke={i % 2 ? V : W} strokeWidth={3} strokeLinecap="round" initial={{ x2: x1, y2: y1 }} animate={{ x2: [x1, x2, x3, x2 * 0.98 + x1 * 0.02, x3], y2: [y1, y2, y3, y2 * 0.98 + y1 * 0.02, y3] }} transition={{ delay: 0.1 + (i % 7) * 0.02, duration: 1.3, repeat: Infinity, repeatType: 'mirror', ease: 'easeInOut' }} />
       })}
       <motion.circle cx={C} cy={C} r={62} fill="url(#ren-open-orb)" filter="url(#ren-open-glow)" initial={{ scale: 0 }} animate={{ scale: [0, 1.08, 0.96, 1.04, 1] }} transition={{ duration: 1.4, ease: EXPO }} style={{ transformOrigin: '200px 200px' }} />
-      <motion.path d="M168 200 q8 -24 16 0 t16 0 t16 0 t16 0" fill="none" stroke="#06071A" strokeWidth={4} strokeLinecap="round" {...draw(0.4, 0.8)} />
+      <motion.path d="M168 200 q8 -24 16 0 t16 0 t16 0 t16 0" fill="none" stroke="#101115" strokeWidth={4} strokeLinecap="round" {...draw(0.4, 0.8)} />
     </g>
   )
 }
@@ -297,7 +297,7 @@ function Build() {
       </motion.g>
       <motion.g {...pop(0.5)}>
         <circle cx={70} cy={300} r={26} fill="url(#ren-open-orb)" filter="url(#ren-open-glow)" />
-        <path d="M62 292 L54 300 L62 308 M78 292 L86 300 L78 308" fill="none" stroke="#06071A" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M62 292 L54 300 L62 308 M78 292 L86 300 L78 308" fill="none" stroke="#101115" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" />
       </motion.g>
     </g>
   )

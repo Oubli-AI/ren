@@ -69,7 +69,7 @@ export async function runRon({
     const follow = await fetcher(`${apiBase}/sessions/${encodeURIComponent(sessionId)}/events?user_id=${encodeURIComponent(userId)}&after=${state.sequence}`, signal ? { signal } : {})
     terminal = await readPanelStream(follow, accept)
   }
-  if (!terminal && !signal?.aborted) throw new Error('Ren’s answer was interrupted. Try again.')
+  if (!terminal && !signal?.aborted) throw new Error('Oubli’s answer was interrupted. Try again.')
   return state
 }
 
