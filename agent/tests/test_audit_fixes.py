@@ -142,3 +142,79 @@ def test_ffmpeg_runner_kills_child_on_cancel() -> None:
             await task
 
     asyncio.run(scenario())
+
+
+def test_owner_scoped_service_identity_scopes_all_resources_and_fails_closed() -> None:
+    from fastapi import HTTPException
+
+    owner = str(uuid.uuid4())
+    own_project = str(uuid.uuid4())
+    own_issue = str(uuid.uuid4())
+    other_issue = str(uuid.uuid4())
+    own_doc = str(uuid.uuid4())
+    other_doc = str(uuid.uuid4())
+    identity = projects.ProjectIdentity(owner, "svc-key", "https://example.supabase.co", "svc-key", owner_scoped=True)
+    service = projects.ProjectService(identity)
+    seen: list[tuple[str, str, dict[str, Any], Any]] = []
+
+    async def fake_raw(method: str, resource: str, *, params=None, body=None):
+        p = dict(params or {})
+        seen.append((method, resource, p, body))
+        if method == "GET" and resource == "projects":
+            return [{"id": own_project}]
+        if method == "GET" and resource == "project_members":
+            return []
+        if method == "GET" and resource == "issues":
+            if p.get("id") == f"eq.{other_issue}":
+                return []
+            return [{"id": own_issue, "project_id": own_project}]
+        if method == "GET" and resource == "project_documents":
+            return [{"id": own_doc}]
+        return [{"ok": True}]
+
+    service._raw_request = fake_raw  # type: ignore[method-assign]
+
+    async def scenario() -> None:
+        # Unknown resource fails closed (403) instead of passing through unscoped.
+        with pytest.raises(HTTPException) as exc:
+            await service.request("GET", "users")
+        assert exc.value.status_code == 403
+
+        # issue_comments POST to another user's issue is refused (404).
+        with pytest.raises(HTTPException) as exc:
+            await service.add_comment(other_issue, "Should not post", agent_name="Bot")
+        assert exc.value.status_code == 404
+
+        # issue_comments GET is scoped to accessible project_ids, DELETE also requires author_id.
+        await service.request("GET", "issue_comments")
+        assert seen[-1][1] == "issue_comments" and f"project_id.in.({own_project})" in seen[-1][2]["and"]
+        await service.request("DELETE", "issue_comments", params={"id": "eq.c1"})
+        assert f"project_id.in.({own_project})" in seen[-1][2]["and"]
+        assert f"author_id.eq.{owner}" in seen[-1][2]["and"]
+
+        # activity_log and project_members are scoped to accessible project_ids.
+        await service.request("GET", "activity_log")
+        assert seen[-1][1] == "activity_log" and f"project_id.in.({own_project})" in seen[-1][2]["and"]
+        await service.request("GET", "project_members")
+        assert seen[-1][1] == "project_members" and f"project_id.in.({own_project})" in seen[-1][2]["and"]
+
+        # issue_links, document_issue_links, and issue_events reject cross-tenant writes and scope reads.
+        with pytest.raises(HTTPException) as exc:
+            await service.request("POST", "issue_links", body={"source_id": own_issue, "target_id": other_issue, "type": "blocks"})
+        assert exc.value.status_code == 403
+        await service.request("GET", "issue_links")
+        assert f"source_id.in.({own_issue}),target_id.in.({own_issue})" in seen[-1][2]["and"]
+
+        with pytest.raises(HTTPException) as exc:
+            await service.request("POST", "document_issue_links", body={"document_id": other_doc, "issue_id": own_issue})
+        assert exc.value.status_code == 403
+        await service.request("GET", "document_issue_links")
+        assert f"document_id.in.({own_doc}),issue_id.in.({own_issue})" in seen[-1][2]["and"]
+
+        with pytest.raises(HTTPException) as exc:
+            await service.request("POST", "issue_events", body={"issue_id": other_issue, "title": "Steal"})
+        assert exc.value.status_code == 403
+        await service.request("GET", "issue_events")
+        assert f"issue_id.in.({own_issue})" in seen[-1][2]["and"]
+
+    asyncio.run(scenario())

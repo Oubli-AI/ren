@@ -148,21 +148,66 @@ class ProjectService:
         )
         return sorted({*(str(r["id"]) for r in (owned or [])), *(str(r["project_id"]) for r in (member or []))})
 
+    async def _owned_project_ids(self) -> list[str]:
+        owner = self.identity.user_id
+        owned = await self._raw_request("GET", "projects", params={"select": "id", "user_id": f"eq.{owner}"})
+        return sorted({str(r["id"]) for r in (owned or [])})
+
+    async def _accessible_issue_ids(self, pids: list[str]) -> list[str]:
+        if not pids:
+            return []
+        rows = await self._raw_request("GET", "issues", params={"select": "id", "project_id": f"in.({','.join(pids)})"})
+        return sorted({str(r["id"]) for r in (rows or [])})
+
+    async def _accessible_document_ids(self, pids: list[str]) -> list[str]:
+        owner = self.identity.user_id
+        clause = (
+            f"(and(project_id.is.null,created_by.eq.{owner}),project_id.in.({','.join(pids)}))"
+            if pids else f"(and(project_id.is.null,created_by.eq.{owner}))"
+        )
+        rows = await self._raw_request("GET", "project_documents", params={"select": "id", "or": clause})
+        return sorted({str(r["id"]) for r in (rows or [])})
+
+    @staticmethod
+    def _with_and(params: dict[str, Any], clause: str) -> dict[str, Any]:
+        existing = params.get("and")
+        if existing:
+            inner = str(existing).strip()
+            if inner.startswith("(") and inner.endswith(")"):
+                inner = inner[1:-1]
+            return {**params, "and": f"({inner},{clause})"}
+        return {**params, "and": f"({clause})"}
+
     async def _scope_owner_request(self, method: str, resource: str, params: dict[str, Any], body: Any) -> tuple[dict[str, Any], Any] | None:
         """Enforce RLS-equivalent owner scoping when operating under ``service_project_identity``."""
         owner = self.identity.user_id
-        if resource in ("project_type_schemes",):
+        if resource == "project_type_schemes":
+            if method != "GET":
+                raise HTTPException(403, "Project type schemes are read-only")
             return params, body
         if resource == "projects":
             if method == "POST":
                 return params, {**cast(dict[str, Any], body), "user_id": owner} if isinstance(body, dict) else body
             if method in ("PATCH", "DELETE"):
-                return {**params, "user_id": f"eq.{owner}"}, body
+                return self._with_and(params, f"user_id.eq.{owner}"), body
             pids = await self._accessible_project_ids()
             if not pids:
                 return None
-            return {**params, "and": f"(id.in.({','.join(pids)}))"}, body
+            return self._with_and(params, f"id.in.({','.join(pids)})"), body
         pids = await self._accessible_project_ids()
+        if resource == "project_members":
+            if method == "GET":
+                if not pids:
+                    return None
+                return self._with_and(params, f"project_id.in.({','.join(pids)})"), body
+            owned_pids = await self._owned_project_ids()
+            if method == "POST" and isinstance(body, dict):
+                if str(body.get("project_id") or "") not in owned_pids:
+                    raise HTTPException(403, "Project not accessible")
+                return params, body
+            if not owned_pids:
+                raise HTTPException(403, "Project not accessible")
+            return self._with_and(params, f"project_id.in.({','.join(owned_pids)})"), body
         if resource == "project_documents":
             if method == "POST" and isinstance(body, dict):
                 pid = body.get("project_id")
@@ -173,22 +218,76 @@ class ProjectService:
                 f"(and(project_id.is.null,created_by.eq.{owner}),project_id.in.({','.join(pids)}))"
                 if pids else f"(and(project_id.is.null,created_by.eq.{owner}))"
             )
-            return {**params, "or": clause}, body
+            return self._with_and(params, f"or{clause}"), body
         if resource == "issues":
             if method == "POST" and isinstance(body, dict):
                 if str(body.get("project_id") or "") not in pids:
                     raise HTTPException(403, "Project not accessible")
                 return params, {**body, "created_by": owner}
             if not pids:
-                return None
-            return {**params, "and": f"(project_id.in.({','.join(pids)}))"}, body
-        if resource in ("document_issue_links", "issue_links", "issue_comments", "activity_log", "issue_events"):
+                return None if method == "GET" else (_ for _ in ()).throw(HTTPException(403, "Project not accessible"))
+            return self._with_and(params, f"project_id.in.({','.join(pids)})"), body
+        if resource == "issue_comments":
             if not pids:
-                if method == "POST":
+                if method == "GET":
+                    return None
+                raise HTTPException(403, "Issue not accessible")
+            if method == "POST" and isinstance(body, dict):
+                issue_id = str(body.get("issue_id") or "")
+                matches = await self._raw_request(
+                    "GET", "issues", params={"select": "id,project_id", "id": f"eq.{issue_id}", "project_id": f"in.({','.join(pids)})"}
+                ) if issue_id else []
+                if not matches:
+                    raise HTTPException(404, "Issue not found or not accessible")
+                return params, {**body, "project_id": matches[0]["project_id"], "author_id": owner}
+            scoped = self._with_and(params, f"project_id.in.({','.join(pids)})")
+            if method in ("PATCH", "DELETE"):
+                scoped = self._with_and(scoped, f"author_id.eq.{owner}")
+            return scoped, body
+        if resource == "activity_log":
+            if not pids:
+                if method == "GET":
+                    return None
+                raise HTTPException(403, "Project not accessible")
+            if method == "POST" and isinstance(body, dict):
+                if str(body.get("project_id") or "") not in pids:
+                    raise HTTPException(403, "Project not accessible")
+                return params, body
+            return self._with_and(params, f"project_id.in.({','.join(pids)})"), body
+        if resource == "issue_links":
+            iids = await self._accessible_issue_ids(pids)
+            if not iids:
+                if method == "GET":
+                    return None
+                raise HTTPException(403, "Issue not accessible")
+            if method == "POST" and isinstance(body, dict):
+                if str(body.get("source_id") or "") not in iids or str(body.get("target_id") or "") not in iids:
                     raise HTTPException(403, "Issue not accessible")
-                return None
-            return params, body
-        return params, body
+                return params, body
+            return self._with_and(params, f"source_id.in.({','.join(iids)}),target_id.in.({','.join(iids)})"), body
+        if resource == "document_issue_links":
+            iids, dids = await asyncio.gather(self._accessible_issue_ids(pids), self._accessible_document_ids(pids))
+            if not iids or not dids:
+                if method == "GET":
+                    return None
+                raise HTTPException(403, "Document or issue not accessible")
+            if method == "POST" and isinstance(body, dict):
+                if str(body.get("document_id") or "") not in dids or str(body.get("issue_id") or "") not in iids:
+                    raise HTTPException(403, "Document or issue not accessible")
+                return params, body
+            return self._with_and(params, f"document_id.in.({','.join(dids)}),issue_id.in.({','.join(iids)})"), body
+        if resource == "issue_events":
+            iids = await self._accessible_issue_ids(pids)
+            if not iids:
+                if method == "GET":
+                    return None
+                raise HTTPException(403, "Issue not accessible")
+            if method == "POST" and isinstance(body, dict):
+                if str(body.get("issue_id") or "") not in iids:
+                    raise HTTPException(403, "Issue not accessible")
+                return params, body
+            return self._with_and(params, f"issue_id.in.({','.join(iids)})"), body
+        raise HTTPException(403, f"Resource {resource!r} is not accessible under owner-scoped service access")
 
     async def request(self, method: str, resource: str, *, params: Mapping[str, Any] | None = None, body: Any = None) -> Any:
         if self.identity.guest:

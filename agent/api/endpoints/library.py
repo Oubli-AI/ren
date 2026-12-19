@@ -234,7 +234,7 @@ async def publish_path_to_library(
         return item.wire(user_id)
     if kind not in ("web_app", "game", "website"):
         raise ValueError(f"Directory publishing requires web_app, game, or website; got {kind!r}")
-    files = sorted(p for p in target.rglob("*") if p.is_file())[:400]
+    files = sorted(p for p in target.rglob("*") if p.is_file())
     if not files:
         raise ValueError(f"Directory has no files: {target}")
     st = panel_storage.get_user_session_storage(user_id)
@@ -339,20 +339,24 @@ async def upload_file(
     raw = await file.read(_MAX_BYTES + 1)
     if not raw or len(raw) > _MAX_BYTES:
         raise HTTPException(413 if raw else 422, "Invalid upload size")
-    filename = file.filename or f"{kind}.bin"
+    raw_name = pathlib.PurePosixPath((file.filename or "").replace("\\", "/")).name
+    filename = raw_name if raw_name and raw_name not in (".", "..") else f"{kind}.bin"
     resolved_kind: LibraryKind = "mobile_app" if filename.lower().endswith(".apk") else kind
-    item = await ingest_library_bytes(
-        user_id,
-        kind=resolved_kind,
-        title=title.strip() or os.path.splitext(filename)[0] or kind,
-        data=raw,
-        filename=filename,
-        mime_type=file.content_type or "",
-        description=description,
-        package_name=package_name,
-        source="upload",
-        featured=featured,
-    )
+    try:
+        item = await ingest_library_bytes(
+            user_id,
+            kind=resolved_kind,
+            title=title.strip() or os.path.splitext(filename)[0] or kind,
+            data=raw,
+            filename=filename,
+            mime_type=file.content_type or "",
+            description=description,
+            package_name=package_name,
+            source="upload",
+            featured=featured,
+        )
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
     return {"item": item.wire(user_id)}
 
 
@@ -360,7 +364,10 @@ async def upload_file(
 async def patch_item(item_id: str, body: Annotated[dict[str, Any], Body()]) -> dict[str, Any]:
     uid = str(body.get("user_id") or "default")
     st = panel_storage.get_user_session_storage(uid)
-    cur = await _get(uid, item_id, st)
+    try:
+        cur = await _get(uid, item_id, st)
+    except ValueError as error:
+        raise HTTPException(404, "Unknown library item") from error
     if cur is None:
         raise HTTPException(404, "Unknown library item")
     updates: dict[str, Any] = {"updated_at": dt.datetime.now(dt.timezone.utc).isoformat()}
@@ -375,7 +382,11 @@ async def patch_item(item_id: str, body: Annotated[dict[str, Any], Body()]) -> d
 
 @router.delete("/library/items/{item_id}")
 async def delete_item(item_id: str, user_id: str = "default") -> dict[str, Any]:
-    if not await delete_library_item(user_id, item_id):
+    try:
+        deleted = await delete_library_item(user_id, item_id)
+    except ValueError as error:
+        raise HTTPException(404, "Unknown library item") from error
+    if not deleted:
         raise HTTPException(404, "Unknown library item")
     return {"deleted": item_id}
 
@@ -419,7 +430,10 @@ async def serve_site(item_id: str, asset_path: str = "", user_id: str = "default
 @router.post("/library/items/{item_id}/send-to-phone")
 async def send_to_phone(item_id: str, body: Annotated[dict[str, Any], Body()]) -> dict[str, Any]:
     uid = str(body.get("user_id") or "default")
-    item = await _get(uid, item_id)
+    try:
+        item = await _get(uid, item_id)
+    except ValueError as error:
+        raise HTTPException(404, f"Unknown mobile app {item_id!r}") from error
     if item is None or item.kind != "mobile_app":
         raise HTTPException(404, f"Unknown mobile app {item_id!r}")
     return await ren_mcp.install_phone_app(item.id, uid, item.title)
