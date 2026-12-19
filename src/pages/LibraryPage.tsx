@@ -176,7 +176,7 @@ function LibraryContent({ url }: { url?: string | undefined }) {
     try {
       const res = await fetch(
         apiUrl(`/library/items?user_id=${encodeURIComponent(uid)}`),
-        signal ? { signal } : undefined,
+        signal ? { credentials: 'include', signal } : { credentials: 'include' },
       )
       if (!res.ok) throw new Error(`${res.status} ${res.statusText}`.trim())
       const payload = (await res.json()) as { items?: LibraryItem[] }
@@ -218,6 +218,7 @@ function LibraryContent({ url }: { url?: string | undefined }) {
     setItems((prev) => prev.map((entry) => (entry.id === item.id ? { ...entry, favorite } : entry)))
     const res = await fetch(apiUrl(`/library/items/${encodeURIComponent(item.id)}`), {
       method: 'PATCH',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ user_id: uid, favorite }),
     }).catch(() => null)
@@ -231,7 +232,7 @@ function LibraryContent({ url }: { url?: string | undefined }) {
     setItems((list) => list.filter((entry) => entry.id !== item.id))
     const res = await fetch(
       apiUrl(`/library/items/${encodeURIComponent(item.id)}?user_id=${encodeURIComponent(uid)}`),
-      { method: 'DELETE' },
+      { method: 'DELETE', credentials: 'include' },
     ).catch(() => null)
     if (res?.ok) {
       window.dispatchEvent(new Event(APPLICATIONS_CHANGED))
@@ -245,6 +246,7 @@ function LibraryContent({ url }: { url?: string | undefined }) {
     try {
       const res = await fetch(apiUrl(`/library/items/${encodeURIComponent(item.id)}/send-to-phone`), {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ user_id: uid }),
       })
@@ -283,7 +285,7 @@ function LibraryContent({ url }: { url?: string | undefined }) {
           ? 'audio'
           : 'image'
     body.append('kind', kind)
-    void fetch(apiUrl('/library/upload'), { method: 'POST', body })
+    void fetch(apiUrl('/library/upload'), { method: 'POST', credentials: 'include', body })
       .then(async (res) => {
         if (!res.ok) throw new Error('Upload failed')
         const { item } = (await res.json()) as { item: LibraryItem }

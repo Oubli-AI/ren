@@ -80,6 +80,7 @@ export function ApplicationsSection({ label }: { label: React.ReactNode }) {
     if (application.kind === 'android') {
       const res = await fetch(`${base}/library/items/${encodeURIComponent(application.id)}/send-to-phone`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ user_id: userId }),
       }).catch(() => null)
