@@ -21,9 +21,3 @@ export {
   formatSupabaseError,
   type AuthStateSubscription,
 } from './supabase'
-
-// HTTP Client
-export {
-  apiClient,
-  api,
-} from './client'

@@ -29,13 +29,12 @@ import { useAuthStore } from '@/stores/authStore'
 import { articleDraftKey, EMPTY_ARTICLE_DRAFT, useArticleDraftStore } from '@/stores/articleDraftStore'
 import { ArticleAttachmentCard } from '@/components/interests/ArticleAttachmentCard'
 import { ContextPicker, type ContextItem } from '@/components/agent-panel/ContextPicker'
-import { TextAttachmentCard } from '@/components/ai-elements/text-attachment-card'
+import { Attachments, Attachment, AttachmentPreview, AttachmentInfo, AttachmentRemove, type AttachmentData } from '@/components/ai-elements/attachments'
 import { SearchDepthSelector } from '@/components/search/SearchDepthSelector'
 import { buildSearchRonUrl } from '@/components/chrome/UrlBar'
 import { VerticalTabList } from '@/components/chrome/TabBar'
 import { MOD_KEY } from '@/lib/shortcuts'
 import { fileToDataUrl, makePastedTextFilename } from '@/utils/file-utils'
-import type { TextAttachment } from '@/components/ai-elements/types'
 import { cn } from '@/utils/cn'
 
 /** Sidebar width in CSS px. Wide enough that the 288px context picker stays inside it. */
@@ -80,7 +79,7 @@ export function Sidebar() {
   // Brave Suggest + Spellcheck for the search bar (both plans; one request per typing pause).
   const assist = useTextAssist(query, { enabled: isFocused, count: 8 })
   const [selectedContexts, setSelectedContexts] = useState<ContextItem[]>([])
-  const [textAttachments, setTextAttachments] = useState<TextAttachment[]>([])
+  const [textAttachments, setTextAttachments] = useState<AttachmentData[]>([])
   const inputRef = useRef<HTMLInputElement>(null)
   const railRef = useRef<HTMLElement>(null)
 
@@ -159,12 +158,13 @@ export function Sidebar() {
       const file = new File([text], makePastedTextFilename(), {
         type: 'text/plain',
       })
-      const dataUrl = await fileToDataUrl(file)
-      const newAttachment: TextAttachment = {
-        id: Math.random().toString(36).substr(2, 9),
-        file,
-        dataUrl,
-        preview: dataUrl,
+      const url = await fileToDataUrl(file)
+      const newAttachment: AttachmentData = {
+        id: Math.random().toString(36).slice(2, 11),
+        type: 'file',
+        mediaType: file.type || 'text/plain',
+        filename: file.name,
+        url,
       }
       setTextAttachments(prev => [...prev, newAttachment])
     }
@@ -172,15 +172,6 @@ export function Sidebar() {
 
   const handleTextAttachmentRemove = (id: string) => {
     setTextAttachments(prev => prev.filter(att => att.id !== id))
-  }
-
-  const handleTextAttachmentUpdate = (
-    id: string,
-    next: Pick<TextAttachment, 'file' | 'dataUrl' | 'preview'>
-  ) => {
-    setTextAttachments(prev => prev.map(att =>
-      att.id === id ? { ...att, ...next } : att
-    ))
   }
 
   const canSubmit = Boolean(query.trim()) || textAttachments.length > 0
@@ -214,16 +205,19 @@ export function Sidebar() {
 
             {/* Text Attachments */}
             {textAttachments.length > 0 && (
-              <div className="mb-2 flex flex-wrap gap-2">
+              <Attachments variant="inline" className="mb-2">
                 {textAttachments.map(attachment => (
-                  <TextAttachmentCard
+                  <Attachment
                     key={attachment.id}
-                    attachment={attachment}
-                    onRemove={handleTextAttachmentRemove}
-                    onUpdate={handleTextAttachmentUpdate}
-                  />
+                    data={attachment}
+                    onRemove={() => handleTextAttachmentRemove(attachment.id)}
+                  >
+                    <AttachmentPreview />
+                    <AttachmentInfo />
+                    <AttachmentRemove />
+                  </Attachment>
                 ))}
-              </div>
+              </Attachments>
             )}
 
             {/* Selected Context Chips */}

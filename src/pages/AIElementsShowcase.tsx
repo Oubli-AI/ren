@@ -25,14 +25,9 @@ import { Reasoning, ReasoningTrigger, ReasoningContent } from '@/components/ai-e
 
 import { Task, TaskTrigger, TaskContent } from '@/components/ai-elements/task'
 
-import {
-  StrandsSwarm,
-  type SwarmState,
-  type StrandsSwarmNode,
-  type StrandsSwarmEdge,
-} from '@/components/ai-elements/strands-orchestration'
+import { Agent, AgentContent, AgentHeader, AgentInstructions } from '@/components/ai-elements/agent'
 
-import { ResponseMarkdown } from '@/components/ai-elements/response'
+import { MessageResponse } from '@/components/ai-elements/message'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TYPES
@@ -117,33 +112,12 @@ The food science research confirms that the key to great NYC pizza is the Mailla
 // SWARM STATE
 // ─────────────────────────────────────────────────────────────────────────────
 
-function createSwarmState(): SwarmState {
-  const nodes: StrandsSwarmNode[] = [
-    { id: "orchestrator", type: "swarm-node", position: { x: 320, y: 20 }, data: { type: "swarm-node", agent: { id: "orchestrator", name: "Oubli", description: "Coordinates pizza research", modelProvider: "bedrock", modelId: "claude-opus-4", tools: ["handoff"], priority: 5 }, status: "idle", isEntryPoint: true, canHandoffTo: ["food_expert", "local_guide", "reviewer"] } },
-    { id: "food_expert", type: "swarm-node", position: { x: 40, y: 220 }, data: { type: "swarm-node", agent: { id: "food_expert", name: "Food Expert", description: "Analyzes pizza quality", modelProvider: "anthropic", modelId: "claude-sonnet-4", tools: ["search"], priority: 4 }, status: "idle", canHandoffTo: ["orchestrator", "reviewer"] } },
-    { id: "local_guide", type: "swarm-node", position: { x: 320, y: 220 }, data: { type: "swarm-node", agent: { id: "local_guide", name: "Local Guide", description: "NYC expertise", modelProvider: "anthropic", modelId: "claude-sonnet-4", tools: ["maps"], priority: 4 }, status: "idle", canHandoffTo: ["orchestrator", "food_expert"] } },
-    { id: "reviewer", type: "swarm-node", position: { x: 600, y: 220 }, data: { type: "swarm-node", agent: { id: "reviewer", name: "Reviewer", description: "Compiles recommendations", modelProvider: "bedrock", modelId: "claude-sonnet-4", tools: ["summarize"], priority: 3 }, status: "idle", canHandoffTo: ["orchestrator"] } },
-  ]
-  const edges: StrandsSwarmEdge[] = [
-    { id: "e1", source: "orchestrator", target: "food_expert", type: "swarm-edge", data: { type: "swarm-edge", isActive: false } },
-    { id: "e2", source: "orchestrator", target: "local_guide", type: "swarm-edge", data: { type: "swarm-edge", isActive: false } },
-    { id: "e3", source: "orchestrator", target: "reviewer", type: "swarm-edge", data: { type: "swarm-edge", isActive: false } },
-    { id: "e4", source: "food_expert", target: "reviewer", type: "swarm-edge", data: { type: "swarm-edge", isActive: false } },
-    { id: "e5", source: "local_guide", target: "reviewer", type: "swarm-edge", data: { type: "swarm-edge", isActive: false } },
-  ]
-  return { 
-    id: "pizza_swarm", 
-    status: "running", 
-    currentNode: "orchestrator", 
-    nodes, 
-    edges, 
-    nodeHistory: ["orchestrator"], 
-    handoffs: [], 
-    sharedContext: { orchestrator: { query: "Best pizza in NYC" } }, 
-    maxHandoffs: 8, 
-    handoffCount: 0 
-  }
-}
+const DEMO_AGENTS = [
+  { id: 'orchestrator', name: 'Oubli', model: 'claude-opus-4', instructions: 'Coordinates pizza research across specialists.' },
+  { id: 'food_expert', name: 'Food Expert', model: 'claude-sonnet-4', instructions: 'Analyzes crust, sauce, and oven quality.' },
+  { id: 'local_guide', name: 'Local Guide', model: 'claude-sonnet-4', instructions: 'Maps NYC neighborhoods, wait times, and hours.' },
+  { id: 'reviewer', name: 'Reviewer', model: 'claude-sonnet-4', instructions: 'Compiles ranked slice recommendations.' },
+] as const
 
 // ─────────────────────────────────────────────────────────────────────────────
 // COMPONENT
@@ -171,7 +145,6 @@ export function AIElementsShowcase() {
   const [finalStreaming, setFinalStreaming] = useState(false)
 
   const scrollRef = useRef<HTMLDivElement>(null)
-  const swarmState = createSwarmState()
 
   // Auto-scroll
   useEffect(() => {
@@ -520,8 +493,15 @@ export function AIElementsShowcase() {
                           <Task defaultOpen>
                             <TaskTrigger title="Agent Swarm" description="4 agents coordinating" status={step8.orchestration as any} />
                             <TaskContent>
-                              <div className="h-[280px] w-full rounded-lg overflow-hidden border border-surface-200 dark:border-surface-700">
-                                <StrandsSwarm initialState={swarmState} onEvent={() => {}} showHistory={false} showStats={false} showContext={false} showControls={false} />
+                              <div className="grid gap-2 sm:grid-cols-2">
+                                {DEMO_AGENTS.map((agent) => (
+                                  <Agent key={agent.id}>
+                                    <AgentHeader name={agent.name} model={agent.model} />
+                                    <AgentContent>
+                                      <AgentInstructions>{agent.instructions}</AgentInstructions>
+                                    </AgentContent>
+                                  </Agent>
+                                ))}
                               </div>
                             </TaskContent>
                           </Task>
@@ -586,7 +566,7 @@ export function AIElementsShowcase() {
             <AnimatePresence>
               {showFinal && (
                 <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="px-4 py-3 rounded-2xl rounded-bl-md bg-surface-100 dark:bg-surface-800">
-                  <ResponseMarkdown content={finalText} isStreaming={finalStreaming} />
+                  <MessageResponse className="prose prose-sm dark:prose-invert max-w-none" mode={finalStreaming ? 'streaming' : 'static'} isAnimating={finalStreaming} parseIncompleteMarkdown={finalStreaming}>{finalText}</MessageResponse>
                 </motion.div>
               )}
             </AnimatePresence>
