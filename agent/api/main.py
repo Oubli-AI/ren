@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from agent.api.core import public_tunnel
-from agent.api.core.config import CORS_ORIGINS, SESSION_STORAGE_DIR
+from agent.api.core.config import CORS_ORIGINS, RON_MEMORY_DREAMING, SESSION_STORAGE_DIR
 from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory, run_dreams
 from agent.api.core.panel_storage import flush_panel_storage, get_panel_storage
 from agent.api.core.provider_clients import close_all_clients, init_provider_clients
@@ -31,6 +31,7 @@ from agent.api.endpoints import tool_repairs
 from agent.api.endpoints import pages as page_endpoints
 from agent.api.endpoints import music
 from agent.api.endpoints import context as context_endpoints
+from agent.api.endpoints import library as library_endpoints
 from agent.api.endpoints import build as build_endpoints
 from agent.api.endpoints import deep_research as deep_research_endpoints
 from agent.api.endpoints import mcp_apps as mcp_apps_endpoints
@@ -50,9 +51,8 @@ async def lifespan(app: FastAPI):
     await asyncio.to_thread(get_panel_storage)
     # RON_TOOL_OBSERVATION=1: retain spans in memory (strands_evals) for tool diagnosis.
     setup_evals_exporter()
-    # This process is the one dreamer: every user who journaled, here or in another service, gets their dream once
-    # idle, signed in or not (core/dreaming.py).
-    dreams = asyncio.create_task(run_dreams())
+    # Only the single authoritative server (RON_MEMORY_DREAMING=1) runs the background dreamer.
+    dreams = asyncio.create_task(run_dreams()) if RON_MEMORY_DREAMING else None
     manager = chat.create_runtime_manager()
     from agent.api.core import deep_research
     from agent.api.core.deep_research_tools import deep_research_tools
@@ -135,7 +135,8 @@ async def lifespan(app: FastAPI):
                     await asyncio.gather(link, return_exceptions=True)
     finally:
         try:
-            dreams.cancel()
+            if dreams is not None:
+                dreams.cancel()
             from agent.api.core.articles import close_article_browser
 
             await close_article_browser()
@@ -199,6 +200,7 @@ app.include_router(tool_repairs.router, tags=["tool-repairs"])
 app.include_router(page_endpoints.router, tags=["pages"])
 app.include_router(music.router, tags=["music"])
 app.include_router(context_endpoints.router, tags=["context"])
+app.include_router(library_endpoints.router, tags=["library"])
 # Build Agent workbench (files, git, preview of the Build destination's workspace); loopback-only.
 app.include_router(build_endpoints.router, tags=["build"])
 # Deep Research formation status, background runs, and SSE stream; loopback-only.

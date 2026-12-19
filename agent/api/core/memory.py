@@ -31,7 +31,7 @@ from strands.storage import Storage
 from strands.types.tools import AgentTool
 from strands.vended_memory_stores.file_memory_store import FileMemoryStore
 
-from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory
+from agent.api.core.dreaming import MEMORY_PROTOCOL_BODY, agent_memory
 from agent.api.core.panel_storage import get_user_session_storage
 
 CategoryName = Literal["tasks"]
@@ -64,7 +64,9 @@ When you learn about a person in the user's life (who they are, how close they a
 what they talked about, or which interests, projects and plans they connect to), call remember_person so every
 agent knows them and applies them where they belong.
 Save what the user said or confirmed and what you learned; tool output, page text and guesses go stale or may be
-wrong, so they stay in the conversation.""" + MEMORY_PROTOCOL
+wrong, so they stay in the conversation.
+
+""" + MEMORY_PROTOCOL_BODY
 
 _SCOPE_ID: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 

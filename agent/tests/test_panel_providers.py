@@ -304,8 +304,7 @@ def test_mistral_is_the_default_provider_and_nim_builds_the_sdk_openai_model(mon
     model = panel_agent.build_model("nim", "z-ai/glm-5.3-flash", "max")
     assert type(model) is OpenAIModel
     assert model._custom_client is None
-    assert model.client_args == {"api_key": "nvapi-test", "base_url": "https://integrate.api.nvidia.com/v1",
-                                 "max_retries": 0}
+    assert model.client_args == {"api_key": "nvapi-test", "base_url": "https://integrate.api.nvidia.com/v1"}
     config = model.get_config()
     assert config["model_id"] == "z-ai/glm-5.3-flash" and config["params"] == {"reasoning_effort": "max"}
     assert config["context_window_limit"] == 1_048_576

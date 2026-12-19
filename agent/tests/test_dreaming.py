@@ -594,3 +594,28 @@ def test_dreams_from_before_review_become_applied_versions_that_undo() -> None:
         assert await _read(travel) is None
 
     asyncio.run(run())
+
+
+def test_dream_due_stops_sweep_on_429_rate_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent.api.core import config
+
+    monkeypatch.setattr(config, "RON_MEMORY_IDLE_SECONDS", 0.0)
+    attempted: list[str] = []
+
+    class RateLimitError(RuntimeError):
+        status_code = 429
+
+    async def fail_429(user_id: str) -> str | None:
+        attempted.append(user_id)
+        raise RateLimitError("429 Too Many Requests")
+
+    monkeypatch.setattr(dreaming, "dream", fail_429)
+
+    async def run() -> None:
+        await dreaming.agent_memory("u1", "panel")[1].add("note one")
+        await dreaming.agent_memory("u2", "panel")[1].add("note two")
+        await asyncio.gather(*dreaming._tasks)
+        await dreaming.dream_due()
+        assert len(attempted) == 1
+
+    asyncio.run(run())
