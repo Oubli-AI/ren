@@ -59,7 +59,7 @@ test('searches, chats, notifications, reply drafts and twice-daily reviews forma
     [{ query: 'austin half marathon', summary: 'Feb 15 course map', at }],
     [{ channel: 'panel', user: 'Can Dana run with me?', assistant: 'Yes, registration is open.', at }])
   assert.match(mixed, /Searches the user ran:\n- 14:30 "austin half marathon" — Feb 15 course map/)
-  assert.match(mixed, /Chats and user responses:\n- 14:30 \[panel\] User: Can Dana run with me\? \| Ren: Yes, registration is open\./)
+  assert.match(mixed, /Chats and user responses:\n- 14:30 \[panel\] User: Can Dana run with me\? \| Oubli: Yes, registration is open\./)
 
   const notif = notificationTurn({
     key: '0|com.whatsapp|7', app: 'WhatsApp', package: 'com.whatsapp', title: 'Dana Kim',
@@ -142,7 +142,7 @@ test('discoverTopics leads with the strongest learned interests, then profile to
 test('searchMarkdown keeps the question, answers, citations and top results', () => {
   const markdown = searchMarkdown({ query: 'best grinder', turns: [{ question: 'best grinder', text: 'The Niche Zero.' }], answer: 'Also the DF64.',
     citations: [{ url: 'https://a.com', title: 'A' }], results: [{ url: 'https://b.com', title: 'B', snippet: 'quiet' }] })
-  assert.equal(markdown, 'Search: best grinder\n\n## best grinder\n\nThe Niche Zero.\n\n## Ren\'s answer\n\nAlso the DF64.\n\n## Citations\n\n- [A](https://a.com)\n\n## Top results\n\n- [B](https://b.com) — quiet')
+  assert.equal(markdown, 'Search: best grinder\n\n## best grinder\n\nThe Niche Zero.\n\n## Oubli\'s answer\n\nAlso the DF64.\n\n## Citations\n\n- [A](https://a.com)\n\n## Top results\n\n- [B](https://b.com) — quiet')
 })
 
 test('createContextClient speaks the /context API', async () => {

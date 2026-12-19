@@ -41,23 +41,23 @@ const DROP_SURFACE_HTML = `<!doctype html>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
 <style>
   :root {
-    --volt: 85 67 255;
-    --hud-bg: rgba(11, 12, 23, 0.90);
-    --hud-fg: #f5f5fa;
-    --hud-muted: rgba(245, 245, 250, 0.64);
+    --volt: 240 82 6;
+    --hud-bg: rgba(16, 17, 21, 0.92);
+    --hud-fg: #f5f3ef;
+    --hud-muted: rgba(245, 243, 239, 0.64);
     --hud-border: rgba(255, 255, 255, 0.14);
-    --frame-fill-center: rgba(85, 67, 255, 0.12);
-    --frame-fill-edge: rgba(85, 67, 255, 0.045);
+    --frame-fill-center: rgba(255, 107, 26, 0.12);
+    --frame-fill-edge: rgba(255, 107, 26, 0.045);
     --frame-inner: rgba(255, 255, 255, 0.45);
   }
   html[data-dark="true"] {
-    --volt: 141 152 254;
-    --hud-bg: rgba(18, 19, 28, 0.94);
-    --hud-fg: #f5f5fa;
-    --hud-muted: rgba(245, 245, 250, 0.62);
-    --hud-border: rgba(141, 152, 254, 0.28);
-    --frame-fill-center: rgba(141, 152, 254, 0.15);
-    --frame-fill-edge: rgba(141, 152, 254, 0.05);
+    --volt: 255 131 43;
+    --hud-bg: rgba(16, 17, 21, 0.94);
+    --hud-fg: #f5f3ef;
+    --hud-muted: rgba(245, 243, 239, 0.62);
+    --hud-border: rgba(255, 131, 43, 0.28);
+    --frame-fill-center: rgba(255, 107, 26, 0.15);
+    --frame-fill-edge: rgba(255, 107, 26, 0.05);
     --frame-inner: rgba(255, 255, 255, 0.10);
   }
   html, body {
@@ -174,8 +174,8 @@ const DROP_SURFACE_HTML = `<!doctype html>
     line-height: 1;
     padding: 2px 5px;
     border-radius: 5px;
-    color: rgb(179 189 255);
-    background: rgba(141, 152, 254, 0.16);
+    color: rgb(255 167 99);
+    background: rgba(255, 107, 26, 0.16);
     white-space: nowrap;
   }
   #tag:empty {
@@ -195,14 +195,14 @@ const DROP_SURFACE_HTML = `<!doctype html>
   </div>
   <script>
     function cellSvg(x, y, w, h, active) {
-      const fill = active ? 'rgb(141, 152, 254)' : 'rgba(255, 255, 255, 0.10)';
-      const stroke = active ? 'rgb(179, 189, 255)' : 'rgba(255, 255, 255, 0.34)';
+      const fill = active ? 'rgb(255, 131, 43)' : 'rgba(255, 255, 255, 0.10)';
+      const stroke = active ? 'rgb(255, 167, 99)' : 'rgba(255, 255, 255, 0.34)';
       return '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="1.6" fill="' + fill + '" stroke="' + stroke + '" stroke-width="1"/>';
     }
     function buildDiagram(topology, zone) {
       if (topology === 'regroup') {
         return '<svg viewBox="0 0 22 16" fill="none">' +
-          '<rect x="1" y="1.5" width="20" height="4" rx="1.5" fill="rgb(141, 152, 254)" />' +
+          '<rect x="1" y="1.5" width="20" height="4" rx="1.5" fill="rgb(255, 131, 43)" />' +
           '<path d="M11 14V8M11 8L8.2 10.8M11 8L13.8 10.8" stroke="#f5f5fa" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>' +
           '</svg>';
       }

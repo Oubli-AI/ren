@@ -18,9 +18,9 @@ const HTML = `<!doctype html>
 <meta charset="utf-8" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
 <style>
-  :root { --bg: #FFFFFF; --fg: #0B0C17; --muted: #72747E; --line: #E6E7ED; --volt: #5543FF; --tint: rgba(85, 67, 255, 0.08); }
+  :root { --bg: #FAF9F7; --fg: #111114; --muted: #76736E; --line: #DCD8D0; --volt: #F05206; --tint: rgba(240, 82, 6, 0.08); }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #141414; --fg: #F5F5F5; --muted: #919191; --line: #1E1E1E; --volt: #8D98FE; --tint: rgba(141, 152, 254, 0.10); }
+    :root { --bg: #16181E; --fg: #F5F3EF; --muted: #81807C; --line: #232630; --volt: #FF832B; --tint: rgba(255, 107, 26, 0.12); }
   }
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; -webkit-user-select: none;
     font-family: "Inter", -apple-system, BlinkMacSystemFont, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
@@ -41,10 +41,10 @@ const HTML = `<!doctype html>
 </head>
 <body>
   <div class="card">
-    <div class="grab" id="grab" draggable="true" title="Drag Ren into the list"><img src="{{icon}}" alt="Ren" /></div>
+    <div class="grab" id="grab" draggable="true" title="Drag Oubli into the list"><img src="{{icon}}" alt="Oubli" /></div>
     <div>
-      <h1>Let Ren see your screen</h1>
-      <p><b>Drag Ren</b> into the list in System Settings and turn it on. Reopen Ren when macOS asks.</p>
+      <h1>Let Oubli see your screen</h1>
+      <p><b>Drag Oubli</b> into the list in System Settings and turn it on. Reopen Oubli when macOS asks.</p>
     </div>
     <button class="close" id="close" aria-label="Close">×</button>
   </div>

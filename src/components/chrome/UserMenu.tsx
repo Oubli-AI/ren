@@ -34,11 +34,11 @@ export function UserMenu() {
       <button
         type="button"
         onClick={() => openSignIn()}
-        aria-label="Sign in to Ren"
+        aria-label="Sign in to Oubli"
         className={cn(
-          'h-8 rounded-lg border px-3 text-[13px] font-semibold transition-colors duration-150 ease-out',
-          'border-surface-200 bg-surface-0 text-ink hover:border-surface-300 hover:bg-surface-50',
-          'dark:border-surface-700 dark:bg-surface-800 dark:text-ink-inverse dark:hover:border-surface-600 dark:hover:bg-surface-850',
+          'h-8 rounded-full border px-3.5 text-[12.5px] font-semibold transition-all duration-150 ease-smooth',
+          'border-surface-200 bg-surface-0 text-ink hover:border-ember-500/60 hover:text-ember-600',
+          'dark:border-white/[0.1] dark:bg-white/[0.05] dark:text-ink-inverse dark:hover:border-ember-400/60 dark:hover:bg-white/[0.09] dark:hover:text-ember-300',
         )}
       >
         Sign in
@@ -118,7 +118,7 @@ export function UserMenu() {
             className={cn(itemClass, 'data-[disabled]:cursor-default')}
           >
             <Globe className={iconClass} />
-            {defaultBrowser ? 'Ren is your default browser' : 'Make Ren your default browser'}
+            {defaultBrowser ? 'Oubli is your default browser' : 'Make Oubli your default browser'}
           </button>
         </MenuItem>
 

@@ -53,10 +53,10 @@ export function ScreenSharePicker() {
           <header className="flex items-start gap-3 px-5 pb-3 pt-5">
             <div className="min-w-0 flex-1">
               <DialogPrimitive.Title className="font-display text-[1.125rem] font-bold leading-tight tracking-[-0.015em] text-ink dark:text-ink-inverse">
-                Share with Ren
+                Share with Oubli
               </DialogPrimitive.Title>
               <DialogPrimitive.Description className="mt-1 text-body-sm text-ink-muted dark:text-ink-inverse-muted">
-                Ren sees what you pick only while you share it.
+                Oubli sees what you pick only while you share it.
               </DialogPrimitive.Description>
             </div>
             <DialogPrimitive.Close aria-label="Cancel" className="grid size-8 shrink-0 place-items-center rounded-[10px] text-ink-muted hover:bg-surface-100 hover:text-ink dark:text-ink-inverse-muted dark:hover:bg-surface-800 dark:hover:text-ink-inverse">

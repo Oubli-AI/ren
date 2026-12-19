@@ -40,11 +40,11 @@ export function ChromeIconButton({
       aria-pressed={pressed}
       title={title ?? label}
       className={cn(
-        'flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg transition-colors duration-150 ease-out',
-        'text-ink-secondary hover:bg-ink/[0.06] hover:text-ink active:bg-ink/[0.1]',
-        'dark:text-ink-inverse-secondary dark:hover:bg-ink-inverse/[0.07] dark:hover:text-ink-inverse dark:active:bg-ink-inverse/[0.11]',
-        'disabled:pointer-events-none disabled:opacity-40',
-        pressed && 'bg-ink/[0.07] text-ink dark:bg-ink-inverse/[0.09] dark:text-ink-inverse',
+        'flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg transition-all duration-150 ease-smooth',
+        'text-ink-secondary hover:bg-ink/[0.06] hover:text-ink active:scale-[0.95]',
+        'dark:text-ink-inverse-secondary dark:hover:bg-white/[0.07] dark:hover:text-ink-inverse dark:active:bg-white/[0.11]',
+        'disabled:pointer-events-none disabled:opacity-35',
+        pressed && 'bg-ink/[0.08] text-ember-600 dark:bg-white/[0.09] dark:text-ember-400',
         className,
       )}
     >
@@ -169,26 +169,37 @@ export function ChromeToolbar() {
         <ThemeToggle />
         <TeachSkill key={user} userId={user} agentId="panel" chrome />
 
-        {/* Agent Panel trigger — styled like the ren. logo: display font, ink ground/text, volt dot. */}
+        {/* Agent Panel trigger — smoked glass capsule at rest, incandescent electric orange when active. */}
         <button
           type="button"
           onClick={togglePanel}
           aria-label="Open Agent Panel"
           aria-pressed={isPanelOpen}
-          title={`ask ren.  ${MOD_KEY}J`}
+          title={`ask oubli  ${MOD_KEY}J`}
           className={cn(
-            'ml-1 flex h-8 items-center gap-1.5 rounded-lg pl-2.5 pr-1.5 font-display text-[13.5px] font-extrabold tracking-[-0.03em] transition-colors duration-150 ease-out',
+            'ml-1 flex h-8 items-center gap-2 rounded-full pl-3 pr-1.5 font-display text-[13px] font-semibold tracking-[-0.015em] transition-all duration-200 ease-smooth',
             isPanelOpen
-              ? 'bg-ink text-white hover:bg-surface-800 dark:bg-ink-inverse dark:text-ink dark:hover:bg-white'
-              : 'border border-surface-200 bg-surface-0 text-ink hover:bg-surface-100 dark:border-surface-700 dark:bg-surface-850 dark:text-ink-inverse dark:hover:bg-surface-800',
+              ? 'oubli-cta text-[#101115]'
+              : 'border border-surface-200 bg-surface-0/90 text-ink hover:border-ember-500/50 hover:bg-surface-0 dark:border-white/[0.1] dark:bg-surface-850/80 dark:text-ink-inverse dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] dark:backdrop-blur-md dark:hover:border-ember-400/50 dark:hover:bg-surface-800/90',
           )}
         >
-          <span>ask ren<span className="text-volt">.</span></span>
+          <span className="flex items-center gap-1.5">
+            <span
+              aria-hidden
+              className={cn(
+                'h-1.5 w-1.5 rounded-full transition-shadow duration-200',
+                isPanelOpen
+                  ? 'bg-[#101115]'
+                  : 'bg-ember-500 shadow-[0_0_8px_rgba(255,107,26,0.9)]',
+              )}
+            />
+            <span>ask oubli</span>
+          </span>
           <kbd className={cn(
-            'ml-0.5 rounded-[5px] px-1 font-mono text-[10px] font-medium leading-4 tracking-normal',
+            'ml-0.5 rounded-full px-1.5 font-mono text-[10px] font-normal leading-4 tracking-normal',
             isPanelOpen
-              ? 'bg-white/15 text-white dark:bg-ink/10 dark:text-ink'
-              : 'bg-ink/5 text-ink-muted dark:bg-white/10 dark:text-ink-inverse-muted',
+              ? 'bg-[#101115]/15 text-[#101115]'
+              : 'bg-ink/[0.06] text-ink-muted dark:bg-white/[0.08] dark:text-ink-inverse-muted',
           )}>
             {MOD_KEY}J
           </kbd>

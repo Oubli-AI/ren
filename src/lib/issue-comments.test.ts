@@ -236,21 +236,21 @@ test('a finished reply run says whether Ren replied, or why it did not', () => {
     { id: 't3', name: 'update_issue', status: 'running' },
   ], { output: '  The tests pass now.  ' }))
   assert.deepEqual(silent, { status: 'completed', replied: false, error: null, output: 'The tests pass now.' })
-  assert.deepEqual(replyNotice(silent), { tone: 'info', text: 'Ren finished without replying in the comments.', output: 'The tests pass now.' })
+  assert.deepEqual(replyNotice(silent), { tone: 'info', text: 'Oubli finished without replying in the comments.', output: 'The tests pass now.' })
 
   // A run that failed after it posted its reply still shows its error, without claiming there was no reply.
   const failedAfterReply = replyOutcome(run('failed', [{ id: 't4', name: 'add_comment', status: 'success' }], { error: 'Timed out' }))
   assert.equal(failedAfterReply.replied, true)
-  assert.deepEqual(replyNotice(failedAfterReply), { tone: 'error', text: 'Ren replied, then stopped with an error: Timed out', output: '' })
+  assert.deepEqual(replyNotice(failedAfterReply), { tone: 'error', text: 'Oubli replied, then stopped with an error: Timed out', output: '' })
 
   const stopped = replyOutcome(run('canceled', []))
   assert.equal(stopped.status, 'cancelled')
-  assert.deepEqual(replyNotice(stopped), { tone: 'info', text: 'Stopped before Ren replied.', output: '' })
+  assert.deepEqual(replyNotice(stopped), { tone: 'info', text: 'Stopped before Oubli replied.', output: '' })
   assert.equal(replyNotice(replyOutcome(run('canceled', [{ id: 't2', name: 'add_comment', status: 'success' }]))), null)
 
   const failed = replyOutcome(run('failed', [], { error: 'Model provider is unavailable' }))
-  assert.deepEqual(replyNotice(failed), { tone: 'error', text: 'Ren couldn’t reply: Model provider is unavailable', output: '' })
+  assert.deepEqual(replyNotice(failed), { tone: 'error', text: 'Oubli couldn’t reply: Model provider is unavailable', output: '' })
   const interrupted = replyOutcome(run('interrupted', [], { error: null }))
   assert.equal(interrupted.status, 'failed')
-  assert.equal(interrupted.error, 'Ren stopped before it finished.')
+  assert.equal(interrupted.error, 'Oubli stopped before it finished.')
 })

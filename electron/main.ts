@@ -288,7 +288,7 @@ function attachPageContextMenu(tab: TabRecord): void {
           mainWindow?.webContents.send('agent:ask-ron', { selectionText: selected, sourceUrl, x, y, mode })
         }
         Menu.buildFromTemplate([{
-          label: 'Ask Ren about selection',
+          label: 'Ask Oubli about selection',
           submenu: [{ label: 'Text', click: ask('text') }, { label: 'Voice', click: ask('voice') }],
         }]).popup({ window: mainWindow, x, y })
       }).catch(() => { /* Navigation can destroy the frame before selection is read. */ })
@@ -337,7 +337,7 @@ function attachPageContextMenu(tab: TabRecord): void {
     if (params.mediaType === 'video' && /^https?:/i.test(params.srcURL || pageUrl)) contextItems.push({ label: 'Video', click: () => sendContextAdd({ kind: 'video', title: `Video from ${pageTitle}`, url: /^https?:/i.test(params.srcURL) ? params.srcURL : pageUrl, text: `Video on ${pageUrl}` }) })
     if (/^https?:/i.test(pageUrl)) contextItems.push({ label: 'This page', click: () => sendContextAdd({ kind: 'link', title: pageTitle, url: pageUrl }) })
     contextItems.push({ label: 'Screenshot of this page', click: () => sendContextAdd({ kind: 'screenshot', title: pageTitle, url: pageUrl }) })
-    template.push({ label: 'Add to Ren context', submenu: contextItems })
+    template.push({ label: 'Add to Oubli context', submenu: contextItems })
     const askRen = (mode: 'text' | 'voice') => () => {
       const bounds = view.getBounds()
       mainWindow?.webContents.send('agent:ask-ron', {
@@ -348,7 +348,7 @@ function attachPageContextMenu(tab: TabRecord): void {
         mode,
       })
     }
-    template.push({ label: 'Ask Ren', submenu: [{ label: 'Text', click: askRen('text') }, { label: 'Voice', click: askRen('voice') }] })
+    template.push({ label: 'Ask Oubli', submenu: [{ label: 'Text', click: askRen('text') }, { label: 'Voice', click: askRen('voice') }] })
     if (interestMenu.interests.length > 0) {
       const stories: Electron.MenuItemConstructorOptions[] = interestMenu.stories.map((story) => ({
         label: story.title.length > 64 ? `${story.title.slice(0, 61)}…` : story.title,
@@ -1229,7 +1229,7 @@ async function createWindow() {
   creatingMainWindow = true
   try {
     win = new BrowserWindow({
-      title: 'Ren',
+      title: 'Oubli',
       width: 1400,
       height: 900,
       minWidth: 800,
@@ -1503,7 +1503,7 @@ function toggleQuickAgent(): void {
     return
   }
   const win = new BrowserWindow({
-    title: 'Ask Ren',
+    title: 'Ask Oubli',
     ...QUICK_AGENT_SIZE,
     show: false,
     frame: false,
@@ -1900,7 +1900,7 @@ ipcMain.handle('auth:oauth-redirect', async (event) => {
       return
     }
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-      .end('<!doctype html><meta charset="utf-8"><title>Ren</title><p style="font:16px system-ui;margin:3rem">Sign-in finished. Returning to Ren.</p>')
+      .end('<!doctype html><meta charset="utf-8"><title>Oubli</title><p style="font:16px system-ui;margin:3rem">Sign-in finished. Returning to Oubli.</p>')
     server.close()
     if (oauthServer === server) oauthServer = null
     if (mainWindow && !mainWindow.isDestroyed()) {

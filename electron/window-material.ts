@@ -25,8 +25,8 @@ export type WindowMaterial = 'vibrancy' | 'none'
 
 // The opaque window background behind Light/Dark/System: the chrome colour (--ron-chrome in src/index.css).
 const OPAQUE_BACKGROUND: Record<'light' | 'dark', string> = {
-  light: '#F1F2F6',
-  dark: '#070707',
+  light: '#EFECE7',
+  dark: '#090A0D',
 }
 
 const materials = new WeakMap<BrowserWindow, WindowMaterial>()

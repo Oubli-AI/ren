@@ -16,7 +16,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
 import { ArrowUp, Search, X } from 'lucide-react'
-import { RenWordmark } from '@/components/brand'
+import { OubliMark, OubliWordmark } from '@/components/brand'
 import { useNavigationStore } from '@/stores/navigationStore'
 import { useTabStore } from '@/stores/tabStore'
 import { destinationForUrl } from '@/lib/internal-routes'
@@ -50,7 +50,10 @@ const LARGE_PASTE_THRESHOLD_CHARS = 2000
 /** Mono micro-label. Secondary ink (not muted) so it keeps 4.5:1 on the light chrome. */
 function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
-    <p className="px-2.5 pb-2 pt-5 font-mono text-[11px] font-medium uppercase leading-none tracking-[0.08em] text-ink-secondary dark:text-ink-inverse-muted">{children}</p>
+    <p className="flex items-center gap-2 px-2.5 pb-2 pt-5 font-mono text-[10px] font-normal uppercase leading-none tracking-[0.16em] text-ink-muted dark:text-ink-inverse-muted">
+      <span aria-hidden className="inline-block h-px w-2.5 bg-ember-500/70" />
+      <span>{children}</span>
+    </p>
   )
 }
 
@@ -194,12 +197,13 @@ export function Sidebar() {
       className="ron-sidebar relative z-[95] h-full flex-shrink-0 overflow-hidden"
     >
       <div
-        className="flex h-full flex-col border-r border-surface-200 dark:border-surface-800"
+        className="flex h-full flex-col border-r border-surface-200 dark:border-white/[0.065]"
         style={{ width: SIDEBAR_WIDTH }}
       >
-        {/* Top row: traffic lights + window drag area, with the wordmark as the brand anchor */}
-        <div className="flex h-11 flex-shrink-0 items-center pl-[84px] pr-3 drag-region">
-          <RenWordmark className="text-[22px] text-ink dark:text-ink-inverse" />
+        {/* Top row: traffic lights + window drag area, with the Oubli mark + thin wordmark */}
+        <div className="flex h-11 flex-shrink-0 items-center gap-2.5 pl-[82px] pr-3 drag-region">
+          <OubliMark className="h-5 w-5 shadow-[0_2px_10px_-2px_rgba(255,107,26,0.45)]" />
+          <OubliWordmark className="text-[22px] text-ink dark:text-ink-inverse" />
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col px-2.5 pt-1">
@@ -246,10 +250,10 @@ export function Sidebar() {
 
             <form onSubmit={handleSearch} className="relative" role="search">
               <div className={cn(
-                'ron-field rounded-xl border transition-[border-color,box-shadow,background-color] duration-150 ease-out',
+                'ron-field rounded-xl border transition-[border-color,box-shadow,background-color] duration-200 ease-smooth',
                 isFocused
-                  ? 'border-blurple-500 bg-surface-0 ring-[3px] ring-blurple-500/15 dark:border-blurple-400 dark:bg-surface-850 dark:ring-blurple-400/20'
-                  : 'border-surface-200 bg-surface-0 hover:border-surface-300 dark:border-surface-800 dark:bg-surface-850 dark:hover:border-surface-700',
+                  ? 'border-ember-500/80 bg-surface-0 ring-[3px] ring-ember-500/15 dark:border-ember-400/80 dark:bg-surface-850/95 dark:shadow-[0_8px_28px_-10px_rgba(255,107,26,0.3)] dark:ring-ember-400/20'
+                  : 'border-surface-200 bg-surface-0 hover:border-surface-300 dark:border-white/[0.08] dark:bg-surface-850/75 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] dark:backdrop-blur-md dark:hover:border-white/[0.14]',
               )}>
                 <label className="flex h-10 items-center gap-2 px-3">
                   <Search className={cn('h-4 w-4 flex-shrink-0 transition-colors duration-150', isFocused ? 'text-volt' : 'text-ink-muted dark:text-ink-inverse-muted')} strokeWidth={1.75} aria-hidden />
@@ -287,10 +291,10 @@ export function Sidebar() {
                     aria-label="Search"
                     title="Search"
                     className={cn(
-                      'flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-lg transition-colors duration-150 ease-out',
+                      'flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-lg transition-all duration-150 ease-smooth',
                       canSubmit
-                        ? 'bg-blurple-600 text-white hover:bg-blurple-700 active:bg-blurple-800 dark:bg-blurple-400 dark:text-ink dark:hover:bg-blurple-300'
-                        : 'bg-surface-100 text-ink-muted opacity-60 dark:bg-surface-800 dark:text-ink-inverse-muted',
+                        ? 'oubli-cta text-[#101115]'
+                        : 'bg-surface-100 text-ink-muted opacity-60 dark:bg-white/[0.06] dark:text-ink-inverse-muted',
                     )}
                   >
                     <ArrowUp className="h-3.5 w-3.5" strokeWidth={2.25} />
@@ -306,8 +310,8 @@ export function Sidebar() {
 
           {/* ── Destinations ──────────────────────────────────────────────── */}
           <nav aria-label="Destinations" className="no-drag">
-            <SectionLabel>Ren</SectionLabel>
-            <ul className="flex flex-col gap-px">
+            <SectionLabel>Oubli</SectionLabel>
+            <ul className="flex flex-col gap-0.5">
               {DESTINATIONS.map(({ id, label, icon: Icon }) => {
                 const isActive = currentDestination === id
                 return (
@@ -317,15 +321,15 @@ export function Sidebar() {
                       onClick={() => openDestination(id)}
                       aria-current={isActive ? 'page' : undefined}
                       className={cn(
-                        'relative flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] transition-colors duration-150 ease-out focus-visible:ring-offset-0',
+                        'relative flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] transition-all duration-150 ease-smooth focus-visible:ring-offset-0',
                         isActive
-                          ? 'bg-ink/[0.045] font-semibold text-ink dark:bg-ink-inverse/[0.06] dark:text-ink-inverse'
+                          ? 'bg-ink/[0.055] font-medium text-ink dark:bg-white/[0.065] dark:text-ink-inverse dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]'
                           : cn('text-ink-secondary dark:text-ink-inverse-secondary', ROW_HOVER),
                       )}
                     >
-                      {/* Active: a volt bar on the leading edge */}
-                      {isActive && <span aria-hidden className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-full bg-volt" />}
-                      <Icon className={cn('h-4 w-4 flex-shrink-0', isActive ? 'text-volt' : 'opacity-80')} strokeWidth={isActive ? 2 : 1.75} />
+                      {/* Active: luminous electric-orange meridian spark bar */}
+                      {isActive && <span aria-hidden className="absolute left-0 top-1/2 h-4 w-[2.5px] -translate-y-1/2 rounded-full bg-ember-500 shadow-[0_0_10px_rgba(255,107,26,0.9)]" />}
+                      <Icon className={cn('h-4 w-4 flex-shrink-0 transition-colors duration-150', isActive ? 'text-volt' : 'opacity-75')} strokeWidth={isActive ? 2 : 1.75} />
                       {label}
                     </button>
                   </li>
@@ -347,8 +351,8 @@ export function Sidebar() {
         </div>
 
         {/* ── Shortcut legend ─────────────────────────────────────────────── */}
-        <div className="flex flex-shrink-0 items-center gap-3 border-t border-surface-200 px-4 py-2.5 text-[11px] font-medium text-ink-secondary dark:border-surface-800 dark:text-ink-inverse-muted">
-          <span className="flex items-center gap-1.5"><kbd className="kbd">{MOD_KEY}J</kbd>Ask Ren</span>
+        <div className="flex flex-shrink-0 items-center gap-3 border-t border-surface-200 px-4 py-2.5 text-[11px] font-medium text-ink-secondary dark:border-white/[0.065] dark:text-ink-inverse-muted">
+          <span className="flex items-center gap-1.5"><kbd className="kbd">{MOD_KEY}J</kbd>Ask Oubli</span>
           <span className="flex items-center gap-1.5"><kbd className="kbd">{MOD_KEY}K</kbd>Search</span>
           <span className="ml-auto flex items-center gap-1.5" title="Toggle sidebar"><kbd className="kbd">{MOD_KEY}\</kbd></span>
         </div>

@@ -134,7 +134,7 @@ test('slash search ranks label prefixes, then words, then keywords, and ignores 
 
 test('with no query the menu shows every group in order with its header', () => {
   const sections = slashSections(ITEMS, '')
-  assert.deepEqual(sections.map((section) => section.label), ['Basic blocks', 'Lists', 'Media', 'Layout', 'Ren / Workspace'])
+  assert.deepEqual(sections.map((section) => section.label), ['Basic blocks', 'Lists', 'Media', 'Layout', 'Oubli / Workspace'])
   assert.deepEqual(flattenSections(sections).map((entry) => entry.id), ITEMS.map((entry) => entry.id))
 })
 
