@@ -475,3 +475,22 @@ tools run on Ren's workspace computer, not the user's, so use the `local_*` tool
 - Run commands, builds and tests with `local_start_process`; follow long ones with `local_read_process_output` and
   `local_interact_with_process`.
 - Finish the task, check it works, then say what you changed and what you ran."""
+
+
+async def install_phone_app(app_id: str, user_id: str, title: str) -> dict[str, Any]:
+    """Push a Library Android app to the user's attached phone via ``ren-hub`` (``phone_app_install`` / ``app_install``)."""
+    from fastapi import HTTPException
+    from fastmcp.client import StreamableHttpTransport
+
+    hub = hub_url() or (os.getenv("RON_HUB_MCP_URL") or "").strip().rstrip("/") or None
+    if not hub:
+        raise HTTPException(503, "REN_HUB_URL is not configured")
+    tok = hub_token().strip()
+    headers = {"Authorization": f"Bearer {tok}"} if tok else None
+    async with Client(StreamableHttpTransport(hub_http_url(hub), headers=headers)) as client:
+        available = {item.name for item in await client.list_tools()}
+        tool_name = next((name for name in ("phone_app_install", "app_install") if name in available), "")
+        if not tool_name:
+            raise HTTPException(503, "Phone is not attached to ren-hub")
+        result = await client.call_tool(tool_name, {"app_id": app_id, "user_id": user_id, "title": title})
+        return {"sent": True, "tool": tool_name, "result": str(result)}
