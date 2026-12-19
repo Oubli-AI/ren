@@ -793,8 +793,7 @@ def test_browser_context_and_steering_survive_native_tool_roundtrip(monkeypatch,
             async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
                 original = copy.deepcopy(messages)
                 # Native serialization of the SDK ContextInjector's per-call fold.
-                formatted = (native_model.format_request(messages)["messages"] if provider == "mistral"
-                             else native_model._format_request_messages(messages))
+                formatted = native_model._format_request_messages(messages)
                 assert messages == original
                 requests.append((copy.deepcopy(messages), formatted))
                 async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):

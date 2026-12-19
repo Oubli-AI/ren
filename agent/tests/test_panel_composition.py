@@ -161,8 +161,9 @@ def test_real_constructor_defaults_stream_and_complete_cleanup(offline):
         "brain", "journal/panel", "brain/people", "context", "tasks", "learned-skills"]
     assert [s.name for s in agent.memory_manager._stores if s.extraction] == ["journal/panel"]
     texts = [b["text"] for m in models[0].calls[-1] for b in m["content"] if "text" in b]
-    # No harness environment block: the server's cwd is Ren's own repository.
-    assert texts == ["hello"]
+    # No harness environment block: the server's cwd is Ren's own repository; Pacific clock is injected on userTurn.
+    assert texts[0] == "hello"
+    assert len(texts) == 2 and "## Current Date & Time (Pacific)" in texts[1]
     agent.cleanup()
     agent.cleanup()
 

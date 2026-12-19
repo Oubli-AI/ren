@@ -27,6 +27,7 @@ from strands.vended_plugins.goal import GoalLoop, JudgeConfig
 from strands.hooks import HookProvider, HookRegistry
 from strands.hooks.events import BeforeToolCallEvent, AfterToolCallEvent
 
+from agent.api.core.clock import ensure_pacific_clock
 from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory, brain_memory
 from agent.api.core.failure_note import FailureNote
 from agent.api.core.issue_agent_storage import IssueA2ATaskStore, IssueAgentStorage
@@ -392,7 +393,7 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
             *learned,
             *a2a_tools(),
         ],
-        plugins=consumer_plugins,
+        plugins=ensure_pacific_clock(consumer_plugins),
         builtin_tools={"*": False},
         builtin_plugins=[],
         background_tasks=_issue_chat_background(options),
@@ -568,7 +569,7 @@ class IssueAgentRuntime:
                 harness: dict[str, Any] = dict(
                     model=model,
                     tools=[*base_issue_tools, *hosted_web_clients(), *deep_research_tools(user_id=service.identity.user_id), *connection_clients(service.identity.user_id), *mcp_app_clients(), *a2a_tools()],
-                    plugins=plugins, hooks=[activity], skills=AgentSkills(skills=[*skills]),
+                    plugins=ensure_pacific_clock(plugins), hooks=[activity], skills=AgentSkills(skills=[*skills]),
                     builtin_tools={"*": False, "subagent": True}, builtin_plugins=[], caching=False,
                     context_manager=False, session=False,
                     # The SDK's own manage-tool name (the harness renames it).

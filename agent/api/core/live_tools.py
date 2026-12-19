@@ -41,6 +41,7 @@ from strands.types.tools import AgentTool
 from strands.vended_tools import make_mcp_router
 
 from agent.api.core import config
+from agent.api.core.clock import BidiPacificClockHook, with_pacific_clock
 from agent.api.core.panel_agent import (
     PROJECT_TOOLS_DIR,
     _assigned_tools,
@@ -248,14 +249,14 @@ def create_live_agent(
             )
     else:
         session_kwargs = {"agent_id": live_id}
-    if hooks:
-        session_kwargs["hooks"] = hooks
-    system_prompt = live_system_prompt(browser) + music_addendum + (f"\n\n{context}" if context else "")
+    hooks.append(BidiPacificClockHook())
+    session_kwargs["hooks"] = hooks
+    system_prompt = with_pacific_clock(live_system_prompt(browser) + music_addendum + (f"\n\n{context}" if context else ""))
     try:
         agent = BidiAgent(model=model, tools=[client, *tools, *music_tools, *extra_tools], messages=messages,
                           system_prompt=system_prompt, **session_kwargs)
         # The thread's restored snapshot carries the last writer's prompt (BidiAgent.load_snapshot); Live keeps its own.
-        agent.system_prompt = system_prompt
+        agent.system_prompt = with_pacific_clock(system_prompt)
     except BaseException:
         client.stop(None, None, None)
         raise

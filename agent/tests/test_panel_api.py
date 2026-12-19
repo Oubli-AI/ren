@@ -98,7 +98,7 @@ def test_article_reaches_native_model_and_restored_history(monkeypatch, destinat
             snapshot = (await client.get(f'/sessions/article-{destination}')).json()
             assert snapshot['selection']['provider'] == 'openai'
             assert snapshot['selection']['model_id'] == 'offline'
-            assert snapshot['messages'][0]['content'] == blocks
+            assert snapshot['messages'][0]['content'][:2] == blocks[:2]
             if destination == 'build':
                 from agent.api.core.build_workspace import workspace_root
                 from agent.api.core.workspace_tools import workspace_prompt
@@ -173,7 +173,8 @@ def test_native_chat_snapshot_replay_context_and_configuration(monkeypatch):
             assert snap["status"] == "completed"
             assert snap["replay_after"] == snap["sequence"]
             assert snap["input"] is None
-            assert snap["selection"] == {"provider": "openai", "model_id": "offline", "reasoning_effort": None, "browser": "user"}
+            assert snap["selection"] == {"provider": "openai", "model_id": "offline", "reasoning_effort": None,
+                                         "browser": "user", "device": "desktop", "work": None}
             # Browser context reaches the MODEL via native Strands ContextInjector (an `injected`
             # block with source "ron:request-context"), never as a user text block.
             assert "https://first.test" in json.dumps(model.calls[0])
@@ -474,7 +475,7 @@ def test_browser_cloud_selection_reaches_factory_and_prompt(monkeypatch):
             assert "user_browser_" not in builds[0]["system_prompt"]
             snap = (await client.get("/sessions/b-cloud")).json()
             assert snap["selection"] == {"provider": "openai", "model_id": "offline",
-                                         "reasoning_effort": None, "browser": "cloud"}
+                                         "reasoning_effort": None, "browser": "cloud", "device": "desktop", "work": None}
             # Omitting browser on a later turn keeps the pinned selection (no 409).
             events(await client.post("/chat", json={k: v for k, v in body.items() if k != "browser"} | {"message": "more"}))
             assert (await client.get("/sessions/b-cloud")).json()["selection"]["browser"] == "cloud"

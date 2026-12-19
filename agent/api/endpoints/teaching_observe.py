@@ -23,6 +23,7 @@ from strands import LocalAgent, ToolContext, tool
 from strands.bidi import BidiAgent
 from strands.memory import MemoryManager
 
+from agent.api.core.clock import BidiPacificClockHook, with_pacific_clock
 from agent.api.core.dreaming import agent_memory
 from agent.api.core.live_io import LessonStopped, TeachingObserveInput, WebSocketOutput, local_origin
 from agent.api.core.native_sop import native_sop_prompt
@@ -236,9 +237,11 @@ async def observe(websocket: WebSocket, session_id: str, user_id: str, agent_id:
             name="Ren skill teacher",
             tools=[create_lesson_journal(workspace, journal), create_copy_tool(workspace, journal), finish_observation, *learned,
                    *MemoryManager(stores=[brain], injection=False).tools],
-            system_prompt=_OBSERVER_PROMPT + f" The lesson workspace is {workspace}." + RECORDER_MEMORY,
+            hooks=[BidiPacificClockHook()],
+            system_prompt=with_pacific_clock(_OBSERVER_PROMPT + f" The lesson workspace is {workspace}." + RECORDER_MEMORY),
             messages=cast(Any, initial_seed(session, sop_prompt)),
         )
+        agent.system_prompt = with_pacific_clock(agent.system_prompt)
         await agent.run(inputs=[inputs],
                         outputs=[WebSocketOutput(websocket), TranscriptJournal(websocket, journal), LessonLog(session_id)])
         outcome = "finished" if finished else "ended"

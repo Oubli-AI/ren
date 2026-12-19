@@ -43,6 +43,7 @@ from strands.tools.registry import ToolRegistry
 from strands.types.tools import AgentTool, ToolContext
 from strands.vended_plugins.skills import AgentSkills
 
+from agent.api.core.clock import ensure_pacific_clock
 from agent.api.core.dreaming import MEMORY_PROTOCOL, inherited_memory
 
 ModelFactory: TypeAlias = Callable[[str], Model]
@@ -948,7 +949,7 @@ async def create_child_agent(
             model=model,
             system_prompt=spec.system_prompt + (MEMORY_PROTOCOL if inherited else ""),
             tools=[*spec.tools, *inherited],
-            plugins=list(plugins),
+            plugins=ensure_pacific_clock(plugins),
             background_tasks=True,
             callback_handler=None,
             session_manager=None,

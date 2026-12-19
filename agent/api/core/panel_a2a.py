@@ -17,6 +17,7 @@ from strands.tools.mcp import MCPClient
 
 from strands.types.tools import AgentTool
 
+from agent.api.core.clock import ensure_pacific_clock
 from agent.api.core.panel_tools import PanelToolCatalog
 
 __all__ = [
@@ -68,6 +69,7 @@ def create_a2a_agent_factory(
             description=description,
             system_prompt=system_prompt,
             tools=tools,
+            plugins=ensure_pacific_clock(),
             background_tasks=True,
             callback_handler=None,
             session_manager=None,
