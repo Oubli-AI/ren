@@ -390,8 +390,7 @@ def create_harness_tools(user_id: str, *, table: Any = None, host: HarnessA2AHos
     async def list_harness_agents() -> list[dict[str, Any]]:
         """Recall this user's saved specialist agents (name, description, harness config, a2a_url).
 
-        Delegate to one with call_specialist(agent_id=<id>, message=...) or
-        a2a_client(operation="send_message", endpoint=<a2a_url>, message=...).
+        Delegate to one with call_specialist(agent_id=<id>, message=...).
         """
         rows = (await (await current_table()).select("id,name,description,config,updated_at")
                 .eq("owner_id", owner_uuid(user_id)).order("updated_at", desc=True).execute()).data
@@ -412,7 +411,19 @@ def create_harness_tools(user_id: str, *, table: Any = None, host: HarnessA2AHos
         if not a2a_enabled():
             raise ValueError("A2A is disabled (PANEL_A2A_ENABLED=0)")
         resolved_id = str(UUID(agent_id))
+        if resolved_id != RESEARCH_SPECIALIST_ID:
+            owner = owner_uuid(user_id)
+            rows = (await (await current_table()).select("id").eq("id", resolved_id)
+                    .eq("owner_id", owner).limit(1).execute()).data
+            if not rows:
+                raise ValueError(f"Specialist {resolved_id!r} was not found for this user.")
         result = await A2AAgent(agent_url(resolved_id)).invoke_async(message)
+        task_state: str | None = result.state.get("a2a_task_state") if result.state else None
+        if task_state and task_state != "completed":
+            detail = " ".join(block["text"] for block in result.message["content"] if "text" in block)
+            raise RuntimeError(
+                f"Specialist {resolved_id!r} did not complete: task state is {task_state!r}. {detail}".rstrip()
+            )
         return {"agent_id": resolved_id, "message": result.message}
 
     return [create_harness, list_harness_agents, call_specialist]

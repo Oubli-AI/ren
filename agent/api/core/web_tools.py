@@ -190,9 +190,19 @@ def brave_clients() -> list[MCPClient]:
     return [client(config) for config in brave_servers().values()]
 
 
+def hosted_web_mcp_servers() -> dict[str, MCPServerConfig]:
+    """Exa's and Bright Data's hosted MCP server configs, each where its key is set."""
+    servers: dict[str, MCPServerConfig] = {}
+    if app_config.EXA_API_KEY:
+        servers[EXA_PREFIX] = {"url": "https://mcp.exa.ai/mcp", "headers": {"x-api-key": str(app_config.EXA_API_KEY)}}
+    if app_config.BRIGHTDATA_API_KEY:
+        servers[BRIGHT_DATA_PREFIX] = {"url": f"https://mcp.brightdata.com/mcp?token={app_config.BRIGHTDATA_API_KEY}"}
+    return servers
+
+
 def hosted_web_clients(*, brave: bool = True) -> list[MCPClient]:
     """Brave's own server (``brave_clients``, while ``RON_BRAVE_TOOLS=1``; ``brave=False`` leaves it to an agent's Strands
-    MCP router), Apify's core tools (``APIFY_CORE_TOOLS``) and Firecrawl as lifespan-owned ``MCPClient``s.
+    MCP router), Exa, Bright Data, Apify's core tools (``APIFY_CORE_TOOLS``) and Firecrawl as lifespan-owned ``MCPClient``s.
 
     Uses Strands' native ``auto_reconnect=True``, ``continue_on_error=True``, and ``ToolProvider``
     consumer ref-counting so every agent reuses the already-initialized remote MCP sessions and
@@ -203,25 +213,16 @@ def hosted_web_clients(*, brave: bool = True) -> list[MCPClient]:
     clients: list[MCPClient] = []
     if brave:
         clients.extend(brave_clients())
-    if app_config.EXA_API_KEY:
-        exa_key = str(app_config.EXA_API_KEY)
+    for name, server in hosted_web_mcp_servers().items():
+        url = str(server["url"])
+        headers = dict(server.get("headers") or {})
+        cache_key = (name, url, tuple(sorted(headers.items())))
         clients.append(get_mcp_client(
-            ("exa", exa_key),
-            lambda: MCPClient(
-                url="https://mcp.exa.ai/mcp",
-                headers={"x-api-key": exa_key},
-                prefix=EXA_PREFIX,
-                continue_on_error=True,
-                auto_reconnect=True,
-            ),
-        ))
-    if app_config.BRIGHTDATA_API_KEY:
-        bd_key = str(app_config.BRIGHTDATA_API_KEY)
-        clients.append(get_mcp_client(
-            ("brightdata", bd_key),
-            lambda: MCPClient(
-                url=f"https://mcp.brightdata.com/mcp?token={bd_key}",
-                prefix=BRIGHT_DATA_PREFIX,
+            cache_key,
+            lambda url=url, headers=headers, prefix=name: MCPClient(
+                url=url,
+                headers=headers or None,
+                prefix=prefix,
                 continue_on_error=True,
                 auto_reconnect=True,
             ),

@@ -134,11 +134,20 @@ def build_live_tools(
     from agent.api.core.ren_mcp import local_computer_servers
 
     def _live_member(spec: AgentSpec) -> Agent:
+        excluded = {
+            "graph", "swarm", "search_memory", "add_memory", "memory", "journal", "remember_person",
+            "skills", "end_conversation",
+        }
+        pool = {t.tool_name: t for t in skill_tools() if t.tool_name not in excluded}
+        if spec.tools is None:
+            child_tools = list(pool.values())
+        else:
+            child_tools = [pool[name] for name in spec.tools if name in pool]
         return Agent(
             name=spec.name,
-            model=child_model(spec.name),
+            model=spec.model or child_model(spec.name),
             system_prompt=(spec.instructions or "") + MEMORY_PROTOCOL,
-            tools=list(spec.tools or []),
+            tools=child_tools,
             plugins=ensure_pacific_clock(),
             memory_manager={"stores": agent_memory(user_id, agent_scope)},
             callback_handler=None,

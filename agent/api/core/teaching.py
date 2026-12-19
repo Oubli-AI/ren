@@ -1130,9 +1130,23 @@ def create_learned_skill_tools(user_id: str, agent_id: str, model_factory: Calla
         directory = service.root / _scope(user_id, agent_id) / "skills" / _identifier(manifest["id"]) / _identifier(manifest["name"])
         prompt = await asyncio.to_thread(native_sop_prompt, directory, request)
         from agent.api.core.a2a_tools import a2a_tools
+
+        specialist_urls: list[str] = []
+        deps_specialists = (manifest.get("registered_dependencies") or {}).get("specialists") or {}
+        if isinstance(deps_specialists, dict):
+            specialist_urls.extend(str(url) for url in deps_specialists.values() if isinstance(url, str))
+        caps_path = directory / "capabilities.json"
+        if caps_path.is_file():
+            try:
+                caps_specialists = (json.loads(caps_path.read_text(encoding="utf-8")) or {}).get("specialists") or {}
+                if isinstance(caps_specialists, dict):
+                    specialist_urls.extend(str(url) for url in caps_specialists.values() if isinstance(url, str))
+            except (OSError, json.JSONDecodeError):
+                pass
         # A skill run is the parent's subagent: it inherits the parent's second brain and journal.
         inherited = [value for value in inherited_memory(assigned) if value.tool_name not in tool_names]
-        child = Agent(model=model_factory(skill_name), callback_handler=None, tools=[*tools, *a2a_tools(), *inherited],
+        child = Agent(model=model_factory(skill_name), callback_handler=None,
+            tools=[*tools, *a2a_tools(extra_agents=specialist_urls), *inherited],
             plugins=[pacific_clock()],
             background_tasks=True,
             load_tools_from_directory=False,

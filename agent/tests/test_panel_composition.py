@@ -246,6 +246,10 @@ def test_default_native_formations_execute(offline):
     assert result.stop_reason == "end_turn"
     results = [b["toolResult"] for m in agent.messages for b in m["content"] if "toolResult" in b]
     assert results[0]["status"] == "success", results
+    # Default Inherit() gives formation children the parent's safe tools (not an empty list).
+    child_tool_names = {spec["name"] for spec in models[-1].tool_specs}
+    assert {"read", "http_request"} <= child_tool_names
+    assert not (child_tool_names & {"tool_catalog", "ask_user", "graph", "swarm"})
 
 
 def test_long_run_keeps_tools_and_host_files_across_turns(offline, tmp_path):

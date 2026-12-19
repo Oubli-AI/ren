@@ -1069,11 +1069,21 @@ def create_panel_agent(
             return build_model(provider, model_id, reasoning_effort)
 
         def _formation_member(spec: AgentSpec) -> Agent:
+            excluded = {
+                "search_memory", "add_memory", "memory", "journal", "remember_person",
+                "retrieve_context", "summarize_context", "truncate_context", "pin_context",
+                "retrieve_offloaded_content", "skills", "todo_write",
+            }
+            pool = {t.tool_name: t for t in skill_tools() if t.tool_name not in excluded}
+            if spec.tools is None:
+                child_tools = list(pool.values())
+            else:
+                child_tools = [pool[name] for name in spec.tools if name in pool]
             return Agent(
                 name=spec.name,
                 model=spec.model or model_factory(spec.name),
                 system_prompt=(spec.instructions or "") + MEMORY_PROTOCOL,
-                tools=list(spec.tools or []),
+                tools=child_tools,
                 plugins=ensure_pacific_clock(),
                 memory_manager={"stores": agent_memory(user_id, agent_scope)},
                 callback_handler=None,

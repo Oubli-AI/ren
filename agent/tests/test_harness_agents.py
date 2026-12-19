@@ -202,6 +202,11 @@ def test_stored_specialist_answers_over_native_a2a(table, echo_config, monkeypat
         call_spec = create_harness_tools(OWNER, table=table, host=host)[2]
         direct = asyncio.run(call_spec(agent_id=created["id"], message="direct specialist ping"))
         assert "specialist saw: direct specialist ping" in json.dumps(direct["message"])
+        with pytest.raises(ValueError, match="was not found"):
+            asyncio.run(call_spec(agent_id=str(uuid.uuid4()), message="nope"))
+        other_user_call = create_harness_tools("22222222-2222-4222-8222-222222222222", table=table, host=host)[2]
+        with pytest.raises(ValueError, match="was not found"):
+            asyncio.run(other_user_call(agent_id=created["id"], message="cross-tenant"))
     finally:
         server.should_exit = True
         thread.join(timeout=10)

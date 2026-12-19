@@ -8,7 +8,6 @@ import pytest
 
 from agent.api.core import config as app_config
 from agent.api.core import web_tools as web
-from agent.api.core.deep_research import research_mcp_servers
 from agent.api.core.live_tools import live_host_tools
 from agent.api.core.panel_agent import PROJECT_TOOLS_DIR
 from agent.api.core.panel_tools import DOCUMENT_TOOL_NAMES, build_core_tools
@@ -50,7 +49,7 @@ def test_every_agent_tool_set_carries_them(keys: pytest.MonkeyPatch) -> None:
     assert set(VENDED) <= {t.tool_name for t in build_core_tools(PROJECT_TOOLS_DIR)}
     assert set(VENDED) <= {t.tool_name for t in build_core_tools(PROJECT_TOOLS_DIR, names=DOCUMENT_TOOL_NAMES)}
     assert set(VENDED) <= {t.tool_name for t in live_host_tools(PROJECT_TOOLS_DIR)}
-    assert set(research_mcp_servers()) == {"exa", "brightdata"}
+    assert set(web.hosted_web_mcp_servers()) == {"exa", "brightdata"}
 
 
 def test_http_request_is_strands_vended_tool() -> None:
