@@ -1,5 +1,5 @@
 import { Component, Suspense, useEffect, useState, type ReactNode } from 'react'
-import { SIGN_IN_HASH, closeSignIn, isFirstRun, markLaunched, openSignIn } from '@/lib/sign-in'
+import { SIGN_IN_HASH, closeSignIn, isCloudBrowserMode, isFirstRun, markLaunched, openSignIn } from '@/lib/sign-in'
 import { useTheme } from '@/hooks/useTheme'
 import { handleDeepLinkCallback, useAuthStore } from '@/stores/authStore'
 import { useTabStore } from '@/stores/tabStore'
@@ -48,7 +48,7 @@ export function App() {
   // A fresh install (nothing in localStorage yet) launches on the sign-in page, opened on Create account.
   const [firstRun] = useState(() => isFirstRun())
   const [showSignIn, setShowSignIn] = useState(() => {
-    if (isFirstRun()) openSignIn()
+    if (!isCloudBrowserMode() && isFirstRun()) openSignIn()
     return window.location.hash === SIGN_IN_HASH
   })
   // `#onboarding` lets a guest (or a returning user via "Personalize") run the interview.

@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import time
 from typing import Any
 
 import httpx
@@ -58,10 +59,27 @@ DEEPSEEK_CONTEXT_WINDOWS = {
 
 #: Transport for metadata requests; ``None`` is the network. Tests set an ``httpx.MockTransport``.
 HTTP_TRANSPORT: httpx.BaseTransport | None = None
+#: TTL for cached provider context-window catalogues (stale entries serve immediately and refresh in background).
+CATALOGUE_TTL_SECONDS = 3600.0
 
 _lock = threading.Lock()
-_catalogues: dict[str, dict[str, int]] = {}
+_catalogues: dict[str, tuple[float, dict[str, int]]] = {}
 _warm_inflight: set[str] = set()
+
+
+def set_context_windows(provider: str, windows: dict[str, int]) -> None:
+    """Side-feed context-window metadata into the TTL cache (e.g., from ``list_provider_models_async``)."""
+    with _lock:
+        _catalogues[provider] = (time.monotonic(), dict(windows))
+
+
+def _fresh_table(provider: str) -> dict[str, int] | None:
+    with _lock:
+        entry = _catalogues.get(provider)
+    if entry is None:
+        return None
+    fetched_at, table = entry
+    return table if (time.monotonic() - fetched_at) < CATALOGUE_TTL_SECONDS else None
 
 
 def _get(url: str, **kwargs: Any) -> Any:
@@ -78,9 +96,8 @@ def _key(provider: str) -> str | None:
 
 
 def _catalogue(provider: str, field: str | tuple[str, ...], url: str) -> dict[str, int]:
-    """``{id or alias: window}`` from a provider's ``/v1/models`` list (cached once it succeeds)."""
-    with _lock:
-        cached = _catalogues.get(provider)
+    """``{id or alias: window}`` from a provider's ``/v1/models`` list (cached with TTL once it succeeds)."""
+    cached = _fresh_table(provider)
     if cached is not None:
         return cached
     payload = _get(url, headers={"Authorization": f"Bearer {_key(provider)}"})
@@ -93,7 +110,7 @@ def _catalogue(provider: str, field: str | tuple[str, ...], url: str) -> dict[st
                 if isinstance(name, str):
                     windows[name] = window
     with _lock:
-        _catalogues[provider] = windows
+        _catalogues[provider] = (time.monotonic(), windows)
     return windows
 
 
@@ -103,6 +120,9 @@ def provider_context_window(provider: str, model_id: str) -> int | None:
         return NIM_CONTEXT_WINDOWS.get(model_id)
     if provider == "deepseek" and not _key("deepseek"):
         return DEEPSEEK_CONTEXT_WINDOWS.get(model_id)
+    if provider == "anthropic":
+        cached = _fresh_table("anthropic")
+        return cached.get(model_id) if cached is not None else None
     if provider not in ("xai", "mistral", "gemini", "telnyx", "deepseek") or not _key(provider):
         return None
     try:
@@ -124,15 +144,15 @@ def provider_context_window(provider: str, model_id: str) -> int | None:
         if provider == "mistral":
             return _catalogue("mistral", "max_context_length", MISTRAL_MODELS_URL).get(model_id)
         key = f"gemini:{model_id}"
-        with _lock:
-            if key in _catalogues:
-                return _catalogues[key].get(model_id)
+        cached_model = _fresh_table(key)
+        if cached_model is not None:
+            return cached_model.get(model_id)
         window = _get(GEMINI_MODEL_URL + model_id.removeprefix("models/"),
                       params={"key": _key("gemini")}).get("inputTokenLimit")
         if not isinstance(window, int) or window <= 0:
             return None
         with _lock:
-            _catalogues[key] = {model_id: window}
+            _catalogues[key] = (time.monotonic(), {model_id: window})
         return window
     except (httpx.HTTPError, ValueError) as error:
         logger.warning("provider=<%s>, model_id=<%s>, error=<%s> | context window metadata unavailable; "
@@ -141,19 +161,21 @@ def provider_context_window(provider: str, model_id: str) -> int | None:
 
 
 def _schedule_warm(provider: str) -> None:
-    """Kick off a non-blocking single-flight warm-up on cache miss if an event loop is running."""
+    """Kick off a non-blocking single-flight warm-up on cache miss or staleness if an event loop is running."""
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return
     with _lock:
-        if provider in _catalogues or provider in _warm_inflight:
+        entry = _catalogues.get(provider)
+        fresh = entry is not None and (time.monotonic() - entry[0]) < CATALOGUE_TTL_SECONDS
+        if fresh or provider in _warm_inflight:
             return
         _warm_inflight.add(provider)
 
     async def _run() -> None:
         try:
-            await warm_context_windows(providers=(provider,))
+            await warm_context_windows(providers=(provider,), force=True)
         finally:
             with _lock:
                 _warm_inflight.discard(provider)
@@ -165,44 +187,54 @@ def cached_context_window(provider: str, model_id: str) -> int | None:
     """Non-blocking context window lookup for the ``build_model()`` hot path.
 
     Never issues a live network request: reads static tables (``nim``) or the already-warmed
-    in-memory catalogue populated asynchronously at startup. If an offline test installs
-    ``HTTP_TRANSPORT``, runs through it synchronously so unit tests stay deterministic.
+    in-memory catalogue (serving stale values immediately while refreshing in the background).
+    If an offline test installs ``HTTP_TRANSPORT``, runs through it synchronously so unit tests stay deterministic.
     """
     if provider == "nim":
         return NIM_CONTEXT_WINDOWS.get(model_id)
-    if HTTP_TRANSPORT is not None:
+    if HTTP_TRANSPORT is not None and provider != "anthropic":
         return provider_context_window(provider, model_id)
-    if provider not in ("xai", "mistral", "gemini", "telnyx", "deepseek"):
+    if provider not in ("xai", "mistral", "gemini", "telnyx", "deepseek", "anthropic"):
         return None
+    stale = False
     with _lock:
         if provider == "xai":
-            table = _catalogues.get("xai")
+            entry = _catalogues.get("xai")
             lookup = model_id.removeprefix("xai/")
-        elif provider in ("mistral", "telnyx", "deepseek"):
-            table = _catalogues.get(provider)
+        elif provider in ("mistral", "telnyx", "deepseek", "anthropic"):
+            entry = _catalogues.get(provider)
             lookup = model_id
         else:
-            table = _catalogues.get("gemini")
+            entry = _catalogues.get("gemini")
             lookup = model_id.removeprefix("models/")
-            if table is None:
+            if entry is None:
                 per_model = _catalogues.get(f"gemini:{model_id}")
                 if per_model is not None:
-                    return per_model.get(model_id)
+                    if (time.monotonic() - per_model[0]) >= CATALOGUE_TTL_SECONDS:
+                        _schedule_warm("gemini")
+                    return per_model[1].get(model_id)
+        if entry is None:
+            table = None
+        else:
+            fetched_at, table = entry
+            stale = (time.monotonic() - fetched_at) >= CATALOGUE_TTL_SECONDS
     if table is None:
         _schedule_warm(provider)
         return DEEPSEEK_CONTEXT_WINDOWS.get(model_id) if provider == "deepseek" else None
+    if stale:
+        _schedule_warm(provider)
     window = table.get(lookup)
     if window is None and provider == "deepseek":
         return DEEPSEEK_CONTEXT_WINDOWS.get(model_id)
     return window
 
 
-async def warm_context_windows(*, providers: tuple[str, ...] | None = None) -> None:
-    """Asynchronously populate provider context-window catalogues once at startup using the shared HTTP pool."""
+async def warm_context_windows(*, providers: tuple[str, ...] | None = None, force: bool = False) -> None:
+    """Asynchronously populate provider context-window catalogues using the shared HTTP pool."""
     from agent.api.core import config as app_config
     from agent.api.core.provider_clients import shared_http_client
 
-    wanted = set(providers) if providers is not None else {"xai", "mistral", "telnyx", "gemini", "deepseek"}
+    wanted = set(providers) if providers is not None else {"xai", "mistral", "telnyx", "gemini", "deepseek", "anthropic"}
     specs: tuple[tuple[str, str | tuple[str, ...], str], ...] = (
         ("xai", "context_length", XAI_MODELS_URL),
         ("mistral", "max_context_length", MISTRAL_MODELS_URL),
@@ -212,9 +244,8 @@ async def warm_context_windows(*, providers: tuple[str, ...] | None = None) -> N
     client = shared_http_client()
 
     async def _fetch_one(provider: str, field: str | tuple[str, ...], url: str) -> None:
-        with _lock:
-            if provider in _catalogues:
-                return
+        if not force and _fresh_table(provider) is not None:
+            return
         key = _key(provider)
         if not key:
             return
@@ -231,14 +262,13 @@ async def warm_context_windows(*, providers: tuple[str, ...] | None = None) -> N
                         if isinstance(name, str):
                             windows[name] = window
             with _lock:
-                _catalogues[provider] = windows
+                _catalogues[provider] = (time.monotonic(), windows)
         except Exception as error:
             logger.debug("provider=<%s>, error=<%s> | startup context-window warm-up skipped", provider, error)
 
     async def _fetch_gemini() -> None:
-        with _lock:
-            if "gemini" in _catalogues:
-                return
+        if not force and _fresh_table("gemini") is not None:
+            return
         key = _key("gemini")
         if not key:
             return
@@ -259,12 +289,35 @@ async def warm_context_windows(*, providers: tuple[str, ...] | None = None) -> N
                     windows[bare] = window
                     windows[name] = window
             with _lock:
-                _catalogues["gemini"] = windows
+                _catalogues["gemini"] = (time.monotonic(), windows)
         except Exception as error:
             logger.debug("provider=<gemini>, error=<%s> | startup context-window warm-up skipped", error)
+
+    async def _fetch_anthropic() -> None:
+        if not force and _fresh_table("anthropic") is not None:
+            return
+        key = _key("anthropic")
+        if not key:
+            return
+        try:
+            from anthropic import AsyncAnthropic
+
+            windows: dict[str, int] = {}
+            async with AsyncAnthropic(api_key=key) as anthropic_client:
+                async for card in anthropic_client.models.list(limit=100):
+                    window = getattr(card, "max_input_tokens", None)
+                    model_id = getattr(card, "id", None)
+                    if isinstance(window, int) and window > 0 and isinstance(model_id, str):
+                        windows[model_id] = window
+            with _lock:
+                _catalogues["anthropic"] = (time.monotonic(), windows)
+        except Exception as error:
+            logger.debug("provider=<anthropic>, error=<%s> | startup context-window warm-up skipped", error)
 
     tasks = [_fetch_one(p, f, u) for p, f, u in specs if p in wanted]
     if "gemini" in wanted:
         tasks.append(_fetch_gemini())
+    if "anthropic" in wanted:
+        tasks.append(_fetch_anthropic())
     if tasks:
         await asyncio.gather(*tasks, return_exceptions=True)

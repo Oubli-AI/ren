@@ -108,18 +108,27 @@ def get_mcp_client(key: tuple[Any, ...], factory: Callable[[], Any]) -> Any:
 
     Agents attach directly via ``Agent(tools=[..., client])`` so Strands manages per-agent consumer
     ref-counting and caches the tool list inside ``MCPClient`` natively. If a previous ``continue_on_error``
-    startup failed (public ``client.connection_failed`` property), the entry is replaced so outages recover.
+    startup failed (public ``client.connection_failed`` property), the entry is cleaned up outside the
+    lock and replaced so outages recover.
     """
+    stale = None
     with _mcp_lock:
         client = _mcp_clients.get(key)
-        if client is not None and not client.connection_failed:
+        if client is not None and not getattr(client, "connection_failed", False):
             client.add_consumer(LIFESPAN_MCP_CONSUMER)
             return client
         if client is not None:
-            try:
-                client.remove_consumer(LIFESPAN_MCP_CONSUMER)
-            except Exception:
-                pass
+            stale = _mcp_clients.pop(key, None)
+    if stale is not None:
+        try:
+            stale.remove_consumer(LIFESPAN_MCP_CONSUMER)
+        except Exception:
+            logger.debug("Stale MCP client consumer release failed", exc_info=True)
+    with _mcp_lock:
+        client = _mcp_clients.get(key)
+        if client is not None and not getattr(client, "connection_failed", False):
+            client.add_consumer(LIFESPAN_MCP_CONSUMER)
+            return client
         client = factory()
         client.add_consumer(LIFESPAN_MCP_CONSUMER)
         _mcp_clients[key] = client

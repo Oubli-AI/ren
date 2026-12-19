@@ -1,12 +1,9 @@
-"""Specialist agents: the harness portable config, stored via the supabase client, served over native A2A."""
+"""Specialist agents: the harness portable config, stored via the supabase client, invoked in-process."""
 
 from __future__ import annotations
 
 import asyncio
 import json
-import socket
-import threading
-import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -16,7 +13,7 @@ import httpx
 import pytest
 
 from agent.api.core import harness_agents
-from agent.api.core.harness_agents import HarnessA2AHost, SignInRequired, create_harness_tools, harness_table, owner_uuid
+from agent.api.core.harness_agents import SignInRequired, create_harness_tools, harness_table, owner_uuid
 
 OWNER = str(uuid.uuid4())
 
@@ -102,11 +99,12 @@ def test_guests_must_sign_in_and_the_service_key_is_required(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_create_harness_stores_the_portable_config_and_upserts_by_name(table, postgrest, echo_config):
-    create, listing, _call_specialist = create_harness_tools(OWNER, table=table, host=HarnessA2AHost(table))
+    create, listing, _call_specialist = create_harness_tools(OWNER, table=table)
     config = {**echo_config, "tools": [{"module": "./research/exa.py", "export": "exa_search"}],
               "mcpServers": {"user_browser": {"command": "electron-playwright-mcp"}}}
     first = await create(config=config)
-    assert {"exa_search", "a2a_client"} <= set(first["registered_tools"])
+    assert "exa_search" in set(first["registered_tools"])
+    assert "a2a_client" not in set(first["registered_tools"]), "no external RON_A2A_AGENTS configured"
     stored = postgrest.rows[first["id"]]["config"]
     assert stored["tools"] == [{"kind": "tool", "module": "./research/exa.py", "export": "exa_search"}]
     assert stored["mcpServers"] == {"user_browser": {"command": "electron-playwright-mcp"}}
@@ -159,58 +157,55 @@ async def test_ron_providers_are_built_by_build_model_and_passed_as_the_model_in
     assert isinstance(agent.model, RonModel) and built == [("mistral", "mistral-large-latest")]
     assert "use_skill" in agent.tool_names, "every specialist carries the use_skill agent tool"
     agent.cleanup()
-    stored = await create_harness_tools(OWNER, table=table, host=HarnessA2AHost(table))[0](config=config)
+    stored = await create_harness_tools(OWNER, table=table)[0](config=config)
     assert stored["config"]["model"] == "mistral/mistral-large-latest", "an omitted model is Ron's default provider"
 
 
-def test_stored_specialist_answers_over_native_a2a(table, echo_config, monkeypatch):
-    import uvicorn
-    from fastapi import FastAPI
+@pytest.mark.asyncio
+async def test_stored_specialist_runs_in_process_and_connect_mcp_false_skips_clients(table, echo_config, monkeypatch):
+    from agent.api.core import connections, mcp_apps, panel_browser, ren_mcp, web_tools
 
-    from agent.api.core.a2a_tools import a2a_tools
+    mcp_calls: list[str] = []
 
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    monkeypatch.setenv("PANEL_A2A_URL", f"http://127.0.0.1:{port}/a2a")
-    host = HarnessA2AHost(table)
-    created = asyncio.run(create_harness_tools(OWNER, table=table, host=host)[0](config=echo_config))
-    app = FastAPI()
-    app.mount("/a2a/agents", host)
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.time() + 15
-    while not server.started and time.time() < deadline:
-        time.sleep(0.05)
-    assert server.started
+    def forbid(label: str):
+        def _stub(*_args: Any, **_kwargs: Any) -> list[Any]:
+            mcp_calls.append(label)
+            return []
+        return _stub
+
+    monkeypatch.setattr(web_tools, "hosted_web_clients", forbid("hosted_web"))
+    monkeypatch.setattr(connections, "connection_clients", forbid("connections"))
+    monkeypatch.setattr(mcp_apps, "mcp_app_clients", forbid("mcp_apps"))
+    monkeypatch.setattr(ren_mcp, "local_computer_clients", forbid("local_computer"))
+    monkeypatch.setattr(panel_browser, "browser_client_factory", lambda *_a, **_k: forbid("browser"))
+
+    from strands_harness import define_harness_agent_config
+
+    config_with_mcp = define_harness_agent_config({
+        **echo_config,
+        "mcpServers": {
+            "user_browser": {"command": "electron-playwright-mcp"},
+            "remote_docs": {"url": "https://example.invalid/mcp"},
+        },
+    })
+    agent = harness_agents.build_specialist(config_with_mcp, OWNER, connect_mcp=False)
     try:
-        card = httpx.get(f"{created['a2a_url']}/.well-known/agent-card.json", timeout=10).json()
-        assert card["name"] == "Echo" and card["url"].rstrip("/") == created["a2a_url"]
-        assert httpx.get(f"http://127.0.0.1:{port}/a2a/agents/{uuid.uuid4()}/.well-known/agent-card.json").status_code == 404
-        send = next(tool for tool in a2a_tools(extra_agents=[created["a2a_url"]]) if tool.tool_name == "a2a_client")
-
-        async def call() -> Any:
-            result = None
-            async for event in send.stream({"toolUseId": "t", "name": "a2a_client",
-                                            "input": {"operation": "send_message", "endpoint": created["a2a_url"], "message": "save three videos"}}, {}):
-                result = event
-            return result["tool_result"] if isinstance(result, dict) and "tool_result" in result else result
-
-        reply = asyncio.run(call())
-        assert reply["status"] == "success" and "specialist saw: save three videos" in json.dumps(reply["content"])
-        call_spec = create_harness_tools(OWNER, table=table, host=host)[2]
-        direct = asyncio.run(call_spec(agent_id=created["id"], message="direct specialist ping"))
-        assert "specialist saw: direct specialist ping" in json.dumps(direct["message"])
-        with pytest.raises(ValueError, match="was not found"):
-            asyncio.run(call_spec(agent_id=str(uuid.uuid4()), message="nope"))
-        other_user_call = create_harness_tools("22222222-2222-4222-8222-222222222222", table=table, host=host)[2]
-        with pytest.raises(ValueError, match="was not found"):
-            asyncio.run(other_user_call(agent_id=created["id"], message="cross-tenant"))
+        assert mcp_calls == [], "build_specialist(..., connect_mcp=False) must skip every MCP client factory"
     finally:
-        server.should_exit = True
-        thread.join(timeout=10)
-        asyncio.run(host.aclose())
+        agent.cleanup()
+
+    create, _listing, call_spec = create_harness_tools(OWNER, table=table)
+    created = await create(config=echo_config)
+    mcp_calls.clear()
+    direct = await call_spec(agent_id=created["id"], message="direct specialist ping")
+    assert direct["agent_id"] == created["id"]
+    assert "specialist saw: direct specialist ping" in json.dumps(direct["message"])
+    assert set(mcp_calls) >= {"hosted_web", "connections", "mcp_apps", "local_computer"}
+    with pytest.raises(ValueError, match="was not found"):
+        await call_spec(agent_id=str(uuid.uuid4()), message="nope")
+    other_user_call = create_harness_tools("22222222-2222-4222-8222-222222222222", table=table)[2]
+    with pytest.raises(ValueError, match="was not found"):
+        await other_user_call(agent_id=created["id"], message="cross-tenant")
 
 
 def test_panel_session_talks_to_a_stored_specialist_directly(table, echo_config, monkeypatch):
@@ -245,7 +240,7 @@ def test_panel_session_talks_to_a_stored_specialist_directly(table, echo_config,
             yield {"contentBlockStop": {"contentBlockIndex": 0}}
             yield {"messageStop": {"stopReason": "end_turn"}}
 
-    created = asyncio.run(create_harness_tools(OWNER, table=table, host=HarnessA2AHost(table))[0](config=echo_config))
+    created = asyncio.run(create_harness_tools(OWNER, table=table)[0](config=echo_config))
     model, built, projected = PanelModel(), [], []
 
     async def current_table():

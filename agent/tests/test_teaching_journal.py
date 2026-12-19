@@ -68,9 +68,12 @@ async def test_copy_into_lesson_only_writes_inside_workspace_and_never_touches_s
     source = tmp_path / "existing" / "skill.md"
     source.parent.mkdir()
     source.write_text("original")
+    outside = tmp_path / "other" / "secret.md"
+    outside.parent.mkdir()
+    outside.write_text("nope")
     workspace = tmp_path / "lesson"
     recorder = Recorder()
-    copy = create_copy_tool(workspace, recorder)._tool_func
+    copy = create_copy_tool(workspace, recorder, allowed_roots=[source.parent])._tool_func
 
     result = await copy(source_path=str(source), destination="skills/skill.md")
     assert result["status"] == "success"
@@ -87,6 +90,8 @@ async def test_copy_into_lesson_only_writes_inside_workspace_and_never_touches_s
         await copy(source_path=str(tmp_path / "missing"), destination="m.md")
     with pytest.raises(ValueError):
         await copy(source_path=str(workspace / "skills" / "skill.md"), destination="copy2.md")
+    with pytest.raises(ValueError):
+        await copy(source_path=str(outside), destination="secret.md")
 
 
 def test_lesson_workspace_is_under_teaching_root():

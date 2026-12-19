@@ -35,7 +35,7 @@ export interface BrowserAPI {
   goForward: () => Promise<{ success: boolean }>
   reload: () => Promise<{ success: boolean }>
   getUrl: () => Promise<string>
-  screenshot: () => Promise<string>
+  screenshot: (options?: { maxEdge?: number; quality?: number }) => Promise<string>
   canGoBack: () => Promise<boolean>
   canGoForward: () => Promise<boolean>
   setPanelOpen: (isOpen: boolean) => Promise<{ success: boolean }>
@@ -137,11 +137,6 @@ export interface ElectronWindow {
 
     // Browser Navigation
     browser: BrowserAPI
-
-    // The ElevenLabs agents' browser_* client tools, run on this window's tabs
-    agentBrowser?: {
-      run: (name: string, parameters: unknown) => Promise<string>
-    }
 
     // Keeps the computer from sleeping while a voice conversation is on
     voiceAwake?: (on: boolean) => void

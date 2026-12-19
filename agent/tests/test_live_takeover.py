@@ -41,11 +41,19 @@ def tool_result() -> dict[str, Any]:
 def test_pending_work_reads_the_thread_tail() -> None:
     assert pending_work([]) is False
     assert pending_work([user("hi"), assistant_text("hello")]) is False, "a finished exchange owes nothing"
-    assert pending_work([user("do it")]) is True, "a user turn with no reply"
+    assert pending_work([user("do it")]) is False, "plain user speech never triggers takeover"
     assert pending_work([user("do it"), assistant_tool()]) is True, "tool call with no result"
     assert pending_work([user("do it"), assistant_tool(), tool_result()]) is True, "result with no assistant conclusion"
+    dispatch = {"role": "user", "content": [{"text": "dispatch"}], "metadata": {"custom": {"bidi": {"kind": "tool_dispatch"}}}}
+    assert pending_work([dispatch]) is True, "tool dispatch awaits completion"
+    for terminal in ("end_conversation", "finish_observation"):
+        call = {"role": "assistant", "content": [{"toolUse": {"toolUseId": f"term-{terminal}", "name": terminal, "input": {}}}]}
+        res = {"role": "user", "content": [{"toolResult": {"toolUseId": f"term-{terminal}", "status": "success", "content": [{"text": "done"}]}}],
+               "metadata": {"custom": {"bidi": {"kind": "tool_result"}}}}
+        assert pending_work([user("bye"), call]) is False, f"{terminal} call is terminal"
+        assert pending_work([user("bye"), call, res]) is False, f"{terminal} result is terminal"
     streaming = {"role": "assistant", "content": [{"text": "Let me"}], "metadata": {"custom": {"bidi": {"kind": "text", "status": "pending"}}}}
-    assert pending_work([user("do it"), streaming]) is True, "an unfinished assistant stream"
+    assert pending_work([user("do it"), streaming]) is False, "text-only assistant stream is not pending tool work"
 
 
 def test_takeover_selection_pins_the_cloud_browser() -> None:

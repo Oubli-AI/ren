@@ -28,6 +28,7 @@ What is made is kept under `<SESSION_STORAGE_DIR>/vibe/<user>/`: the audio and a
 studio as tools (`VibeTools`), so what they make shows in Vibe too.
 """
 
+import asyncio
 import base64
 import json
 import mimetypes
@@ -38,15 +39,16 @@ import typing
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from datetime import datetime, timezone
-from functools import cache
 from pathlib import Path
 from typing import Any, Literal
+from weakref import WeakKeyDictionary
 
 import httpx
 from elevenlabs import AsyncElevenLabs, DialogueInput
 from elevenlabs.types.image_generation_request import ImageGenerationRequest
 from elevenlabs.types.video_generation_request import VideoGenerationRequest
 from google import genai
+from google.genai import types
 from google.genai.interactions import Interaction
 from pydantic import BaseModel, TypeAdapter
 from strands import tool
@@ -120,18 +122,38 @@ class Voice(BaseModel):
     preview_url: str | None = None
 
 
-@cache
+_GEMINI_CLIENTS: WeakKeyDictionary[httpx.AsyncClient, genai.Client] = WeakKeyDictionary()
+_ELEVENLABS_CLIENTS: WeakKeyDictionary[httpx.AsyncClient, tuple[str, AsyncElevenLabs]] = WeakKeyDictionary()
+
+
 def gemini() -> genai.Client:
-    """One client for the service: a client closes its connections when it is collected, mid-request for a temporary one."""
-    return genai.Client(api_key=config.GEMINI_API_KEY, http_options={"api_version": "v1beta"})
+    """One client per shared httpx pool (avoids closed-loop clients while reusing connections)."""
+    from agent.api.core.provider_clients import shared_http_client
+
+    http = shared_http_client()
+    client = _GEMINI_CLIENTS.get(http)
+    if client is None:
+        client = genai.Client(
+            api_key=config.GEMINI_API_KEY,
+            http_options=types.HttpOptions(api_version="v1beta", httpx_async_client=http),
+        )
+        _GEMINI_CLIENTS[http] = client
+    return client
 
 
-@cache
 def elevenlabs() -> AsyncElevenLabs:
+    from agent.api.core.provider_clients import shared_http_client
+
     key = os.environ.get("ELEVENLABS_TOOLS_API_KEY")
     if not key:
         raise RuntimeError("ElevenLabs isn't set up on the server: ELEVENLABS_TOOLS_API_KEY is missing.")
-    return AsyncElevenLabs(api_key=key)
+    http = shared_http_client()
+    cached = _ELEVENLABS_CLIENTS.get(http)
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    client = AsyncElevenLabs(api_key=key, httpx_client=http)
+    _ELEVENLABS_CLIENTS[http] = (key, client)
+    return client
 
 
 def folder(user: str) -> Path:
@@ -228,12 +250,12 @@ async def _google(user: str, kind: Kind, model: str, prompt: str, title: str, re
     previous = None
     inputs: list[str] = list(references)
     if source:
-        _, made = audio(user, source)
+        _, made = await asyncio.to_thread(audio, user, source)
         if made.interaction and made.model == model:
             previous = made.interaction
         else:
             inputs.insert(0, source)
-    content: list[dict[str, str]] = [_part(user, item) for item in inputs]
+    content: list[dict[str, str]] = list(await asyncio.gather(*(asyncio.to_thread(_part, user, item) for item in inputs))) if inputs else []
     content.append({"type": "text", "text": prompt})
     asked: dict[str, Any] = {"model": model, "input": content, "stream": False}
     if previous:
@@ -257,8 +279,11 @@ async def _google(user: str, kind: Kind, model: str, prompt: str, title: str, re
     kept = []
     for output in outputs:
         data = base64.b64decode(output.data) if output.data else await gemini().aio.files.download(file=output.uri)
-        kept.append(keep(user, kind, "gemini", prompt, title, data, output.mime_type or mimetypes.guess_type(output.uri or "")[0] or "",
-                         model=model, interaction=interaction.id, source=source or None, text=interaction.output_text or ""))
+        kept.append(await asyncio.to_thread(
+            keep, user, kind, "gemini", prompt, title, data,
+            output.mime_type or mimetypes.guess_type(output.uri or "")[0] or "",
+            model=model, interaction=interaction.id, source=source or None, text=interaction.output_text or "",
+        ))
     return kept
 
 
@@ -271,7 +296,10 @@ def _reference(user: str, item: str) -> dict[str, str]:
 async def _flows(user: str, kind: Literal["image", "video"], model: str, prompt: str, title: str, references: Sequence[str],
                  source: str, options: dict[str, Any]) -> list[Item]:
     """An ElevenLabs Flows picture or clip; the SDK's `create_and_wait` waits as the server asks."""
-    pictures = [_reference(user, item) for item in ([source] if source else []) + list(references)]
+    from agent.api.core.provider_clients import shared_http_client
+
+    ref_ids = ([source] if source else []) + list(references)
+    pictures = list(await asyncio.gather(*(asyncio.to_thread(_reference, user, item) for item in ref_ids))) if ref_ids else []
     request: dict[str, Any] = {"model_id": model, "prompt": prompt, **options}
     if pictures:
         request["images"] = pictures
@@ -282,10 +310,11 @@ async def _flows(user: str, kind: Literal["image", "video"], model: str, prompt:
         done = await client.flows.video.create_and_wait(request=TypeAdapter(VideoGenerationRequest).validate_python(request))
     if done.status != "completed":
         raise RuntimeError(f"ElevenLabs couldn't make it: {done.error_message}")
-    async with httpx.AsyncClient() as http:
-        fetched = await http.get(done.content_url)
-        fetched.raise_for_status()
-    return [keep(user, kind, "elevenlabs", prompt, title, fetched.content, done.content_mime_type, model=model, source=source or None)]
+    fetched = await shared_http_client().get(done.content_url)
+    fetched.raise_for_status()
+    return [await asyncio.to_thread(
+        keep, user, kind, "elevenlabs", prompt, title, fetched.content, done.content_mime_type, model=model, source=source or None
+    )]
 
 
 async def make(user: str, kind: Kind, provider: Provider, prompt: str, title: str = "", voice: str = "", style: str = "",
@@ -312,12 +341,14 @@ async def make(user: str, kind: Kind, provider: Provider, prompt: str, title: st
         if not lines:
             raise ValueError("Write the lines and pick a voice for each.")
         spoken = client.text_to_dialogue.convert(inputs=lines, output_format=ELEVENLABS_FORMAT)
-        return [keep(user, kind, "elevenlabs", prompt or "\n".join(line.text for line in lines), title, await joined(spoken), "audio/mpeg")]
+        return [await asyncio.to_thread(
+            keep, user, kind, "elevenlabs", prompt or "\n".join(line.text for line in lines), title, await joined(spoken), "audio/mpeg"
+        )]
     if kind in ("stems", "isolated") or (kind in ("speech", "song") and source):
         if not source:
             raise ValueError("Pick what to work on.")
-        path, record = audio(user, source)
-        file = (record.title, path.read_bytes(), record.mime)
+        path, record = await asyncio.to_thread(audio, user, source)
+        file = (record.title, await asyncio.to_thread(path.read_bytes), record.mime)
         if kind == "stems":
             made, mime = client.music.separate_stems(file=file, output_format=ELEVENLABS_FORMAT), "application/zip"
         elif kind == "isolated":
@@ -328,7 +359,9 @@ async def make(user: str, kind: Kind, provider: Provider, prompt: str, title: st
             made, mime = client.speech_to_speech.convert(voice_id=voice, audio=file, output_format=ELEVENLABS_FORMAT), "audio/mpeg"
         else:
             made, mime = client.music.video_to_music(videos=[file], description=prompt or None, output_format=ELEVENLABS_FORMAT), "audio/mpeg"
-        return [keep(user, kind, "elevenlabs", prompt, title or record.title, await joined(made), mime, voice or None, source=source)]
+        return [await asyncio.to_thread(
+            keep, user, kind, "elevenlabs", prompt, title or record.title, await joined(made), mime, voice or None, source=source
+        )]
     return [await create(user, kind, provider, prompt, title, voice, style, seconds)]
 
 
@@ -340,7 +373,7 @@ async def create(user: str, kind: Kind, provider: Provider, prompt: str, title: 
         if not voice:
             raise ValueError("Pick a voice to speak in.")
         spoken, mime = await speech(provider, prompt, voice, style)
-        return keep(user, kind, provider, prompt, title, spoken, mime, voice)
+        return await asyncio.to_thread(keep, user, kind, provider, prompt, title, spoken, mime, voice)
     if kind == "voice" and provider == "gemini":
         made = await gemini().aio.voices.create(
             store=True,
@@ -348,30 +381,35 @@ async def create(user: str, kind: Kind, provider: Provider, prompt: str, title: 
         )
         if not made.id or made.sample_audio is None:
             raise RuntimeError("Gemini designed no voice.")
-        return keep(user, kind, provider, prompt, made.display_name or title, base64.b64decode(made.sample_audio.data), made.sample_audio.mime_type, made.id)
+        return await asyncio.to_thread(
+            keep, user, kind, provider, prompt, made.display_name or title,
+            base64.b64decode(made.sample_audio.data), made.sample_audio.mime_type, made.id,
+        )
     if kind == "voice":
         client = elevenlabs()
         design = await client.text_to_voice.design(voice_description=prompt, model_id=ELEVENLABS_VOICE_MODEL, auto_generate_text=True)
         preview = design.previews[0]
         name = title.strip() or prompt.strip()[:40]
         saved = await client.text_to_voice.create(voice_name=name, voice_description=prompt, generated_voice_id=preview.generated_voice_id)
-        return keep(user, kind, provider, prompt, name, base64.b64decode(preview.audio_base_64), preview.media_type, saved.voice_id)
+        return await asyncio.to_thread(
+            keep, user, kind, provider, prompt, name, base64.b64decode(preview.audio_base_64), preview.media_type, saved.voice_id
+        )
     if kind == "song" and provider == "gemini":
         return (await _google(user, kind, GOOGLE_MODELS["song"][0], prompt, title, (), "", {}))[0]
     if kind == "song":
         length = None if seconds is None else int(seconds * 1000)
         composed = elevenlabs().music.compose(prompt=prompt, music_length_ms=length, output_format=ELEVENLABS_FORMAT)
-        return keep(user, kind, provider, prompt, title, await joined(composed), "audio/mpeg")
+        return await asyncio.to_thread(keep, user, kind, provider, prompt, title, await joined(composed), "audio/mpeg")
     if kind == "sound":
         sound = elevenlabs().text_to_sound_effects.convert(text=prompt, duration_seconds=seconds, output_format=ELEVENLABS_FORMAT)
-        return keep(user, kind, "elevenlabs", prompt, title, await joined(sound), "audio/mpeg")
+        return await asyncio.to_thread(keep, user, kind, "elevenlabs", prompt, title, await joined(sound), "audio/mpeg")
     raise ValueError("Live music is made on the music stream, not here.")
 
 
 async def world(user: str, prompt: str, picture: str = "") -> dict[str, str]:
     """A Genie 4 world for the page to play: the interaction and its short-lived token (Google's genie-4-live-world
     skill: the key never reaches the browser). The page sends `world_setup` with [prompt] and [picture] itself."""
-    folder(user)
+    await asyncio.to_thread(folder, user)
     client = gemini()
     interaction = await client.aio.interactions.create(model=GENIE)
     try:
@@ -384,7 +422,7 @@ async def world(user: str, prompt: str, picture: str = "") -> dict[str, str]:
 
 async def voices(provider: Provider, user: str) -> list[Voice]:
     """The voices [provider] speaks in, the user's designed ones first."""
-    designed = {item.voice: item for item in library(user) if item.kind == "voice" and item.provider == provider and item.voice}
+    designed = {item.voice: item for item in await asyncio.to_thread(library, user) if item.kind == "voice" and item.provider == provider and item.voice}
     if provider == "elevenlabs":
         found = await elevenlabs().voices.search(page_size=100)
         listed = [
@@ -496,7 +534,7 @@ class VibeTools:
             settings["lines"] = lines
         items = await make(self.user, kind, provider, prompt, title, voice, style, seconds or None, model=model,
                            references=references or (), source=source, options=settings)
-        return self._report(items)
+        return await asyncio.to_thread(self._report, items)
 
     @tool
     async def vibe_voices(self, provider: Literal["gemini", "elevenlabs"] = "gemini") -> str:
@@ -510,4 +548,4 @@ class VibeTools:
     @tool
     async def vibe_library(self) -> str:
         """What the user has made in Vibe, newest first."""
-        return json.dumps([item.model_dump() for item in library(self.user)])
+        return json.dumps([item.model_dump() for item in await asyncio.to_thread(library, self.user)])

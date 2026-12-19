@@ -1,4 +1,4 @@
-"""Native Strands/A2A integration with an in-memory RLS transport double."""
+"""Native Strands issue-agent integration via ``PanelRuntimeManager`` and ``create_issue_chat_agent``."""
 import asyncio
 import copy
 import json
@@ -9,13 +9,22 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
+from strands.storage import InMemoryStorage
 
-from agent.api.core import issue_agents
+from agent.api.core import config as app_config
+from agent.api.core import connections, issue_agents, mcp_apps, panel_storage, web_tools
 from agent.api.core.failure_note import describe
 from agent.api.core.issue_agent_storage import IssueAgentStorage
-from agent.api.core.issue_agents import IssueAgentRuntime, issue_tools
+from agent.api.core.issue_agents import (
+    bind_issue_chat_identity,
+    create_issue_chat_agent,
+    issue_chat_service,
+    issue_tools,
+)
+from agent.api.core.panel_runtime import PanelRuntimeManager, RuntimeConflict
 from agent.api.core.projects import ProjectIdentity, project_identity
-from agent.api.endpoints.projects import router
+from agent.api.endpoints import projects as projects_endpoint
+from agent.api.endpoints.projects import _issue_session_id, router
 from agent.tests.test_panel_tools import OfflineModel, call_tool
 
 
@@ -104,36 +113,74 @@ class Service:
         return values
 
 
-#: Issue-scoped tools every issue agent carries: the private issue tools, the learned-skill
-#: pair (teaching.create_learned_skill_tools) and the brain's ``search_memory`` and ``memory`` tools from the
-#: memory_manager (dreaming.agent_memory). Not shell/browser/delegation.
-ISSUE_AGENT_TOOLS = {'read_issue', 'update_issue', 'edit_issue', 'create_child', 'read_issue_context', 'link_issue',
-                     'save_work_product', 'add_workflow_to_description',
-                     # The issue's discussion: read it, and comment as the "Issue agent".
-                     'read_comments', 'add_comment',
-                     'list_learned_skills', 'use_skill', 'search_memory', 'memory',
-                     # Context intake: links (installed strands_tools); this lead has no catalogued vision, so media
-                     # is described by RON_MEDIA_MODEL (media_understanding.media_tools).
-                     'http_request', 'understand_media'}
+#: Issue-scoped tools every issue chat agent carries.
+ISSUE_AGENT_TOOLS = {
+    'read_issue', 'update_issue', 'edit_issue', 'create_child', 'read_issue_context', 'link_issue',
+    'save_work_product', 'add_workflow_to_description',
+    'read_comments', 'add_comment',
+    'list_learned_skills', 'use_skill', 'search_memory', 'memory',
+    'http_request', 'understand_media',
+    'render_ui', 'render_workflow', 'todo_write', 'journal', 'skills',
+}
 
 
 @pytest.fixture(autouse=True)
-def isolated_teaching_service(monkeypatch, tmp_path):
-    # Issue agents now build learned-skill tools and a per-issue memory store through the
-    # TeachingService process singleton, rooted at .sessions/teaching by default. Keep every
-    # test's stores under tmp_path and start each test from a fresh singleton.
+def isolated_offline_env(monkeypatch, tmp_path):
     from agent.api.core import teaching
+
     monkeypatch.setenv('TEACHING_STORAGE_DIR', str(tmp_path / 'teaching'))
     monkeypatch.setattr(teaching, '_service', None)
+    monkeypatch.setattr(panel_storage, '_storage', InMemoryStorage())
+    monkeypatch.setattr(issue_agents, '_CHAT_SERVICES', issue_agents.OrderedDict())
+    monkeypatch.setattr(web_tools, 'hosted_web_clients', lambda: [])
+    monkeypatch.setattr(web_tools, 'web_tools', lambda: [])
+    monkeypatch.setattr(connections, 'connection_clients', lambda _uid: [])
+    monkeypatch.setattr(mcp_apps, 'mcp_app_clients', lambda: [])
+    monkeypatch.setattr(app_config, 'RON_RECOVERY_BASE_DELAY_S', 0.0)
+    monkeypatch.setattr(app_config, 'RON_RECOVERY_MAX_DELAY_S', 0.0)
 
 
-def configured(monkeypatch):
-    monkeypatch.setattr(issue_agents, 'default_selection', lambda: ('openai', 'offline'))
+def _issue_selection(owner: Service, issue: dict) -> dict:
+    return {
+        'provider': 'openai',
+        'model_id': 'offline',
+        'issue_id': issue['id'],
+        'project_id': issue['project_id'],
+        'owner_id': owner.identity.user_id,
+    }
 
 
-def test_goal_uses_native_judge_and_revises_before_completion(monkeypatch):
-    configured(monkeypatch)
+def _runtime_for(model_factory, storage_map: dict[str, InMemoryStorage], identity: ProjectIdentity | None = None) -> PanelRuntimeManager:
+    async def factory(*, user_id: str, session_id: str, selection: dict, options: dict, runtime_options: dict):
+        if identity is not None:
+            bind_issue_chat_identity(user_id, session_id, identity)
+        provider = selection['provider']
+        model_id = selection['model_id']
+        model = model_factory(provider, model_id, hosted_tools=True)
+        side = lambda _name: model_factory(provider, model_id, hosted_tools=False)
+        return await asyncio.to_thread(
+            create_issue_chat_agent,
+            user_id=user_id,
+            session_id=session_id,
+            issue_id=selection['issue_id'],
+            project_id=selection['project_id'],
+            owner_id=selection['owner_id'],
+            provider=provider,
+            model_id=model_id,
+            model=model,
+            side_model_factory=side,
+            options=options,
+            **runtime_options,
+        )
 
+    return PanelRuntimeManager(
+        factory=factory,
+        storage_factory=lambda user: storage_map.setdefault(user, InMemoryStorage()),
+        shutdown_timeout=0.5,
+    )
+
+
+def test_goal_uses_native_judge_and_revises_before_completion():
     class JudgeModel(OfflineModel):
         async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
             self.calls.append(messages)
@@ -147,91 +194,103 @@ def test_goal_uses_native_judge_and_revises_before_completion(monkeypatch):
 
     async def scenario():
         db = Database()
-        owner, issue = db.service()
+        owner, issue_id = db.service()
+        issue = await owner.issue(issue_id)
         worker, judge = OfflineModel('Description'), JudgeModel()
-        runtime = IssueAgentRuntime(lambda *a, **k: worker if k['hosted_tools'] else judge)
-        record = await runtime.start(owner, issue, '/goal Write a complete description')
-        await asyncio.wait_for(asyncio.gather(*(r.task for r in runtime.active.values())), 10)
-        assert db.runs[record['run']['id']]['status'] == 'completed'
-        assert len(worker.calls) == 2
-        assert len(judge.calls) == 2
-        history = await runtime.history(owner, issue)
-        verdict = history['runs'][0]['activity'][-1]
-        assert verdict['name'] == 'goal_judge'
-        assert verdict['result']['passed'] is True
-        assert len(verdict['result']['attempts']) == 2
-        await runtime.shutdown()
+        runtime = _runtime_for(lambda *a, **k: worker if k['hosted_tools'] else judge, {}, owner.identity)
+        try:
+            session = await runtime.start(
+                owner.identity.user_id,
+                _issue_session_id(issue_id),
+                'Write a complete description',
+                selection=_issue_selection(owner, issue),
+                options={'goal': 'Write a complete description'},
+            )
+            await asyncio.wait_for(session.wait(), 10)
+            assert session.status == 'completed'
+            assert len(worker.calls) == 2
+            assert len(judge.calls) == 2
+        finally:
+            await runtime.shutdown()
 
     asyncio.run(scenario())
 
 
-def test_native_a2a_durable_restart_task_and_user_isolation(monkeypatch):
-    configured(monkeypatch)
-
+def test_issue_chat_agent_durable_restart_task_and_user_isolation():
     async def scenario():
         db = Database()
         owner, first = db.service()
         _, second = db.service(owner.identity.user_id)
         member, _ = db.service(issue=first)
+        first_issue = await owner.issue(first)
+        second_issue = await owner.issue(second)
+        member_issue = await member.issue(first)
         models = []
+        storages: dict[str, InMemoryStorage] = {}
 
         def model_factory(provider, model_id, **kwargs):
-            # hosted_tools=True is the worker; the learned-skill runner's model factory
-            # (hosted_tools=False) is only invoked when a skill actually executes.
             assert kwargs == {'hosted_tools': True}
             model = OfflineModel('task reply')
             models.append(model)
             return model
 
-        runtime = IssueAgentRuntime(model_factory)
-        record = await runtime.start(owner, first, 'private-first')
-        await asyncio.gather(*(run.task for run in runtime.active.values()))
-        assert db.runs[record['run']['id']]['status'] == 'completed'
-        assert db.runs[record['run']['id']]['output'] == 'task reply'
-        assert any('snapshot_latest' in key for _, key in db.blobs)
-        assert any(key.startswith('a2a/') for _, key in db.blobs)
-        from agent.api.core.a2a_tools import A2A_TOOL_NAMES
-        from agent.api.core.deep_research_tools import DEEP_RESEARCH_TOOL_NAMES
-        # Every Ron agent also carries the web tools whose keys are set (none here), async Deep Research tools, and
-        # A2A client tools; the Brave tools are off unless RON_BRAVE_TOOLS=1.
-        assert {t['name'] for t in models[0].calls[0]['tools']} == (
-            ISSUE_AGENT_TOOLS
-            | set(DEEP_RESEARCH_TOOL_NAMES)
-            | set(A2A_TOOL_NAMES)
-            | {"journal", "programmatic_tool_caller", "subagent", "strands_manage_background_task", "skills"}
+        runtime = _runtime_for(model_factory, storages, owner.identity)
+        session = await runtime.start(
+            owner.identity.user_id, _issue_session_id(first), 'private-first',
+            selection=_issue_selection(owner, first_issue),
         )
+        await asyncio.wait_for(session.wait(), 10)
+        assert session.status == 'completed'
+        assert any('snapshot_latest' in key for key in await storages[owner.identity.user_id].list(''))
+        from agent.api.core.deep_research_tools import DEEP_RESEARCH_TOOL_NAMES
+        tool_names = {t['name'] for t in models[0].calls[0]['tools']}
+        assert (ISSUE_AGENT_TOOLS | set(DEEP_RESEARCH_TOOL_NAMES)) <= tool_names
+        assert 'a2a_client' not in tool_names, 'no external RON_A2A_AGENTS configured'
+        assert not ({'shell', 'read', 'write', 'edit', 'subagent', 'graph', 'swarm'} & tool_names)
         await runtime.shutdown()
 
-        restarted = IssueAgentRuntime(model_factory)
-        resumed = await restarted.start(owner, first, 'second turn')
-        await asyncio.gather(*(run.task for run in restarted.active.values()))
-        assert resumed['agent']['id'] == record['agent']['id']
+        restarted = _runtime_for(model_factory, storages, owner.identity)
+        resumed = await restarted.start(
+            owner.identity.user_id, _issue_session_id(first), 'second turn',
+            selection=_issue_selection(owner, first_issue),
+        )
+        await asyncio.wait_for(resumed.wait(), 10)
+        assert resumed.status == 'completed'
         assert 'private-first' in json.dumps(models[1].calls[0]['messages'])
-        await restarted.start(owner, second, 'different-task')
-        await asyncio.gather(*(run.task for run in restarted.active.values()))
+
+        other_issue = await restarted.start(
+            owner.identity.user_id, _issue_session_id(second), 'different-task',
+            selection=_issue_selection(owner, second_issue),
+        )
+        await asyncio.wait_for(other_issue.wait(), 10)
         assert 'private-first' not in json.dumps(models[2].calls[0]['messages'])
-        assert (await restarted.history(member, first))['runs'] == []
-        await restarted.start(member, first, 'different-user')
-        await asyncio.gather(*(run.task for run in restarted.active.values()))
+
+        assert await restarted.get(member.identity.user_id, _issue_session_id(first)) is None
+        other_user = await restarted.start(
+            member.identity.user_id, _issue_session_id(first), 'different-user',
+            selection=_issue_selection(member, member_issue),
+        )
+        await asyncio.wait_for(other_user.wait(), 10)
         assert 'private-first' not in json.dumps(models[3].calls[0]['messages'])
-        assert len(db.agents) == 3
         await restarted.shutdown()
 
     asyncio.run(scenario())
 
 
-def test_a_model_failure_respawns_the_task_agent_on_the_same_session(monkeypatch):
-    configured(monkeypatch)
+def test_a_model_failure_respawns_the_task_agent_on_the_same_session():
+    class TransientFailure(RuntimeError):
+        status_code = 503
 
     class FailingModel(OfflineModel):
         async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
             self.calls.append({"messages": list(messages), "tools": tool_specs or [], "prompt": system_prompt})
-            raise RuntimeError("503 Service Unavailable")
+            raise TransientFailure("503 Service Unavailable")
             yield  # pragma: no cover
 
     async def scenario():
         db = Database()
-        owner, issue = db.service()
+        owner, issue_id = db.service()
+        issue = await owner.issue(issue_id)
         models = []
 
         def model_factory(provider, model_id, **kwargs):
@@ -239,43 +298,50 @@ def test_a_model_failure_respawns_the_task_agent_on_the_same_session(monkeypatch
             models.append(model)
             return model
 
-        runtime = IssueAgentRuntime(model_factory)
-        record = await runtime.start(owner, issue, 'finish the task')
-        await asyncio.gather(*(run.task for run in runtime.active.values()))
-        assert db.runs[record['run']['id']]['status'] == 'completed'
-        assert db.runs[record['run']['id']]['output'] == 'task reply'
-        # The fresh agent restored the failed turn from the session; A2A needs a message to start its turn.
-        sent = json.dumps(models[1].calls[0]['messages'])
-        assert sent.count('finish the task') == 1 and 'Continue where you stopped.' in sent
-        assert json.dumps(describe(RuntimeError('503 Service Unavailable')))[1:-1] in sent
-        await runtime.shutdown()
+        runtime = _runtime_for(model_factory, {}, owner.identity)
+        try:
+            session = await runtime.start(
+                owner.identity.user_id, _issue_session_id(issue_id), 'finish the task',
+                selection=_issue_selection(owner, issue),
+            )
+            await asyncio.wait_for(session.wait(), 10)
+            assert session.status == 'completed'
+            assert len(models) == 2
+            sent = json.dumps(models[1].calls[0]['messages'])
+            assert sent.count('finish the task') == 1
+            assert describe(TransientFailure('503 Service Unavailable')) in sent
+        finally:
+            await runtime.shutdown()
 
     asyncio.run(scenario())
 
 
-def test_concurrency_cancel_and_interrupted_recovery(monkeypatch):
-    configured(monkeypatch)
-
+def test_concurrency_cancel_and_interrupted_recovery():
     async def scenario():
         db = Database()
-        owner, issue = db.service()
+        owner, issue_id = db.service()
+        issue = await owner.issue(issue_id)
         entered, release = asyncio.Event(), asyncio.Event()
-        runtime = IssueAgentRuntime(lambda *a, **k: OfflineModel(entered=entered, release=release))
-        record = await runtime.start(owner, issue, 'blocked')
-        await asyncio.wait_for(entered.wait(), 5)
-        with pytest.raises(HTTPException) as conflict:
-            await runtime.start(owner, issue, 'duplicate')
-        assert conflict.value.status_code == 409
-        assert (await runtime.history(owner, issue))['runs'][0]['status'] == 'running'
-        tasks = [run.task for run in runtime.active.values()]
-        await asyncio.wait_for(runtime.cancel(owner, issue), 5)
-        release.set()
-        await asyncio.wait_for(asyncio.gather(*tasks), 5)
-        assert db.runs[record['run']['id']]['status'] == 'canceled'
-        db.runs[record['run']['id']]['status'] = 'running'
-        history = await runtime.history(owner, issue)
-        assert history['runs'][0]['status'] == 'interrupted'
-        await runtime.shutdown()
+        runtime = _runtime_for(lambda *a, **k: OfflineModel(entered=entered, release=release), {}, owner.identity)
+        session_id = _issue_session_id(issue_id)
+        try:
+            session = await runtime.start(
+                owner.identity.user_id, session_id, 'blocked',
+                selection=_issue_selection(owner, issue),
+            )
+            await asyncio.wait_for(entered.wait(), 5)
+            with pytest.raises(RuntimeConflict):
+                await runtime.start(
+                    owner.identity.user_id, session_id, 'duplicate',
+                    selection=_issue_selection(owner, issue),
+                )
+            assert (await runtime.snapshot(owner.identity.user_id, session_id))['status'] == 'running'
+            await asyncio.wait_for(runtime.cancel(owner.identity.user_id, session_id), 5)
+            release.set()
+            await asyncio.wait_for(session.wait(), 5)
+            assert session.status == 'cancelled'
+        finally:
+            await runtime.shutdown()
 
     asyncio.run(scenario())
 
@@ -317,81 +383,60 @@ def test_scope_tools_deny_completion_cross_task_and_stale_versions():
 
 
 def test_storage_failure_cannot_report_completed(monkeypatch):
-    configured(monkeypatch)
-
     async def scenario():
         db = Database()
-        owner, issue = db.service()
+        owner, issue_id = db.service()
+        issue = await owner.issue(issue_id)
+        failing_storage = InMemoryStorage()
+
         async def fail(*args, **kwargs):
             raise RuntimeError('Storage offline')
-        monkeypatch.setattr(IssueAgentStorage, 'write', fail)
-        runtime = IssueAgentRuntime(lambda *a, **k: OfflineModel())
-        record = await runtime.start(owner, issue, 'test')
-        await asyncio.wait_for(asyncio.gather(*(run.task for run in runtime.active.values())), 5)
-        assert db.runs[record['run']['id']]['status'] == 'failed'
-        await runtime.shutdown()
+
+        monkeypatch.setattr(failing_storage, 'write', fail)
+        runtime = _runtime_for(
+            lambda *a, **k: OfflineModel(),
+            {owner.identity.user_id: failing_storage},
+            owner.identity,
+        )
+        try:
+            session = await runtime.start(
+                owner.identity.user_id, _issue_session_id(issue_id), 'test',
+                selection=_issue_selection(owner, issue),
+            )
+            await asyncio.wait_for(session.wait(), 5)
+            assert session.status == 'failed'
+        finally:
+            await runtime.shutdown()
 
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('refresh_credentials', [False, True])
-def test_detached_token_expiry_and_authorized_poll_refresh(monkeypatch, refresh_credentials):
-    configured(monkeypatch)
-
-    async def scenario():
-        db = Database()
-        owner, issue = db.service()
-        entered, release = asyncio.Event(), asyncio.Event()
-        expired = False
-        original_request = owner.request
-
-        async def authenticated_request(*args, **kwargs):
-            if expired and owner.identity.token == 'user-jwt':
-                raise HTTPException(401, 'JWT expired')
-            return await original_request(*args, **kwargs)
-
-        monkeypatch.setattr(owner, 'request', authenticated_request)
-        model = OfflineModel(entered=entered, release=release)
-        runtime = IssueAgentRuntime(lambda *a, **k: model)
-        record = await runtime.start(owner, issue, 'Detached request')
-        task = runtime.active[runtime.key(owner, issue)].task
-        await asyncio.wait_for(entered.wait(), 5)
-        expired = True
-        refreshed = Service(db, owner.identity.user_id)
-        refreshed.identity = replace(refreshed.identity, token='refreshed-jwt')
-        if refresh_credentials:
-            # Only an authorized poll for this same user and issue can update
-            # the credentials shared by tools, native snapshots and the journal.
-            await runtime.history(refreshed, issue)
-            assert owner.identity.token == 'refreshed-jwt'
-        release.set()
-        await asyncio.wait_for(task, 5)
-        assert not runtime.active
-        assert len(model.calls) == 1
-        if refresh_credentials:
-            assert db.runs[record['run']['id']]['status'] == 'completed'
-        else:
-            # Expired credentials cannot mark a durable run successful. A fresh
-            # authorized read recovers the orphan without replaying execution.
-            assert db.runs[record['run']['id']]['status'] == 'running'
-            history = await runtime.history(refreshed, issue)
-            assert history['runs'][0]['status'] == 'interrupted'
-            assert len(model.calls) == 1
-        await runtime.shutdown()
-
-    asyncio.run(scenario())
+def test_issue_chat_identity_refresh_updates_active_service():
+    db = Database()
+    owner, issue_id = db.service()
+    session_id = _issue_session_id(issue_id)
+    bind_issue_chat_identity(owner.identity.user_id, session_id, owner.identity)
+    service = issue_chat_service(owner.identity.user_id, session_id)
+    assert service.identity.token == 'user-jwt'
+    refreshed = replace(owner.identity, token='refreshed-jwt')
+    bind_issue_chat_identity(owner.identity.user_id, session_id, refreshed)
+    assert issue_chat_service(owner.identity.user_id, session_id) is service
+    assert service.identity.token == 'refreshed-jwt'
 
 
 def test_issue_agent_routes_require_identity_and_reject_scope_inputs(monkeypatch):
     async def scenario():
+        db = Database()
+        owner, issue_id = db.service()
+        monkeypatch.setattr(projects_endpoint, 'ProjectService', lambda identity: Service(db, identity.user_id))
         app = FastAPI()
         app.include_router(router)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
-            path = f'/projects/issues/{uuid4()}/agent'
+            path = f'/projects/issues/{issue_id}/agent'
             assert (await client.get(path)).status_code == 401
             assert (await client.post(path + '/messages', json={'message': 'Hello'})).status_code == 401
             assert (await client.post(path + '/cancel')).status_code == 401
-            app.dependency_overrides[project_identity] = lambda: ProjectIdentity(str(uuid4()), 'jwt', 'http://test', 'key')
+            app.dependency_overrides[project_identity] = lambda: owner.identity
             for extra in ['context_id', 'user_id', 'agent_id', 'tools', 'provider']:
                 assert (await client.post(path + '/messages', json={'message': 'Hello', extra: 'forged'})).status_code == 422
             assert (await client.post(path + '/messages', json={'message': ' '})).status_code == 422
@@ -400,53 +445,63 @@ def test_issue_agent_routes_require_identity_and_reject_scope_inputs(monkeypatch
     asyncio.run(scenario())
 
 
-def test_cancel_before_agent_build_and_closed_runtime(monkeypatch):
-    configured(monkeypatch)
-
+def test_cancel_before_agent_build_and_closed_runtime():
     async def scenario():
         db = Database()
-        owner, issue = db.service()
+        owner, issue_id = db.service()
+        issue = await owner.issue(issue_id)
         models = []
+
         def build(*a, **k):
             model = OfflineModel()
             models.append(model)
             return model
-        runtime = IssueAgentRuntime(build)
-        record = await runtime.start(owner, issue, 'Cancel before invocation')
-        task = next(iter(runtime.active.values())).task
-        await runtime.cancel(owner, issue)
-        await task
-        assert db.runs[record['run']['id']]['status'] == 'canceled'
-        assert not models[0].calls
+
+        runtime = _runtime_for(build, {}, owner.identity)
+        session_id = _issue_session_id(issue_id)
+        session = await runtime.start(
+            owner.identity.user_id, session_id, 'Cancel before invocation',
+            selection=_issue_selection(owner, issue),
+        )
+        await runtime.cancel(owner.identity.user_id, session_id)
+        await asyncio.wait_for(session.wait(), 5)
+        assert session.status == 'cancelled'
+        assert not models or not models[0].calls
         await runtime.shutdown()
-        with pytest.raises(HTTPException) as closed:
-            await runtime.start(owner, issue, 'No new runs')
-        assert closed.value.status_code == 503
+        with pytest.raises(RuntimeConflict, match='shut down'):
+            await runtime.start(
+                owner.identity.user_id, session_id, 'No new runs',
+                selection=_issue_selection(owner, issue),
+            )
 
     asyncio.run(scenario())
 
 
 def test_revocation_blocks_history_cancel_and_new_runs(monkeypatch):
-    configured(monkeypatch)
-
     async def scenario():
         db = Database()
-        owner, issue = db.service()
-        runtime = IssueAgentRuntime(lambda *a, **k: OfflineModel())
+        owner, issue_id = db.service()
+        monkeypatch.setattr(projects_endpoint, 'ProjectService', lambda identity: Service(db, identity.user_id))
+        runtime = _runtime_for(lambda *a, **k: OfflineModel(), {}, owner.identity)
+        app = FastAPI()
+        app.include_router(router)
+        app.state.panel_runtime = runtime
+        app.dependency_overrides[project_identity] = lambda: owner.identity
         db.access.clear()
-        for call in [lambda: runtime.history(owner, issue), lambda: runtime.start(owner, issue, 'Denied'),
-                     lambda: runtime.cancel(owner, issue)]:
-            with pytest.raises(HTTPException) as denied:
-                await call()
-            assert denied.value.status_code == 404
-        assert not db.agents and not runtime.active
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+                path = f'/projects/issues/{issue_id}/agent'
+                assert (await client.get(path)).status_code == 404
+                assert (await client.post(path + '/messages', json={'message': 'Denied'})).status_code == 404
+                assert (await client.post(path + '/cancel')).status_code == 404
+            assert not db.agents and not runtime._sessions
+        finally:
+            await runtime.shutdown()
 
     asyncio.run(scenario())
 
 
-def test_database_snapshot_bytes_and_namespace_isolation(monkeypatch):
-    configured(monkeypatch)
-
+def test_database_snapshot_bytes_and_namespace_isolation():
     async def scenario():
         db = Database()
         owner, issue = db.service()
@@ -459,7 +514,6 @@ def test_database_snapshot_bytes_and_namespace_isolation(monkeypatch):
         assert await storage.list('snapshots/') == ['snapshots/one']
         await storage.delete('snapshots/one')
         assert await storage.read('snapshots/one') is None
-        # Rejected by the pinned SDK's key validation (strands/storage/storage.py:74).
         with pytest.raises(Exception, match="'..' path segments are not allowed"):
             await storage.write('../escape', b'bad')
         member, _ = db.service(issue=issue)

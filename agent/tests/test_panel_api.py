@@ -42,7 +42,7 @@ class OfflineModel(Model):
         if self.release:
             await self.release.wait()
         if self.fail:
-            self.fail = False  # one failed call; a fresh agent takes over
+            self.fail = False  # deterministic non-transient failure (fails fast without respawn)
             raise RuntimeError("offline model failed")
         use_tool = self.tool_name and not any("toolResult" in b for m in messages for b in m["content"])
         yield {"messageStart": {"role": "assistant"}}
@@ -111,8 +111,9 @@ def test_article_reaches_native_model_and_restored_history(monkeypatch, destinat
                 if destination != 'panel':
                     assert f'You are {destination.title()} Agent.' in builds[0]['system_prompt']
                 context_tools = {tool.tool_name for tool in builds[0]['extra_tools']}
-                assert context_tools == ({'update_interest_graph', 'recommend_agent', 'recommend_project', 'draft_reply',
-                                          'schedule_agent', *WORKSPACE_TOOLS} if destination == 'context' else
+                assert context_tools == ({'update_interest_graph', 'recommend_agent', 'recommend_project', 'recommend_app',
+                                          'draft_reply', 'schedule_agent', 'register_application', 'build_software',
+                                          'review_automation', *WORKSPACE_TOOLS} if destination == 'context' else
                                          WORKSPACE_TOOLS if destination == 'panel' else set())
                 # Oubli's panel chat and Context Agent are told about their document and project tools.
                 from agent.api.core.workspace_tools import workspace_prompt
@@ -322,10 +323,11 @@ def test_overflow_before_headers_and_native_failure_status(monkeypatch):
             assert (await client.get("/sessions/overflow/events?after=99999")).status_code == 422
         async with offline_api(monkeypatch, model=OfflineModel(fail=True)) as (client, *_):
             result = events(await client.post("/chat", json={"session_id": "failed", "message": "go", "provider": "openai"}))
-            assert result[-1]["status"] == "completed"
-            assert not [event for event in result if event["type"] == "error"]
+            assert result[-1]["status"] == "error"
+            error_events = [event for event in result if event["type"] == "error"]
+            assert len(error_events) == 1 and error_events[0]["error"]["message"] == "offline model failed"
             snap = (await client.get("/sessions/failed")).json()
-            assert snap["status"] == "completed" and snap["error"] is None
+            assert snap["status"] == "error" and snap["error"]["message"] == "offline model failed"
             assert not snap["recovery_required"]
     asyncio.run(scenario())
 

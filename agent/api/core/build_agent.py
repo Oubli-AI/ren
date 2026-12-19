@@ -95,7 +95,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
     from strands.vended_plugins.context_offloader import ContextOffloader
     from strands.vended_plugins.goal import GoalLoop, JudgeConfig
     from strands.vended_plugins.todos import Todos
-    from strands_harness import build_system_prompt, create_harness
+    from strands_harness import create_harness
 
     from agent.api.core.web_tools import hosted_web_clients, web_tools
     from agent.api.endpoints.library import library_tools
@@ -180,11 +180,12 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
         **context_kwargs,
         **agent_kwargs,
     )
+    from agent.api.core.connections import ConnectionApprovalHook
+
     for hook in (ThreadProjection(user_id=user_id, session_id=session_id, destination=destination, agent="chat",
                                   browser=browser),
+                 ConnectionApprovalHook(),
                  *hooks):
         agent.hooks.add_hook(hook)
-    # SnapshotSessionManager restores the thread's saved prompt on construction (Agent.load_snapshot); this agent keeps its own.
-    agent.system_prompt = build_system_prompt(instructions)
     logger.info("user=<%s>, session=<%s>, model=<%s> | build agent built", user_id, session_id, type(model).__name__)
     return agent

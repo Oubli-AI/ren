@@ -152,7 +152,7 @@ async def download_public(url: str) -> tuple[bytes, str]:
 async def download_attachment(identity: Any, path: str) -> tuple[bytes, str]:
     """An ``issue-attachments`` object, read as the caller (Storage RLS: members of the issue's project)."""
     if identity is None or getattr(identity, "guest", False):
-        raise PermissionError("Issue files need a signed-in Oubli account.")
+        raise PermissionError("Issue files need a signed-in Ren account.")
     if not _PATH.fullmatch(path):
         raise ValueError("Not an issue attachment path (<project_id>/<issue_id>/<file>)")
     from agent.api.core.provider_clients import shared_http_client
@@ -178,7 +178,7 @@ def is_youtube(url: str) -> bool:
 def _binary(name: str) -> str:
     path = shutil.which(name)
     if not path:
-        raise RuntimeError(f"{name} is not installed on the Oubli API host; it is needed to read this media.")
+        raise RuntimeError(f"{name} is not installed on the Ren API host; it is needed to read this media.")
     return path
 
 
@@ -353,8 +353,14 @@ def build_media_model() -> Any:
     return build_model(provider, model_id, hosted_tools=False)  # type: ignore[arg-type]
 
 
-async def describe_media(media: Media, question: str = "") -> str:
-    """The media model's description of ``media``: a native Strands Agent call with native image blocks."""
+async def describe_images(
+    images: list[tuple[bytes, str]],
+    *,
+    prompt: str,
+    system_prompt: str = DESCRIBER_PROMPT,
+    context_text: str = "",
+) -> str:
+    """Describe normalized ``(image_bytes, format)`` tuples via ``RON_MEDIA_MODEL``."""
     from strands import Agent
 
     from agent.api.core.clock import pacific_clock
@@ -364,15 +370,36 @@ async def describe_media(media: Media, question: str = "") -> str:
     capability = await load_capability(provider, model_id)
     if not capability.image:
         raise RuntimeError(f"RON_MEDIA_MODEL={MEDIA_MODEL} does not accept images ({capability.source}).")
-    agent = Agent(model=build_media_model(), system_prompt=DESCRIBER_PROMPT, tools=[], callback_handler=None,
-                  plugins=[pacific_clock()], load_tools_from_directory=False, name="Oubli media reader")
-    labels = "; ".join(f"image {number}: {label}" for number, (label, _, _) in enumerate(media.images, 1))
-    prompt = [{"text": f"Media from {media.source} ({media.media_type}). {' '.join(media.notes)} Images in order: {labels}."},
-              *media.image_blocks(), {"text": question or DEFAULT_QUESTION}]
-    text = str(await agent.invoke_async(prompt)).strip()
+    model = await asyncio.to_thread(build_media_model)
+    agent = Agent(
+        model=model,
+        system_prompt=system_prompt,
+        tools=[],
+        callback_handler=None,
+        plugins=[pacific_clock()],
+        load_tools_from_directory=False,
+        name="Ren media reader",
+    )
+    content: list[dict[str, Any]] = []
+    if context_text:
+        content.append({"text": context_text})
+    content.extend({"image": {"format": fmt, "source": {"bytes": data}}} for data, fmt in images)
+    content.append({"text": prompt})
+    text = str(await agent.invoke_async(content)).strip()
     if not text:
         raise RuntimeError(f"{MEDIA_MODEL} returned no description")
     return text
+
+
+async def describe_media(media: Media, question: str = "") -> str:
+    """The media model's description of ``media``: a native Strands Agent call with native image blocks."""
+    labels = "; ".join(f"image {number}: {label}" for number, (label, _, _) in enumerate(media.images, 1))
+    context_text = f"Media from {media.source} ({media.media_type}). {' '.join(media.notes)} Images in order: {labels}."
+    return await describe_images(
+        [(data, fmt) for _, data, fmt in media.images],
+        prompt=question or DEFAULT_QUESTION,
+        context_text=context_text,
+    )
 
 
 def _understand_media_tool(identity: Callable[[], Any]) -> AgentTool:
@@ -487,6 +514,6 @@ def markdown_to_html(markdown: str) -> str:
     return with_grid_blocks(MarkdownIt("commonmark", {"html": False}).enable("table").render(markdown or ""))
 
 
-__all__ = ["CONTEXT_READING", "EMBED_TABS_MARKDOWN", "MEDIA_MODEL", "Media", "build_media_model", "describe_media", "download_attachment",
+__all__ = ["CONTEXT_READING", "EMBED_TABS_MARKDOWN", "MEDIA_MODEL", "Media", "build_media_model", "describe_images", "describe_media", "download_attachment",
            "download_public", "html_to_markdown", "is_youtube", "load_media", "markdown_to_html", "media_model",
            "media_tools", "normalize_image", "sample_frames", "with_current_pages", "youtube_preview"]

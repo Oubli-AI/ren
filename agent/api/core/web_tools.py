@@ -1,4 +1,5 @@
-"""Web search and reading tools for every Oubli agent, Brave's own MCP server among them (``config.brave_tools_enabled``).
+"""Web search and reading tools for every Ren agent, including direct Brave Search and Answers REST tools
+(``config.brave_tools_enabled``).
 
 Exa uses Strands Harness's native ``exa_web_search`` tool plus Exa's hosted MCP server (``https://mcp.exa.ai/mcp``),
 and Bright Data uses its hosted MCP server (``https://mcp.brightdata.com/mcp``), each via Strands' native
@@ -7,17 +8,16 @@ and Bright Data uses its hosted MCP server (``https://mcp.brightdata.com/mcp``),
 bearer) is a Strands ``MCPClient`` each agent owns, its tools prefixed ``apify_`` (``apify_search-actors``,
 ``apify_call-actor``, one tool per Actor in the URL). Firecrawl's hosted MCP server
 (https://mcp.firecrawl.dev/v2/mcp-oauth) signs in with OAuth: FastMCP's ``OAuth`` is the client's ``auth_provider``, its
-tokens kept on disk, and its tools are prefixed ``firecrawl_``. Each provider joins only where its key (for Firecrawl,
-``RON_FIRECRAWL_MCP=1`` and a sign-in) is set.
+tokens kept on disk, and its tools are prefixed ``firecrawl_``. Brave's 7 tools call Brave's REST API directly through
+the shared ``BraveClient`` / ``BraveAnswersClient`` singletons. Each provider joins only where its key (for Firecrawl,
+``RON_FIRECRAWL_MCP=1`` and a sign-in; for Brave, ``RON_BRAVE_TOOLS=1``) is set.
 """
 
 from __future__ import annotations
 
 import asyncio
-import threading
-from typing import Any
-
 from collections.abc import Callable
+from typing import Any, Literal
 
 from strands import tool
 from strands.tools.mcp import MCPClient, MCPServerConfig
@@ -25,7 +25,13 @@ from strands.tools.mcp.mcp_tasks import DEFAULT_TASK_CONFIG
 from strands.types.tools import AgentTool
 
 from agent.api.core import config as app_config
-from agent.api.core.brave_search import FeedLocation
+from agent.api.core.brave_answers_tool import answers_client
+from agent.api.core.brave_search import (
+    MAX_POI_IDS,
+    BraveSearchError,
+    FeedLocation,
+    brave_search_client,
+)
 from agent.api.core.web_search import WebSearchError, apify_places
 
 #: The inline web tools' names and hosted MCP prefixes.
@@ -34,6 +40,16 @@ EXA_PREFIX = "exa"
 BRIGHT_DATA_PREFIX = "brightdata"
 APIFY_TOOL_NAMES: tuple[str, ...] = ("places_search",)
 APIFY_PREFIX = "apify"
+BRAVE_SEARCH_TOOL_NAMES: tuple[str, ...] = (
+    "brave_web_search",
+    "brave_local_search",
+    "brave_news_search",
+    "brave_video_search",
+    "brave_image_search",
+    "brave_llm_context",
+)
+BRAVE_ANSWERS_TOOL_NAMES: tuple[str, ...] = ("brave_answers",)
+BRAVE_TOOL_NAMES: tuple[str, ...] = (*BRAVE_SEARCH_TOOL_NAMES, *BRAVE_ANSWERS_TOOL_NAMES)
 
 #: The Apify tools every agent carries: Apify's own Actor workflow (``call-actor``'s description: search-actors to find
 #: an Actor, fetch-actor-details for its input schema, call-actor to run it, get-actor-run and get-dataset-items for
@@ -56,24 +72,276 @@ storage, tasks, schedules, builds, versions, the Apify API) load once with tool_
 
 FIRECRAWL_PREFIX = "firecrawl"
 
-#: Brave's own MCP server (github.com/brave/brave-search-mcp-server), run over stdio as its README shows.
-BRAVE_MCP_SERVER = "@brave/brave-search-mcp-server@2.2.0"
-
 
 def is_web_tool(name: str) -> bool:
     """True for a tool ``web_tools()`` or ``hosted_web_clients()`` gives."""
     return (
-        name in EXA_TOOL_NAMES or name in APIFY_TOOL_NAMES
+        name in EXA_TOOL_NAMES
+        or name in APIFY_TOOL_NAMES
+        or name in BRAVE_TOOL_NAMES
         or name.startswith((f"{EXA_PREFIX}_", f"{BRIGHT_DATA_PREFIX}_", f"{APIFY_PREFIX}_", f"{FIRECRAWL_PREFIX}_"))
     )
 
 
 def configured_vended_names() -> tuple[str, ...]:
     """The names of the inline web tools whose keys are set."""
+    brave_on = app_config.brave_tools_enabled()
     return (
         *(EXA_TOOL_NAMES if app_config.EXA_API_KEY else ()),
         *(APIFY_TOOL_NAMES if app_config.APIFY_TOKEN else ()),
+        *(BRAVE_SEARCH_TOOL_NAMES if brave_on and app_config.BRAVE_SEARCH_API_KEY else ()),
+        *(BRAVE_ANSWERS_TOOL_NAMES if brave_on and app_config.BRAVE_ANSWERS_API_KEY else ()),
     )
+
+
+def _brave_error(tool_name: str, error: BraveSearchError) -> dict[str, Any]:
+    return {"status": "error", "content": [{"text": f"{tool_name} {error.code}: {error}"}]}
+
+
+@tool
+async def brave_web_search(
+    query: str,
+    count: int = 10,
+    offset: int = 0,
+    freshness: Literal["", "pd", "pw", "pm", "py"] = "",
+    country: str = "US",
+    safesearch: Literal["off", "moderate", "strict"] = "moderate",
+    extra_snippets: bool = True,
+) -> dict[str, Any]:
+    """Search the web and discussions using Brave Search REST API.
+
+    Args:
+        query: Search query string.
+        count: Number of results to return (1-20, default 10).
+        offset: Zero-based pagination offset (0-9, default 0).
+        freshness: Optional time filter: "" (any time), "pd" (past day), "pw" (week), "pm" (month), "py" (year).
+        country: Two-letter country code (default "US").
+        safesearch: Safe search level: "off", "moderate", or "strict".
+        extra_snippets: Include additional page excerpt snippets when available.
+    """
+    try:
+        items = await brave_search_client().web(
+            query,
+            count=max(1, min(count, 20)),
+            offset=max(0, min(offset, 9)),
+            freshness=freshness or None,
+            country=country,
+            safesearch=safesearch,
+            extra_snippets=extra_snippets,
+        )
+    except BraveSearchError as error:
+        return _brave_error("brave_web_search", error)
+    return {"query": query, "results": [item.model_dump(exclude_none=True) for item in items]}
+
+
+@tool
+async def brave_local_search(
+    query: str,
+    location: str = "",
+    latitude: float | None = None,
+    longitude: float | None = None,
+    radius_km: float = 5.0,
+    count: int = 10,
+    enrich_details: bool = True,
+) -> dict[str, Any]:
+    """Search local businesses and points of interest with Brave Local Search, falling back to web search if none match.
+
+    Args:
+        query: Local search query (e.g. "coffee shops", "hardware store").
+        location: Optional city or address string (e.g. "Austin, TX").
+        latitude: Optional latitude to search around (with longitude).
+        longitude: Optional longitude to search around (with latitude).
+        radius_km: Search radius in kilometres (default 5.0).
+        count: Number of results to return (1-20, default 10).
+        enrich_details: Fetch POI details and AI descriptions for matched place IDs.
+    """
+    loc = location.strip() or None
+    clamped = max(1, min(count, 20))
+    client = brave_search_client()
+    try:
+        places = await client.places(
+            query,
+            latitude=latitude,
+            longitude=longitude,
+            location=loc,
+            count=clamped,
+            radius=radius_km * 1000.0 if radius_km > 0 else None,
+        )
+        if not places:
+            fallback_query = f"{query} {loc}" if loc else query
+            fallback = await client.web(fallback_query, count=clamped, extra_snippets=True)
+            return {
+                "query": query,
+                "source": "web_fallback",
+                "results": [item.model_dump(exclude_none=True) for item in fallback],
+            }
+        if enrich_details:
+            ids = [
+                str(pid)
+                for item in places
+                if (pid := ((item.place or {}).get("place_id") or item.id.removeprefix("place:")))
+            ][:MAX_POI_IDS]
+            if ids:
+                details = await client.poi_details(ids)
+                if details:
+                    return {"query": query, "source": "local", "results": details}
+        return {
+            "query": query,
+            "source": "local",
+            "results": [item.model_dump(exclude_none=True) for item in places],
+        }
+    except BraveSearchError as error:
+        return _brave_error("brave_local_search", error)
+
+
+@tool
+async def brave_news_search(
+    query: str,
+    count: int = 10,
+    freshness: Literal["", "pd", "pw", "pm", "py"] = "",
+    country: str = "US",
+    safesearch: Literal["off", "moderate", "strict"] = "moderate",
+) -> dict[str, Any]:
+    """Search recent news articles using Brave News Search REST API.
+
+    Args:
+        query: News search query.
+        count: Number of articles to return (1-50, default 10).
+        freshness: Optional time filter: "" (any time), "pd" (past day), "pw" (week), "pm" (month), "py" (year).
+        country: Two-letter country code (default "US").
+        safesearch: Safe search level: "off", "moderate", or "strict".
+    """
+    try:
+        items = await brave_search_client().news(
+            query,
+            count=max(1, min(count, 50)),
+            freshness=freshness or None,
+            country=country,
+            safesearch=safesearch,
+        )
+    except BraveSearchError as error:
+        return _brave_error("brave_news_search", error)
+    return {"query": query, "results": [item.model_dump(exclude_none=True) for item in items]}
+
+
+@tool
+async def brave_video_search(
+    query: str,
+    count: int = 10,
+    freshness: Literal["", "pd", "pw", "pm", "py"] = "",
+    country: str = "US",
+    safesearch: Literal["off", "moderate", "strict"] = "moderate",
+) -> dict[str, Any]:
+    """Search videos using Brave Video Search REST API.
+
+    Args:
+        query: Video search query.
+        count: Number of videos to return (1-50, default 10).
+        freshness: Optional time filter: "" (any time), "pd" (past day), "pw" (week), "pm" (month), "py" (year).
+        country: Two-letter country code (default "US").
+        safesearch: Safe search level: "off", "moderate", or "strict".
+    """
+    try:
+        items = await brave_search_client().videos(
+            query,
+            count=max(1, min(count, 50)),
+            freshness=freshness or None,
+            country=country,
+            safesearch=safesearch,
+        )
+    except BraveSearchError as error:
+        return _brave_error("brave_video_search", error)
+    return {"query": query, "results": [item.model_dump(exclude_none=True) for item in items]}
+
+
+@tool
+async def brave_image_search(
+    query: str,
+    count: int = 10,
+    country: str = "US",
+    safesearch: Literal["off", "moderate", "strict"] = "strict",
+) -> dict[str, Any]:
+    """Search images using Brave Image Search REST API.
+
+    Args:
+        query: Image search query.
+        count: Number of images to return (1-50, default 10).
+        country: Two-letter country code (default "US").
+        safesearch: Safe search level: "off", "moderate", or "strict".
+    """
+    try:
+        items = await brave_search_client().images(
+            query,
+            count=max(1, min(count, 50)),
+            country=country,
+            safesearch=safesearch,
+        )
+    except BraveSearchError as error:
+        return _brave_error("brave_image_search", error)
+    return {"query": query, "results": [item.model_dump(exclude_none=True) for item in items]}
+
+
+@tool
+async def brave_llm_context(
+    query: str,
+    count: int = 20,
+    max_urls: int = 20,
+    max_tokens: int = 8192,
+    country: str = "US",
+) -> dict[str, Any]:
+    """Fetch grounded page excerpts for LLM synthesis using Brave's ``/llm/context`` endpoint.
+
+    Args:
+        query: Search query to ground.
+        count: Candidate result count (1-50, default 20).
+        max_urls: Maximum number of source URLs to include (1-50, default 20).
+        max_tokens: Approximate maximum token budget for returned context (256-32768, default 8192).
+        country: Two-letter country code (default "US").
+    """
+    try:
+        body = await brave_search_client().llm_context(
+            query,
+            count=max(1, min(count, 50)),
+            maximum_number_of_urls=max(1, min(max_urls, 50)),
+            maximum_number_of_tokens=max(256, min(max_tokens, 32768)),
+            country=country,
+        )
+    except BraveSearchError as error:
+        return _brave_error("brave_llm_context", error)
+    return body if "query" in body else {"query": query, **body}
+
+
+@tool
+async def brave_answers(
+    query: str,
+    model: Literal["brave", "brave-pro"] = "brave",
+    country: str = "us",
+    language: str = "en",
+    enable_citations: bool = True,
+    enable_research: bool = False,
+) -> dict[str, Any]:
+    """Ask Brave Answers for a grounded answer with optional citations or multi-step research.
+
+    Args:
+        query: Question to answer.
+        model: Answers model: "brave" (fast) or "brave-pro" (higher quality).
+        country: Two-letter lowercase country code (default "us").
+        language: Two-letter language code (default "en").
+        enable_citations: Return source citations (automatically disabled when enable_research is True).
+        enable_research: Run slower multi-step deep research mode.
+    """
+    try:
+        answer = await answers_client().answer(
+            query,
+            model=model,
+            country=country,
+            language=language,
+            enable_citations=enable_citations and not enable_research,
+            enable_research=enable_research,
+        )
+    except BraveSearchError as error:
+        return _brave_error("brave_answers", error)
+    return answer.model_dump(exclude_none=True)
 
 
 @tool
@@ -120,7 +388,7 @@ def _firecrawl_oauth() -> Any:
         key_sanitization_strategy=FileTreeV1KeySanitizationStrategy(folder),
         collection_sanitization_strategy=FileTreeV1CollectionSanitizationStrategy(folder),
     )
-    return OAuth(app_config.FIRECRAWL_MCP_URL, client_name="Oubli", token_storage=store)
+    return OAuth(app_config.FIRECRAWL_MCP_URL, client_name="Ren", token_storage=store)
 
 
 def firecrawl_sign_in() -> None:
@@ -135,8 +403,8 @@ def firecrawl_sign_in() -> None:
 
 
 def web_tools() -> list[AgentTool]:
-    """Native Exa ``web_search`` (``strands_harness.tools.web_search``) and ``places_search``, each where its key is set
-    (hosted Exa, Bright Data, Brave, Apify and Firecrawl MCP servers live in ``hosted_web_clients``)."""
+    """Native Exa ``web_search``, ``places_search``, and direct Brave REST API tools where configured
+    (hosted Exa, Bright Data, Apify and Firecrawl MCP servers live in ``hosted_web_clients``)."""
     tools: list[AgentTool] = []
     if app_config.EXA_API_KEY:
         from strands_harness.tools.web_search import exa_web_search
@@ -144,6 +412,18 @@ def web_tools() -> list[AgentTool]:
         tools.append(exa_web_search)
     if app_config.APIFY_TOKEN:
         tools.append(places_search)
+    if app_config.brave_tools_enabled():
+        if app_config.BRAVE_SEARCH_API_KEY:
+            tools.extend((
+                brave_web_search,
+                brave_local_search,
+                brave_news_search,
+                brave_video_search,
+                brave_image_search,
+                brave_llm_context,
+            ))
+        if app_config.BRAVE_ANSWERS_API_KEY:
+            tools.append(brave_answers)
     return tools
 
 
@@ -151,43 +431,7 @@ def close_pooled_web_clients() -> None:
     """Release the lifespan consumer on hosted web ``MCPClient``s during server shutdown."""
     from agent.api.core.provider_clients import evict_mcp_clients
 
-    evict_mcp_clients(lambda key: bool(key) and key[0] in ("apify", "firecrawl", "brave", "exa", "brightdata"))
-
-
-def brave_servers() -> dict[str, MCPServerConfig]:
-    """Brave's own MCP server, once per Brave key: the Search key serves every tool but ``brave_answers`` and the Answers
-    key serves ``brave_answers`` (the README's ``BRAVE_API_KEY``, ``BRAVE_MCP_ENABLED_TOOLS`` and
-    ``BRAVE_MCP_DISABLED_TOOLS``), as stdio ``MCPServerConfig``s; none unless ``RON_BRAVE_TOOLS=1``."""
-    def server(key: str, env: dict[str, str]) -> MCPServerConfig:
-        return {"command": "npx", "args": ["-y", BRAVE_MCP_SERVER, "--transport", "stdio"],
-                "env": {"BRAVE_API_KEY": key, **env}}
-
-    servers: dict[str, MCPServerConfig] = {}
-    if not app_config.brave_tools_enabled():
-        return servers
-    answers_key = app_config.BRAVE_ANSWERS_API_KEY
-    if app_config.BRAVE_SEARCH_API_KEY:
-        servers["brave"] = server(app_config.BRAVE_SEARCH_API_KEY,
-                                  {"BRAVE_MCP_DISABLED_TOOLS": "brave_answers"} if answers_key else {})
-    if answers_key:
-        servers["brave_answers"] = server(answers_key, {"BRAVE_MCP_ENABLED_TOOLS": "brave_answers"})
-    return servers
-
-
-def brave_clients() -> list[MCPClient]:
-    """``brave_servers()`` as lifespan-owned ``MCPClient``s."""
-    from mcp import StdioServerParameters, stdio_client
-
-    from agent.api.core.provider_clients import get_mcp_client
-
-    def client(config: MCPServerConfig) -> MCPClient:
-        params = StdioServerParameters(command=config["command"], args=config["args"], env=config["env"])
-        return get_mcp_client(
-            ("brave", tuple(sorted(config["env"].items()))),
-            lambda: MCPClient(lambda: stdio_client(params), continue_on_error=True, auto_reconnect=True),
-        )
-
-    return [client(config) for config in brave_servers().values()]
+    evict_mcp_clients(lambda key: bool(key) and key[0] in ("apify", "firecrawl", "exa", "brightdata"))
 
 
 def hosted_web_mcp_servers() -> dict[str, MCPServerConfig]:
@@ -201,18 +445,19 @@ def hosted_web_mcp_servers() -> dict[str, MCPServerConfig]:
 
 
 def hosted_web_clients(*, brave: bool = True) -> list[MCPClient]:
-    """Brave's own server (``brave_clients``, while ``RON_BRAVE_TOOLS=1``; ``brave=False`` leaves it to an agent's Strands
-    MCP router), Exa, Bright Data, Apify's core tools (``APIFY_CORE_TOOLS``) and Firecrawl as lifespan-owned ``MCPClient``s.
+    """Exa, Bright Data, Apify's core tools (``APIFY_CORE_TOOLS``) and Firecrawl as lifespan-owned ``MCPClient``s.
+
+    The ``brave`` keyword argument is accepted and ignored while sibling callers migrate off Brave MCP;
+    Brave now runs as direct REST ``@tool``s in ``web_tools()``.
 
     Uses Strands' native ``auto_reconnect=True``, ``continue_on_error=True``, and ``ToolProvider``
     consumer ref-counting so every agent reuses the already-initialized remote MCP sessions and
     cached tool lists instead of repeating remote ``initialize`` + ``tools/list`` handshakes.
     """
+    del brave
     from agent.api.core.provider_clients import get_mcp_client
 
     clients: list[MCPClient] = []
-    if brave:
-        clients.extend(brave_clients())
     for name, server in hosted_web_mcp_servers().items():
         url = str(server["url"])
         headers = dict(server.get("headers") or {})

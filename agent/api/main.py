@@ -16,7 +16,7 @@ from agent.api.core.config import CORS_ORIGINS, RON_MEMORY_DREAMING, SESSION_STO
 from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory, run_dreams
 from agent.api.core.panel_storage import flush_panel_storage, get_panel_storage
 from agent.api.core.provider_clients import close_all_clients, init_provider_clients
-from agent.api.core.server_pass import require_pass
+from agent.api.core.server_pass import require_pass, wrap_with_pass_guard
 from agent.api.core.tool_observation import setup_evals_exporter
 from agent.api.endpoints import chat
 from agent.api.endpoints import articles
@@ -28,6 +28,7 @@ from agent.api.endpoints import bidi
 from agent.api.endpoints import vibe
 from agent.api.endpoints import memory
 from agent.api.endpoints import teaching, teaching_observe
+from agent.api.endpoints import telnyx_webhooks
 from agent.api.endpoints import tool_repairs
 from agent.api.endpoints import pages as page_endpoints
 from agent.api.endpoints import music
@@ -36,7 +37,6 @@ from agent.api.endpoints import library as library_endpoints
 from agent.api.endpoints import build as build_endpoints
 from agent.api.endpoints import deep_research as deep_research_endpoints
 from agent.api.endpoints import mcp_apps as mcp_apps_endpoints
-from agent.api.core.harness_agents import harness_a2a_host
 from agent.api.core import ren_mcp
 from agent.api.core.teaching import get_teaching_service, mcp_app as skills_mcp_app
 
@@ -47,6 +47,13 @@ async def lifespan(app: FastAPI):
     logging.basicConfig(level=logging.INFO)
     SESSION_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
     await init_provider_clients()
+    from agent.api.core.brave_answers_tool import set_answers_client
+    from agent.api.core.brave_search import BraveAnswersClient, BraveClient, set_brave_search_client
+
+    app.state.brave_client = BraveClient()
+    app.state.brave_answers_client = BraveAnswersClient()
+    set_brave_search_client(app.state.brave_client)
+    set_answers_client(app.state.brave_answers_client)
     # Storage is the authority: a misconfigured HF bucket/token fails here, at boot,
     # instead of on the first chat request (never a silent in-memory fallback).
     await asyncio.to_thread(get_panel_storage)
@@ -57,9 +64,8 @@ async def lifespan(app: FastAPI):
     manager = chat.create_runtime_manager()
     from agent.api.core import deep_research
     from agent.api.core.deep_research_tools import deep_research_tools
-    from agent.api.core.issue_agents import IssueAgentRuntime
 
-    app.state.issue_agents = IssueAgentRuntime()
+    await asyncio.to_thread(deep_research.prune_stale_artifacts)
     app.state.panel_runtime = manager
     app.state.panel_a2a = None
     # Per-user tool repair (CAT-50/51): a tool failure makes RepairService run the create_harness fixer in this
@@ -110,7 +116,7 @@ async def lifespan(app: FastAPI):
                             *hosted_web_clients(),
                             *deep_research_tools(user_id="default"),
                         ],
-                        name="Oubli", description="Oubli browser agent with core tools",
+                        name="Ren", description="Ren browser agent with core tools",
                         system_prompt=chat.AGENT_SYSTEM_PROMPT + MEMORY_PROTOCOL,
                         memory=lambda: agent_memory("default", "ren-a2a"),
                     )
@@ -124,7 +130,7 @@ async def lifespan(app: FastAPI):
         # Opt-in (RON_NGROK=1); only allow-listed webhook paths are reachable.
         app.state.public_url = await public_tunnel.start()
         async with skills_mcp_app.lifespan(app), ren_mcp_app.lifespan(app), memory_mcp_app.lifespan(app), connections_mcp_app.lifespan(app):
-            # Joined to Oubli's hub (REN_HUB_URL), Oubli desktop serves its MCP server there too, so the phone and the
+            # Joined to Ren's hub (REN_HUB_URL), ren desktop serves its MCP server there too, so the phone and the
             # agents outside this machine can reach it.
             hub = ren_mcp.hub_url() if os.getenv("REN_HUB_ATTACH", "1") != "0" else None
             link = asyncio.create_task(ren_mcp.attach_to_hub(ren_mcp_server, hub, os.getenv("REN_HUB_TOKEN", ""))) if hub else None
@@ -144,8 +150,10 @@ async def lifespan(app: FastAPI):
             await get_teaching_service().shutdown()
             await public_tunnel.stop()
             await deep_research.shutdown()
-            await app.state.issue_agents.shutdown()
             await repairs.shutdown()
+            from agent.api.core.search_agent import shutdown_search_sessions
+
+            await shutdown_search_sessions()
             # Before the runtime: a run still active is kept in its journal and continues on the next start.
             await schedules.shutdown()
             await manager.shutdown()
@@ -158,19 +166,24 @@ async def lifespan(app: FastAPI):
             try:
                 if app.state.panel_a2a is not None:
                     await app.state.panel_a2a.aclose()
-                await harness_a2a_host.aclose()
             finally:
                 for route in mounted_routes:
                     app.routes.remove(route)
                 app.state.panel_runtime = None
                 app.state.panel_a2a = None
+                app.state.brave_client = None
+                app.state.brave_answers_client = None
+                set_brave_search_client(None)
+                set_answers_client(None)
+                from agent.api.core.mcp_apps import close_mcp_app_clients
                 from agent.api.core.provider_clients import close_mcp_clients
 
+                await close_mcp_app_clients()
                 await asyncio.to_thread(close_mcp_clients)
                 await close_all_clients()
 
 
-# Oubli checks its pass itself on every route and WebSocket (core/server_pass.py).
+# Ren checks its pass itself on every route and WebSocket (core/server_pass.py).
 app = FastAPI(title="Ron Browser API", version="4.0.0", lifespan=lifespan, dependencies=[Depends(require_pass)])
 
 # The electron-vite renderer port drifts (5173 -> 5174 -> ...) whenever a stale
@@ -197,8 +210,9 @@ app.include_router(vibe.router, tags=["vibe"])
 app.include_router(memory.router, tags=["memory"])
 app.include_router(teaching.router, tags=["teaching"])
 app.include_router(teaching_observe.router, tags=["teaching"])
+app.include_router(telnyx_webhooks.router, tags=["telnyx"])
 app.include_router(tool_repairs.router, tags=["tool-repairs"])
-# Long pages the browser tools read, kept on Oubli's hub for the agents; loopback-only.
+# Long pages the browser tools read, kept on Ren's hub for the agents; loopback-only.
 app.include_router(page_endpoints.router, tags=["pages"])
 app.include_router(music.router, tags=["music"])
 app.include_router(context_endpoints.router, tags=["context"])
@@ -209,25 +223,20 @@ app.include_router(build_endpoints.router, tags=["build"])
 app.include_router(deep_research_endpoints.router, tags=["deep-research"])
 # MCP Apps host proxy (ui:// resource reads + iframe tool calls); loopback-only.
 app.include_router(mcp_apps_endpoints.router, tags=["mcp-apps"])
-app.mount("/skills/mcp", skills_mcp_app)
-# Oubli desktop as an MCP server: its browser and its agent (core/ren_mcp.py); loopback-only like the rest of the API.
+app.mount("/skills/mcp", wrap_with_pass_guard(skills_mcp_app))
+# Ren desktop as an MCP server: its browser and its agent (core/ren_mcp.py); loopback-only like the rest of the API.
 ren_mcp_server = ren_mcp.create_ren_mcp(app)
 ren_mcp_app = ren_mcp_server.http_app(path="/")
-app.mount("/mcp", ren_mcp_app)
-# The second brain for agents outside this process: OpenCode and Oubli mobile's ElevenLabs agents (core/memory_mcp.py).
+app.mount("/mcp", wrap_with_pass_guard(ren_mcp_app))
+# The second brain for agents outside this process: OpenCode and ren mobile's ElevenLabs agents (core/memory_mcp.py).
 from agent.api.core import memory_mcp  # noqa: E402
 memory_mcp_app = memory_mcp.server.http_app(path="/")
-app.mount("/memory/mcp", memory_mcp_app)
+app.mount("/memory/mcp", wrap_with_pass_guard(memory_mcp_app))
 # The user's own developer accounts for every agent, and signing in to them from the phone (core/connections.py).
 from agent.api.core import connections  # noqa: E402
 connections_mcp_app = connections.server.http_app(path="/")
-app.mount("/connections/mcp", connections_mcp_app)
+app.mount("/connections/mcp", wrap_with_pass_guard(connections_mcp_app))
 app.include_router(connections.router, tags=["connections"])
-# Stored harness specialists over native A2A (<PANEL_A2A_URL>/agents/<id>). Mounted before the
-# lifespan's /a2a mount so this prefix wins; loopback-only like /a2a (never on the ngrok allowlist).
-from agent.api.core.a2a_tools import a2a_enabled as _a2a_enabled  # noqa: E402
-if _a2a_enabled():
-    app.mount("/a2a/agents", harness_a2a_host)
 
 
 @app.get("/health")

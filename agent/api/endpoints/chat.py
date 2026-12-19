@@ -43,6 +43,7 @@ from agent.api.core.panel_agent import (
     gemini_thinking_levels,
     infer_provider,
     list_provider_models,
+    list_provider_models_async,
     mistral_reasoning_efforts,
     provider_api_key,
     provider_default_model,
@@ -1019,7 +1020,7 @@ async def get_models() -> dict[str, Any]:
 
     # Every provider is asked at the same time; gather keeps the results in provider order.
     results = await asyncio.gather(
-        *(asyncio.to_thread(list_provider_models, provider) for provider in ready), return_exceptions=True,
+        *(list_provider_models_async(provider) for provider in ready), return_exceptions=True,
     )
     for provider, result in zip(ready, results, strict=True):
         if isinstance(result, Exception):

@@ -37,7 +37,6 @@ import {
   type SplitLayoutPreset,
   type SplitState,
 } from '../src/lib/tab-split'
-import { runAgentBrowserTool, type AgentBrowserTabs } from './agent-browser'
 import { ContextSurface, contextSurfaceEntry, type ContextSurfaceSnapshot } from './context-surface'
 import { startMcpAppSandboxServer, type McpAppSandboxServerHandle } from './mcp-app-sandbox'
 import { RepairSurface, surfaceEntry, type RepairSurfaceState } from './repair-surface'
@@ -47,6 +46,15 @@ import { applyWindowMaterial } from './window-material'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = join(__filename, '..')
+
+const IS_CLOUD_BROWSER = process.env['RON_CLOUD_BROWSER'] === '1'
+const DISABLE_GPU = IS_CLOUD_BROWSER || process.env['ELECTRON_DISABLE_GPU'] === '1'
+if (DISABLE_GPU) {
+  app.disableHardwareAcceleration()
+  app.commandLine.appendSwitch('disable-gpu')
+  app.commandLine.appendSwitch('disable-gpu-compositing')
+  app.commandLine.appendSwitch('disable-software-rasterizer')
+}
 
 const ELECTRON_PORT = Number(process.env["ELECTRON_PLAYWRIGHT_MCP_ELECTRON_PORT"]) || 3000
 const PLAYWRIGHT_PORT = Number(process.env["ELECTRON_PLAYWRIGHT_MCP_PLAYWRIGHT_PORT"]) || 8931
@@ -1239,8 +1247,8 @@ async function createWindow() {
       titleBarStyle: 'hidden', // Hidden native title bar
       // Traffic lights centred in the 44px top chrome row.
       trafficLightPosition: { x: 16, y: 15 },
-      transparent: true,
-      backgroundColor: '#00000000',
+      transparent: !DISABLE_GPU,
+      backgroundColor: DISABLE_GPU ? '#0C0D11' : '#00000000',
       // No `vibrancy` here: the renderer's `set-theme` call picks the material once the
       // page has loaded (Glass: setVibrancy, see electron/window-material.ts). Keep the
       // material active when the window loses focus, or the glass turns into an opaque
@@ -1466,7 +1474,11 @@ async function createWindow() {
   })
 
   if (process.env['ELECTRON_RENDERER_URL']) {
-    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
+    const rendererUrl = new URL(process.env['ELECTRON_RENDERER_URL'])
+    if (IS_CLOUD_BROWSER) rendererUrl.searchParams.set('cloudBrowser', '1')
+    mainWindow.loadURL(rendererUrl.toString())
+  } else if (IS_CLOUD_BROWSER) {
+    mainWindow.loadFile(join(__dirname, '../renderer/index.html'), { query: { cloudBrowser: '1' } })
   } else {
     mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
   }
@@ -1880,7 +1892,9 @@ app.whenReady().then(async () => {
   setDockIcon()
   await openMainWindow()
   flushLinks()
-  if (!globalShortcut.register(QUICK_AGENT_SHORTCUT, toggleQuickAgent)) console.error(`Shortcut ${QUICK_AGENT_SHORTCUT} is taken by another app`)
+  if (!IS_CLOUD_BROWSER && !globalShortcut.register(QUICK_AGENT_SHORTCUT, toggleQuickAgent)) {
+    console.error(`Shortcut ${QUICK_AGENT_SHORTCUT} is taken by another app`)
+  }
 })
 
 app.on('will-quit', () => {
@@ -1992,42 +2006,49 @@ ipcMain.handle('browser:navigate', (event, url: string) => {
   return tabsManager.navigateActive(url)
 })
 
-// The ElevenLabs agents' browser_* client tools, answered on this window's tabs.
-const agentBrowserTabs: AgentBrowserTabs = {
-  list: () => tabsManager.list(),
-  open: (url) => {
-    const record = tabsManager.create(undefined, url)
-    tabsManager.switch(record.id)
-    return record.id
-  },
-  select: (id) => tabsManager.switch(id),
-  close: (id) => tabsManager.close(id),
-  navigate: (id, url) => { tabsManager.navigateTab(id, url, true) },
-  back: () => tabsManager.goBackActive(),
-  forward: () => tabsManager.goForwardActive(),
-  reload: () => tabsManager.reloadActive(),
-  view: (id) => tabsManager.view(id),
-  displayed: (id) => tabsManager.isTabDisplayed(id),
-}
-
-ipcMain.handle('agent-browser:run', (event, name: string, parameters: unknown) => {
-  if (!validateIpcSender(event.senderFrame)) throw new Error('Not allowed.')
-  if (userTakeoverActive) {
-    throw new Error('Browser takeover is active: wait until the user hands control back.')
-  }
-  return runAgentBrowserTool(agentBrowserTabs, name, parameters)
-})
-
 // While a voice conversation is on, the computer stays awake and the screen may still turn off: Electron's
 // powerSaveBlocker 'prevent-app-suspension' ("Keeps system active but allows screen to be turned off").
-const voiceConversations = new Set<number>()
+const voiceConversations = new Map<number, () => void>()
 let voiceBlocker: number | null = null
+function syncVoiceBlocker(): void {
+  if (voiceConversations.size > 0 && voiceBlocker === null) {
+    voiceBlocker = powerSaveBlocker.start('prevent-app-suspension')
+  } else if (voiceConversations.size === 0 && voiceBlocker !== null) {
+    powerSaveBlocker.stop(voiceBlocker)
+    voiceBlocker = null
+  }
+}
+function releaseVoiceAwake(senderId: number): void {
+  const detach = voiceConversations.get(senderId)
+  if (!detach) return
+  voiceConversations.delete(senderId)
+  detach()
+  syncVoiceBlocker()
+}
 ipcMain.on('voice:awake', (event, on: boolean) => {
   if (!validateIpcSender(event.senderFrame)) return
-  if (on) voiceConversations.add(event.sender.id)
-  else voiceConversations.delete(event.sender.id)
-  if (voiceConversations.size > 0 && voiceBlocker === null) voiceBlocker = powerSaveBlocker.start('prevent-app-suspension')
-  if (voiceConversations.size === 0 && voiceBlocker !== null) {
+  const sender = event.sender
+  const senderId = sender.id
+  if (on) {
+    if (!voiceConversations.has(senderId) && !sender.isDestroyed()) {
+      const onRelease = () => releaseVoiceAwake(senderId)
+      sender.once('destroyed', onRelease)
+      sender.once('render-process-gone', onRelease)
+      voiceConversations.set(senderId, () => {
+        if (!sender.isDestroyed()) {
+          sender.removeListener('destroyed', onRelease)
+          sender.removeListener('render-process-gone', onRelease)
+        }
+      })
+    }
+  } else {
+    releaseVoiceAwake(senderId)
+  }
+  syncVoiceBlocker()
+})
+app.on('before-quit', () => {
+  for (const senderId of [...voiceConversations.keys()]) releaseVoiceAwake(senderId)
+  if (voiceBlocker !== null) {
     powerSaveBlocker.stop(voiceBlocker)
     voiceBlocker = null
   }
@@ -2352,15 +2373,15 @@ ipcMain.handle('browser:get-panel-context', async (event) => {
   
   const activeTab = tabsManager.activeTab
   if (activeTab?.view && !activeTab.view.webContents.isDestroyed()) {
-    const webContents = activeTab.view.webContents
     try {
-      selectedText = await webContents.executeJavaScript('window.getSelection().toString()')
-    } catch {}
-    try {
-      pageText = await webContents.executeJavaScript('document.body.innerText')
-    } catch {}
-    try {
-      pageHtml = await webContents.executeJavaScript('document.documentElement.outerHTML')
+      const snapshot = await activeTab.view.webContents.executeJavaScript(`(() => ({
+        selectedText: window.getSelection()?.toString() ?? '',
+        pageText: document.body?.innerText ?? '',
+        pageHtml: document.documentElement?.outerHTML ?? '',
+      }))()`) as { selectedText?: unknown; pageText?: unknown; pageHtml?: unknown } | null
+      selectedText = typeof snapshot?.selectedText === 'string' ? snapshot.selectedText : ''
+      pageText = typeof snapshot?.pageText === 'string' ? snapshot.pageText : ''
+      pageHtml = typeof snapshot?.pageHtml === 'string' ? snapshot.pageHtml : ''
     } catch {}
   }
 
@@ -2401,14 +2422,37 @@ ipcMain.handle('browser:get-text', async (event) => {
   return ''
 })
 
-const jpegDataUrl = (image: NativeImage) => image.isEmpty() ? '' : `data:image/jpeg;base64,${image.toJPEG(70).toString('base64')}`
+interface ScreenshotOptions {
+  maxEdge?: number | undefined
+  quality?: number | undefined
+}
 
-ipcMain.handle('browser:screenshot', async (event) => {
+const jpegDataUrl = (image: NativeImage, options?: ScreenshotOptions): string => {
+  if (image.isEmpty()) return ''
+  let target = image
+  const rawMaxEdge = options?.maxEdge
+  if (typeof rawMaxEdge === 'number' && Number.isFinite(rawMaxEdge) && rawMaxEdge > 0) {
+    const maxEdge = Math.round(rawMaxEdge)
+    const { width, height } = image.getSize()
+    if (width > maxEdge || height > maxEdge) {
+      target = width >= height
+        ? image.resize({ width: maxEdge, quality: 'good' })
+        : image.resize({ height: maxEdge, quality: 'good' })
+    }
+  }
+  const rawQuality = options?.quality
+  const quality = typeof rawQuality === 'number' && Number.isFinite(rawQuality)
+    ? Math.max(1, Math.min(100, Math.round(rawQuality)))
+    : 70
+  return `data:image/jpeg;base64,${target.toJPEG(quality).toString('base64')}`
+}
+
+ipcMain.handle('browser:screenshot', async (event, options?: ScreenshotOptions) => {
   if (!validateIpcSender(event.senderFrame)) return ''
   const activeTab = tabsManager.activeTab
   if (activeTab?.view && !activeTab.view.webContents.isDestroyed()) {
     try {
-      const page = jpegDataUrl(await activeTab.view.webContents.capturePage(undefined, { stayHidden: true }))
+      const page = jpegDataUrl(await activeTab.view.webContents.capturePage(undefined, { stayHidden: true }), options)
       if (page) return page
     } catch {}
   }
@@ -2424,7 +2468,7 @@ ipcMain.handle('browser:screenshot', async (event) => {
         width: Math.max(1, paneCell.width),
         height: Math.max(1, paneCell.height),
       })
-      return jpegDataUrl(image)
+      return jpegDataUrl(image, options)
     }
     const [width = 0, height = 0] = mainWindow.getContentSize()
     const zoom = getShellZoomFactor()
@@ -2432,7 +2476,7 @@ ipcMain.handle('browser:screenshot', async (event) => {
     const effectiveRightCss = hasExplicitSideInset ? rightSideInset : (isAgentPanelOpen ? agentPanelWidth : 0)
     const panel = Math.min(Math.ceil(effectiveRightCss * zoom), Math.max(0, width - left - 1))
     const image = await mainWindow.webContents.capturePage({ x: left, y: 0, width: Math.max(1, width - left - panel), height: Math.max(1, height) })
-    return jpegDataUrl(image)
+    return jpegDataUrl(image, options)
   } catch {
     return ''
   }

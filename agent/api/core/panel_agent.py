@@ -44,19 +44,20 @@ Docs:
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import inspect
 import json
 import logging
 import os
+import time
 
 from pathlib import Path
 from collections.abc import Sequence
 from typing import Any, Literal
 
-from strands import ModelRetryStrategy
 from strands.agent.agent import Agent
 from strands_harness import create_harness
-from strands.session import SnapshotSessionManager
 from strands.hooks import HookProvider
 from strands.tools import ToolProvider
 from strands.tools.mcp import MCPClient
@@ -94,7 +95,7 @@ from agent.api.core.panel_browser import (
 )
 from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory
 from agent.api.core.memory import MEMORY_DIRECTIVE, MemoryScope, live_memory_tools, memory_manager_config
-from agent.api.core.panel_runtime import is_model_timeout
+from agent.api.core.retry_policy import TransientModelRetryStrategy, is_model_timeout
 from agent.api.core.panel_storage import get_user_session_storage, thread_agent_id
 from agent.api.core.tool_observation import trace_attributes
 from agent.api.core.panel_tools import (
@@ -141,7 +142,7 @@ SKILLS_AND_SPECIALISTS_DIRECTIVE = (
     "their ordered SOPs. New skills become available immediately, including in this session."
     "\nFor a recurring specialised job, build a specialist agent with create_harness (its tools, "
     "skills and MCP servers), recall saved specialists with list_harness_agents, and delegate to "
-    "one with call_specialist (by agent_id) or a2a_client (operation=\"send_message\")."
+    "one with call_specialist (by agent_id)."
 ) + render_ui_directive() + DEEP_RESEARCH_DIRECTIVE
 
 
@@ -242,13 +243,13 @@ NATIVE_PROVIDER_CAPABILITIES = {
         "stateful": False,
     },
     "mistral": {
-        "adapter": "strands OpenAIResponsesModel on https://api.mistral.ai/v1, stateful=False",
+        "adapter": "RonMistralModel(strands.models.mistral.MistralModel)",
         "hosted_tools_configurable": (),
         "hosted_tools_default": (),
         "env": None,
         "hosted_tool_support": {
             "all": "none: Mistral documents web_search/web_search_premium/code_interpreter as Conversations/Agents API only, not /v1/chat/completions (https://docs.mistral.ai/studio/agents/agent-tools/websearch)",
-            "reasoning": "response.reasoning_text / reasoning_summary_text deltas -> reasoningContent natively in OpenAIResponsesModel",
+            "reasoning": "ThinkChunk -> reasoningContent natively in MistralModel; optional reasoning_effort forwarded on request",
         },
     },
     "deepseek": {
@@ -630,18 +631,129 @@ def anthropic_hosted_tools() -> list[dict[str, Any]]:
 
 
 def gemini_hosted_tools() -> list[Any]:
-    """Gemini built-in tools as genai Tool objects for the `gemini_tools` adapter config."""
-    # Temporarily commented out due to Gemini free tier until bill can be paid:
-    # from google import genai
-    #
-    # builders = {
-    #     "google_search": lambda: genai.types.Tool(google_search=genai.types.GoogleSearch()),
-    #     "url_context": lambda: genai.types.Tool(url_context=genai.types.UrlContext()),
-    #     "code_execution": lambda: genai.types.Tool(code_execution=genai.types.ToolCodeExecution()),
-    # }
-    # return [builders[name]() for name in
-    #         _hosted_tool_names("GEMINI_HOSTED_TOOLS", GEMINI_HOSTED_TOOLS, GEMINI_HOSTED_TOOLS_DEFAULT)]
+    """Gemini built-in tools (disabled on free tier)."""
     return []
+
+
+def _mistral_tool_id(raw_id: str, id_map: dict[str, str], used: set[str]) -> str:
+    """Deterministically map any ``toolUseId`` to a Mistral-valid 9-char ASCII alphanumeric id."""
+    if raw_id in id_map:
+        return id_map[raw_id]
+    if len(raw_id) == 9 and raw_id.isascii() and raw_id.isalnum() and raw_id not in used:
+        id_map[raw_id] = raw_id
+        used.add(raw_id)
+        return raw_id
+    attempt = 0
+    while True:
+        seed = raw_id if attempt == 0 else f"{raw_id}:{attempt}"
+        candidate = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:9]
+        if candidate not in used:
+            id_map[raw_id] = candidate
+            used.add(candidate)
+            return candidate
+        attempt += 1
+
+
+def _build_ron_mistral_model(
+    api_key: str,
+    model_id: str,
+    *,
+    reasoning_effort: str | None = None,
+    cache_config: Any = None,
+) -> Any:
+    """Construct ``RonMistralModel`` subclassing Strands' native ``MistralModel``."""
+    return RonMistralModel(
+        api_key=api_key,
+        model_id=model_id,
+        reasoning_effort=reasoning_effort,
+        cache_config=cache_config,
+    )
+
+
+from strands.models.mistral import MistralModel as _BaseMistralModel
+
+
+VALID_MISTRAL_REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
+class RonMistralModel(_BaseMistralModel):
+    """Native Strands ``MistralModel`` with deterministic 9-char tool IDs, orphan thinking cleanup, and optional ``reasoning_effort``."""
+
+    def __init__(
+        self,
+        api_key: str | None = None,
+        *,
+        reasoning_effort: str | None = None,
+        client_args: dict[str, Any] | None = None,
+        **model_config: Any,
+    ) -> None:
+        if reasoning_effort is not None and reasoning_effort not in VALID_MISTRAL_REASONING_EFFORTS:
+            raise ValueError(
+                f"Invalid Mistral reasoning_effort {reasoning_effort!r}; expected one of {VALID_MISTRAL_REASONING_EFFORTS}"
+            )
+        self._reasoning_effort = reasoning_effort
+        super().__init__(api_key=api_key, client_args=client_args, **model_config)
+
+    def format_request(
+        self,
+        messages: Any,
+        tool_specs: Any = None,
+        system_prompt: str | None = None,
+        agent_metadata: Any = None,
+    ) -> dict[str, Any]:
+        request = super().format_request(messages, tool_specs, system_prompt, agent_metadata)
+        if self._reasoning_effort:
+            request["reasoning_effort"] = self._reasoning_effort
+        return request
+
+    def _format_request_messages(self, messages: Any, system_prompt: str | None = None) -> list[dict[str, Any]]:
+        id_map: dict[str, str] = {}
+        used: set[str] = set()
+        id_to_name: dict[str, str] = {}
+        sanitized: list[dict[str, Any]] = []
+        for message in messages:
+            contents = message.get("content") or []
+            has_payload = any(
+                (isinstance(b, dict) and (
+                    ("text" in b and bool(b.get("text")))
+                    or "image" in b
+                    or "toolUse" in b
+                    or "toolResult" in b
+                ))
+                for b in contents
+            )
+            new_contents: list[dict[str, Any]] = []
+            for block in contents:
+                if not isinstance(block, dict):
+                    continue
+                if "reasoningContent" in block:
+                    if not has_payload:
+                        continue
+                    rc = block.get("reasoningContent") or {}
+                    rt = rc.get("reasoningText") if isinstance(rc, dict) else None
+                    if not isinstance(rt, dict) or not rt.get("text") or rt.get("signature"):
+                        continue
+                    new_contents.append(block)
+                elif "toolUse" in block:
+                    tu = dict(block["toolUse"])
+                    mapped_id = _mistral_tool_id(str(tu.get("toolUseId", "")), id_map, used)
+                    tu["toolUseId"] = mapped_id
+                    if isinstance(tu.get("name"), str) and tu["name"]:
+                        id_to_name[mapped_id] = tu["name"]
+                    new_contents.append({**block, "toolUse": tu})
+                elif "toolResult" in block:
+                    tr = dict(block["toolResult"])
+                    tr["toolUseId"] = _mistral_tool_id(str(tr.get("toolUseId", "")), id_map, used)
+                    new_contents.append({**block, "toolResult": tr})
+                else:
+                    new_contents.append(block)
+            if new_contents:
+                sanitized.append({**message, "content": new_contents})
+        formatted = super()._format_request_messages(sanitized, system_prompt)
+        for msg in formatted:
+            if msg.get("role") == "tool" and msg.get("tool_call_id") in id_to_name:
+                msg["name"] = id_to_name[msg["tool_call_id"]]
+        return formatted
 
 
 def build_model(
@@ -783,15 +895,11 @@ def _provider_model(
         api_key = provider_api_key("mistral")
         if not api_key:
             raise ValueError("MISTRAL_API_KEY is not configured.")
-        from strands.models.openai_responses import OpenAIResponsesModel
-
-        if reasoning_effort:
-            raise ValueError("Mistral reasoning_effort is not configured.")
-        # Mistral's OpenAI-compatible Responses API (POST https://api.mistral.ai/v1/responses, public preview).
-        mistral_config: OpenAIResponsesModel.OpenAIResponsesConfig = {"model_id": model_id, "stateful": False}
-        return OpenAIResponsesModel(
-            client_args={**_native_client_args(provider), "base_url": MISTRAL_BASE_URL},
-            **mistral_config,
+        return _build_ron_mistral_model(
+            api_key,
+            model_id,
+            reasoning_effort=reasoning_effort,
+            cache_config=CacheConfig(),
         )
 
     if provider == "deepseek":
@@ -902,12 +1010,8 @@ def user_memory_tools(user_id: str, agent_scope: str = "panel", scope: MemorySco
     return live_memory_tools(user_id, scope, agent=agent_scope, extra_stores=[get_teaching_service().get_memory_store(user_id, agent_scope)])
 
 
-class TimeoutRetryStrategy(ModelRetryStrategy):
-    """Native backoff retries for provider timeouts as well as throttles (the documented
-    ``is_retryable`` extension point, strands/event_loop/_retry.py)."""
-
-    def is_retryable(self, exception: Exception) -> bool:
-        return super().is_retryable(exception) or is_model_timeout(exception)
+#: Backwards-compatible alias; use ``TransientModelRetryStrategy`` from ``core/retry_policy.py``.
+TimeoutRetryStrategy = TransientModelRetryStrategy
 
 
 def compression_threshold(model: Any) -> float:
@@ -981,8 +1085,8 @@ def create_panel_agent(
     goal = options.get("goal", "")
     if not isinstance(goal, str) and not callable(goal):
         raise ValueError("goal must be text or an application validator")
-    # Every provider: the SDK's backoff defaults, timeouts retried as the retry-strategies doc shows.
-    retry = TimeoutRetryStrategy()
+    # Every provider: bounded transient retry strategy covering throttles, timeouts, transport, and 5xx.
+    retry = TransientModelRetryStrategy()
     from agent.api.core.provider_clients import is_lifespan_mcp_client
 
     extra_mcp = [value for value in extra_tools if isinstance(value, MCPClient)]
@@ -1148,12 +1252,9 @@ def create_panel_agent(
             # Native A2A client tools over Ron's agents (panel A2A server + RON_A2A_AGENTS).
             from agent.api.core.a2a_tools import a2a_tools
             catalog.add_tools(a2a_tools())
-            # Specialists built with strands_harness create_harness, stored in Supabase, served over A2A.
+            # Specialists built with strands_harness create_harness, stored in Supabase, invoked in-process.
             from agent.api.core.harness_agents import create_harness_tools
             catalog.add_tools(create_harness_tools(user_id))
-            # Batch music generation (Lyria 3.5 / Clip via the Interactions API, ElevenLabs Music); saves to the songs library.
-            from agent.api.core.music_generation import music_generation_tools
-            catalog.add_tools(music_generation_tools(user_id))
             # Vibe's studio (songs, sounds, speech, voices), kept in the user's Vibe library.
             from agent.api.core.studio import VibeTools
             catalog.add_tools(VibeTools(user_id).tools)
@@ -1169,12 +1270,11 @@ def create_panel_agent(
             # userTurn note "<tool> was repaired and is active", once per live session (agent.state).
             plugins.append(revision_notice(user_id))
 
-        # Every skill (library, configured folders, taught) through Strands' AgentSkills plugin + use_skill.
+        # Every skill (library, configured folders, taught) passed directly via create_harness(skills=...).
         skills: AgentSkills | None = None
         if not is_document:
             from agent.api.core.teaching import agent_skills
             skills = AgentSkills(skills=list(agent_skills(user_id, agent_scope)))
-            plugins.append(skills)
         if goal:
             plugins.append(GoalLoop(goal=goal, judge=JudgeConfig(model=model_factory("goal-judge"))
                                     if isinstance(goal, str) else None,
@@ -1184,11 +1284,13 @@ def create_panel_agent(
             if event.result is None or event.result.stop_reason not in ("end_turn", "stop_sequence"):
                 event.resume = None
 
+        from agent.api.core.panel_storage import PromptPreservingSnapshotSessionManager
+
         panel_model = model_factory("panel")
         kwargs: dict[str, Any] = {
             "model": panel_model, "system_prompt": system_prompt, "tools": [catalog, *shared_mcp_clients],
             "agent_id": thread_agent_id(user_id),
-            "session_manager": SnapshotSessionManager(session_id, storage=storage),
+            "session_manager": PromptPreservingSnapshotSessionManager(session_id, storage=storage),
             "storage": storage, "memory_manager": memory,
             "callback_handler": None, "load_tools_from_directory": False,
             "sort_tools": True,
@@ -1226,7 +1328,9 @@ def create_panel_agent(
         kwargs["interventions"] = [*(resolve_interventions(PANEL_INTERVENTIONS) if PANEL_INTERVENTIONS else []),
                                    *runtime.get("interventions", [])]
         # Application hooks (e.g. browser availability) register before runtime hooks (order 200).
-        kwargs["hooks"] = [*hooks, *runtime.get("hooks", [])]
+        from agent.api.core.connections import ConnectionApprovalHook
+
+        kwargs["hooks"] = [*hooks, *([ConnectionApprovalHook()] if not is_document else []), *runtime.get("hooks", [])]
         # The catalog plus lifespan-owned native MCPClients own tools even when runtime overrides are supplied.
         kwargs["tools"] = [catalog, *shared_mcp_clients]
         if options.get("background", True) or kwargs["background_tasks"]:
@@ -1240,7 +1344,7 @@ def create_panel_agent(
                 background["manage_tool_name"] = "strands_manage_background_task"
             never = list(dict.fromkeys([
                 *background.get("never", []),
-                "tool_catalog", "mcp_router", "ask_user", "todo_write",
+                "tool_catalog", "ask_user", "todo_write",
                 *sorted(DEEP_RESEARCH_TOOL_NAMES),
             ]))
             background["never"] = never
@@ -1257,7 +1361,7 @@ def create_panel_agent(
                 "programmatic_tool_caller": True, "subagent": True,
             },
             "builtin_plugins": [],
-            "skills": False,
+            "skills": skills if skills is not None else False,
             "caching": False,
         }
         if skills is not None:
@@ -1271,9 +1375,6 @@ def create_panel_agent(
                 "memory": False, "session": False,
             }, skills.get_available_skills())
         agent = create_harness(name="Ron", **harness, **kwargs)
-        # SnapshotSessionManager restores the thread's saved prompt on construction (Agent.load_snapshot); the
-        # Chat and Live agents share the thread, so each sets its own prompt through the SDK's system_prompt setter.
-        agent.system_prompt = kwargs["system_prompt"]
         agent.add_hook(pause_gate, AfterInvocationEvent, order=200)
         catalog.bind(agent)
         return agent
@@ -1313,6 +1414,293 @@ NIM_MODELS: tuple[str, ...] = (
     "meta/muse-glimmer-30b",
     "poolside/laguna-xs-2.1",
 )
+
+
+_MODELS_CACHE: dict[ProviderName, tuple[float, list[dict[str, str]]]] = {}
+_MODELS_INFLIGHT: dict[tuple[int, ProviderName], asyncio.Task[list[dict[str, str]]]] = {}
+
+
+def _models_cache_ttl() -> float:
+    return float(os.getenv("RON_MODELS_CACHE_TTL_SECONDS", "300.0"))
+
+
+def _side_feed_context_windows(provider: str, windows: dict[str, int]) -> None:
+    if not windows:
+        return
+    try:
+        from agent.api.core import context_windows
+
+        with context_windows._lock:
+            existing = dict(context_windows._catalogues.get(provider) or {})
+            existing.update(windows)
+            context_windows._catalogues[provider] = existing
+    except Exception:
+        logger.debug("provider=<%s> | context window side-feed skipped", provider, exc_info=True)
+
+
+def _side_feed_media_capabilities(provider: str, catalogue: dict[str, frozenset[str]]) -> None:
+    if not catalogue:
+        return
+    try:
+        from agent.api.core import media_capabilities
+
+        with media_capabilities._lock:
+            existing = dict(media_capabilities._catalogues.get(provider) or {})
+            existing.update(catalogue)
+            media_capabilities._catalogues[provider] = existing
+    except Exception:
+        logger.debug("provider=<%s> | media capability side-feed skipped", provider, exc_info=True)
+
+
+async def _fetch_provider_models_async(provider: ProviderName) -> list[dict[str, str]]:
+    """Fetch one provider's model catalogue asynchronously via pooled HTTP (or native AsyncAnthropic for Anthropic)."""
+    from agent.api.core.provider_clients import shared_http_client
+
+    if provider == "nim":
+        if not provider_api_key("nim"):
+            return []
+        return [
+            {
+                "id": model_id,
+                "owned_by": model_id.split("/", 1)[0] if "/" in model_id else "nvidia",
+                "provider": "nim",
+            }
+            for model_id in NIM_MODELS
+        ]
+
+    key = provider_api_key(provider)
+    if not key:
+        return []
+
+    if provider == "anthropic":
+        # CRITICAL: do NOT pass shared_http_client() into AsyncAnthropic — anthropic==2.15.0 uses httpx2.
+        from anthropic import AsyncAnthropic
+
+        models: list[dict[str, str]] = []
+        windows: dict[str, int] = {}
+        media_cat: dict[str, frozenset[str]] = {}
+        async with AsyncAnthropic(api_key=key) as client:
+            async for item in client.models.list():
+                model_id = getattr(item, "id", "") or ""
+                if not model_id.startswith("claude-"):
+                    continue
+                models.append({"id": model_id, "owned_by": "anthropic", "provider": "anthropic"})
+                max_in = getattr(item, "max_input_tokens", None)
+                if isinstance(max_in, int) and max_in > 0:
+                    windows[model_id] = max_in
+                caps = getattr(item, "capabilities", None)
+                if caps is not None:
+                    inputs: set[str] = set()
+                    img_cap = getattr(caps, "image_input", None)
+                    pdf_cap = getattr(caps, "pdf_input", None)
+                    if getattr(img_cap, "supported", False):
+                        inputs.add("image")
+                    if getattr(pdf_cap, "supported", False):
+                        inputs.add("document")
+                    if inputs or img_cap is not None or pdf_cap is not None:
+                        media_cat[model_id] = frozenset(inputs)
+        _side_feed_context_windows("anthropic", windows)
+        _side_feed_media_capabilities("anthropic", media_cat)
+        return models
+
+    http = shared_http_client()
+
+    if provider == "openai":
+        response = await http.get("https://api.openai.com/v1/models", headers={"Authorization": f"Bearer {key}"})
+        response.raise_for_status()
+        payload = response.json()
+        return [
+            {
+                "id": str(item["id"]),
+                "owned_by": str(item.get("owned_by") or "openai"),
+                "provider": "openai",
+            }
+            for item in (payload.get("data") or [])
+            if item.get("id") and _is_openai_responses_candidate(str(item["id"]))
+        ]
+
+    if provider == "telnyx":
+        global _TELNYX_CARDS
+        response = await http.get(
+            f"{TELNYX_INFERENCE_BASE_URL.rstrip('/')}/models",
+            headers={"Authorization": f"Bearer {key}"},
+        )
+        response.raise_for_status()
+        payload = response.json()
+        data = payload.get("data") or []
+        cards = {str(item["id"]): dict(item) for item in data if isinstance(item, dict) and item.get("id")}
+        _TELNYX_CARDS = cards
+        windows = {
+            mid: int(card["context_length"])
+            for mid, card in cards.items()
+            if isinstance(card.get("context_length"), int) and card["context_length"] > 0
+        }
+        _side_feed_context_windows("telnyx", windows)
+        from agent.api.core.media_capabilities import _telnyx_catalogue
+
+        _side_feed_media_capabilities("telnyx", _telnyx_catalogue(payload))
+        return [
+            {"id": model_id, "owned_by": str(card.get("organization") or card.get("owned_by") or "telnyx"), "provider": "telnyx"}
+            for model_id, card in cards.items()
+            if card.get("task") in TELNYX_CHAT_TASKS and "default" in (card.get("service_tiers") or ())
+        ]
+
+    if provider == "deepseek":
+        global _DEEPSEEK_CARDS
+        try:
+            response = await http.get(
+                f"{DEEPSEEK_BASE_URL.rstrip('/')}/models",
+                headers={"Authorization": f"Bearer {key}"},
+            )
+            response.raise_for_status()
+            payload = response.json()
+            data = payload.get("data") or []
+            cards = {str(item["id"]): dict(item) for item in data if isinstance(item, dict) and item.get("id")}
+            _DEEPSEEK_CARDS = cards
+            windows = {}
+            for mid, card in cards.items():
+                w = next(
+                    (card.get(f) for f in ("context_length", "max_context_length", "context_window")
+                     if isinstance(card.get(f), int) and card[f] > 0),
+                    None,
+                )
+                if w is not None:
+                    windows[mid] = w
+            _side_feed_context_windows("deepseek", windows)
+            from agent.api.core.media_capabilities import _deepseek_catalogue
+
+            _side_feed_media_capabilities("deepseek", _deepseek_catalogue(payload))
+            models = [
+                {"id": model_id, "owned_by": str(card.get("owned_by") or "deepseek"), "provider": "deepseek"}
+                for model_id, card in cards.items()
+            ]
+        except Exception as error:
+            logger.warning("provider=<deepseek>, error=<%s> | model listing failed; falling back to documented models", error)
+            models = []
+        return models or [
+            {"id": model_id, "owned_by": "deepseek", "provider": "deepseek"}
+            for model_id in DEEPSEEK_FALLBACK_MODELS
+        ]
+
+    if provider == "mistral":
+        from mistralai.client import Mistral
+
+        async with Mistral(api_key=key, async_client=http) as client:
+            payload = await client.models.list_async()
+        items = getattr(payload, "data", None) or []
+        models = []
+        windows = {}
+        media_cat = {}
+        for item in items:
+            model_id = getattr(item, "id", None) or getattr(item, "name", None)
+            if not model_id:
+                continue
+            mid = str(model_id)
+            owned_by = getattr(item, "owned_by", None) or "mistral"
+            models.append({"id": mid, "owned_by": str(owned_by), "provider": "mistral"})
+            max_ctx = getattr(item, "max_context_length", None)
+            aliases = getattr(item, "aliases", None) or []
+            if isinstance(max_ctx, int) and max_ctx > 0:
+                windows[mid] = max_ctx
+                for alias in aliases:
+                    if isinstance(alias, str):
+                        windows[alias] = max_ctx
+            caps = getattr(item, "capabilities", None)
+            if caps is not None:
+                inputs = frozenset(
+                    kind for kind, flag in (("image", getattr(caps, "vision", False)), ("audio", getattr(caps, "audio", False))) if flag
+                )
+                media_cat[mid] = inputs
+                for alias in aliases:
+                    if isinstance(alias, str):
+                        media_cat[alias] = inputs
+        _side_feed_context_windows("mistral", windows)
+        _side_feed_media_capabilities("mistral", media_cat)
+        return models or [
+            {"id": model_id, "owned_by": "mistral", "provider": "mistral"}
+            for model_id in MISTRAL_FALLBACK_MODELS
+        ]
+
+    if provider == "gemini":
+        from google import genai
+        from google.genai import types as genai_types
+
+        models = []
+        windows = {}
+        client = genai.Client(api_key=key, http_options=genai_types.HttpOptions(httpx_async_client=http))
+        async for item in await client.aio.models.list():
+            model_id = _strip_model_prefix(getattr(item, "name", "") or "")
+            actions = getattr(item, "supported_actions", None) or []
+            limit = getattr(item, "input_token_limit", None)
+            if model_id and isinstance(limit, int) and limit > 0:
+                windows[model_id] = limit
+                windows[f"models/{model_id}"] = limit
+            if not model_id.startswith(("gemini", "gemma")):
+                continue
+            if actions and "generateContent" not in actions:
+                continue
+            models.append({"id": model_id, "owned_by": "google", "provider": "gemini"})
+        _side_feed_context_windows("gemini", windows)
+        models.sort(key=lambda item: 0 if item["id"] == GEMINI_DEFAULT_MODEL else 1)
+        return models or [
+            {"id": model_id, "owned_by": "google", "provider": "gemini"}
+            for model_id in GEMINI_FALLBACK_MODELS
+        ]
+
+    if provider == "xai":
+        response = await http.get(
+            "https://api.x.ai/v1/language-models",
+            headers={"Authorization": f"Bearer {key}"},
+        )
+        response.raise_for_status()
+        payload = response.json()
+        entries = payload.get("models") if isinstance(payload.get("models"), list) else (payload.get("data") or [])
+        models = []
+        windows = {}
+        for item in entries:
+            if not isinstance(item, dict):
+                continue
+            model_id = _strip_model_prefix(str(item.get("id") or item.get("name") or ""))
+            if not model_id:
+                continue
+            models.append({"id": model_id, "owned_by": "xai", "provider": "xai"})
+            ctx = item.get("context_length")
+            if isinstance(ctx, int) and ctx > 0:
+                windows[model_id] = ctx
+                for alias in item.get("aliases") or []:
+                    if isinstance(alias, str):
+                        windows[alias] = ctx
+        _side_feed_context_windows("xai", windows)
+        from agent.api.core.media_capabilities import _xai_catalogue
+
+        _side_feed_media_capabilities("xai", _xai_catalogue(payload))
+        return models
+
+    raise ValueError(f"Unknown provider: {provider}")
+
+
+async def list_provider_models_async(provider: ProviderName, *, force_refresh: bool = False) -> list[dict[str, str]]:
+    """TTL-cached, single-flight async model catalogue listing for one provider."""
+    now = time.monotonic()
+    if not force_refresh:
+        cached = _MODELS_CACHE.get(provider)
+        if cached is not None and now - cached[0] < _models_cache_ttl():
+            return list(cached[1])
+    inflight_key = (id(asyncio.get_running_loop()), provider)
+    task = _MODELS_INFLIGHT.get(inflight_key)
+    if task is None or task.done():
+        async def _run() -> list[dict[str, str]]:
+            result = await _fetch_provider_models_async(provider)
+            _MODELS_CACHE[provider] = (time.monotonic(), list(result))
+            return result
+
+        task = asyncio.create_task(_run())
+        _MODELS_INFLIGHT[inflight_key] = task
+    try:
+        return list(await asyncio.shield(task))
+    finally:
+        if task.done() and _MODELS_INFLIGHT.get(inflight_key) is task:
+            _MODELS_INFLIGHT.pop(inflight_key, None)
 
 
 def list_provider_models(provider: ProviderName) -> list[dict[str, str]]:
