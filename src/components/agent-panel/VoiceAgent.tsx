@@ -12,7 +12,7 @@ import { AudioLinesIcon, ChevronDownIcon, GlobeIcon, ImageIcon, MicIcon, MicOffI
 import { VoiceSettings } from './VoiceSettings'
 import { extractSearchView, isSearchToolCall } from './AgentPanel'
 import { useVoiceSettingsStore } from '@/stores/voiceSettingsStore'
-import { DUPLEX_LIVE_MODEL, liveModelLabel, micConstraints, isMicUnavailableError, personaState, personaCaption } from '@/lib/voice-settings'
+import { DUPLEX_LIVE_MODEL, liveModelLabel, isMicUnavailableError, personaState, personaCaption } from '@/lib/voice-settings'
 import type { LiveDuplex } from '@/context/AgentUiContext'
 import {
   EMPTY_LIVE_STATE, authFrame, canHandOff, contextFrame, isIssueScope, isScopeBlocker, liveQuery, pendingTools,
@@ -21,8 +21,9 @@ import {
 import { liveKey, liveOwner, useLiveSessionStore } from '@/stores/liveSessionStore'
 import { acquireScreenCapture, clearLiveTools, noteLiveTools, rememberSnapshot } from '@/stores/agentPresenceStore'
 import { cn } from '@/utils/cn'
-import { imageFrameMessage, loadImage, recordingCanSend, videoFrameMessage, VIDEO_FRAME_INTERVAL_MS } from '@/lib/bidi-recording'
-import pcmWorkletUrl from '@/lib/bidi-pcm.worklet.js?url'
+import { recordingCanSend, videoFrameMessage, VIDEO_FRAME_INTERVAL_MS } from '@/lib/bidi-recording'
+import { FRAME_JPEG_QUALITY, FRAME_MAX_EDGE } from '@/lib/teaching-media'
+import { startPcmMic, type PcmMicSession } from '@/lib/pcm-mic'
 import { getAccessToken } from '@/api/supabase'
 import { useVoiceAwake } from '@/lib/voice-awake'
 import { useLivePlayback } from './useLivePlayback'
@@ -102,7 +103,13 @@ export function VoiceAgent({ userId = 'default', agentScope = 'panel', sessionId
   const capturePending = useRef(false)
   const generation = useRef(0)
   const microphone = useRef<MediaStream | null>(null)
-  const micAudio = useRef<AudioContext | null>(null)
+  const micSession = useRef<PcmMicSession | null>(null)
+  const historyKeyRef = useRef(historyKey)
+  historyKeyRef.current = historyKey
+  const ownerRef = useRef(owner)
+  ownerRef.current = owner
+  const lastMusicCommitRef = useRef(0)
+  const lastMusicSecondRef = useRef(-1)
   const video = useRef<HTMLVideoElement | null>(null)
   const state = useRef(live)
   state.current = live
@@ -113,7 +120,11 @@ export function VoiceAgent({ userId = 'default', agentScope = 'panel', sessionId
   useVoiceAwake(status === 'ready' || status === 'connecting')
   const apiBaseUrl = isIssueScope(agentScope) ? projectEndpoint(userId, LIVE_API_BASE_URL) : LIVE_API_BASE_URL
 
-  const commit = useCallback((next: LiveState) => { state.current = next; setLive(next); noteLiveTools(historyKey, next.turns) }, [historyKey])
+  const commit = useCallback((next: LiveState) => {
+    state.current = next
+    setLive(next)
+    noteLiveTools(historyKeyRef.current, next.turns)
+  }, [])
   const sink = useLivePlayback(useCallback((playing: boolean) => commit(withPlayback(state.current, playing)), [commit]))
   // Lyria RealTime audio (`music_audio_delta`) has its own 48 kHz stereo sink; barge-in never cuts it.
   const musicSink = useMusicPlayback(useCallback((playing: boolean) => useLiveMusicStore.getState().publish({ playing }), []))
@@ -148,11 +159,11 @@ export function VoiceAgent({ userId = 'default', agentScope = 'panel', sessionId
   useEffect(() => () => clearLiveTools(historyKey), [historyKey])
 
   function stopMic() {
-    const wasOn = microphone.current !== null
+    const wasOn = micSession.current !== null || microphone.current !== null
+    micSession.current?.stop()
+    micSession.current = null
     microphone.current?.getTracks().forEach(track => track.stop())
     microphone.current = null
-    void micAudio.current?.close()
-    micAudio.current = null
     setMic(false)
     // Native RealtimeInput(audio_stream_end=True): tells Gemini the audio turn ended (manual end, not VAD).
     if (wasOn && socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify({ realtime_input: { audio_stream_end: true } }))
@@ -171,8 +182,10 @@ export function VoiceAgent({ userId = 'default', agentScope = 'panel', sessionId
     ws?.close()
     sink.close()
     musicSink.close()
+    lastMusicCommitRef.current = 0
+    lastMusicSecondRef.current = -1
     setStopping(false)
-    useLiveSessionStore.getState().release(historyKey, owner)
+    useLiveSessionStore.getState().release(historyKeyRef.current, ownerRef.current)
     const { turns, journalHtml, journalSaved, model, voice, effort, unknownResults, historySource } = state.current
     commit({
       ...EMPTY_LIVE_STATE,
@@ -228,13 +241,13 @@ export function VoiceAgent({ userId = 'default', agentScope = 'panel', sessionId
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { setToolOutputs({}); return () => disconnect() }, [userId, agentScope, browser, conversationId])
 
-  const buildContext = useCallback(async (): Promise<LiveContext> => {
+  const buildContext = useCallback(async (timeoutMs = 500): Promise<LiveContext> => {
     let page: Record<string, unknown> = {}
     let deadline: ReturnType<typeof setTimeout> | undefined
     try {
       page = (await Promise.race([
         window.electron?.browser?.getPanelContext?.(),
-        new Promise<undefined>((resolve) => { deadline = setTimeout(() => resolve(undefined), 2000) }),
+        new Promise<undefined>((resolve) => { deadline = setTimeout(() => resolve(undefined), timeoutMs) }),
       ])) ?? {}
     } catch { /* Optional. */ }
     finally { if (deadline) clearTimeout(deadline) }
@@ -275,7 +288,7 @@ export function VoiceAgent({ userId = 'default', agentScope = 'panel', sessionId
 
   async function connect() {
     if (socket.current || state.current.status !== 'idle') return
-    if (!useLiveSessionStore.getState().claim(historyKey, owner)) {
+    if (!useLiveSessionStore.getState().claim(historyKeyRef.current, ownerRef.current)) {
       setError('This conversation already has a Live session open in another view. Stop it there first.')
       return
     }
@@ -284,10 +297,25 @@ export function VoiceAgent({ userId = 'default', agentScope = 'panel', sessionId
     const { error: _error, errorCode: _errorCode, restartNotice: _restartNotice, ...restCurrent } = state.current
     commit({ ...restCurrent, status: 'connecting' })
     stopAcknowledged.current = false
-    if (!await sink.start()) { setError('Audio output could not start.'); disconnect(); return }
-    if (!await musicSink.start()) { setError('Music output could not start.'); disconnect(); return }
-    try { await checkLiveApi(apiBaseUrl) }
-    catch (cause) {
+    lastMusicCommitRef.current = 0
+    lastMusicSecondRef.current = -1
+    let sinkOk = false
+    let musicOk = false
+    let accessToken: string | null = null
+    let initialContext: LiveContext = {}
+    try {
+      const results = await Promise.all([
+        sink.start(),
+        musicSink.start(),
+        checkLiveApi(apiBaseUrl),
+        isIssueScope(agentScope) ? getAccessToken() : Promise.resolve(null),
+        buildContext(500),
+      ])
+      sinkOk = results[0]
+      musicOk = results[1]
+      accessToken = results[3]
+      initialContext = results[4]
+    } catch (cause) {
       if (epoch === generation.current) {
         setError(cause instanceof Error ? cause.message : 'Live backend unavailable.')
         disconnect()
@@ -295,23 +323,26 @@ export function VoiceAgent({ userId = 'default', agentScope = 'panel', sessionId
       return
     }
     if (epoch !== generation.current) return
+    if (!sinkOk) { setError('Audio output could not start.'); disconnect(); return }
+    if (!musicOk) { setError('Music output could not start.'); disconnect(); return }
     const settings = useVoiceSettingsStore.getState()
     const { voice, effort } = settings
     const model = duplex ? DUPLEX_LIVE_MODEL : settings.model
-    const auth = authFrame(agentScope, { userId, accessToken: isIssueScope(agentScope) ? await getAccessToken() : null })
-    if (epoch !== generation.current) return
+    const auth = authFrame(agentScope, { userId, accessToken })
     if (isIssueScope(agentScope) && !auth) {
       setError('Issue Live needs your signed-in session or guest workspace to authorize this task. Reload Projects and try again.')
       disconnect(); return
     }
+    const initialHistory = initialContext.history ?? []
+    const initialContextPayload = JSON.stringify(contextFrame(initialContext))
     const params = liveQuery({ userId, agentScope, browser, model, voice, effort, conversationId, purpose: duplex?.purpose })
-    historySentUpTo.current = 0
+    historySentUpTo.current = initialHistory.length
     const ws = new WebSocket(`${liveSocketUrl(apiBaseUrl, '/bidi')}?${params}`)
     socket.current = ws
     ws.onopen = () => {
       if (socket.current !== ws) return
       if (auth) ws.send(JSON.stringify(auth))
-      void sendContext(ws)
+      ws.send(initialContextPayload)
     }
     ws.onmessage = event => {
       if (socket.current !== ws) return
@@ -321,7 +352,15 @@ export function VoiceAgent({ userId = 'default', agentScope = 'panel', sessionId
       if (frame?.type === 'bidi_audio_delta') { sink.play(data as Record<string, unknown>); return }
       if (frame?.type === 'music_audio_delta') {
         musicSink.play(data as Record<string, unknown>)
-        commit(reduceLiveEvent(state.current, data).state)
+        const nextMusicState = reduceLiveEvent(state.current, data).state
+        state.current = nextMusicState
+        const now = performance.now()
+        const wholeSecond = Math.floor(nextMusicState.music.take.seconds)
+        if (wholeSecond !== lastMusicSecondRef.current || now - lastMusicCommitRef.current >= 500) {
+          lastMusicSecondRef.current = wholeSecond
+          lastMusicCommitRef.current = now
+          commit(nextMusicState)
+        }
         return
       }
       if (frame?.type === 'music_closed') musicSink.stop()
@@ -387,7 +426,7 @@ export function VoiceAgent({ userId = 'default', agentScope = 'panel', sessionId
       if (turn.kind === 'tool' || !turn.final || !turn.text.trim()) continue
       const old = before.get(turn.id)
       if (old?.final && old.text === turn.text) continue
-      useLiveSessionStore.getState().record(historyKey, { id: turn.id, role: turn.role, text: turn.text.trim(), kind: turn.kind, at: Date.now() })
+      useLiveSessionStore.getState().record(historyKeyRef.current, { id: turn.id, role: turn.role, text: turn.text.trim(), kind: turn.kind, at: Date.now() })
     }
   }
 
@@ -450,26 +489,26 @@ export function VoiceAgent({ userId = 'default', agentScope = 'panel', sessionId
     } finally { capturePending.current = false }
   }
 
-  /** Duplex sees the browser tab: one screenshot of it per second, the same frames as screen sharing. */
+  /** Duplex sees the browser tab: one single-pass JPEG screenshot per second (no canvas / double encode). */
   function startPage() {
     const ws = socket.current
     const screenshot = window.electron?.browser?.screenshot
     if (capture.current || !ws || ws.readyState !== WebSocket.OPEN || !screenshot) return
-    const canvas = document.createElement('canvas')
     const current: Capture = { stream: null, timer: 0 }
     capture.current = current
     ws.send(JSON.stringify({ type: 'video_start', source: 'page', mime_type: 'image/jpeg' }))
     let painting = false
+    const prefix = 'data:image/jpeg;base64,'
     const sendFrame = async () => {
       if (painting || capture.current !== current || ws.readyState !== WebSocket.OPEN) return
       painting = true
       try {
-        const dataUrl = await screenshot()
+        const dataUrl = await screenshot({ maxEdge: FRAME_MAX_EDGE, quality: FRAME_JPEG_QUALITY })
         if (!dataUrl || capture.current !== current) return
-        const image = await loadImage(dataUrl)
-        const message = imageFrameMessage(image, image.naturalWidth, image.naturalHeight, canvas)
+        if (!dataUrl.startsWith(prefix) || dataUrl.length === prefix.length) return
+        const message = JSON.stringify({ realtime_input: { video: { format: 'jpeg', source: { bytes: dataUrl.slice(prefix.length) } } } })
         if (recordingCanSend(ws.bufferedAmount, message.length)) ws.send(message)
-      } catch { /* skip a frame that failed to decode */ }
+      } catch { /* skip a frame that failed to capture */ }
       finally { painting = false }
     }
     void sendFrame()
@@ -505,31 +544,19 @@ export function VoiceAgent({ userId = 'default', agentScope = 'panel', sessionId
         setError('macOS blocked microphone access for this app (or the terminal/IDE that launched it). Enable Microphone permission in System Settings → Privacy & Security → Microphone.')
         return
       }
-      const stream = await navigator.mediaDevices.getUserMedia(micConstraints(useVoiceSettingsStore.getState().micDeviceId))
-      if (epoch !== generation.current || microphone.current) { stream.getTracks().forEach(track => track.stop()); return }
-      microphone.current = stream
-      const context = new AudioContext({ sampleRate: 16000 })
-      micAudio.current = context
-      await context.audioWorklet.addModule(pcmWorkletUrl)
-      if (epoch !== generation.current || micAudio.current !== context) return
-      const node = new AudioWorkletNode(context, 'ron-pcm')
-      let pending: number[] = []
-      node.port.onmessage = (event: MessageEvent<Float32Array>) => {
-        if (socket.current?.readyState !== WebSocket.OPEN || micAudio.current !== context) return
-        pending.push(...event.data)
-        if (pending.length < 1600) return
-        const bytes = new Uint8Array(pending.length * 2)
-        const view = new DataView(bytes.buffer)
-        pending.forEach((value, i) => view.setInt16(i * 2, Math.max(-1, Math.min(1, value)) * 32767, true))
-        pending = []
-        if (socket.current.bufferedAmount > 256 * 1024) { setError('Microphone transport fell behind.'); stopMic(); return }
-        socket.current.send(JSON.stringify({ audio_delta: { format: 'pcm', source: { bytes: btoa(String.fromCharCode(...bytes)) } } }))
-      }
-      context.createMediaStreamSource(stream).connect(node)
-      const silent = context.createGain()
-      silent.gain.value = 0
-      node.connect(silent).connect(context.destination)
-      await context.resume()
+      if (epoch !== generation.current || micSession.current) return
+      const session = await startPcmMic({
+        deviceId: useVoiceSettingsStore.getState().micDeviceId,
+        getSocket: () => socket.current,
+        shouldContinue: () => epoch === generation.current,
+        onBackpressure: () => {
+          setError('Microphone transport fell behind.')
+          stopMic()
+        },
+      })
+      if (!session) return
+      micSession.current = session
+      microphone.current = session.stream
       setMic(true)
     } catch (cause) {
       stopMic()
@@ -551,7 +578,7 @@ export function VoiceAgent({ userId = 'default', agentScope = 'panel', sessionId
     const id = `typed-${crypto.randomUUID()}`
     commit({ ...state.current, processing: true, activity: 'thinking',
       turns: [...state.current.turns, { id, role: 'user', kind: 'text', text: value, final: true }] })
-    useLiveSessionStore.getState().record(historyKey, { id, role: 'user', text: value.trim(), kind: 'text', at: Date.now() })
+    useLiveSessionStore.getState().record(historyKeyRef.current, { id, role: 'user', text: value.trim(), kind: 'text', at: Date.now() })
     return true
   }, [commit])
 

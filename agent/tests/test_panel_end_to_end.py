@@ -221,7 +221,7 @@ def test_message_foreground_progress_results_and_reload(offline, background):
             assert script.executions == ["payload"]
             names = {spec["name"] for spec in agent.model.calls[0]["tools"]}
             assert {"offline_shell", "ask_user", "subagent", "graph", "swarm", "add_memory", "search_memory",
-                    "tool_catalog", "mcp_router", "read", "write", "edit", "shell", "http_request"} <= names
+                    "tool_catalog", "read", "write", "edit", "shell", "http_request"} <= names
             assert "think" not in names and "review" not in names
             assert "https://offline.invalid/first" in json.dumps(agent.model.calls[0]["messages"])
             inputs = of_type(events, "tool_input")
@@ -495,7 +495,8 @@ def test_native_failures_are_json_events_and_terminal_snapshots(offline, tool_er
 
     async def scenario():
         async with connect() as (client, manager):
-            events = sse(await client.post("/chat", json=request()))
+            expected_status = "completed" if tool_error else "error"
+            events = sse(await client.post("/chat", json=request()), status=expected_status)
             before = await snapshot(client)
             session = await manager.get("alice", "e2e")
             assert session.task.done() and session.task.exception() is None
@@ -508,9 +509,15 @@ def test_native_failures_are_json_events_and_terminal_snapshots(offline, tool_er
                 assert "offline tool failed" in json.dumps(before["messages"])
                 assert not of_type(events, "error") and not before["recovery_required"]
             else:
-                # A failed model call gets a fresh agent on the same session, with no error and no note.
-                assert not of_type(events, "error") and before["status"] == "completed"
-                assert [e["silent"] for e in of_type(events, "retry")] == [True]
+                # Non-transient model errors (bare RuntimeError) fail fast as JSON error events
+                # and a terminal failed snapshot while leaving the session reusable.
+                errors = of_type(events, "error")
+                assert len(errors) == 1
+                assert errors[0]["error"] == {"type": "RuntimeError", "message": "offline model failed"}
+                assert errors[0]["recovery_required"] is False
+                assert before["status"] == "error" and not before["recovery_required"]
+                assert before["error"] == errors[0]["error"]
+                assert not of_type(events, "retry")
                 assert "[recovery]" not in json.dumps(before["messages"])
 
         async with connect() as (client, _):

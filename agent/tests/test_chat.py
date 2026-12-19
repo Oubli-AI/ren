@@ -83,12 +83,12 @@ def test_models_endpoint_isolates_one_provider_failure(monkeypatch):
     monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "mistral-test")
     monkeypatch.setattr(app_config, "XAI_API_KEY", "xai-test")
 
-    def catalogue(provider):
+    async def catalogue(provider):
         if provider == "mistral":
             raise RuntimeError("catalogue offline")
         return [{"id": "grok-4.3", "owned_by": "xai", "provider": provider}]
 
-    monkeypatch.setattr(chat_endpoint, "list_provider_models", catalogue)
+    monkeypatch.setattr(chat_endpoint, "list_provider_models_async", catalogue)
 
     res = client.get("/models")
 
@@ -100,17 +100,26 @@ def test_models_endpoint_isolates_one_provider_failure(monkeypatch):
 
 
 def test_models_endpoint_lists_providers_at_the_same_time(monkeypatch):
+    import asyncio
+
     _clear_provider_keys(monkeypatch)
     monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "mistral-test")
     monkeypatch.setattr(app_config, "XAI_API_KEY", "xai-test")
     # Each listing waits for the other to start: one after another, neither would ever pass.
-    both_started = threading.Barrier(2, timeout=10)
+    started: set[str] = set()
+    both_started: asyncio.Event | None = None
 
-    def catalogue(provider):
-        both_started.wait()
+    async def catalogue(provider):
+        nonlocal both_started
+        if both_started is None:
+            both_started = asyncio.Event()
+        started.add(provider)
+        if len(started) == 2:
+            both_started.set()
+        await asyncio.wait_for(both_started.wait(), timeout=10)
         return [{"id": f"{provider}-model", "owned_by": provider, "provider": provider}]
 
-    monkeypatch.setattr(chat_endpoint, "list_provider_models", catalogue)
+    monkeypatch.setattr(chat_endpoint, "list_provider_models_async", catalogue)
 
     res = client.get("/models")
 
@@ -122,10 +131,10 @@ def test_models_endpoint_502_when_every_provider_fails(monkeypatch):
     _clear_provider_keys(monkeypatch)
     monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "mistral-test")
 
-    def failing(provider):
+    async def failing(provider):
         raise RuntimeError("catalogue offline")
 
-    monkeypatch.setattr(chat_endpoint, "list_provider_models", failing)
+    monkeypatch.setattr(chat_endpoint, "list_provider_models_async", failing)
 
     res = client.get("/models")
 
@@ -152,11 +161,11 @@ def test_chat_providers_allowlist_limits_picker_catalogue_and_chat(monkeypatch):
     monkeypatch.setenv("RON_CHAT_PROVIDERS", " mistral , NIM ")
     listed: list[str] = []
 
-    def catalogue(provider):
+    async def catalogue(provider):
         listed.append(provider)
         return [{"id": f"{provider}-model", "owned_by": provider, "provider": provider}]
 
-    monkeypatch.setattr(chat_endpoint, "list_provider_models", catalogue)
+    monkeypatch.setattr(chat_endpoint, "list_provider_models_async", catalogue)
 
     assert panel_agent.chat_providers() == ("nim", "mistral")
     assert panel_agent.configured_providers() == ["nim", "mistral"]
@@ -269,13 +278,14 @@ def test_gemini_efforts_are_documented_not_probed(monkeypatch, model, expected):
 def test_mistral_and_gemini_build_model_validate_effort(monkeypatch):
     monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "mistral-test")
     monkeypatch.setattr(app_config, "GEMINI_API_KEY", "gemini-test")
-    from strands.models.openai_responses import OpenAIResponsesModel
 
-    with pytest.raises(ValueError, match="Mistral reasoning_effort is not configured|does not accept reasoning_effort"):
-        panel_agent.build_model("mistral", "mistral-large-latest", "high")
+    mistral_high = panel_agent.build_model("mistral", "mistral-large-latest", "high")
+    assert type(mistral_high) is panel_agent.RonMistralModel
+    assert mistral_high.format_request([{"role": "user", "content": [{"text": "Hello"}]}])["reasoning_effort"] == "high"
     model = panel_agent.build_model("mistral", "zai-glm-5-3")
-    assert type(model) is OpenAIResponsesModel
-    assert type(panel_agent.build_model("mistral", "mistral-small-latest")) is OpenAIResponsesModel
+    assert type(model) is panel_agent.RonMistralModel
+    assert "reasoning_effort" not in model.format_request([{"role": "user", "content": [{"text": "Hello"}]}])
+    assert type(panel_agent.build_model("mistral", "mistral-small-latest")) is panel_agent.RonMistralModel
 
     with pytest.raises(ValueError, match="supported: low, medium, high"):
         panel_agent.build_model("gemini", "gemini-3.8-flash", "minimal", hosted_tools=False)

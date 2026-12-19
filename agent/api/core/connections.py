@@ -35,13 +35,17 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+import re
+import tempfile
+import weakref
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import parse_qs, urlparse
 
 import mcp.types as mt
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import HTMLResponse
 from fastmcp import Client, FastMCP
 from fastmcp.client.transports import FastMCPTransport, StreamableHttpTransport
@@ -53,10 +57,13 @@ from fastmcp.tools.base import ToolResult
 from mcp.client.auth import OAuthClientProvider, TokenStorage
 from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAuthToken
 from pydantic import AnyHttpUrl, AnyUrl, BaseModel
+from strands.hooks import BeforeToolCallEvent, HookProvider, HookRegistry
 from strands.tools.mcp import MCPClient
+from strands.tools.mcp.mcp_agent_tool import MCPAgentTool
 
 from agent.api.core import config as app_config
 from agent.api.core import ren_mcp
+from agent.api.core.projects import ProjectIdentity, project_identity
 
 logger = logging.getLogger(__name__)
 
@@ -109,34 +116,86 @@ class Stored(BaseModel):
     client_info: OAuthClientInformationFull | None = None
 
 
+_USER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+_PROVIDER_NAME_RE = re.compile(r"^[a-z0-9_-]{1,64}$")
+_CONNECTION_CLIENTS: "weakref.WeakKeyDictionary[MCPClient, Provider]" = weakref.WeakKeyDictionary()
+
+
+def _validate_user_id(user_id: str) -> str:
+    if not isinstance(user_id, str) or not _USER_ID_RE.fullmatch(user_id) or ".." in user_id:
+        raise ValueError(f"Invalid user_id for connection storage: {user_id!r}")
+    return user_id
+
+
+def _validate_provider_name(name: str) -> str:
+    if not isinstance(name, str) or not _PROVIDER_NAME_RE.fullmatch(name):
+        raise ValueError(f"Invalid provider name for connection storage: {name!r}")
+    return name
+
+
 class FileStorage(TokenStorage):
     """One user's tokens and registered client for one provider, in a file only this server's user can read."""
 
     def __init__(self, user_id: str, name: str) -> None:
-        self._user_id = user_id
-        folder = app_config.CONNECTIONS_DIR / "".join(c for c in user_id if c.isalnum() or c in "-_")
-        self.path = folder / f"{name}.json"
+        self._user_id = _validate_user_id(user_id)
+        self._name = _validate_provider_name(name)
+        base = app_config.CONNECTIONS_DIR.resolve()
+        folder = (base / self._user_id).resolve()
+        if not folder.is_relative_to(base) or folder == base:
+            raise ValueError(f"Invalid user_id path for connection storage: {user_id!r}")
+        path = (folder / f"{self._name}.json").resolve()
+        if not path.is_relative_to(folder):
+            raise ValueError(f"Invalid provider path for connection storage: {name!r}")
+        self.path = path
 
     def read(self) -> Stored:
-        return Stored.model_validate_json(self.path.read_text()) if self.path.exists() else Stored()
+        return Stored.model_validate_json(self.path.read_text(encoding="utf-8")) if self.path.exists() else Stored()
 
     def write(self, stored: Stored) -> None:
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.path.touch(mode=0o600)
-        self.path.write_text(stored.model_dump_json(exclude_none=True))
-        _evict_user_connection_clients(self._user_id)
+        payload = stored.model_dump_json(exclude_none=True)
+        tmp_name: str | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                prefix=f".{self._name}.",
+                suffix=".tmp",
+                dir=self.path.parent,
+                delete=False,
+            ) as handle:
+                tmp_name = handle.name
+                os.chmod(tmp_name, 0o600)
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_name, self.path)
+            tmp_name = None
+        finally:
+            if tmp_name is not None:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+        _evict_user_connection_clients(self._user_id, self._name)
 
     async def get_tokens(self) -> OAuthToken | None:
-        return self.read().tokens
+        return (await asyncio.to_thread(self.read)).tokens
 
     async def set_tokens(self, tokens: OAuthToken) -> None:
-        self.write(self.read().model_copy(update={"tokens": tokens}))
+        def _update() -> None:
+            self.write(self.read().model_copy(update={"tokens": tokens}))
+
+        await asyncio.to_thread(_update)
 
     async def get_client_info(self) -> OAuthClientInformationFull | None:
-        return self.read().client_info
+        return (await asyncio.to_thread(self.read)).client_info
 
     async def set_client_info(self, client_info: OAuthClientInformationFull) -> None:
-        self.write(self.read().model_copy(update={"client_info": client_info}))
+        def _update() -> None:
+            self.write(self.read().model_copy(update={"client_info": client_info}))
+
+        await asyncio.to_thread(_update)
 
 
 def callback_url() -> str:
@@ -176,6 +235,7 @@ def oauth(
         FileStorage(user_id, name),
         redirect_handler=redirect,
         callback_handler=callback,
+        timeout=300.0,
         client_metadata_url=client_metadata_url() if signs_in(PROVIDERS[name]) else None,
     )
 
@@ -207,7 +267,7 @@ def _client(name: str) -> Client[StreamableHttpTransport] | Client[FastMCPTransp
 
 
 for _name in PROVIDERS:
-    server.add_provider(ProxyProvider(lambda name=_name: _client(name), cache_ttl=0), namespace=_name)
+    server.add_provider(ProxyProvider(lambda name=_name: _client(name), cache_ttl=60.0), namespace=_name)
 
 
 class AskFirst(Middleware):
@@ -246,10 +306,46 @@ async def approved(action: Approval, details: str) -> bool:
 
 # --- for ren's own agents -----------------------------------------------------------------------
 
-def _evict_user_connection_clients(user_id: str) -> None:
+def _evict_user_connection_clients(user_id: str, provider_name: str | None = None) -> None:
     from agent.api.core.provider_clients import evict_mcp_clients
 
-    evict_mcp_clients(lambda key: len(key) >= 4 and key[0] == "connections" and key[3] == user_id)
+    def match(key: tuple[Any, ...]) -> bool:
+        if len(key) < 4 or key[0] != "connections" or key[2] != user_id:
+            return False
+        return provider_name is None or key[3] == provider_name
+
+    evict_mcp_clients(match)
+
+
+def _is_connection_tool(tool: MCPAgentTool) -> Provider | None:
+    return _CONNECTION_CLIENTS.get(tool.mcp_client)
+
+
+class ConnectionApprovalHook(HookProvider):
+    """Cancel mutating connected-account MCP tool calls unless approved on the user's phone."""
+
+    def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
+        registry.add_callback(BeforeToolCallEvent, self._before_tool_call)
+
+    async def _before_tool_call(self, event: BeforeToolCallEvent) -> None:
+        selected = event.selected_tool
+        if not isinstance(selected, MCPAgentTool):
+            return
+        account = _is_connection_tool(selected)
+        if account is None:
+            return
+        annotations = getattr(selected.mcp_tool, "annotations", None)
+        if annotations is not None and annotations.readOnlyHint:
+            return
+        raw_name = selected.mcp_tool.name
+        details = f"{account.label}: {raw_name}\n{json.dumps(event.tool_use.get('input') or {}, indent=2)}"
+        try:
+            ok = await approved(account.approval, details)
+        except ToolError as error:
+            event.cancel_tool = str(error)
+            return
+        if not ok:
+            event.cancel_tool = f"The user didn't approve {selected.tool_name}."
 
 
 def has_connections(user_id: str) -> bool:
@@ -258,25 +354,44 @@ def has_connections(user_id: str) -> bool:
 
 
 def connection_clients(user_id: str, left_out: Any = None) -> list[MCPClient]:
-    """Lifespan-owned native ``MCPClient`` for ``user_id``'s connected accounts, or ``[]`` when none are connected."""
-    if not has_connections(user_id):
-        return []
+    """Lifespan-owned direct upstream ``MCPClient``s for ``user_id``'s connected accounts."""
     from agent.api.core.provider_clients import get_mcp_client
 
-    port = app_config.API_PORT
-    key = ("connections", port, str(app_config.CONNECTIONS_DIR), user_id, str(left_out))
-    return [
-        get_mcp_client(
-            key,
-            lambda: MCPClient(
-                url=f"http://127.0.0.1:{port}/connections/mcp/",
-                headers={"X-Ren-User": user_id},
-                continue_on_error=True,
-                auto_reconnect=True,
-                tool_filters=left_out,
-            ),
-        )
-    ]
+    clients: list[MCPClient] = []
+    filter_key = json.dumps(left_out, sort_keys=True, default=repr) if left_out is not None else None
+    for p in PROVIDERS.values():
+        tokens = FileStorage(user_id, p.name).read().tokens
+        if tokens is None:
+            continue
+        key = ("connections", str(app_config.CONNECTIONS_DIR), user_id, p.name, filter_key)
+        if signs_in(p):
+            client = get_mcp_client(
+                key,
+                lambda p=p: MCPClient(
+                    url=p.url,
+                    auth_provider=oauth(user_id, p.name),
+                    prefix=p.name,
+                    continue_on_error=True,
+                    auto_reconnect=True,
+                    tool_filters=left_out,
+                ),
+            )
+        else:
+            access_token = tokens.access_token
+            client = get_mcp_client(
+                key,
+                lambda p=p, access_token=access_token: MCPClient(
+                    url=p.url,
+                    headers={"Authorization": f"Bearer {access_token}"},
+                    prefix=p.name,
+                    continue_on_error=True,
+                    auto_reconnect=True,
+                    tool_filters=left_out,
+                ),
+            )
+        _CONNECTION_CLIENTS[client] = p
+        clients.append(client)
+    return clients
 
 
 # --- signing in from the phone ------------------------------------------------------------------
@@ -285,6 +400,12 @@ router = APIRouter(prefix="/connections")
 #: Sign-ins waiting for the provider's return, by OAuth state.
 _waiting: dict[str, asyncio.Future[tuple[str, str | None]]] = {}
 _sign_ins: set[asyncio.Task[None]] = set()
+
+
+def _resolve_route_user(identity: ProjectIdentity, user_id: str | None) -> str:
+    if user_id is not None and user_id != identity.user_id:
+        raise HTTPException(403, "user_id does not match the authenticated user")
+    return identity.user_id
 
 
 class Connection(BaseModel):
@@ -299,44 +420,84 @@ class TokenBody(BaseModel):
     token: str
 
 
+async def _list_connections_for(user_id: str) -> list[Connection]:
+    def _load() -> list[Connection]:
+        return [
+            Connection(
+                name=p.name,
+                label=p.label,
+                connected=FileStorage(user_id, p.name).read().tokens is not None,
+                oauth=signs_in(p),
+                token_hint=p.token_hint,
+            )
+            for p in PROVIDERS.values()
+        ]
+
+    return await asyncio.to_thread(_load)
+
+
 @router.get("")
-async def list_connections(user_id: str) -> list[Connection]:
-    return [
-        Connection(name=p.name, label=p.label, connected=FileStorage(user_id, p.name).read().tokens is not None,
-                   oauth=signs_in(p), token_hint=p.token_hint)
-        for p in PROVIDERS.values()
-    ]
+async def list_connections(
+    user_id: str | None = None,
+    identity: ProjectIdentity = Depends(project_identity),
+) -> list[Connection]:
+    return await _list_connections_for(_resolve_route_user(identity, user_id))
 
 
 @router.post("/{name}/start")
-async def start(name: str, user_id: str) -> dict[str, str]:
+async def start(
+    name: str,
+    user_id: str | None = None,
+    identity: ProjectIdentity = Depends(project_identity),
+) -> dict[str, str]:
     """Starts signing the user in to [name]: the provider's sign-in page for the app to open."""
+    resolved_user = _resolve_route_user(identity, user_id)
     if not signs_in(provider(name)):
         raise HTTPException(400, f"{PROVIDERS[name].label} signs in with a token.")
-    page: asyncio.Future[str] = asyncio.get_running_loop().create_future()
-    code: asyncio.Future[tuple[str, str | None]] = asyncio.get_running_loop().create_future()
+    loop = asyncio.get_running_loop()
+    page: asyncio.Future[str] = loop.create_future()
+    code: asyncio.Future[tuple[str, str | None]] = loop.create_future()
+    states: list[str] = []
 
     async def redirect(url: str) -> None:
-        _waiting[parse_qs(urlparse(url).query)["state"][0]] = code
-        page.set_result(url)
+        state = parse_qs(urlparse(url).query)["state"][0]
+        states.append(state)
+        _waiting[state] = code
+        if not page.done():
+            page.set_result(url)
 
     async def callback() -> tuple[str, str | None]:
-        return await code
+        try:
+            return await asyncio.wait_for(code, timeout=300.0)
+        finally:
+            for state in states:
+                _waiting.pop(state, None)
 
     async def sign_in() -> None:
-        async with Client(StreamableHttpTransport(PROVIDERS[name].url, auth=oauth(user_id, name, redirect, callback))) as client:
+        async with Client(
+            StreamableHttpTransport(PROVIDERS[name].url, auth=oauth(resolved_user, name, redirect, callback))
+        ) as client:
             await client.ping()
 
     def ended(task: asyncio.Task[None]) -> None:
         _sign_ins.discard(task)
         if not page.done():
             page.set_result("")
+        if task.done() and (task.cancelled() or task.exception() is not None):
+            for state in states:
+                _waiting.pop(state, None)
 
     task = asyncio.create_task(sign_in())
     _sign_ins.add(task)
     task.add_done_callback(ended)
-    url = await page
-    if not url and (error := task.exception()):
+    try:
+        url = await asyncio.wait_for(page, timeout=30.0)
+    except TimeoutError as error:
+        task.cancel()
+        for state in states:
+            _waiting.pop(state, None)
+        raise HTTPException(504, f"{PROVIDERS[name].label} sign-in didn't start in time.") from error
+    if not url and not task.cancelled() and (error := task.exception()):
         raise HTTPException(502, f"{PROVIDERS[name].label} sign-in didn't start: {error}")
     # An empty address: the user was signed in already.
     return {"url": url}
@@ -362,17 +523,29 @@ async def client_document() -> dict[str, object]:
 
 
 @router.post("/{name}/token")
-async def save_token(name: str, user_id: str, body: TokenBody) -> Connection:
+async def save_token(
+    name: str,
+    body: TokenBody,
+    user_id: str | None = None,
+    identity: ProjectIdentity = Depends(project_identity),
+) -> Connection:
     """Keeps a token the user made at [name] as their sign-in there."""
+    resolved_user = _resolve_route_user(identity, user_id)
     provider(name)
     if not body.token.strip():
         raise HTTPException(400, "The token is empty.")
-    await FileStorage(user_id, name).set_tokens(OAuthToken(access_token=body.token.strip(), token_type="Bearer"))
-    return next(c for c in await list_connections(user_id) if c.name == name)
+    await FileStorage(resolved_user, name).set_tokens(OAuthToken(access_token=body.token.strip(), token_type="Bearer"))
+    return next(c for c in await _list_connections_for(resolved_user) if c.name == name)
 
 
 @router.delete("/{name}")
-async def disconnect(name: str, user_id: str) -> None:
+async def disconnect(
+    name: str,
+    user_id: str | None = None,
+    identity: ProjectIdentity = Depends(project_identity),
+) -> None:
     """Forgets the user's sign-in at [name] on this server."""
-    FileStorage(user_id, provider(name).name).path.unlink(missing_ok=True)
-    _evict_user_connection_clients(user_id)
+    resolved_user = _resolve_route_user(identity, user_id)
+    prov_name = provider(name).name
+    await asyncio.to_thread(FileStorage(resolved_user, prov_name).path.unlink, missing_ok=True)
+    _evict_user_connection_clients(resolved_user, prov_name)

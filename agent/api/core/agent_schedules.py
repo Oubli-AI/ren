@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime, time as day_time, timedelta
@@ -43,6 +42,8 @@ SUMMARY_CHARS: Final = 600
 ERROR_CHARS: Final = 2000
 #: Due schedules one check starts at most; the rest are due on the next check.
 DUE_BATCH: Final = 20
+#: Longest sleep when no schedule or bot is due sooner (seconds).
+MAX_IDLE_SLEEP: Final = 300.0
 RUN_STATUSES: Final = ("completed", "failed", "cancelled", "interrupted", "checkpointed")
 
 RUN_PROMPT: Final = (
@@ -177,22 +178,23 @@ class AgentScheduler:
         self._also_due = also_due
         self._client: Any = None
         self._client_lock = asyncio.Lock()
+        self._wake = asyncio.Event()
         self._loop: asyncio.Task[None] | None = None
         self._watchers: dict[str, asyncio.Task[None]] = {}
+
+    def notify(self) -> None:
+        """Wake the scheduler loop immediately after schedules or bots change."""
+        self._wake.set()
 
     # ------------------------------------------------------------------ storage
 
     async def client(self) -> Any:
-        """One official async Supabase client (service-role key) for this process."""
-        async with self._client_lock:
-            if self._client is None:
-                from supabase import acreate_client
-
-                url, key = os.getenv("SUPABASE_URL", ""), os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
-                if not url or not key:
-                    raise RuntimeError("Scheduled agents need SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY on the Ren API host.")
-                self._client = await acreate_client(url, key)
+        """The pooled official async Supabase client (service-role key) for this process."""
+        if self._client is not None:
             return self._client
+        from agent.api.core.provider_clients import get_supabase_service_client
+
+        return await get_supabase_service_client()
 
     async def _agent(self, owner: str, agent_id: str) -> dict[str, Any] | None:
         rows = (await (await self.client()).table("harness_agents").select("id,name,description")
@@ -215,12 +217,14 @@ class AgentScheduler:
                "enabled": enabled, "next_run_at": _iso(next_run(cadence, now)) if enabled else None,
                "updated_at": _iso(now)}
         saved = (await (await self.client()).table(SCHEDULES).upsert(row, on_conflict="agent_id").execute()).data[0]
+        self.notify()
         logger.info("owner=<%s>, agent_id=<%s>, cadence=<%s>, next=<%s> | agent schedule saved", owner, agent_id,
                     cadence_label(cadence), saved["next_run_at"])
         return {key: saved[key] for key in ("cadence", "task", "enabled", "next_run_at")}
 
     async def clear_schedule(self, owner: str, agent_id: str) -> None:
         await (await self.client()).table(SCHEDULES).delete().eq("agent_id", agent_id).eq("owner_id", owner).execute()
+        self.notify()
 
     # ------------------------------------------------------------------ runs
 
@@ -363,6 +367,30 @@ class AgentScheduler:
         for row in rows:
             self._watch(row["id"], row["owner_id"], row["session_id"])
 
+    async def _next_due_delay(self) -> float:
+        """Seconds until the earliest scheduled agent or grid bot is due (capped at ``MAX_IDLE_SLEEP``)."""
+        client = await self.client()
+        now = datetime.now(UTC)
+        earliest: datetime | None = None
+        for table, enabled_filter in ((SCHEDULES, True), ("grid_bots", False)):
+            try:
+                query = client.table(table).select("next_run_at").not_.is_("next_run_at", "null")
+                if enabled_filter:
+                    query = query.eq("enabled", True)
+                rows = (await query.order("next_run_at").limit(1).execute()).data or []
+            except Exception:
+                logger.debug("table=<%s> | next_run_at query failed", table, exc_info=True)
+                continue
+            if rows and rows[0].get("next_run_at"):
+                due = _parse(rows[0]["next_run_at"])
+                if due is not None:
+                    due = due.astimezone(UTC)
+                    if earliest is None or due < earliest:
+                        earliest = due
+        if earliest is None:
+            return MAX_IDLE_SLEEP
+        return max(0.0, min((earliest - now).total_seconds(), MAX_IDLE_SLEEP))
+
     async def _forever(self) -> None:
         # A process with schedules off (RON_AGENT_SCHEDULES=0) leaves runs to the one that runs them.
         if self._enabled:
@@ -371,12 +399,26 @@ class AgentScheduler:
             except Exception:
                 logger.exception("resuming specialist runs failed")
         while True:
+            self._wake.clear()
             if self._enabled:
                 try:
                     await self.check()
                 except Exception:
                     logger.exception("checking agent schedules failed")
-            await asyncio.sleep(self._tick)
+                try:
+                    delay = await self._next_due_delay()
+                except Exception:
+                    logger.debug("next due delay lookup failed; using tick", exc_info=True)
+                    delay = min(self._tick, MAX_IDLE_SLEEP)
+            else:
+                delay = MAX_IDLE_SLEEP
+            if delay <= 0:
+                await asyncio.sleep(0)
+                continue
+            try:
+                await asyncio.wait_for(self._wake.wait(), timeout=delay)
+            except TimeoutError:
+                pass
 
     def start(self) -> None:
         if self._loop is None or self._loop.done():

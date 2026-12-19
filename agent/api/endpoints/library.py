@@ -19,7 +19,8 @@ from strands import tool
 from strands.types.tools import AgentTool
 
 from agent.api.core import config as app_config, panel_storage, ren_mcp
-from agent.api.endpoints.build import PREVIEW_HEADERS, require_loopback
+from agent.api.core.server_pass import require_loopback_or_pass
+from agent.api.endpoints.build import PREVIEW_HEADERS
 
 LibraryKind = Literal["mobile_app", "web_app", "game", "website", "image", "video", "audio"]
 
@@ -168,7 +169,7 @@ async def ingest_library_bytes(
     digest = hashlib.sha256(data).hexdigest() if safe_file else ""
     version_code = (max((item.version_code or 0 for item in matches), default=0) + 1) if kind == "mobile_app" else None
     if safe_file:
-        cache_path = blob_cache_dir() / digest
+        cache_path = (await asyncio.to_thread(blob_cache_dir)) / digest
         await asyncio.gather(
             st.write(f"{BLOBS_PREFIX}/{rid}/{safe_file}", data),
             asyncio.to_thread(cache_path.write_bytes, data),
@@ -215,18 +216,25 @@ async def publish_path_to_library(
     external_url: str = "",
     **kwargs: Any,
 ) -> dict[str, Any]:
-    target = pathlib.Path(path).expanduser().resolve() if path.strip() else None
+    def _stat_target() -> tuple[pathlib.Path | None, bool, bool]:
+        resolved = pathlib.Path(path).expanduser().resolve() if path.strip() else None
+        if resolved is None:
+            return None, False, False
+        return resolved, resolved.exists(), resolved.is_dir()
+
+    target, target_exists, target_is_dir = await asyncio.to_thread(_stat_target)
     if target is None and not external_url.strip():
         raise ValueError("Provide either `path` or `external_url`")
-    if target is not None and not target.exists():
+    if target is not None and not target_exists:
         raise FileNotFoundError(f"Path not found: {target}")
-    if target is None or not target.is_dir():
+    if target is None or not target_is_dir:
         resolved_kind: LibraryKind = "mobile_app" if target and target.suffix.lower() == ".apk" else kind
+        payload = await asyncio.to_thread(target.read_bytes) if target else b""
         item = await ingest_library_bytes(
             user_id,
             kind=resolved_kind,
             title=title,
-            data=target.read_bytes() if target else b"",
+            data=payload,
             filename=target.name if target else "",
             external_url=external_url,
             **kwargs,
@@ -234,13 +242,24 @@ async def publish_path_to_library(
         return item.wire(user_id)
     if kind not in ("web_app", "game", "website"):
         raise ValueError(f"Directory publishing requires web_app, game, or website; got {kind!r}")
-    files = sorted(p for p in target.rglob("*") if p.is_file())
-    if not files:
+
+    def _scan_dir(root: pathlib.Path) -> tuple[list[tuple[pathlib.Path, str, int]], int]:
+        found = sorted(p for p in root.rglob("*") if p.is_file())
+        records = [(p, _safe_path(str(p.relative_to(root))), p.stat().st_size) for p in found]
+        return records, sum(size for _, _, size in records)
+
+    records, total_size = await asyncio.to_thread(_scan_dir, target)
+    if not records:
         raise ValueError(f"Directory has no files: {target}")
     st = panel_storage.get_user_session_storage(user_id)
     rid = f"{kind[:10]}-{secrets.token_hex(6)}"
-    rels = [_safe_path(str(p.relative_to(target))) for p in files]
-    await asyncio.gather(*(st.write(f"{BLOBS_PREFIX}/{rid}/site/{rel}", p.read_bytes()) for p, rel in zip(files, rels, strict=True)))
+    rels = [rel for _, rel, _ in records]
+
+    async def _upload_file(file_path: pathlib.Path, rel: str) -> None:
+        raw = await asyncio.to_thread(file_path.read_bytes)
+        await st.write(f"{BLOBS_PREFIX}/{rid}/site/{rel}", raw)
+
+    await asyncio.gather(*(_upload_file(p, rel) for p, rel, _ in records))
     entry = "index.html" if "index.html" in rels else next((rel for rel in rels if rel.endswith(".html")), rels[0])
     item = await ingest_library_bytes(
         user_id,
@@ -249,7 +268,7 @@ async def publish_path_to_library(
         item_id=rid,
         external_url=external_url,
         site_entry=entry,
-        size_bytes=sum(p.stat().st_size for p in files),
+        size_bytes=total_size,
         **kwargs,
     )
     return item.wire(user_id)
@@ -261,8 +280,8 @@ async def read_cached_blob_path(user_id: str, item_id: str) -> tuple[pathlib.Pat
     if item is None or not item.blob_file:
         raise FileNotFoundError(item_id)
     key = item.blob_hash or hashlib.sha256(f"{user_id}:{item.id}:{item.blob_file}".encode("utf-8")).hexdigest()
-    cached = blob_cache_dir() / key
-    if not cached.is_file():
+    cached = (await asyncio.to_thread(blob_cache_dir)) / key
+    if not await asyncio.to_thread(cached.is_file):
         raw = await st.read(f"{BLOBS_PREFIX}/{item.id}/{item.blob_file}")
         if raw is None:
             raise FileNotFoundError(item.blob_file)
@@ -284,7 +303,7 @@ async def delete_library_item(user_id: str, item_id: str) -> bool:
     return True
 
 
-router = APIRouter(dependencies=[Depends(require_loopback)])
+router = APIRouter(dependencies=[Depends(require_loopback_or_pass("library"))])
 
 
 @router.get("/library/items")

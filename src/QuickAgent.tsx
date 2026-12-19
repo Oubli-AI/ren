@@ -2,7 +2,7 @@
  * The prompt window Option+Space opens over any app (`electron/main.ts` `toggleQuickAgent`, loaded at `#quick`):
  * the browser's prompt bar, with the composer's own context picker and attachment cards (`useComposerAttachments`,
  * `ContextPicker`, `ComposerAttachmentTray`), an agent picker (Ren, the user's specialists, each project's agent) and
- * the panel's model picker, on the ElevenLabs agents by default. Sending hands the prompt to the main window's Agent
+ * the panel's model picker. Sending hands the prompt to the main window's Agent
  * Panel (`window.electron.quickAgent.send`, `QuickAgentRequest`), which starts a new chat with that agent on that model
  * and answers there. Enter sends, Shift+Enter is a new line, Escape hides the window.
  */
@@ -18,7 +18,7 @@ import { ContextPicker } from '@/components/agent-panel/ContextPicker'
 import { ComposerAttachmentTray } from '@/components/agent-panel/PromptAttachments'
 import { useComposerAttachments } from '@/components/agent-panel/useComposerAttachments'
 import { MODEL_SELECTOR_CLASS } from '@/components/agent-panel/AgentPanel'
-import { DEFAULT_SELECTION, ModelSelector, useAgentModels, withElevenLabs, type AgentModelSelection } from '@/components/agent-panel/ModelSelector'
+import { DEFAULT_SELECTION, ModelSelector, useAgentModels, type AgentModelSelection } from '@/components/agent-panel/ModelSelector'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { PROPERTY_ITEM, PROPERTY_POPOVER, PROPERTY_SEARCH } from '@/components/projects/IssueProperties'
@@ -81,7 +81,7 @@ function QuickPrompt() {
   const user = useAuthStore((state) => state.user?.id || 'default')
   const attachments = useComposerAttachments(articleDraftKey(user, 'panel', 'quick'), user)
   const { refresh: refreshModels, ...modelCatalogue } = useAgentModels()
-  // Opens on the backend's default model (Mistral 5 Flash); the owner's ElevenLabs agents stay a choice.
+  // Opens on the backend's default model (Mistral 5 Flash).
   const [selection, setSelection] = useState<AgentModelSelection>(DEFAULT_SELECTION)
   const [agent, setAgent] = useState<AgentChoice>(RON_AGENT)
   const [specialists, setSpecialists] = useState<AgentChoice[]>([])
@@ -188,7 +188,7 @@ function QuickPrompt() {
               <ContextPicker selectedContexts={attachments.contexts} onContextsChange={attachments.setContexts} anchor="bottom" width={320} maxListHeight={240} boundsRight={cardRight} />
             </span>
             <AgentPicker value={agent} agents={agents} onChange={(next) => { setAgent(next); focusInput() }} />
-            <ModelSelector value={selection.model} provider={selection.provider} effort={selection.effort} {...withElevenLabs(modelCatalogue)}
+            <ModelSelector value={selection.model} provider={selection.provider} effort={selection.effort} {...modelCatalogue}
               onChange={(model, provider, effort) => { setSelection({ model, provider, effort }); focusInput() }}
               onOpen={refreshModels} className={MODEL_SELECTOR_CLASS} />
             <div className="flex-1" />

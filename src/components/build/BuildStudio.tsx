@@ -2,7 +2,7 @@
  * The Build Studio: everything one Build conversation produced, beside the chat. Preview, Code and Project read the
  * conversation's workspace through `/build/*` (lib/build-api); Console and Plan read the conversation itself
  * (lib/build-insights); Git reads the workspace's repository. The workspace is re-read whenever one of Ren's tool
- * calls finishes, every few seconds while it works, and after edits made here.
+ * calls finishes, when the run status changes, and after edits made here.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, Code2, GitBranch, ListChecks, Loader2, MonitorPlay, Package, RotateCw, SquareTerminal, type LucideIcon } from 'lucide-react'
@@ -32,7 +32,6 @@ const TABS: { id: StudioTab; label: string; icon: LucideIcon }[] = [
 ]
 
 const API_PORT = (() => { try { return Number(new URL(API_BASE_URL).port) || 80 } catch { return 8765 } })()
-const POLL_MS = 4000
 
 /**
  * Why a Studio button can't message Ren right now, or '' when it can. `sendMessage` turns text into steering while a
@@ -90,12 +89,6 @@ export function BuildStudio({ chat, userId, onAsked, name = 'Build', previewLabe
       .finally(() => { if (current) setRefreshing(false) })
     return () => { current = false }
   }, [request, userId, sessionId, toolSignal, chat.status, revision])
-
-  useEffect(() => {
-    if (!working) return
-    const timer = window.setInterval(refresh, POLL_MS)
-    return () => window.clearInterval(timer)
-  }, [refresh, working])
 
   const files = workspace?.entries.filter((entry) => entry.type === 'file').length ?? 0
   const staticUrl = workspace ? buildPreviewUrl(API_BASE_URL, workspace) : null

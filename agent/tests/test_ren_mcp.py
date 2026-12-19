@@ -217,10 +217,11 @@ def test_a_phone_conversation_has_rens_own_computer_and_phone_line(monkeypatch: 
     monkeypatch.setenv("TELNYX_MCP_AUTHORIZATION", "Bearer line")
     monkeypatch.setenv("TELNYX_TEXML_APPLICATION", "311")
     servers = ren_mcp.workspace_servers()
-    assert {name: server["prefix"] for name, server in servers.items()} == {"computer": "computer", "telnyx": "telnyx"}
-    assert servers["telnyx"]["headers"] == {"Authorization": "Bearer line"}
+    # OubliTelnyxMCP moved exclusively to mcp_apps.McpAppRegistry; workspace_servers() owns computer only.
+    assert {name: server["prefix"] for name, server in servers.items()} == {"computer": "computer"}
+    assert servers["computer"]["headers"] == {"Authorization": "Bearer compose-network"}
     prompt = ren_mcp.workspace_prompt_section()
-    assert "`computer_*`" in prompt and "`telnyx_*`" in prompt and "/v2/texml/calls/311" in prompt
+    assert "`computer_*`" in prompt and "`telnyx_*`" not in prompt
     monkeypatch.delenv("TELNYX_MCP_AUTHORIZATION")
     monkeypatch.setattr(config, "COMPUTER_MCP_URL", "")
     assert ren_mcp.workspace_servers() == {} and ren_mcp.workspace_prompt_section() == ""

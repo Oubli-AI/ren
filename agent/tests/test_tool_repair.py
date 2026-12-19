@@ -1104,17 +1104,20 @@ def test_fixer_carries_the_native_a2a_provider(monkeypatch, tmp_path):
 
 
 def test_every_ron_agent_carries_native_a2a_tools(monkeypatch, tmp_path):
-    """a2a_tools() is the single source: panel server URL (default this API's /a2a) + RON_A2A_AGENTS;
-    PANEL_A2A_ENABLED=0 removes the tools everywhere; children never inherit them (parent-only)."""
+    """a2a_tools() exposes only external URLs in RON_A2A_AGENTS (loopback panel /a2a URLs are excluded);
+    PANEL_A2A_ENABLED=0 removes the tools everywhere."""
     from agent.api.core import a2a_tools as a
 
     monkeypatch.delenv("PANEL_A2A_ENABLED", raising=False)
     monkeypatch.delenv("PANEL_A2A_URL", raising=False)
-    monkeypatch.setenv("RON_A2A_AGENTS", "http://peer.local/a2a, not-a-url ,http://peer.local/a2a")
+    monkeypatch.delenv("RON_A2A_AGENTS", raising=False)
+    assert a.a2a_agent_urls() == [] and a.a2a_tools() == []
+    monkeypatch.setenv(
+        "RON_A2A_AGENTS",
+        f"{a.panel_a2a_url()}, {a.panel_a2a_url()}/agents/{a.RESEARCH_SPECIALIST_ID}, http://peer.local/a2a, not-a-url ,http://peer.local/a2a",
+    )
     urls = a.a2a_agent_urls()
-    assert urls[0].endswith("/a2a")
-    assert urls[1].endswith(f"/a2a/agents/{a.RESEARCH_SPECIALIST_ID}")
-    assert urls[2:] == ["http://peer.local/a2a"]
+    assert urls == ["http://peer.local/a2a"]
     tools = a.a2a_tools()
     assert sorted(t.tool_name for t in tools) == sorted(a.A2A_TOOL_NAMES)
     monkeypatch.setenv("PANEL_A2A_ENABLED", "0")
@@ -1122,7 +1125,7 @@ def test_every_ron_agent_carries_native_a2a_tools(monkeypatch, tmp_path):
 
 
 def test_fixer_runs_mistral_5_flash_whatever_the_session_chose(library, monkeypatch):
-    """The fixer runs Inkling 2 Small on NIM at max, whichever provider the failing session used."""
+    """The fixer honors the failing session's evidence provider/model_id/effort before env/fallback."""
     cfg = tool_repair.RepairConfig.from_env()
     assert cfg.enabled is True
 
@@ -1154,5 +1157,6 @@ def test_fixer_runs_mistral_5_flash_whatever_the_session_chose(library, monkeypa
         await service.wait("alice", "flaky")
 
     asyncio.run(scenario())
-    assert ("mistral", "mistral-5-flash", None) in seen
-    assert not any(provider == "nim" for provider, _, _ in seen)
+    assert ("nim", "thinkingmachines/inkling-2-small", "max") in seen
+    assert ("nim", "thinkingmachines/inkling-2-small", None) in seen
+    assert not any(provider == "mistral" for provider, _, _ in seen)

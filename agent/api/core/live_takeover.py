@@ -37,26 +37,62 @@ TAKEOVER_PROMPT = (
 )
 
 
-def pending_work(messages: list[dict[str, Any]]) -> bool:
-    """True when the thread's last recorded step is unfinished work.
+_TERMINAL_LIVE_TOOLS: frozenset[str] = frozenset({"end_conversation", "finish_observation"})
 
-    The bidi loop records tool work as ``toolUse``/``toolResult`` pairs (``tool_dispatch`` then
-    ``tool_result``). If the thread ends on a tool exchange -- or on a user turn with no assistant
-    reply -- the agent still owes the user an outcome.
+
+def _tool_names_by_id(messages: list[dict[str, Any]]) -> dict[str, str]:
+    names: dict[str, str] = {}
+    for message in messages:
+        for block in message.get("content") or []:
+            if not isinstance(block, dict):
+                continue
+            tool_use = block.get("toolUse")
+            if isinstance(tool_use, dict):
+                call_id = tool_use.get("toolUseId")
+                name = tool_use.get("name")
+                if isinstance(call_id, str) and isinstance(name, str):
+                    names[call_id] = name
+    return names
+
+
+def pending_work(messages: list[dict[str, Any]]) -> bool:
+    """True only when the thread's last recorded step is genuine interrupted tool work.
+
+    Plain user speech or transcripts never trigger a cloud takeover. Terminal Live tools
+    (``end_conversation``, ``finish_observation``) are also excluded.
     """
     if not messages:
         return False
     last = messages[-1]
     role, content = last.get("role"), last.get("content") or []
+    bidi_meta = ((last.get("metadata") or {}).get("custom") or {}).get("bidi") or {}
     if role == "user":
-        # A user turn (typed/transcript) or a tool result with no assistant text after it.
+        if bidi_meta.get("kind") not in ("tool_dispatch", "tool_result"):
+            return False
+        names_by_id = _tool_names_by_id(messages)
+        result_names: set[str] = set()
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            tool_result = block.get("toolResult")
+            if isinstance(tool_result, dict):
+                call_id = tool_result.get("toolUseId")
+                if isinstance(call_id, str) and call_id in names_by_id:
+                    result_names.add(names_by_id[call_id])
+        if result_names and result_names <= _TERMINAL_LIVE_TOOLS:
+            return False
         return True
     kinds = {next(iter(block), None) for block in content if isinstance(block, dict)}
-    # Assistant ended on a tool call (results never came back) or on an unfinished stream.
     if "toolUse" in kinds and "text" not in kinds:
+        tool_names = {
+            block["toolUse"].get("name")
+            for block in content
+            if isinstance(block, dict) and isinstance(block.get("toolUse"), dict)
+        }
+        if tool_names and tool_names <= _TERMINAL_LIVE_TOOLS:
+            return False
         return True
-    status = (((last.get("metadata") or {}).get("custom") or {}).get("bidi") or {}).get("status")
-    return status in ("pending", "incomplete")
+    return False
 
 
 def takeover_selection(destination: str, provider: str, model_id: str, browser: str = "cloud") -> dict[str, Any]:

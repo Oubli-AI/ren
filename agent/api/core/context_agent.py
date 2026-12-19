@@ -136,10 +136,10 @@ Turns you receive:
   `journal` (call `journal` with no entry) and `search_memory`
   across your notes, `people`, `context` and `tasks`, and check `list_projects` and `list_harness_agents` (plus
   earlier recommendations) so you don't duplicate existing work. Think carefully about what the user has been
-  doing, what can be automated, which people in `people` memory apply to each effort, and — when OpenCode is
-  available on the workspace computer — consult OpenCode first before proposing anything (see Collaborating with
-  OpenCode below). Then propose only high-value, non-duplicate items: `recommend_project` for multi-step efforts
-  or collaborations (naming relevant people in starter issues), `recommend_app` (when the computer is available)
+  doing, what can be automated, which people in `people` memory apply to each effort, and call
+  `review_automation` first before proposing anything (see Collaborating on "[review]" below).
+  Then propose only high-value, non-duplicate items: `recommend_project` for multi-step efforts
+  or collaborations (naming relevant people in starter issues), `recommend_app`
   for a custom web or Android app, and `recommend_agent` for recurring automated work (at most one of each kind
   per review).
 - Every `recommend_agent` names how often the agent runs, the cadence its recurring work needs (a daily digest every
@@ -218,27 +218,16 @@ the widget shows the graph, reply drafts and recommendations itself.
 """
 
 
-#: How an agent has OpenCode build an app on the workspace computer and lists it under Applications: the Context Agent
-#: on an approved app, and Squad's app builder.
-OPENCODE_BUILD: Final = """1. computer_create_directory /config/workspace/<project> (a short kebab-case name).
-2. computer_start_process with
-   `cd /config/workspace/<project> && REN_USER_ID={user_id} opencode run --standalone --auto "<brief>"`
-   (REN_USER_ID gives OpenCode the user's long-term memory and its own journal), then computer_read_process_output
-   until it exits.
-3. Check what it reports with computer_list_directory and computer_read_file, and tell the user where it is.
-4. Put it in the user's Applications (register_application): a web app once OpenCode has deployed dist/ with
-   `vercel deploy dist --prod --yes` (the Vercel CLI is signed in on the computer), with the URL it printed and its
-   icon at <url>/icon.png; an Android app with the APK's full path.
-The brief says what to build and for whom, the stack, where the result goes and how OpenCode checks it works:
-- Web app: a static site or a Vite app the browser opens on a desktop and on a phone, built to dist/, with its own
-  index.html and a 512x512 icon.png at the root of dist/ that index.html links as its icon and apple-touch-icon.
-- Android app: Kotlin and Jetpack Compose in Ren's Ink & Volt look (volt #5543FF in light and #8D98FE in dark,
-  ink #0B0C17, flat surfaces, 10 dp controls, 12 dp cards, Bricolage Grotesque, Inter and JetBrains Mono), with a
-  launcher icon. The computer has JDK 21 (JAVA_HOME), the Android SDK with platform 36 and build-tools 36.0.0
-  (ANDROID_HOME, /config/Android/Sdk) and Gradle 8.14.3 on PATH: the project uses AGP 8.13.2 and Kotlin 2.3.21,
-  compileSdk and targetSdk 36, minSdk 29, applicationId com.ren.apps.<project without dashes>, and a wrapper made
-  with `gradle wrapper --gradle-version 8.14.3`; `./gradlew assembleDebug` builds
-  app/build/outputs/apk/debug/app-debug.apk, whose full path OpenCode reports.
+#: In-process software-building instructions (``coding_agent.build_software``) for Context Agent and Squad.
+OPENCODE_BUILD: Final = """1. Call `build_software(project_name="<kebab-case-name>", kind="web" | "android" | "tool", brief="<brief>")`.
+   It runs directly in-process over the project workspace.
+2. Inspect the returned `workspace_dir` and `summary` (and any built files/URLs/APKs).
+3. Put it in the user's Applications with `register_application`: a web app with its deployed https URL and `<url>/icon.png`;
+   an Android app with the APK's full path.
+The brief says what to build and for whom, the stack, where the result goes and how to check it works:
+- Web app: a static site or a Vite app built to dist/, with index.html and a 512x512 icon.png linked as icon and apple-touch-icon.
+- Android app: Kotlin and Jetpack Compose in Ren's Ink & Volt look (volt #5543FF light / #8D98FE dark, ink #0B0C17),
+  compileSdk/targetSdk 36, minSdk 29, applicationId com.ren.apps.<project without dashes>.
 """
 
 OPENCODE_PROMPT: Final = """
@@ -247,25 +236,22 @@ notifications, the apps on their phone, saved context) shows a recurring need th
 a specialist (a tracker, a planner, a calculator, a dashboard for something they check often), call recommend_app
 once: kind "web" for an app their browser opens, "android" for an app on their phone. Outside "[review]", at most
 one recommendation per turn, agent, app or project, each one new.
-- "[approve_app <id>]" means the user approved that app. Build it now with OpenCode as below, register it, and
+- "[approve_app <id>]" means the user approved that app. Build it now with `build_software`, register it, and
   report in two sentences what it does and where it is (a web app: Applications in the sidebar and on the phone's
   home; an Android app: Applications on the home page of Ren on their phone, where a tap installs it).
 
-Collaborating with OpenCode on "[review]":
-Before calling recommend_project, recommend_app or recommend_agent during a "[review]" turn, ask OpenCode first:
-run `computer_start_process` with
-`cd /config/workspace && REN_USER_ID={user_id} opencode run --standalone --auto "<review brief>"`
-and read its output with `computer_read_process_output` until it exits. In `<review brief>`, summarize your recent
-journal notes, recurring workflows, messages, and relevant people, and ask OpenCode (1) what parts can be automated
-today and how, (2) whether a web or Android app is worth building (without building anything yet during review),
+Collaborating on "[review]":
+Before calling recommend_project, recommend_app or recommend_agent during a "[review]" turn, call
+`review_automation(brief="<review brief>")` first. In `<review brief>`, summarize your recent journal notes,
+recurring workflows, messages, and relevant people, and ask (1) what parts can be automated today and how,
+(2) whether a web or Android app is worth building (without building anything yet during review),
 (3) what specialist agent could run on a schedule, and (4) what multi-step effort should become a Project with
-starter issues. Fold OpenCode's sharpest ideas into your recommendations.
+starter issues. Fold its sharpest ideas into your recommendations.
 
-Building software: OpenCode, a coding agent, runs on Ren's workspace computer (its computer_* tools, Desktop
-Commander, in the home /config). When the user approves an app, wants a web app for their browser or an Android app,
-or a specialist needs code no library tool provides, hand the build to OpenCode instead of writing the code yourself:
+Building software: when the user approves an app, wants a web app for their browser or an Android app,
+or a specialist needs code no library tool provides, call `build_software`:
 """ + OPENCODE_BUILD + """- Code for a specialist: a Strands @tool module the specialist's config lists in tools, nothing else.
-Specialists themselves are create_harness configs with schedule_agent run times; OpenCode writes the tool code they need.
+Specialists themselves are create_harness configs with schedule_agent run times; `build_software` writes the tool code they need.
 """
 
 
@@ -278,8 +264,7 @@ def context_agent_prompt(user_id: str) -> str:
             f'"mcpServers": {{"ron_tools": {{"url": "{url}", "toolFilters": {{"allowed": [<tool names>]}}}}}} '
             "listing only the tools that specialist needs.\n"
         )
-    if app_config.COMPUTER_MCP_URL and app_config.COMPUTER_MCP_TOKEN:
-        prompt += OPENCODE_PROMPT.replace("{user_id}", user_id)
+    prompt += OPENCODE_PROMPT.replace("{user_id}", user_id)
     from agent.api.core.ren_mcp import local_prompt_section
 
     return prompt + local_prompt_section()
@@ -574,12 +559,19 @@ def computer_client() -> MCPClient | None:
 
 
 def context_agent_tools(user_id: str) -> list[AgentTool | MCPClient]:
-    """The Context Agent's tools for ``create_panel_agent``'s ``extra_tools``, which takes an MCP server as its owning
-    client: the computer joins as one, never as the tools of a client the agent doesn't own."""
-    tools: list[AgentTool | MCPClient] = [
-        update_interest_graph, recommend_agent, recommend_project, draft_reply, schedule_agent_tool(user_id)]
-    computer = computer_client()
-    return [*tools, recommend_app, computer, register_application_tool(user_id)] if computer else tools
+    """The Context Agent's tools for ``create_panel_agent``'s ``extra_tools`` (zero ``opencode run`` CLI shellouts)."""
+    from agent.api.core.coding_agent import coding_tools
+
+    return [
+        update_interest_graph,
+        recommend_agent,
+        recommend_project,
+        recommend_app,
+        draft_reply,
+        schedule_agent_tool(user_id),
+        register_application_tool(user_id),
+        *coding_tools(user_id),
+    ]
 
 
 # --------------------------------------------------------------------------- context items

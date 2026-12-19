@@ -64,11 +64,6 @@ const electronAPI = {
     choose: (requestId: string, sourceId: string | null) => ipcRenderer.send('screen-share:chosen', requestId, sourceId),
   },
 
-  // The ElevenLabs agents' browser_* client tools, run on this window's tabs.
-  agentBrowser: {
-    run: (name: string, parameters: unknown): Promise<string> => ipcRenderer.invoke('agent-browser:run', name, parameters),
-  },
-
   // Keeps the computer from sleeping while a voice conversation is on.
   voiceAwake: (on: boolean): void => ipcRenderer.send('voice:awake', on),
 
@@ -86,7 +81,7 @@ const electronAPI = {
     goForward: () => ipcRenderer.invoke('browser:go-forward'),
     reload: () => ipcRenderer.invoke('browser:reload'),
     getUrl: () => ipcRenderer.invoke('browser:get-url'),
-    screenshot: () => ipcRenderer.invoke('browser:screenshot'),
+    screenshot: (options?: { maxEdge?: number; quality?: number }) => ipcRenderer.invoke('browser:screenshot', options),
     canGoBack: () => ipcRenderer.invoke('browser:can-go-back'),
     canGoForward: () => ipcRenderer.invoke('browser:can-go-forward'),
     setPanelOpen: (isOpen: boolean) => ipcRenderer.invoke('browser:set-panel-open', isOpen),

@@ -13,13 +13,16 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
+import json
+import logging
 import uuid
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from typing import Any, cast
 
 from google import genai
-from google.genai._interactions import AsyncStream, RateLimitError
+from google.genai import errors as genai_errors, interactions
 from strands.bidi.models.configs import AudioConfig, AudioStreamConfig, ModelConfig
 from strands.bidi.models.model import AudioCapable, BidiModel, ConnectionTimeoutError
 from strands.bidi.types.content import BidiContentDelta, BidiMessage
@@ -45,12 +48,61 @@ from strands.types.exceptions import ModelThrottledException
 from strands.types.tools import ToolResultBlock, ToolSpec, ToolUse
 from typing_extensions import Unpack, override
 
+logger = logging.getLogger(__name__)
+
 API_VERSION = "v1beta"
 DUPLEX = "gemini-live-duplex-1"
 # Duplex over WebSocket needs continuous zero-PCM while the user is silent, muted or a tool runs: Google's example
 # sends 3200 bytes (100 ms of 16 kHz 16-bit mono) every 100 ms (https://aistudio.google.com/docs/live-api/duplex).
 SILENCE = base64.b64encode(bytes(3200)).decode("ascii")
 SILENCE_EVERY_S = 0.1
+
+_DOCUMENT_MIME: dict[str, str] = {
+    "pdf": "application/pdf",
+    "txt": "text/plain",
+    "csv": "text/csv",
+    "html": "text/html",
+    "htm": "text/html",
+    "md": "text/markdown",
+    "json": "application/json",
+    "xml": "application/xml",
+}
+
+
+def _is_rate_limit(error: BaseException) -> bool:
+    return (
+        (isinstance(error, genai_errors.APIError) and error.code == 429)
+        or getattr(error, "status_code", None) == 429
+        or getattr(error, "code", None) == 429
+    )
+
+
+def _media_to_subcontent(kind: str, media: Any) -> dict[str, Any] | None:
+    if not isinstance(media, dict):
+        return None
+    fmt = str(media.get("format") or "").strip().lower()
+    if kind == "image":
+        mime = f"image/{'jpeg' if fmt == 'jpg' else (fmt or 'png')}"
+    elif kind == "document":
+        mime = fmt if "/" in fmt else _DOCUMENT_MIME.get(fmt, f"application/{fmt or 'octet-stream'}")
+    elif kind == "video":
+        mime = fmt if "/" in fmt else f"video/{fmt or 'mp4'}"
+    elif kind == "audio":
+        mime = fmt if "/" in fmt else f"audio/{fmt or 'wav'}"
+    else:
+        return None
+    source = media.get("source")
+    if not isinstance(source, dict):
+        return None
+    raw = source.get("bytes")
+    if isinstance(raw, (bytes, bytearray, memoryview)):
+        return {"type": kind, "mime_type": mime, "data": base64.b64encode(bytes(raw)).decode("ascii")}
+    if isinstance(raw, str) and raw:
+        return {"type": kind, "mime_type": mime, "data": raw}
+    uri = source.get("uri") or source.get("url")
+    if isinstance(uri, str) and uri:
+        return {"type": kind, "mime_type": mime, "uri": uri}
+    return None
 
 
 @dataclass
@@ -176,12 +228,15 @@ class GeminiLiveInteractionsModel(BidiModel, AudioCapable):
             request["input_mode"] = "silent"
         try:
             interaction = await self._client.aio.interactions.create(**request, api_version=API_VERSION)
-        except RateLimitError as error:
-            raise ModelThrottledException(str(error)) from error
-        if isinstance(interaction, AsyncStream) or interaction.id is None:
+        except Exception as error:
+            if _is_rate_limit(error):
+                raise ModelThrottledException(str(error)) from error
+            raise
+        interaction_id = getattr(interaction, "id", None)
+        if not isinstance(interaction_id, str) or not interaction_id:
             raise RuntimeError("Gemini Live interaction was not created")
         self._usage = (0, 0, 0)
-        await self._connect(interaction.id)
+        await self._connect(interaction_id)
 
     async def _connect(self, interaction_id: str) -> None:
         self._interaction_id = interaction_id
@@ -189,7 +244,17 @@ class GeminiLiveInteractionsModel(BidiModel, AudioCapable):
         self._session = await self._context.__aenter__()
         self._connection_id = str(uuid.uuid4())
         if self.duplex:
-            self._keepalive = asyncio.create_task(self._send_silence(self._session))
+            task = asyncio.create_task(self._send_silence(self._session))
+            task.add_done_callback(self._log_keepalive_error)
+            self._keepalive = task
+
+    @staticmethod
+    def _log_keepalive_error(task: asyncio.Task[None]) -> None:
+        if task.cancelled():
+            return
+        error = task.exception()
+        if error is not None:
+            logger.warning("Gemini Live Duplex silence keepalive failed: %s", error, exc_info=error)
 
     async def _send_silence(self, session: Any) -> None:
         loop = asyncio.get_running_loop()
@@ -295,21 +360,49 @@ class GeminiLiveInteractionsModel(BidiModel, AudioCapable):
 
     def _function_result(self, block: ToolResultBlock) -> dict[str, Any]:
         content = block.content
+        name = self._tool_names.pop(block.tool_use_id, "")
+        if content and all("text" in item or "json" in item for item in content):
+            return {
+                "event_type": "function_result",
+                "call_id": block.tool_use_id,
+                "name": name,
+                "is_error": block.status == "error",
+                "result": dict(content[0]) if len(content) == 1 else {"result": list(content)},
+            }
+        subcontent: list[interactions.FunctionResultSubcontentParam] = []
         for item in content:
-            if "text" not in item and "json" not in item:
-                raise ValueError(f"tool_use_id=<{block.tool_use_id}>, content_types=<{list(item)}> | not supported")
+            if "text" in item:
+                subcontent.append({"type": "text", "text": str(item["text"])})
+                continue
+            if "json" in item:
+                subcontent.append({"type": "text", "text": json.dumps(item["json"], default=str)})
+                continue
+            converted: dict[str, Any] | None = None
+            for media_kind in ("image", "document", "video", "audio"):
+                if media_kind in item:
+                    converted = _media_to_subcontent(media_kind, item[media_kind])
+                    break
+            if converted is not None:
+                subcontent.append(cast(interactions.FunctionResultSubcontentParam, converted))
+            else:
+                subcontent.append({"type": "text", "text": json.dumps(item, default=str)})
         return {
             "event_type": "function_result",
             "call_id": block.tool_use_id,
-            "name": self._tool_names.pop(block.tool_use_id),
+            "name": name,
             "is_error": block.status == "error",
-            "result": dict(content[0]) if len(content) == 1 else {"result": list(content)},
+            "result": subcontent,
         }
 
     async def _close(self, end: bool) -> None:
         if self._keepalive is not None:
-            _ = self._keepalive.cancel()
-            self._keepalive = None
+            task, self._keepalive = self._keepalive, None
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                try:
+                    await task
+                except Exception:
+                    logger.warning("Gemini Live Duplex silence keepalive exited with error", exc_info=True)
         session, context = self._session, self._context
         self._session = self._context = None
         self._connection_id = None

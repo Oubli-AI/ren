@@ -17,15 +17,9 @@ from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from agent.api.core import build_workspace as workspace
+from agent.api.core.server_pass import require_loopback_or_pass
 
-
-def require_loopback(request: Request) -> None:
-    host = request.client.host if request.client else ""
-    if host not in ("127.0.0.1", "::1", "localhost", "testclient"):
-        raise HTTPException(403, "build is a loopback-only surface")
-
-
-router = APIRouter(prefix="/build", dependencies=[Depends(require_loopback)])
+router = APIRouter(prefix="/build", dependencies=[Depends(require_loopback_or_pass("build"))])
 
 #: The panel's identifiers (``chat.Identifier``): a workspace is keyed by exactly what ``/chat`` received, and
 #: ``user_id`` defaults to ``"default"`` there too.

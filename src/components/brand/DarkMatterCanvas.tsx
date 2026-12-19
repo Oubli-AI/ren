@@ -384,8 +384,18 @@ export function DarkMatterCanvas({
       antialias: true,
       premultipliedAlpha: false,
       powerPreference: 'high-performance',
+      failIfMajorPerformanceCaveat: true,
     })
     if (!gl) {
+      setFallback(true)
+      return
+    }
+
+    const debugInfo = gl.getExtension('WEBGL_debug_renderer_info')
+    const unmasked = debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : null
+    const renderer = String(unmasked || gl.getParameter(gl.RENDERER) || '')
+    if (/SwiftShader|llvmpipe|Software|Mesa OffScreen|Basic Render Driver/i.test(renderer)) {
+      gl.getExtension('WEBGL_lose_context')?.loseContext()
       setFallback(true)
       return
     }
@@ -410,6 +420,12 @@ export function DarkMatterCanvas({
       setFallback(true)
       return
     }
+
+    const onContextLost = (event: Event) => {
+      event.preventDefault()
+      setFallback(true)
+    }
+    canvas.addEventListener('webglcontextlost', onContextLost)
 
     const uRes = gl.getUniformLocation(program, 'uRes')
     const uTime = gl.getUniformLocation(program, 'uTime')
@@ -491,8 +507,18 @@ export function DarkMatterCanvas({
     const start = performance.now()
 
     const render = (now: number) => {
-      if (!alive) return
-      resize()
+      if (!alive || (!still && document.hidden)) {
+        raf = 0
+        return
+      }
+      if (width === 0 || height === 0) {
+        if (!still && !document.hidden) {
+          raf = requestAnimationFrame(render)
+        } else {
+          raf = 0
+        }
+        return
+      }
 
       const t = targetsRef.current
       state.mx += (state.tx - state.mx) * 0.08
@@ -526,8 +552,10 @@ export function DarkMatterCanvas({
       gl.uniform1f(uBloom, still ? 1.0 : state.bloom)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
 
-      if (!still) {
+      if (!still && !document.hidden) {
         raf = requestAnimationFrame(render)
+      } else {
+        raf = 0
       }
     }
 
@@ -535,19 +563,24 @@ export function DarkMatterCanvas({
       if (still) return
       if (document.hidden) {
         cancelAnimationFrame(raf)
-      } else {
+        raf = 0
+      } else if (!raf && alive) {
         raf = requestAnimationFrame(render)
       }
     }
     document.addEventListener('visibilitychange', onVisibility)
 
-    raf = requestAnimationFrame(render)
+    if (still || !document.hidden) {
+      raf = requestAnimationFrame(render)
+    }
 
     return () => {
       alive = false
       cancelAnimationFrame(raf)
+      raf = 0
       ro.disconnect()
       document.removeEventListener('visibilitychange', onVisibility)
+      canvas.removeEventListener('webglcontextlost', onContextLost)
       if (interactive && !still) {
         window.removeEventListener('pointermove', onPointerMove)
         window.removeEventListener('pointerdown', onPointerDown)

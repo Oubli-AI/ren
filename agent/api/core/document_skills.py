@@ -562,7 +562,7 @@ async def _resolve_agent(ref: Reference, projects: ProjectService, user_id: str,
             raise SkillDocumentError(f"cannot be checked: {error}") from error
         if not rows:
             raise SkillDocumentError("is not one of your specialist agents")
-        return {"kind": "specialist", "name": rows[0]["name"], "url": agent_url(rows[0]["id"])}
+        return {"kind": "specialist", "name": rows[0]["name"], "id": rows[0]["id"], "url": agent_url(rows[0]["id"])}
     if kind == "project":
         rows = await projects.rows("projects", select="id,name,key", id=f"eq.{UUID(target)}")
         if not rows:
@@ -605,8 +605,9 @@ def _required_capabilities(resolved: dict[str, Any]) -> list[str]:
         elif kind == "skill":
             lines.append(f"- You MUST run the skill `{value['name']}` with use_assigned_skill(name=\"{value['name']}\", request=...) where a step assigns it.")
         elif kind == "agent" and value["kind"] in {"ron", "specialist"}:
-            lines.append(f"- You MUST delegate the steps that name `{value['name']}` with a2a_client(operation=\"send_message\", "
-                         f"endpoint=\"{value['url']}\", message=...) and verify its reply before advancing.")
+            target_id = value.get("id") or value.get("url", "").rstrip("/").rsplit("/", 1)[-1]
+            lines.append(f"- You MUST delegate the steps that name `{value['name']}` in-process with call_specialist("
+                         f"agent_id=\"{target_id}\", message=...) and verify its reply before advancing.")
         elif kind == "agent":
             lines.append(f"- The steps that name the project agent `{value['name']}` use that project's tools "
                          f"({', '.join(value['tools'])}). They act with the user's own project access and exist only when this "
@@ -681,7 +682,7 @@ def _build(page: SkillPage, *, name: str, resolved: dict[str, Any], document: di
         "tools": {value["name"]: value["spec"] for value in of("tool")},
         "mcp_servers": sorted(value["name"] for value in of("mcp")),
         "mcp_connections": {value["name"]: value["config"] for value in of("mcp")},
-        "specialists": {value["name"]: value["url"] for value in of("agent") if value["kind"] in {"ron", "specialist"}},
+        "specialists": {value["name"]: value.get("id") or value["url"] for value in of("agent") if value["kind"] in {"ron", "specialist"}},
         "project_agents": {value["name"]: {"project_id": value["project_id"], "tools": value["tools"]}
                            for value in of("agent") if value["kind"] == "project"},
         "skills": sorted(value["name"] for value in of("skill")),

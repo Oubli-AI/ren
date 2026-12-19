@@ -33,6 +33,7 @@ from strands.vended_tools.subagent import make_subagent
 from strands_harness import defaults
 
 from agent.api.core.clock import ensure_pacific_clock
+from agent.api.core.retry_policy import RunBudgetHook
 
 if TYPE_CHECKING:
     from strands import Agent
@@ -56,9 +57,36 @@ PARENT_CONFIG_KEYS: tuple[str, ...] = (
 )
 
 
+_LIBRARY_SKILLS_CACHE: dict[tuple[tuple[str, int, int], ...], list[Skill]] = {}
+
+
+def _dir_fingerprint(path: Path) -> tuple[str, int, int]:
+    if not path.is_dir():
+        return (str(path), 0, 0)
+    max_mtime = 0
+    count = 0
+    for entry in path.rglob("*"):
+        if entry.is_file():
+            count += 1
+            try:
+                mtime = entry.stat().st_mtime_ns
+            except OSError:
+                continue
+            if mtime > max_mtime:
+                max_mtime = mtime
+    return (str(path), max_mtime, count)
+
+
 def library_skills() -> list[Skill]:
-    """Every skill in Ren's library folders (folders holding ``SKILL.md`` folders)."""
-    return [skill for path in LIBRARY_DIRS if path.is_dir() for skill in Skill.from_directory(path)]
+    """Every skill in Ren's library folders, cached by ``(dir_path, max_mtime_ns, file_count)``."""
+    key = tuple(_dir_fingerprint(path) for path in LIBRARY_DIRS)
+    cached = _LIBRARY_SKILLS_CACHE.get(key)
+    if cached is not None:
+        return list(cached)
+    skills = [skill for path in LIBRARY_DIRS if path.is_dir() for skill in Skill.from_directory(path)]
+    _LIBRARY_SKILLS_CACHE.clear()
+    _LIBRARY_SKILLS_CACHE[key] = skills
+    return list(skills)
 
 
 def knowledge_base(skill: Skill) -> FileMemoryStore | None:
@@ -119,6 +147,10 @@ def build_use_skill(
         child_config["memory"] = {"stores": [references]} if references is not None else False
         child_config["session"] = False
         child_config["plugins"] = ensure_pacific_clock(child_config.get("plugins"))
+        child_hooks = list(child_config.get("hooks") or [])
+        if not any(isinstance(hook, RunBudgetHook) for hook in child_hooks):
+            child_hooks.append(RunBudgetHook(max_turns=30, run_timeout=600.0))
+        child_config["hooks"] = child_hooks
         return build_agent(**child_config)
 
     # web_search is resolved per model, not selectable; subagent stays in, bounded by the depth guard.

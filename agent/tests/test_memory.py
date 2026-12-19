@@ -133,7 +133,10 @@ def test_remember_person_merges_by_heading_and_is_injected_and_shared_over_mcp()
         first = await tool(name="Dana Kim", relationship="Close friend", contact="+1 801-555-0100")  # type: ignore[operator]
         assert first["content"][0]["json"]["person"] == {"name": "Dana Kim", "key": "dana-kim.md"}
         await tool(name="Dana Kim", notes="Training for Austin half marathon", applies_to="Running, Austin trip")  # type: ignore[operator]
-        found = await mem.people_store("u1").search("Dana marathon")
+        assert await mem.people_store("u1").search("Dana marathon") == [], (
+            "People.search() returns [] because Brain already searches memory/brain/people/*"
+        )
+        found = await MemoryManager(**mem.memory_manager_config("u1")).search("Dana marathon")
         assert len(found) == 1
         assert "- relationship: Close friend" in found[0].content
         assert "- contact: +1 801-555-0100" in found[0].content

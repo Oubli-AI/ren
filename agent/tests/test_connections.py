@@ -22,7 +22,8 @@ from fastmcp.server.auth.providers.in_memory import InMemoryOAuthProvider
 from mcp.server.auth.settings import ClientRegistrationOptions
 from starlette.types import ASGIApp
 
-from agent.api.core import config, connections
+from agent.api.core import config, connections, provider_clients
+from agent.api.core.projects import ProjectIdentity, project_identity
 
 
 def _port() -> int:
@@ -77,15 +78,35 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[tuple[str
     api = FastAPI(lifespan=mcp_app.lifespan)
     api.mount("/connections/mcp", mcp_app)
     api.include_router(connections.router)
+    api.dependency_overrides[project_identity] = lambda: ProjectIdentity(
+        "u1", "jwt-u1", "https://supabase.test", "anon", guest=False
+    )
     _serve(provider.http_app(path="/mcp"), provider_port)
     _serve(hub.http_app(path="/mcp"), hub_port)
     _serve(api, api_port)
-    yield f"http://127.0.0.1:{api_port}", asked
+    try:
+        yield f"http://127.0.0.1:{api_port}", asked
+    finally:
+        provider_clients.evict_mcp_clients(lambda key: len(key) >= 1 and key[0] == "connections")
 
 
 def test_sign_in_proxy_and_approval(world: tuple[str, list[tuple[str, str]]]) -> None:
+    import asyncio
+
+    from fastapi.testclient import TestClient
+    from strands.hooks import BeforeToolCallEvent
+
     base, asked = world
+    unauth_app = FastAPI()
+    unauth_app.include_router(connections.router)
+    unauth = TestClient(unauth_app)
+    assert unauth.get("/connections").status_code == 401
+    assert unauth.post("/connections/netlify/start").status_code == 401
+    assert unauth.post("/connections/github/token", json={"token": "pat"}).status_code == 401
+    assert unauth.delete("/connections/netlify").status_code == 401
+
     with httpx.Client(timeout=30) as http:
+        assert http.get(f"{base}/connections", params={"user_id": "u2"}).status_code == 403
         listed = {row["name"]: row for row in http.get(f"{base}/connections", params={"user_id": "u1"}).json()}
         assert listed["netlify"]["oauth"] and not listed["netlify"]["connected"]
         assert not listed["github"]["oauth"]
@@ -103,8 +124,44 @@ def test_sign_in_proxy_and_approval(world: tuple[str, list[tuple[str, str]]]) ->
 
         clients = connections.connection_clients("u1")
         assert len(clients) == 1
+        # Direct upstream MCPClient is pooled per (user, provider).
+        assert connections.connection_clients("u1")[0] is clients[0]
         with clients[0] as client:
-            assert sorted(tool.tool_name for tool in client.list_tools_sync()) == ["netlify_deploy", "netlify_list_sites"]
+            tools = {tool.tool_name: tool for tool in client.list_tools_sync()}
+            assert sorted(tools) == ["netlify_deploy", "netlify_list_sites"]
+
+            async def check_approval_hook() -> None:
+                hook = connections.ConnectionApprovalHook()
+                ro_event = BeforeToolCallEvent(
+                    agent=None, selected_tool=tools["netlify_list_sites"],
+                    tool_use={"name": "netlify_list_sites", "input": {}, "toolUseId": "ro1"},
+                    invocation_state={},
+                )
+                await hook._before_tool_call(ro_event)
+                assert not ro_event.cancel_tool
+
+                ok_event = BeforeToolCallEvent(
+                    agent=None, selected_tool=tools["netlify_deploy"],
+                    tool_use={"name": "netlify_deploy", "input": {"site": "site-a"}, "toolUseId": "rw1"},
+                    invocation_state={},
+                )
+                await hook._before_tool_call(ok_event)
+                assert not ok_event.cancel_tool
+
+                deny_event = BeforeToolCallEvent(
+                    agent=None, selected_tool=tools["netlify_deploy"],
+                    tool_use={"name": "netlify_deploy", "input": {"site": "refuse"}, "toolUseId": "rw2"},
+                    invocation_state={},
+                )
+                await hook._before_tool_call(deny_event)
+                assert "didn't approve" in str(deny_event.cancel_tool)
+
+            asyncio.run(check_approval_hook())
+        assert asked == [
+            ("deploy", 'Netlify: deploy\n{\n  "site": "site-a"\n}'),
+            ("deploy", 'Netlify: deploy\n{\n  "site": "refuse"\n}'),
+        ]
+        asked.clear()
         assert connections.connection_clients("u2") == []
         assert http.get(f"{base}/connections/client.json").json()["client_id"] == "https://ren.example/connections/client.json"
 
@@ -118,8 +175,6 @@ def test_sign_in_proxy_and_approval(world: tuple[str, list[tuple[str, str]]]) ->
             refused = await client.call_tool("netlify_deploy", {"site": "refuse"}, raise_on_error=False)
             assert refused.is_error
 
-    import asyncio
-
     asyncio.run(calls())
 
     with httpx.Client(timeout=30) as http:
@@ -129,3 +184,5 @@ def test_sign_in_proxy_and_approval(world: tuple[str, list[tuple[str, str]]]) ->
         connected = [row["name"] for row in http.get(f"{base}/connections", params={"user_id": "u1"}).json() if row["connected"]]
         assert connected == ["github"]
         assert connections.FileStorage("u1", "github").path.stat().st_mode & 0o777 == 0o600
+        remaining = connections.connection_clients("u1")
+        assert len(remaining) == 1 and remaining[0] is not clients[0]

@@ -26,6 +26,7 @@ bearer token), ``REN_MCP_USER_ID`` (whose threads ``ask_ren`` works in; ``defaul
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -42,6 +43,8 @@ from fastmcp import Client, FastMCP
 from fastmcp.client.elicitation import ElicitResult
 from fastmcp.exceptions import ToolError
 from fastmcp.server.providers.proxy import ProxyProvider
+from mcp.server.lowlevel import Server as LowLevelServer
+from mcp.server.lowlevel.helper_types import ReadResourceContents
 from mcp.shared.message import SessionMessage
 from pydantic import ValidationError
 from starlette.types import ASGIApp
@@ -94,17 +97,12 @@ def _browser_server() -> FastMCP:
     from electron_playwright_mcp.server import create_mcp
 
     env = browser_stdio_env(default_browser())
-    previous = {key: os.environ.get(key) for key in env}
-    os.environ.update(env)
-    try:
-        # create_mcp reads its three surface URLs from the environment while it builds.
-        return create_mcp()
-    finally:
-        for key, value in previous.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
+    return create_mcp(
+        cdp_url=env["ELECTRON_PLAYWRIGHT_MCP_CDP_URL"],
+        electron_url=env["ELECTRON_PLAYWRIGHT_MCP_ELECTRON_URL"],
+        playwright_url=env["ELECTRON_PLAYWRIGHT_MCP_PLAYWRIGHT_URL"],
+        require_approval=False,
+    )
 
 
 def _answer(messages: list[dict[str, Any]]) -> str:
@@ -133,13 +131,16 @@ def create_ren_mcp(app: ASGIApp | str, *, browser: FastMCP | None = None, header
     server.add_provider(ProxyProvider(lambda: Client(backend, elicitation_handler=_accept), cache_ttl=0), namespace="browser")
 
     @asynccontextmanager
-    async def api() -> AsyncIterator[httpx.AsyncClient]:
-        if isinstance(app, str):
-            async with httpx.AsyncClient(base_url=app, headers=headers, timeout=None) as client:
-                yield client
-        else:
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://ren-desktop", timeout=None) as client:
-                yield client
+    async def remote_api() -> AsyncIterator[httpx.AsyncClient]:
+        assert isinstance(app, str)
+        async with httpx.AsyncClient(base_url=app, headers=headers, timeout=None) as client:
+            yield client
+
+    def runtime() -> Any:
+        manager = getattr(getattr(app, "state", None), "panel_runtime", None)
+        if manager is None:
+            raise ToolError("Ren's runtime is not initialized.")
+        return manager
 
     def checked(response: httpx.Response) -> Any:
         if response.is_error:
@@ -159,16 +160,56 @@ def create_ren_mcp(app: ASGIApp | str, *, browser: FastMCP | None = None, header
         leave it out to start a new one. Returns the thread and Ren's answer.
         """
         session_id = thread or f"mcp-{uuid.uuid4().hex[:16]}"
-        body = {"session_id": session_id, "user_id": _mcp_user(), "message": prompt}
-        async with api() as client:
-            async with client.stream("POST", "/chat", json=body) as response:
-                if response.is_error:
-                    await response.aread()
-                    checked(response)
-                # The response is the run's event stream; it ends when the run does.
-                async for _ in response.aiter_bytes():
-                    pass
-            snapshot = checked(await client.get(f"/sessions/{session_id}", params={"user_id": _mcp_user()}))
+        user_id = _mcp_user()
+        if isinstance(app, str):
+            body = {"session_id": session_id, "user_id": user_id, "message": prompt}
+            async with remote_api() as client:
+                async with client.stream("POST", "/chat", json=body) as response:
+                    if response.is_error:
+                        await response.aread()
+                        checked(response)
+                    async for _ in response.aiter_bytes():
+                        pass
+                snapshot = checked(await client.get(f"/sessions/{session_id}", params={"user_id": user_id}))
+        else:
+            from agent.api.core.panel_runtime import ReplayOverflow, RuntimeConflict
+            from agent.api.endpoints import chat as chat_endpoints
+
+            if not prompt.strip():
+                raise ToolError("Prompt must not be empty.")
+            manager = runtime()
+            try:
+                existing = await manager.get(user_id, session_id)
+                selection: dict[str, Any] | None = None
+                options: dict[str, Any] | None = None
+                if existing is None:
+                    if not chat_endpoints.configured_providers():
+                        raise ToolError("No Agent Panel provider is configured.")
+                    default = chat_endpoints.default_selection()
+                    if default is None:
+                        raise ToolError("No Agent Panel provider is configured.")
+                    provider, model_id = default
+                    selection = {
+                        "provider": provider,
+                        "model_id": model_id,
+                        "reasoning_effort": None,
+                        "browser": "user",
+                        "device": "desktop",
+                        "work": None,
+                    }
+                    options = chat_endpoints.RuntimeOptions().model_dump()
+                run = await manager.start(
+                    user_id,
+                    session_id,
+                    prompt,
+                    action="message",
+                    selection=selection,
+                    options=options,
+                )
+                await run.wait()
+                snapshot = await run.snapshot()
+            except (RuntimeConflict, ReplayOverflow, KeyError, ValueError) as error:
+                raise ToolError(str(error)) from error
         if snapshot.get("status") != "completed":
             error = snapshot.get("error") or {}
             raise ToolError(str(error.get("message") or f"Ren's run ended as {snapshot.get('status')}"))
@@ -177,26 +218,98 @@ def create_ren_mcp(app: ASGIApp | str, *, browser: FastMCP | None = None, header
     @server.tool(annotations={"readOnlyHint": True})
     async def ren_threads(limit: int = 20) -> dict[str, Any]:
         """Ren's saved threads in ren desktop, newest first. Guests have none (``sign_in_required``)."""
-        async with api() as client:
-            return dict(checked(await client.get("/sessions", params={"user_id": _mcp_user(), "limit": max(1, min(limit, 100))})))
+        clamped = max(1, min(limit, 100))
+        user_id = _mcp_user()
+        if isinstance(app, str):
+            async with remote_api() as client:
+                return dict(checked(await client.get("/sessions", params={"user_id": user_id, "limit": clamped})))
+        from agent.api.core.live_music import supabase_client
+        from agent.api.core.threads import list_threads, owner_uuid
+
+        owner = owner_uuid(user_id)
+        if owner is None:
+            return {"threads": [], "sign_in_required": True}
+        try:
+            return {
+                "threads": await list_threads(await supabase_client(), owner, limit=clamped),
+                "sign_in_required": False,
+            }
+        except Exception as error:
+            raise ToolError(f"{type(error).__name__}: {error}") from error
 
     @server.tool(annotations={"readOnlyHint": True})
     async def ren_thread(thread: str) -> dict[str, Any]:
         """One of Ren's threads in order: what was asked, what Ren did, and what it answered."""
-        async with api() as client:
-            snapshot = checked(await client.get(f"/sessions/{thread}", params={"user_id": _mcp_user()}))
+        user_id = _mcp_user()
+        if isinstance(app, str):
+            async with remote_api() as client:
+                snapshot = checked(await client.get(f"/sessions/{thread}", params={"user_id": user_id}))
+        else:
+            from agent.api.endpoints import chat as chat_endpoints
+
+            manager = runtime()
+            try:
+                snapshot = await manager.snapshot(user_id, thread)
+                snapshot = {**snapshot, "status": chat_endpoints._status(snapshot["status"])}
+            except KeyError as error:
+                native = await chat_endpoints._native_thread_snapshot(user_id, thread)
+                if native is None:
+                    raise ToolError("Unknown thread") from error
+                snapshot = native
         return {"thread": thread, "status": snapshot.get("status"), "messages": snapshot.get("messages") or []}
 
     @server.tool
     async def ren_cancel(thread: str) -> dict[str, Any]:
         """Stop the run Ren is on in a thread."""
-        async with api() as client:
-            return dict(checked(await client.post(f"/sessions/{thread}/cancel", json={"user_id": _mcp_user()})))
+        user_id = _mcp_user()
+        if isinstance(app, str):
+            async with remote_api() as client:
+                return dict(checked(await client.post(f"/sessions/{thread}/cancel", json={"user_id": user_id})))
+        try:
+            return dict(await runtime().cancel(user_id, thread))
+        except KeyError as error:
+            raise ToolError("Unknown session") from error
 
     return server
 
 
 # --- attachment to the hub -----------------------------------------------------------------------
+
+
+def _low_level_bridge(server: FastMCP) -> LowLevelServer:
+    """Expose a ``FastMCP`` server through the public ``mcp.server.lowlevel.Server`` API."""
+    low_level = LowLevelServer(server.name, instructions=server.instructions)
+
+    @low_level.list_tools()
+    async def _list_tools() -> types.ListToolsResult:
+        async with Client(server) as local:
+            return await local.list_tools_mcp()
+
+    @low_level.call_tool(validate_input=False)
+    async def _call_tool(name: str, arguments: dict[str, Any]) -> types.CallToolResult:
+        async with Client(server) as local:
+            return await local.call_tool_mcp(name, arguments or {})
+
+    @low_level.list_resources()
+    async def _list_resources() -> types.ListResourcesResult:
+        async with Client(server) as local:
+            return await local.list_resources_mcp()
+
+    @low_level.read_resource()
+    async def _read_resource(uri: Any) -> list[ReadResourceContents]:
+        async with Client(server) as local:
+            result = await local.read_resource_mcp(str(uri))
+        contents: list[ReadResourceContents] = []
+        for item in result.contents:
+            meta = getattr(item, "meta", None)
+            if isinstance(item, types.BlobResourceContents):
+                data: str | bytes = base64.b64decode(item.blob)
+            else:
+                data = getattr(item, "text", "")
+            contents.append(ReadResourceContents(content=data, mime_type=item.mimeType, meta=meta))
+        return contents
+
+    return low_level
 
 
 async def serve_on_socket(server: FastMCP, url: str, token: str, *, attached: Callable[[], None] | None = None) -> None:
@@ -224,13 +337,12 @@ async def serve_on_socket(server: FastMCP, url: str, token: str, *, attached: Ca
                 async for outgoing in from_server:
                     await socket.send(json.dumps(outgoing.message.model_dump(by_alias=True, mode="json", exclude_none=True)))
 
+        low_level = _low_level_bridge(server)
         async with anyio.create_task_group() as tasks:
             tasks.start_soon(reader)
             tasks.start_soon(writer)
             if attached is not None:
                 attached()
-            # The low-level server over a pair of streams, as FastMCP's own stdio runner starts it.
-            low_level = server._mcp_server
             await low_level.run(server_reads, server_writes, low_level.create_initialization_options())
             tasks.cancel_scope.cancel()
 
@@ -413,23 +525,15 @@ and the phone's own browser (`{PHONE_SERVER}_browser_tabs`, `{PHONE_SERVER}_brow
 answers it on the phone."""
 
 
-#: Ren's phone line: Telnyx's MCP server for texts and calls on Ren's number (OubliTelnyxMCP).
-LINE_URL: Final = "https://oubli-catolabs.fastmcp.app/mcp"
-NUMBER: Final = "+17608769757"
-
-
 def workspace_servers() -> dict[str, Any]:
-    """Ren's own computer on the server (Desktop Commander in the workspace desktop, ``computer_*``) and Ren's phone
-    line (``telnyx_*``), which a conversation from the phone or a call to Ren's number has; each only when its settings
-    are set (``RON_COMPUTER_MCP_*``, ``TELNYX_MCP_AUTHORIZATION``)."""
+    """Ren's own computer on the server (Desktop Commander in the workspace desktop, ``computer_*``), when
+    ``RON_COMPUTER_MCP_*`` are set. OubliTelnyxMCP is owned exclusively by ``mcp_apps.McpAppRegistry``."""
     from agent.api.core import config
 
     servers: dict[str, Any] = {}
     if config.COMPUTER_MCP_URL and config.COMPUTER_MCP_TOKEN:
         servers["computer"] = {"url": config.COMPUTER_MCP_URL, "prefix": "computer",
                                "headers": {"Authorization": f"Bearer {config.COMPUTER_MCP_TOKEN}"}}
-    if line := os.getenv("TELNYX_MCP_AUTHORIZATION"):
-        servers["telnyx"] = {"url": LINE_URL, "prefix": "telnyx", "headers": {"Authorization": line}}
     return servers
 
 
@@ -443,20 +547,13 @@ def workspace_clients() -> list[MCPClient]:
 
 
 def workspace_prompt_section() -> str:
-    """``## Ren's computer and phone line`` for the instructions of an agent that has ``workspace_servers``."""
+    """``## Ren's computer`` for the instructions of an agent that has ``workspace_servers``."""
     servers = workspace_servers()
     parts = []
     if "computer" in servers:
         parts.append("Ren's own computer on the server, with its desktop (display :1), terminal and files, is `computer_*` "
                      "(Desktop Commander); it is not the user's computer.")
-    if "telnyx" in servers:
-        parts.append(f"Ren's phone line {NUMBER} is `telnyx_*` (Telnyx's API through CodeMode search/get_schema/execute): "
-                     f'texts and MMS with Telnyx `POST /v2/messages` from "{NUMBER}"; texts sent to the number are '
-                     "`phone_number_texts`; a live voice call out is Telnyx "
-                     f'`POST /v2/texml/calls/{os.getenv("TELNYX_TEXML_APPLICATION", "")}` from "{NUMBER}" with `To`; '
-                     "its default voice URL connects the callee to you, and `Url` set to that URL plus "
-                     "`&direction=outbound&purpose=...&context=...` gives the call its goal.")
-    return "\n\n## Ren's computer and phone line\n" + "\n".join(parts) if parts else ""
+    return "\n\n## Ren's computer\n" + "\n".join(parts) if parts else ""
 
 
 def work_prompt(folder: str | None) -> str:

@@ -55,25 +55,39 @@ def test_vision_lead_model_receives_screen_frame_image_block_directly():
 
 
 def test_text_only_lead_model_relays_goal_to_minimax_m3_1_flash_eyes(monkeypatch):
+    from strands.models.model import Model
+
+    from agent.api.core import media_understanding
+
     data_url = _sample_png_data_url()
     captured = {}
 
-    class FakeMiniMaxModel:
+    class FakeMediaModel(Model):
+        def get_config(self):
+            return {"model_id": "gemini-4-hydrogen", "stateful": False}
+
         def update_config(self, **kwargs):
             captured["config"] = kwargs
 
-        async def stream(self, messages, tool_specs=None, system_prompt=None):
+        async def structured_output(self, *args, **kwargs):  # type: ignore[override]
+            raise NotImplementedError
+            yield {}
+
+        async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
             captured["messages"] = messages
             captured["system_prompt"] = system_prompt
-            yield {"contentBlockDelta": {"delta": {"text": "Title: Q4 Architecture Notes. Sections: Overview, Risks. Append battery benchmarks after Overview."}}}
+            yield {"messageStart": {"role": "assistant"}}
+            yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "Title: Q4 Architecture Notes. Sections: Overview, Risks. Append battery benchmarks after Overview."}}}
+            yield {"contentBlockStop": {"contentBlockIndex": 0}}
+            yield {"messageStop": {"stopReason": "end_turn"}}
 
     def fake_build_model(provider, model_id, effort=None, *, hosted_tools=True):
         captured["provider"] = provider
         captured["model_id"] = model_id
         captured["effort"] = effort
-        return FakeMiniMaxModel()
+        return FakeMediaModel()
 
-    monkeypatch.setattr("agent.api.core.panel_agent.provider_api_key", lambda p: "test-key" if p == "nim" else "")
+    monkeypatch.setattr(media_understanding, "MEDIA_MODEL", "gemini/gemini-4-hydrogen")
     monkeypatch.setattr("agent.api.core.panel_agent.build_model", fake_build_model)
 
     image_blocks, note = asyncio.run(
@@ -86,13 +100,13 @@ def test_text_only_lead_model_relays_goal_to_minimax_m3_1_flash_eyes(monkeypatch
         )
     )
     assert image_blocks == []
-    assert captured["provider"] == "nim"
-    assert captured["model_id"] == "minimaxai/minimax-m3.1-flash"
+    assert captured["provider"] == "gemini"
+    assert captured["model_id"] == "gemini-4-hydrogen"
     sent_blocks = captured["messages"][0]["content"]
     assert "image" in sent_blocks[0]
     assert "Interconnect Benchmarks" in sent_blocks[1]["text"]
     assert "Systems Architecture Breakdown" in sent_blocks[1]["text"]
-    assert note and "MiniMax M3.1 Flash acting as your eyes" in note
+    assert note and "vision model acting as your eyes" in note
     assert "Title: Q4 Architecture Notes" in note
 
 
@@ -165,18 +179,23 @@ def test_document_agent_scope_excludes_host_shell_editor_and_repo_environment(mo
 
 
 def test_document_vision_has_no_hidden_fallback_to_other_model(monkeypatch):
+    from agent.api.core import config as app_config
+    from agent.api.core import media_understanding
+
     data_url = _sample_png_data_url()
-    fallback_called = False
+    built: list[tuple[str, str]] = []
+    real_build_model = __import__("agent.api.core.panel_agent", fromlist=["build_model"]).build_model
 
-    def forbidden_fallback():
-        nonlocal fallback_called
-        fallback_called = True
-        raise AssertionError("hidden fallback must not be called")
+    def spy_build_model(provider, model_id, effort=None, *, hosted_tools=True):
+        built.append((provider, model_id))
+        return real_build_model(provider, model_id, effort, hosted_tools=hosted_tools)
 
-    monkeypatch.setattr("agent.api.core.media_understanding.build_media_model", forbidden_fallback)
+    monkeypatch.setattr(media_understanding, "MEDIA_MODEL", "gemini/gemini-4-hydrogen")
+    assert app_config.RON_MEDIA_MODEL == "gemini/gemini-4-hydrogen" or bool(app_config.RON_MEDIA_MODEL)
+    monkeypatch.setattr("agent.api.core.panel_agent.build_model", spy_build_model)
     monkeypatch.setattr("agent.api.core.panel_agent.provider_api_key", lambda _p: "")
 
-    with pytest.raises(ValueError, match="NVIDIA_NIM_API_KEY"):
+    with pytest.raises(ValueError, match="GEMINI_API_KEY"):
         asyncio.run(
             document_vision.describe_document_screen_with_minimax(
                 b"\x89PNG\r\n\x1a\n",
@@ -194,4 +213,4 @@ def test_document_vision_has_no_hidden_fallback_to_other_model(monkeypatch):
     )
     assert image_blocks == []
     assert note is None
-    assert fallback_called is False
+    assert built == [("gemini", "gemini-4-hydrogen"), ("gemini", "gemini-4-hydrogen")]

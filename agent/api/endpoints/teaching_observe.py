@@ -24,9 +24,11 @@ from strands.bidi import BidiAgent
 from strands.memory import MemoryManager
 
 from agent.api.core.clock import BidiPacificClockHook, with_pacific_clock
+from agent.api.core.config import REPO_ROOT
 from agent.api.core.dreaming import agent_memory
 from agent.api.core.live_io import LessonStopped, TeachingObserveInput, WebSocketOutput, local_origin
 from agent.api.core.native_sop import native_sop_prompt
+from agent.api.core.panel_agent import PROJECT_TOOLS_DIR
 from agent.api.core.teaching import _scope, get_teaching_service
 from agent.api.core.teaching_journal import (
     create_copy_tool,
@@ -232,16 +234,22 @@ async def observe(websocket: WebSocket, session_id: str, user_id: str, agent_id:
         from agent.api.core.use_skill import for_tools
         use_skill = for_tools(lambda _name: teaching_model(), [], agent_skills(user_id, agent_id))
         learned = [*learned, *([use_skill] if use_skill is not None else [])]
+        user_skills_dir = service.root / _scope(user_id, agent_id) / "skills"
+        allowed_roots = [PROJECT_TOOLS_DIR, SOPS_DIR, REPO_ROOT / "agent" / "skills", user_skills_dir]
         agent = BidiAgent(
             model=live_model(model, voice),
             name="Ren skill teacher",
-            tools=[create_lesson_journal(workspace, journal), create_copy_tool(workspace, journal), finish_observation, *learned,
-                   *MemoryManager(stores=[brain], injection=False).tools],
+            tools=[
+                create_lesson_journal(workspace, journal),
+                create_copy_tool(workspace, journal, allowed_roots=allowed_roots),
+                finish_observation,
+                *learned,
+                *MemoryManager(stores=[brain], injection=False).tools,
+            ],
             hooks=[BidiPacificClockHook()],
             system_prompt=with_pacific_clock(_OBSERVER_PROMPT + f" The lesson workspace is {workspace}." + RECORDER_MEMORY),
             messages=cast(Any, initial_seed(session, sop_prompt)),
         )
-        agent.system_prompt = with_pacific_clock(agent.system_prompt)
         await agent.run(inputs=[inputs],
                         outputs=[WebSocketOutput(websocket), TranscriptJournal(websocket, journal), LessonLog(session_id)])
         outcome = "finished" if finished else "ended"
