@@ -18,6 +18,7 @@ import { DeepResearchPage } from '@/pages/DeepResearchPage'
 import { DocumentsPage } from '@/pages/DocumentsPage'
 import { ExecutePage } from '@/pages/ExecutePage'
 import { DiscoverPage } from '@/pages/HomePage'
+import { LibraryPage } from '@/pages/LibraryPage'
 import { ProjectHomePage } from '@/pages/ProjectHomePage'
 import { ProjectsIndexPage } from '@/pages/ProjectsIndexPage'
 import { SearchResultsPage } from '@/pages/SearchResultsPage'
@@ -161,6 +162,10 @@ export function TabRouteContent({ tabId, url, singleSearchOverride }: TabRouteCo
 
   if (url === 'ron://build' || url === 'ron://build/') {
     return <BuildWorkbenchPage />
+  }
+
+  if (url === 'ron://library' || url === 'ron://library/' || url?.startsWith('ron://library?')) {
+    return <LibraryPage key={`${userId}:${tabId ?? 'single'}`} url={url} />
   }
 
   if (url === 'ron://execute' || url === 'ron://execute/') {
