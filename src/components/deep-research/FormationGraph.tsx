@@ -13,7 +13,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { extractSearchView, isSearchToolCall, SteerTarget, SteeringProvider, type PanelSteeringValue } from '@/components/agent-panel/AgentPanel'
 import { useReactFlow } from '@xyflow/react'
-import { ArrowLeft, ChevronRight, SearchIcon } from 'lucide-react'
+import { ArrowLeft, ChevronRight, GlobeIcon, ImageIcon, SearchIcon, SparklesIcon } from 'lucide-react'
 import {
   Agent,
   AgentContent,
@@ -208,28 +208,54 @@ function SkillTask({ view }: { view: SkillView }) {
                     })
                     return (
                       <ChainOfThoughtStep key={step.id} icon={SearchIcon} label={sv.title} description={sv.description} status={step.active ? 'active' : 'complete'}>
-                        <Task defaultOpen={step.active}>
-                          <TaskTrigger title={sv.title} description={sv.queries.join(' · ') || undefined} status={sv.status} />
-                          {sv.summary && <TaskContent><TaskItem>{sv.summary}</TaskItem></TaskContent>}
+                        <Task defaultOpen={step.active || sv.images.length > 0}>
+                          <TaskTrigger title={sv.title} description={sv.description} status={sv.status} />
+                          <TaskContent>
+                            {sv.queries.length > 0 && (
+                              <ChainOfThoughtStep icon={SearchIcon} label="Queries" status={step.active && !sv.results.length ? 'active' : 'complete'}>
+                                <ChainOfThoughtSearchResults>
+                                  {sv.queries.map((q) => <ChainOfThoughtSearchResult key={q}>{q}</ChainOfThoughtSearchResult>)}
+                                </ChainOfThoughtSearchResults>
+                              </ChainOfThoughtStep>
+                            )}
+                            {sv.results.length > 0 && (
+                              <ChainOfThoughtStep icon={GlobeIcon} label={`Sources (${sv.results.length})`} status={step.active ? 'active' : 'complete'}>
+                                <ChainOfThoughtSearchResults>
+                                  {sv.results.map((r, i) => (
+                                    r.url ? (
+                                      <a key={r.url} href={r.url} target="_blank" rel="noopener noreferrer" title={r.hint ?? r.url}>
+                                        <ChainOfThoughtSearchResult>{r.label}</ChainOfThoughtSearchResult>
+                                      </a>
+                                    ) : (
+                                      <ChainOfThoughtSearchResult key={`${r.label}-${i}`} title={r.hint}>{r.label}</ChainOfThoughtSearchResult>
+                                    )
+                                  ))}
+                                </ChainOfThoughtSearchResults>
+                              </ChainOfThoughtStep>
+                            )}
+                            {sv.images.length > 0 && (
+                              <ChainOfThoughtStep icon={ImageIcon} label={`Images (${sv.images.length})`} status={step.active ? 'active' : 'complete'}>
+                                {sv.images.map((img) => {
+                                  const picture = <img src={img.url} alt={img.caption ?? 'Search result'} loading="lazy" referrerPolicy="no-referrer" className="max-h-48 max-w-full object-contain" />
+                                  return (
+                                    <ChainOfThoughtImage key={img.url} caption={img.caption}>
+                                      {img.originUrl ? (
+                                        <a href={img.originUrl} target="_blank" rel="noopener noreferrer" className="block max-h-full max-w-full">
+                                          {picture}
+                                        </a>
+                                      ) : picture}
+                                    </ChainOfThoughtImage>
+                                  )
+                                })}
+                              </ChainOfThoughtStep>
+                            )}
+                            {sv.summary && (
+                              <ChainOfThoughtStep icon={SparklesIcon} label={sv.status === 'error' ? 'Error' : 'Summary'} status="complete">
+                                <TaskItem>{sv.summary}</TaskItem>
+                              </ChainOfThoughtStep>
+                            )}
+                          </TaskContent>
                         </Task>
-                        {sv.results.length > 0 && (
-                          <ChainOfThoughtSearchResults>
-                            {sv.results.map((r, i) => (
-                              r.url ? (
-                                <a key={r.url} href={r.url} target="_blank" rel="noopener noreferrer" title={r.hint ?? r.url}>
-                                  <ChainOfThoughtSearchResult>{r.label}</ChainOfThoughtSearchResult>
-                                </a>
-                              ) : (
-                                <ChainOfThoughtSearchResult key={`${r.label}-${i}`} title={r.hint}>{r.label}</ChainOfThoughtSearchResult>
-                              )
-                            ))}
-                          </ChainOfThoughtSearchResults>
-                        )}
-                        {sv.images.length > 0 && sv.images.slice(0, 6).map((img) => (
-                          <ChainOfThoughtImage key={img.url} caption={img.caption}>
-                            <img src={img.url} alt={img.caption ?? 'Search result'} loading="lazy" referrerPolicy="no-referrer" className="max-h-48 max-w-full object-contain" />
-                          </ChainOfThoughtImage>
-                        ))}
                       </ChainOfThoughtStep>
                     )
                   }

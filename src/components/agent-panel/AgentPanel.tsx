@@ -1356,7 +1356,7 @@ export interface SearchView {
   status: TaskStatus
   queries: string[]
   results: { label: string; url?: string | undefined; hint?: string | undefined }[]
-  images: { url: string; caption?: string | undefined }[]
+  images: { url: string; originUrl?: string | undefined; caption?: string | undefined }[]
   summary?: string | undefined
 }
 
@@ -1415,10 +1415,10 @@ export function extractSearchView(params: {
     }
   }
 
-  const addImage = (url?: string, caption?: string) => {
+  const addImage = (url?: string, caption?: string, originUrl?: string) => {
     if (url && isHttpUrl(url) && !seenImages.has(url)) {
       seenImages.add(url)
-      images.push({ url, caption })
+      images.push({ url, caption, ...(isHttpUrl(originUrl) ? { originUrl } : {}) })
     }
   }
 
@@ -1499,7 +1499,7 @@ export function extractSearchView(params: {
     const img = pickHttpUrl(asSearchRec(value['properties'])['url'], value['thumbnail_url'], value['thumbnail'], value['image_url'], value['image'])
     const url = pickHttpUrl(value['url'], value['link'], value['origin_url'], value['provider_url'], asSearchRec(value['place'])['maps_url'])
     const itemTitle = trimStr(value['title']) ?? trimStr(value['name']) ?? trimStr(value['question'])
-    if (img) addImage(img, itemTitle ?? url)
+    if (img) addImage(img, itemTitle ?? url, url)
     if (url || itemTitle) {
       const label = url && canonical !== 'brave_image_search'
         ? citationLabel(itemTitle, url)
@@ -1549,8 +1549,8 @@ const renderSearchPills = (items: SearchView['results']) => (
 )
 
 const renderSearchImages = (items: SearchView['images']) =>
-  items.slice(0, 6).map((img) => (
-    <ChainOfThoughtImage key={img.url} caption={img.caption}>
+  items.map((img) => {
+    const picture = (
       <img
         src={img.url}
         alt={img.caption ?? 'Search result'}
@@ -1558,8 +1558,17 @@ const renderSearchImages = (items: SearchView['images']) =>
         referrerPolicy="no-referrer"
         className="max-h-48 max-w-full object-contain"
       />
-    </ChainOfThoughtImage>
-  ))
+    )
+    return (
+      <ChainOfThoughtImage key={img.url} caption={img.caption}>
+        {img.originUrl ? (
+          <a href={img.originUrl} target="_blank" rel="noopener noreferrer" className="block max-h-full max-w-full">
+            {picture}
+          </a>
+        ) : picture}
+      </ChainOfThoughtImage>
+    )
+  })
 
 /** Interleaved reasoning + tool use from a chain tool's child agent, rendered with AI Elements components. */
 function ThinkChain({ tool, steps, running }: { tool: ToolPart; steps: ThinkStep[]; running: boolean }) {
@@ -1595,12 +1604,33 @@ function ThinkChain({ tool, steps, running }: { tool: ToolPart; steps: ThinkStep
             const stepRunning = sv.status === 'running' || sv.status === 'pending'
             return (
               <ChainOfThoughtStep key={step.key} icon={SearchIcon} label={sv.title} description={sv.description} status={stepRunning ? 'active' : 'complete'}>
-                <Task defaultOpen={stepRunning}>
-                  <TaskTrigger title={sv.title} description={sv.queries.join(' · ') || undefined} status={sv.status} />
-                  {sv.summary && <TaskContent><TaskItem>{sv.summary}</TaskItem></TaskContent>}
+                <Task defaultOpen={stepRunning || sv.images.length > 0}>
+                  <TaskTrigger title={sv.title} description={sv.description} status={sv.status} />
+                  <TaskContent>
+                    {sv.queries.length > 0 && (
+                      <ChainOfThoughtStep icon={SearchIcon} label="Queries" status={stepRunning && !sv.results.length ? 'active' : 'complete'}>
+                        <ChainOfThoughtSearchResults>
+                          {sv.queries.map((q) => <ChainOfThoughtSearchResult key={q}>{q}</ChainOfThoughtSearchResult>)}
+                        </ChainOfThoughtSearchResults>
+                      </ChainOfThoughtStep>
+                    )}
+                    {sv.results.length > 0 && (
+                      <ChainOfThoughtStep icon={GlobeIcon} label={`Sources (${sv.results.length})`} status={stepRunning ? 'active' : 'complete'}>
+                        {renderSearchPills(sv.results)}
+                      </ChainOfThoughtStep>
+                    )}
+                    {sv.images.length > 0 && (
+                      <ChainOfThoughtStep icon={ImageIcon} label={`Images (${sv.images.length})`} status={stepRunning ? 'active' : 'complete'}>
+                        {renderSearchImages(sv.images)}
+                      </ChainOfThoughtStep>
+                    )}
+                    {sv.summary && (
+                      <ChainOfThoughtStep icon={SparklesIcon} label={sv.status === 'error' ? 'Error' : 'Summary'} status="complete">
+                        <TaskItem>{sv.summary}</TaskItem>
+                      </ChainOfThoughtStep>
+                    )}
+                  </TaskContent>
                 </Task>
-                {sv.results.length > 0 && renderSearchPills(sv.results)}
-                {sv.images.length > 0 && renderSearchImages(sv.images)}
               </ChainOfThoughtStep>
             )
           }
@@ -1682,32 +1712,28 @@ function PartView({ part, allParts, isUser, status, onUiAction, onSendMessage, s
         <Task className="my-3" defaultOpen={running || sv.images.length > 0}>
           <TaskTrigger title={path ? `${sv.title} · ${path}` : sv.title} description={sv.description} status={sv.status} />
           <TaskContent>
-            <ChainOfThought defaultOpen isStreaming={running}>
-              <ChainOfThoughtContent>
-                {sv.queries.length > 0 && (
-                  <ChainOfThoughtStep icon={SearchIcon} label="Queries" status={running && !sv.results.length ? 'active' : 'complete'}>
-                    <ChainOfThoughtSearchResults>
-                      {sv.queries.map((q) => <ChainOfThoughtSearchResult key={q}>{q}</ChainOfThoughtSearchResult>)}
-                    </ChainOfThoughtSearchResults>
-                  </ChainOfThoughtStep>
-                )}
-                {sv.results.length > 0 && (
-                  <ChainOfThoughtStep icon={GlobeIcon} label={`Sources (${sv.results.length})`} status={running ? 'active' : 'complete'}>
-                    {renderSearchPills(sv.results)}
-                  </ChainOfThoughtStep>
-                )}
-                {sv.images.length > 0 && (
-                  <ChainOfThoughtStep icon={ImageIcon} label={`Images (${sv.images.length})`} status={running ? 'active' : 'complete'}>
-                    {renderSearchImages(sv.images)}
-                  </ChainOfThoughtStep>
-                )}
-                {sv.summary && (
-                  <ChainOfThoughtStep icon={SparklesIcon} label={sv.status === 'error' ? 'Error' : 'Summary'} status="complete">
-                    <TaskItem>{sv.summary}</TaskItem>
-                  </ChainOfThoughtStep>
-                )}
-              </ChainOfThoughtContent>
-            </ChainOfThought>
+            {sv.queries.length > 0 && (
+              <ChainOfThoughtStep icon={SearchIcon} label="Queries" status={running && !sv.results.length ? 'active' : 'complete'}>
+                <ChainOfThoughtSearchResults>
+                  {sv.queries.map((q) => <ChainOfThoughtSearchResult key={q}>{q}</ChainOfThoughtSearchResult>)}
+                </ChainOfThoughtSearchResults>
+              </ChainOfThoughtStep>
+            )}
+            {sv.results.length > 0 && (
+              <ChainOfThoughtStep icon={GlobeIcon} label={`Sources (${sv.results.length})`} status={running ? 'active' : 'complete'}>
+                {renderSearchPills(sv.results)}
+              </ChainOfThoughtStep>
+            )}
+            {sv.images.length > 0 && (
+              <ChainOfThoughtStep icon={ImageIcon} label={`Images (${sv.images.length})`} status={running ? 'active' : 'complete'}>
+                {renderSearchImages(sv.images)}
+              </ChainOfThoughtStep>
+            )}
+            {sv.summary && (
+              <ChainOfThoughtStep icon={SparklesIcon} label={sv.status === 'error' ? 'Error' : 'Summary'} status="complete">
+                <TaskItem>{sv.summary}</TaskItem>
+              </ChainOfThoughtStep>
+            )}
           </TaskContent>
         </Task>
       </>
@@ -1804,25 +1830,21 @@ function PartView({ part, allParts, isUser, status, onUiAction, onSendMessage, s
       <Task className="my-3" defaultOpen={streaming || steps.some((s) => s.imgs.length > 0)}>
         <TaskTrigger title={steps.length ? 'Research & Grounding' : 'Grounded Sources'} description={desc} status={streaming ? 'running' : 'success'} />
         <TaskContent>
-          <ChainOfThought defaultOpen isStreaming={streaming}>
-            <ChainOfThoughtContent>
-              {steps.map((s) => (
-                <ChainOfThoughtStep key={s.id} icon={SearchIcon} label={s.label} description={s.desc} status="complete">
-                  {s.pills.length > 0 && (
-                    <ChainOfThoughtSearchResults>
-                      {s.pills.map((p) => <ChainOfThoughtSearchResult key={p}>{p}</ChainOfThoughtSearchResult>)}
-                    </ChainOfThoughtSearchResults>
-                  )}
-                  {s.imgs.length > 0 && renderSearchImages(s.imgs)}
-                </ChainOfThoughtStep>
-              ))}
-              {cites.length > 0 && (
-                <ChainOfThoughtStep icon={GlobeIcon} label={`Sources (${cites.length})`} status={streaming ? 'active' : 'complete'}>
-                  {renderSearchPills(cites)}
-                </ChainOfThoughtStep>
+          {steps.map((s) => (
+            <ChainOfThoughtStep key={s.id} icon={SearchIcon} label={s.label} description={s.desc} status="complete">
+              {s.pills.length > 0 && (
+                <ChainOfThoughtSearchResults>
+                  {s.pills.map((p) => <ChainOfThoughtSearchResult key={p}>{p}</ChainOfThoughtSearchResult>)}
+                </ChainOfThoughtSearchResults>
               )}
-            </ChainOfThoughtContent>
-          </ChainOfThought>
+              {s.imgs.length > 0 && renderSearchImages(s.imgs)}
+            </ChainOfThoughtStep>
+          ))}
+          {cites.length > 0 && (
+            <ChainOfThoughtStep icon={GlobeIcon} label={`Sources (${cites.length})`} status={streaming ? 'active' : 'complete'}>
+              {renderSearchPills(cites)}
+            </ChainOfThoughtStep>
+          )}
         </TaskContent>
       </Task>
     )
@@ -1903,32 +1925,28 @@ export function NativeToolCard({ part, path, streaming = false }: { part: Native
       <Task className="my-3" defaultOpen={running || sv.images.length > 0}>
         <TaskTrigger title={path ? `${sv.title} · ${path}` : sv.title} description={sv.description} status={sv.status} />
         <TaskContent>
-          <ChainOfThought defaultOpen isStreaming={running}>
-            <ChainOfThoughtContent>
-              {sv.queries.length > 0 && (
-                <ChainOfThoughtStep icon={SearchIcon} label="Queries" status={running && !sv.results.length ? 'active' : 'complete'}>
-                  <ChainOfThoughtSearchResults>
-                    {sv.queries.map((q) => <ChainOfThoughtSearchResult key={q}>{q}</ChainOfThoughtSearchResult>)}
-                  </ChainOfThoughtSearchResults>
-                </ChainOfThoughtStep>
-              )}
-              {sv.results.length > 0 && (
-                <ChainOfThoughtStep icon={GlobeIcon} label={`Sources (${sv.results.length})`} status={running ? 'active' : 'complete'}>
-                  {renderSearchPills(sv.results)}
-                </ChainOfThoughtStep>
-              )}
-              {sv.images.length > 0 && (
-                <ChainOfThoughtStep icon={ImageIcon} label={`Images (${sv.images.length})`} status={running ? 'active' : 'complete'}>
-                  {renderSearchImages(sv.images)}
-                </ChainOfThoughtStep>
-              )}
-              {sv.summary && (
-                <ChainOfThoughtStep icon={SparklesIcon} label={sv.status === 'error' ? 'Error' : 'Summary'} status="complete">
-                  <TaskItem>{sv.summary}</TaskItem>
-                </ChainOfThoughtStep>
-              )}
-            </ChainOfThoughtContent>
-          </ChainOfThought>
+          {sv.queries.length > 0 && (
+            <ChainOfThoughtStep icon={SearchIcon} label="Queries" status={running && !sv.results.length ? 'active' : 'complete'}>
+              <ChainOfThoughtSearchResults>
+                {sv.queries.map((q) => <ChainOfThoughtSearchResult key={q}>{q}</ChainOfThoughtSearchResult>)}
+              </ChainOfThoughtSearchResults>
+            </ChainOfThoughtStep>
+          )}
+          {sv.results.length > 0 && (
+            <ChainOfThoughtStep icon={GlobeIcon} label={`Sources (${sv.results.length})`} status={running ? 'active' : 'complete'}>
+              {renderSearchPills(sv.results)}
+            </ChainOfThoughtStep>
+          )}
+          {sv.images.length > 0 && (
+            <ChainOfThoughtStep icon={ImageIcon} label={`Images (${sv.images.length})`} status={running ? 'active' : 'complete'}>
+              {renderSearchImages(sv.images)}
+            </ChainOfThoughtStep>
+          )}
+          {sv.summary && (
+            <ChainOfThoughtStep icon={SparklesIcon} label={sv.status === 'error' ? 'Error' : 'Summary'} status="complete">
+              <TaskItem>{sv.summary}</TaskItem>
+            </ChainOfThoughtStep>
+          )}
         </TaskContent>
       </Task>
     )
