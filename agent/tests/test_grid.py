@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 from datetime import UTC, datetime, timedelta
+from agent.api.core.clock import PACIFIC_TZ
 import io
 import json
 import zipfile
@@ -162,7 +163,7 @@ def test_a_date_is_tested_against_a_day_counted_from_today() -> None:
     columns = [("Due", "date")]
 
     def day(days: int) -> str:
-        return (datetime.now(UTC) + timedelta(days=days)).date().isoformat()
+        return (datetime.now(PACIFIC_TZ) + timedelta(days=days)).date().isoformat()
 
     def passes(due: str, where: list[GridCondition]) -> bool:
         return row_matches(where, columns, [due], [due])

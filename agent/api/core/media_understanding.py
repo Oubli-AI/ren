@@ -35,6 +35,7 @@ What reaches a model, and what is NOT NATIVE:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import math
@@ -184,7 +185,14 @@ def _binary(name: str) -> str:
 async def _run(*args: str) -> bytes:
     process = await asyncio.create_subprocess_exec(*args, stdin=asyncio.subprocess.DEVNULL,
                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-    out, err = await process.communicate()
+    try:
+        out, err = await process.communicate()
+    except BaseException:
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+        with contextlib.suppress(BaseException):
+            await process.wait()
+        raise
     if process.returncode:
         raise RuntimeError(f"{Path(args[0]).name} could not read this media: {err.decode(errors='replace').strip()[-300:]}")
     return out
@@ -349,6 +357,7 @@ async def describe_media(media: Media, question: str = "") -> str:
     """The media model's description of ``media``: a native Strands Agent call with native image blocks."""
     from strands import Agent
 
+    from agent.api.core.clock import pacific_clock
     from agent.api.core.media_capabilities import load_capability
 
     provider, model_id = media_model()
@@ -356,7 +365,7 @@ async def describe_media(media: Media, question: str = "") -> str:
     if not capability.image:
         raise RuntimeError(f"RON_MEDIA_MODEL={MEDIA_MODEL} does not accept images ({capability.source}).")
     agent = Agent(model=build_media_model(), system_prompt=DESCRIBER_PROMPT, tools=[], callback_handler=None,
-                  load_tools_from_directory=False, name="Ren media reader")
+                  plugins=[pacific_clock()], load_tools_from_directory=False, name="Ren media reader")
     labels = "; ".join(f"image {number}: {label}" for number, (label, _, _) in enumerate(media.images, 1))
     prompt = [{"text": f"Media from {media.source} ({media.media_type}). {' '.join(media.notes)} Images in order: {labels}."},
               *media.image_blocks(), {"text": question or DEFAULT_QUESTION}]

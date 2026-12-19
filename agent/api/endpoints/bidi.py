@@ -191,6 +191,9 @@ async def bidi(
         if model == DUPLEX:
             issue_prompt = "\n\n".join(part for part in (issue_prompt, DUPLEX_OPENINGS.get(purpose, "")) if part)
         full_context = "\n\n".join(part for part in (issue_prompt, context, await index_block(user_id or "default")) if part)
+        from agent.api.core.tool_repair import ensure_active_markers_restored
+
+        await ensure_active_markers_restored(user_id or "default")
         agent, prefix = await asyncio.to_thread(
             create_live_agent,
             live_model(model, voice), user_id or "default", agent_scope or "panel", target,

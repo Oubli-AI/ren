@@ -1,13 +1,15 @@
 """Account RLS persistence and isolated, durable account-free workspaces."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import inspect
 import json
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, NAMESPACE_URL, uuid5
 
 import httpx
@@ -27,6 +29,20 @@ class ProjectIdentity:
     url: str
     key: str
     guest: bool = False
+    owner_scoped: bool = False
+
+
+def service_project_identity(user_id: str) -> ProjectIdentity | None:
+    """Owner-scoped background identity for scheduled runs/bots when no interactive user JWT is present."""
+    try:
+        owner = str(UUID(str(user_id)))
+    except ValueError:
+        return None
+    url = (os.getenv("SUPABASE_URL") or os.getenv("VITE_SUPABASE_URL", "")).strip().rstrip("/")
+    key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not url or not key:
+        return None
+    return ProjectIdentity(owner, key, url, key, owner_scoped=True)
 
 
 #: The newest verified identity per (user, session), in memory only. The session itself is the app's: supabase-js keeps
@@ -94,13 +110,7 @@ class ProjectService:
     def __init__(self, identity: ProjectIdentity):
         self.identity = identity
 
-    async def request(self, method: str, resource: str, *, params=None, body=None) -> Any:
-        if self.identity.guest:
-            import asyncio
-            from agent.api.core.guest_projects import request
-            return await asyncio.to_thread(request, self.identity, method, resource, params or {}, body)
-        if not self.identity.token:
-            raise PermissionError(NO_SIGN_IN)
+    async def _raw_request(self, method: str, resource: str, *, params: Mapping[str, Any] | None = None, body: Any = None) -> Any:
         from agent.api.core.provider_clients import shared_http_client
 
         try:
@@ -129,6 +139,71 @@ class ProjectService:
             if response.status_code >= 500: status = 503
             raise HTTPException(status, detail.get("message", "Project operation failed"))
         return response.json() if response.content else None
+
+    async def _accessible_project_ids(self) -> list[str]:
+        owner = self.identity.user_id
+        owned, member = await asyncio.gather(
+            self._raw_request("GET", "projects", params={"select": "id", "user_id": f"eq.{owner}"}),
+            self._raw_request("GET", "project_members", params={"select": "project_id", "user_id": f"eq.{owner}"}),
+        )
+        return sorted({*(str(r["id"]) for r in (owned or [])), *(str(r["project_id"]) for r in (member or []))})
+
+    async def _scope_owner_request(self, method: str, resource: str, params: dict[str, Any], body: Any) -> tuple[dict[str, Any], Any] | None:
+        """Enforce RLS-equivalent owner scoping when operating under ``service_project_identity``."""
+        owner = self.identity.user_id
+        if resource in ("project_type_schemes",):
+            return params, body
+        if resource == "projects":
+            if method == "POST":
+                return params, {**cast(dict[str, Any], body), "user_id": owner} if isinstance(body, dict) else body
+            if method in ("PATCH", "DELETE"):
+                return {**params, "user_id": f"eq.{owner}"}, body
+            pids = await self._accessible_project_ids()
+            if not pids:
+                return None
+            return {**params, "and": f"(id.in.({','.join(pids)}))"}, body
+        pids = await self._accessible_project_ids()
+        if resource == "project_documents":
+            if method == "POST" and isinstance(body, dict):
+                pid = body.get("project_id")
+                if pid is not None and str(pid) not in pids:
+                    raise HTTPException(403, "Project not accessible")
+                return params, {**body, "created_by": owner}
+            clause = (
+                f"(and(project_id.is.null,created_by.eq.{owner}),project_id.in.({','.join(pids)}))"
+                if pids else f"(and(project_id.is.null,created_by.eq.{owner}))"
+            )
+            return {**params, "or": clause}, body
+        if resource == "issues":
+            if method == "POST" and isinstance(body, dict):
+                if str(body.get("project_id") or "") not in pids:
+                    raise HTTPException(403, "Project not accessible")
+                return params, {**body, "created_by": owner}
+            if not pids:
+                return None
+            return {**params, "and": f"(project_id.in.({','.join(pids)}))"}, body
+        if resource in ("document_issue_links", "issue_links", "issue_comments", "activity_log", "issue_events"):
+            if not pids:
+                if method == "POST":
+                    raise HTTPException(403, "Issue not accessible")
+                return None
+            return params, body
+        return params, body
+
+    async def request(self, method: str, resource: str, *, params: Mapping[str, Any] | None = None, body: Any = None) -> Any:
+        if self.identity.guest:
+            from agent.api.core.guest_projects import request
+            return await asyncio.to_thread(request, self.identity, method, resource, params or {}, body)
+        if not self.identity.token:
+            raise PermissionError(NO_SIGN_IN)
+        effective_params: dict[str, Any] = dict(params or {})
+        effective_body: Any = body
+        if self.identity.owner_scoped:
+            scoped = await self._scope_owner_request(method, resource, effective_params, effective_body)
+            if scoped is None:
+                return []
+            effective_params, effective_body = scoped
+        return await self._raw_request(method, resource, params=effective_params, body=effective_body)
 
     async def rows(self, table: str, **filters):
         return await self.request("GET", table, params={"select": "*", **filters})

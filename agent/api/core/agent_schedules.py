@@ -252,7 +252,7 @@ class AgentScheduler:
         specialist, the default chat model and browser, the default runtime options.
         """
         from agent.api.core.panel_agent import default_selection
-        from agent.api.core.panel_browser import default_browser
+        from agent.api.core.projects import bind_identity, service_project_identity
         from agent.api.endpoints.chat import RuntimeOptions
 
         agent = await self._agent(owner, agent_id) if agent_id is not None else {"name": "Ren", "description": ""}
@@ -265,6 +265,8 @@ class AgentScheduler:
             raise RuntimeError("No chat model provider is configured on the Ren API host.")
         provider, model_id = chosen
         session_id = f"agent-{uuid.uuid4()}"
+        if (identity := service_project_identity(owner)) is not None:
+            bind_identity(owner, session_id, identity)
         row = (await (await self.client()).table(RUNS).insert(
             {"owner_id": owner, "agent_id": agent_id, "session_id": session_id, "trigger": trigger, "bot": bot}).execute()).data[0]
         message = prompt or run_prompt(name=agent["name"], description=agent.get("description") or "", task=task,
@@ -274,7 +276,7 @@ class AgentScheduler:
             await self._manager.start(
                 owner, session_id, message, action="message",
                 selection={"agent": target, "provider": provider, "model_id": model_id,
-                           "reasoning_effort": None, "browser": default_browser()},
+                           "reasoning_effort": None, "browser": "cloud"},
                 options=RuntimeOptions().model_dump(),
             )
         except Exception as error:

@@ -1113,7 +1113,9 @@ def test_every_ron_agent_carries_native_a2a_tools(monkeypatch, tmp_path):
     monkeypatch.delenv("PANEL_A2A_URL", raising=False)
     monkeypatch.setenv("RON_A2A_AGENTS", "http://peer.local/a2a, not-a-url ,http://peer.local/a2a")
     urls = a.a2a_agent_urls()
-    assert urls[0].endswith("/a2a") and urls[1:] == ["http://peer.local/a2a"]
+    assert urls[0].endswith("/a2a")
+    assert urls[1].endswith(f"/a2a/agents/{a.RESEARCH_SPECIALIST_ID}")
+    assert urls[2:] == ["http://peer.local/a2a"]
     tools = a.a2a_tools()
     assert sorted(t.tool_name for t in tools) == sorted(a.A2A_TOOL_NAMES)
     monkeypatch.setenv("PANEL_A2A_ENABLED", "0")
