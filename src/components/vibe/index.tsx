@@ -33,7 +33,7 @@ const MEDIA: { id: VibeTab; label: string; icon: typeof Image }[] = [
   { id: 'library', label: 'Library', icon: Library },
 ]
 
-export function VibeStudio({ chat, userId }: { chat: WorkspaceChat; userId: string }) {
+export function VibeStudio({ chat, userId, more = [] }: { chat: WorkspaceChat; userId: string; more?: StudioExtraTab[] }) {
   const client = useMemo(() => createVibeClient(API_BASE_URL, userId), [userId])
   const { startDuplex } = useAgentUi()
   const [items, setItems] = useState<VibeItem[]>([])
@@ -49,6 +49,7 @@ export function VibeStudio({ chat, userId }: { chat: WorkspaceChat; userId: stri
   const extraTabs: StudioExtraTab[] = [
     { id: 'world', label: 'Worlds', icon: Globe2, pane: <VibeWorld client={client} pictures={items.filter((item) => item.kind === 'image')} /> },
     ...MEDIA.map(({ id, label, icon }) => ({ id, label, icon, pane: <VibeMedia tab={id} client={client} items={items} models={models} onMade={refresh} icon={icon} /> })),
+    ...more,
     { id: 'talk', label: 'Talk', icon: MessagesSquare, pane: <div className="h-full overflow-auto"><SuperAgentInterface /></div> },
   ]
   const playBar = (
@@ -60,7 +61,8 @@ export function VibeStudio({ chat, userId }: { chat: WorkspaceChat; userId: stri
   return <BuildStudio chat={chat} userId={userId} name="Vibe" previewLabel="Play" previewBar={playBar} extraTabs={extraTabs} />
 }
 
-export function VibePage() {
+/** `more`: tabs a host adds to the studio (the phone's own studio). */
+export function VibePage({ more = [] }: { more?: StudioExtraTab[] } = {}) {
   const userId = useAuthStore((state) => state.user?.id || 'default')
   const [chat, setChat] = useState<WorkspaceChat | null>(null)
   const started = Boolean(chat && (chat.messages.length > 0 || chat.status === 'running'))
@@ -96,7 +98,7 @@ export function VibePage() {
           <motion.div key={chat.sessionId} className={cn('min-h-0 min-w-0 flex-1 border-l border-surface-200/80 dark:border-surface-800', narrow && view === 'chat' && 'hidden')}
             initial={reduceMotion ? false : { opacity: 0, x: 28 }} animate={{ opacity: 1, x: 0 }}
             transition={{ type: 'spring', stiffness: 260, damping: 30, mass: 0.9 }}>
-            <VibeStudio chat={chat} userId={userId} />
+            <VibeStudio chat={chat} userId={userId} more={more} />
           </motion.div>
         )}
       </div>
