@@ -342,12 +342,12 @@ async def _read(user_id: str, key: str, *, waiting: dict[str, str | None] | None
     return await _brain(user_id).read(key)
 
 
-async def _write_pending_pointer(storage: Storage, version: str) -> None:
+async def _write_pending_pointer(storage: Storage, version: str | None) -> None:
     await storage.write(PENDING_POINTER, json.dumps({"version": version}).encode("utf-8"))
 
 
 async def _delete_pending_pointer(storage: Storage) -> None:
-    await storage.delete(PENDING_POINTER)
+    await _write_pending_pointer(storage, None)
 
 
 async def _wait(
@@ -793,19 +793,22 @@ async def dream_versions(storage: Storage) -> list[tuple[str, DreamRecord]]:
 
 
 async def pending_dream(user_id: str) -> tuple[str, DreamRecord] | None:
-    """The dream that waits for the user's review, if any (O(1) via ``pending.json``, fallback reverse scan)."""
+    """The dream that waits for the user's review, if any (O(1) via ``pending.json``, with negative caching)."""
     storage = get_user_session_storage(user_id)
     pointer = await storage.read(PENDING_POINTER)
     if pointer:
         try:
             payload = json.loads(pointer)
-            version = payload.get("version") if isinstance(payload, dict) else None
-            if isinstance(version, str) and version:
-                raw = await storage.read(f"memory/dreams/{version}.json")
-                if raw:
-                    record: DreamRecord = json.loads(raw)
-                    if record.get("status") == "pending":
-                        return (version, record)
+            if isinstance(payload, dict) and "version" in payload:
+                version = payload.get("version")
+                if version is None or version == "":
+                    return None
+                if isinstance(version, str):
+                    raw = await storage.read(f"memory/dreams/{version}.json")
+                    if raw:
+                        record: DreamRecord = json.loads(raw)
+                        if record.get("status") == "pending":
+                            return (version, record)
         except (ValueError, TypeError):
             logger.debug("Invalid pending dream pointer for %s; falling back to scan", user_id)
     keys = sorted(
@@ -819,7 +822,10 @@ async def pending_dream(user_id: str) -> tuple[str, DreamRecord] | None:
             continue
         record = json.loads(raw)
         if record.get("status") == "pending":
-            return (key.rsplit("/", 1)[-1].removesuffix(".json"), record)
+            found_version = key.rsplit("/", 1)[-1].removesuffix(".json")
+            await _write_pending_pointer(storage, found_version)
+            return (found_version, record)
+    await _write_pending_pointer(storage, None)
     return None
 
 

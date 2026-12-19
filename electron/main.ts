@@ -70,7 +70,7 @@ const COLLAPSED_DRAWER_HEIGHT = 0
 let agentPanelWidth = 420
 let currentPanelMode: 'narrow' | 'wide' | 'fullscreen' = 'narrow'
 let drawerHeight = COLLAPSED_DRAWER_HEIGHT
-let chromeHeight = CHROME_HEIGHT
+let chromeHeight = IS_CLOUD_BROWSER ? 0 : CHROME_HEIGHT
 let rightSideInset = 0
 let hasExplicitSideInset = false
 let isShellMounted = true
@@ -1242,7 +1242,7 @@ async function createWindow() {
       height: 900,
       minWidth: 800,
       minHeight: 600,
-      show: false,
+      show: IS_CLOUD_BROWSER,
       frame: false, // Frameless UI
       titleBarStyle: 'hidden', // Hidden native title bar
       // Traffic lights centred in the 44px top chrome row.
@@ -1442,7 +1442,7 @@ async function createWindow() {
       rightSideInset = 0
       hasExplicitSideInset = false
       sidebarWidth = 0
-      chromeHeight = CHROME_HEIGHT
+      chromeHeight = IS_CLOUD_BROWSER ? 0 : CHROME_HEIGHT
       drawerHeight = COLLAPSED_DRAWER_HEIGHT
       currentPanelMode = 'narrow'
       agentPanelWidth = 420
@@ -1473,12 +1473,10 @@ async function createWindow() {
     updateWebContentsViewBounds()
   })
 
-  if (process.env['ELECTRON_RENDERER_URL']) {
-    const rendererUrl = new URL(process.env['ELECTRON_RENDERER_URL'])
-    if (IS_CLOUD_BROWSER) rendererUrl.searchParams.set('cloudBrowser', '1')
-    mainWindow.loadURL(rendererUrl.toString())
-  } else if (IS_CLOUD_BROWSER) {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'), { query: { cloudBrowser: '1' } })
+  if (IS_CLOUD_BROWSER) {
+    mainWindow.loadURL('about:blank')
+  } else if (process.env['ELECTRON_RENDERER_URL']) {
+    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
     mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
   }
