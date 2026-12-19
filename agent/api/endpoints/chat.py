@@ -96,17 +96,15 @@ input when a required decision or permission is genuinely missing."""
 ## Core tools (always available)
 - read / write / edit: read, create and edit files on the host.
 - shell: run shell commands on the host.
-- environment: read and manage environment variables.
 - http_request: make HTTP requests (any method, auth, JSON).
 - deep_research_start / deep_research_status / deep_research_cancel: launch, inspect, or cancel asynchronous multi-stage Deep Research formations (returns `ron://research/<session_id>` immediately).
 - end_conversation: end the live voice conversation when the user asks to stop or says goodbye."""
     return task_section + f"""
 
 ## Core tools (always available)
-- mcp_client: connect to MCP servers (stdio / streamable HTTP) and load their tools into your registry.
+- mcp_router: connect to configured MCP servers, list their tools and call them.
 - read / write / edit: read, create and edit files on the host.
 - shell: run shell commands on the host.
-- environment: read and manage environment variables.
 - http_request: make HTTP requests (any method, auth, JSON).
 - deep_research_start / deep_research_status / deep_research_cancel: launch, inspect, or cancel asynchronous multi-stage Deep Research formations (returns `ron://research/<session_id>` immediately).
 - tool_catalog: discover and load additional tools from the project library ({PROJECT_TOOLS_DIR}).

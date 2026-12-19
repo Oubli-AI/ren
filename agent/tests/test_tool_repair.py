@@ -1090,8 +1090,7 @@ def test_server_revision_restarts_the_users_browser_mcp_server_in_a_live_session
 
 
 def test_fixer_carries_the_native_a2a_provider(monkeypatch, tmp_path):
-    """The installed strands_tools A2AClientToolProvider gives the fixer a2a_discover_agent /
-    a2a_list_discovered_agents / a2a_send_message over its own peers."""
+    """Strands' native make_a2a_client gives the fixer a2a_client over its own peers."""
     run = tool_repair.RepairRun(user_id="alice", session_id="s1", tool_name="flaky", revision="r1",
                                 workspace=tmp_path / "ws", manifest={"target_kind": "library"})
     fixer = tool_repair.build_fixer(run, provider="mistral", model_id="mistral-large-latest", effort="high",
@@ -1099,7 +1098,7 @@ def test_fixer_carries_the_native_a2a_provider(monkeypatch, tmp_path):
                                     sandbox_factory=_fake_sandbox, a2a_agents=["http://localhost:9999/a2a"])
     try:
         names = set(fixer.tool_registry.registry)
-        assert {"a2a_discover_agent", "a2a_list_discovered_agents", "a2a_send_message"} <= names
+        assert "a2a_client" in names
     finally:
         fixer.cleanup()
 
@@ -1119,7 +1118,7 @@ def test_every_ron_agent_carries_native_a2a_tools(monkeypatch, tmp_path):
     tools = a.a2a_tools()
     assert sorted(t.tool_name for t in tools) == sorted(a.A2A_TOOL_NAMES)
     monkeypatch.setenv("PANEL_A2A_ENABLED", "0")
-    assert a.a2a_tools() == [] and tool_repair.fixer_a2a_provider() is None
+    assert a.a2a_tools() == [] and tool_repair.fixer_a2a_tools() == []
 
 
 def test_fixer_runs_mistral_5_flash_whatever_the_session_chose(library, monkeypatch):

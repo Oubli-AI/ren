@@ -1,7 +1,8 @@
 """Web search and reading tools for every Ren agent, Brave's own MCP server among them (``config.brave_tools_enabled``).
 
-Exa (``exa_search``, ``exa_get_contents``) and Bright Data (``bright_data``) are the tools strands_tools vends, which
-read their own keys. ``places_search`` finds places on Google Maps through Apify (``core/web_search.apify_places``,
+Exa uses Strands Harness's native ``exa_web_search`` tool plus Exa's hosted MCP server (``https://mcp.exa.ai/mcp``),
+and Bright Data uses its hosted MCP server (``https://mcp.brightdata.com/mcp``), each via Strands' native
+``MCPClient``. ``places_search`` finds places on Google Maps through Apify (``core/web_search.apify_places``,
 ``APIFY_TOKEN``), for local stores and businesses. Apify's hosted MCP server (``APIFY_MCP_URL``, ``APIFY_TOKEN`` as its
 bearer) is a Strands ``MCPClient`` each agent owns, its tools prefixed ``apify_`` (``apify_search-actors``,
 ``apify_call-actor``, one tool per Actor in the URL). Firecrawl's hosted MCP server
@@ -27,9 +28,10 @@ from agent.api.core import config as app_config
 from agent.api.core.brave_search import FeedLocation
 from agent.api.core.web_search import WebSearchError, apify_places
 
-#: The vended tools' names.
-EXA_TOOL_NAMES: tuple[str, ...] = ("exa_search", "exa_get_contents")
-BRIGHT_DATA_TOOL_NAMES: tuple[str, ...] = ("bright_data",)
+#: The inline web tools' names and hosted MCP prefixes.
+EXA_TOOL_NAMES: tuple[str, ...] = ("web_search",)
+EXA_PREFIX = "exa"
+BRIGHT_DATA_PREFIX = "brightdata"
 APIFY_TOOL_NAMES: tuple[str, ...] = ("places_search",)
 APIFY_PREFIX = "apify"
 
@@ -61,16 +63,15 @@ BRAVE_MCP_SERVER = "@brave/brave-search-mcp-server@2.2.0"
 def is_web_tool(name: str) -> bool:
     """True for a tool ``web_tools()`` or ``hosted_web_clients()`` gives."""
     return (
-        name in EXA_TOOL_NAMES or name in BRIGHT_DATA_TOOL_NAMES or name in APIFY_TOOL_NAMES
-        or name.startswith((f"{APIFY_PREFIX}_", f"{FIRECRAWL_PREFIX}_"))
+        name in EXA_TOOL_NAMES or name in APIFY_TOOL_NAMES
+        or name.startswith((f"{EXA_PREFIX}_", f"{BRIGHT_DATA_PREFIX}_", f"{APIFY_PREFIX}_", f"{FIRECRAWL_PREFIX}_"))
     )
 
 
 def configured_vended_names() -> tuple[str, ...]:
-    """The names of the strands_tools web tools whose keys are set."""
+    """The names of the inline web tools whose keys are set."""
     return (
         *(EXA_TOOL_NAMES if app_config.EXA_API_KEY else ()),
-        *(BRIGHT_DATA_TOOL_NAMES if app_config.BRIGHTDATA_API_KEY else ()),
         *(APIFY_TOOL_NAMES if app_config.APIFY_TOKEN else ()),
     )
 
@@ -134,16 +135,13 @@ def firecrawl_sign_in() -> None:
 
 
 def web_tools() -> list[AgentTool]:
-    """Exa, Bright Data and ``places_search``, each where its key is set (the hosted servers: ``hosted_web_clients``)."""
+    """Native Exa ``web_search`` (``strands_harness.tools.web_search``) and ``places_search``, each where its key is set
+    (hosted Exa, Bright Data, Brave, Apify and Firecrawl MCP servers live in ``hosted_web_clients``)."""
     tools: list[AgentTool] = []
     if app_config.EXA_API_KEY:
-        from strands_tools import exa
+        from strands_harness.tools.web_search import exa_web_search
 
-        tools.extend((exa.exa_search, exa.exa_get_contents))
-    if app_config.BRIGHTDATA_API_KEY:
-        from strands_tools import bright_data
-
-        tools.append(bright_data.bright_data)
+        tools.append(exa_web_search)
     if app_config.APIFY_TOKEN:
         tools.append(places_search)
     return tools
@@ -153,7 +151,7 @@ def close_pooled_web_clients() -> None:
     """Release the lifespan consumer on hosted web ``MCPClient``s during server shutdown."""
     from agent.api.core.provider_clients import evict_mcp_clients
 
-    evict_mcp_clients(lambda key: bool(key) and key[0] in ("apify", "firecrawl", "brave"))
+    evict_mcp_clients(lambda key: bool(key) and key[0] in ("apify", "firecrawl", "brave", "exa", "brightdata"))
 
 
 def brave_servers() -> dict[str, MCPServerConfig]:
@@ -192,9 +190,19 @@ def brave_clients() -> list[MCPClient]:
     return [client(config) for config in brave_servers().values()]
 
 
+def hosted_web_mcp_servers() -> dict[str, MCPServerConfig]:
+    """Exa's and Bright Data's hosted MCP server configs, each where its key is set."""
+    servers: dict[str, MCPServerConfig] = {}
+    if app_config.EXA_API_KEY:
+        servers[EXA_PREFIX] = {"url": "https://mcp.exa.ai/mcp", "headers": {"x-api-key": str(app_config.EXA_API_KEY)}}
+    if app_config.BRIGHTDATA_API_KEY:
+        servers[BRIGHT_DATA_PREFIX] = {"url": f"https://mcp.brightdata.com/mcp?token={app_config.BRIGHTDATA_API_KEY}"}
+    return servers
+
+
 def hosted_web_clients(*, brave: bool = True) -> list[MCPClient]:
     """Brave's own server (``brave_clients``, while ``RON_BRAVE_TOOLS=1``; ``brave=False`` leaves it to an agent's Strands
-    MCP router), Apify's core tools (``APIFY_CORE_TOOLS``) and Firecrawl as lifespan-owned ``MCPClient``s.
+    MCP router), Exa, Bright Data, Apify's core tools (``APIFY_CORE_TOOLS``) and Firecrawl as lifespan-owned ``MCPClient``s.
 
     Uses Strands' native ``auto_reconnect=True``, ``continue_on_error=True``, and ``ToolProvider``
     consumer ref-counting so every agent reuses the already-initialized remote MCP sessions and
@@ -205,6 +213,20 @@ def hosted_web_clients(*, brave: bool = True) -> list[MCPClient]:
     clients: list[MCPClient] = []
     if brave:
         clients.extend(brave_clients())
+    for name, server in hosted_web_mcp_servers().items():
+        url = str(server["url"])
+        headers = dict(server.get("headers") or {})
+        cache_key = (name, url, tuple(sorted(headers.items())))
+        clients.append(get_mcp_client(
+            cache_key,
+            lambda url=url, headers=headers, prefix=name: MCPClient(
+                url=url,
+                headers=headers or None,
+                prefix=prefix,
+                continue_on_error=True,
+                auto_reconnect=True,
+            ),
+        ))
     if app_config.APIFY_TOKEN and app_config.APIFY_MCP_URL:
         apify_url = str(app_config.APIFY_MCP_URL)
         apify_token = str(app_config.APIFY_TOKEN)

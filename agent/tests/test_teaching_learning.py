@@ -17,13 +17,13 @@ def _names(tools) -> set[str]:
 def test_review_discovers_every_capability_category_but_cannot_create(tmp_path):
     service = teaching.TeachingService(tmp_path)
     review = _names(service.discovery_tools("u", "panel"))
-    assert review == {"list_learned_skills", "list_harness_agents", "a2a_list_discovered_agents", "a2a_discover_agent"}
+    assert review == {"list_learned_skills", "list_harness_agents", "a2a_client"}
     assert review <= teaching.DISCOVERY_TOOLS
     publish = _names(service.discovery_tools("u", "panel", authoring=True))
     assert publish == review | {"create_harness"} and publish <= teaching.AUTHORING_TOOLS
-    assert "a2a_send_message" not in teaching.AUTHORING_TOOLS, "learning must not execute the workflow"
+    assert "call_specialist" not in teaching.AUTHORING_TOOLS, "learning must not execute the workflow"
     assert _names(service.discovery_tools("u", "issue:1", authoring=True)) == {
-        "list_learned_skills", "a2a_list_discovered_agents", "a2a_discover_agent"}
+        "list_learned_skills", "a2a_client"}
 
 
 def test_process_document_carries_the_implementation_choice_and_questions():

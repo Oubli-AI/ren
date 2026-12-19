@@ -222,15 +222,11 @@ def build_harness_from_config(
         kwargs["model"] = f"{resolved_provider}/{raw_model}"
         kwargs["effort"] = configured_effort
 
-    from strands.tools.loader import load_tools_from_module
     from strands_harness.tools.programmatic_tool_caller import make_programmatic_tool_caller
-    from strands_tools import load_tool as load_tool_mod
 
-    from agent.api.core.deep_research_tools import DEEP_RESEARCH_TOOL_NAMES
     from agent.api.core.panel_tools import installed_http_request
     from agent.api.core.web_tools import hosted_web_clients, web_tools
 
-    loaded_tool = [t for t in load_tools_from_module(load_tool_mod, "load_tool") if t.tool_name == "load_tool"]
     builtin_cfg = kwargs.get("builtin_tools")
     has_builtin_ptc = (
         (isinstance(builtin_cfg, Mapping) and bool(builtin_cfg.get("programmatic_tool_caller")))
@@ -240,7 +236,7 @@ def build_harness_from_config(
 
     existing = list(kwargs.get("tools", []))
     seen = {getattr(t, "tool_name", None) for t in existing if getattr(t, "tool_name", None)}
-    added = [*web_tools(), *hosted_web_clients(), installed_http_request(), *loaded_tool, *ptc_tools,
+    added = [*web_tools(), *hosted_web_clients(), installed_http_request(), *ptc_tools,
              *extra_tools]
     kwargs["tools"] = [*existing, *(t for t in added if getattr(t, "tool_name", None) not in seen)]
     kwargs["plugins"] = ensure_pacific_clock(kwargs.get("plugins"))

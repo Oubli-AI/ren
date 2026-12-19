@@ -10,35 +10,26 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 from strands import Agent, tool
+from strands.agent.a2a_agent import A2AAgent
 from strands.agent.agent_result import AgentResult
 from strands.hooks.events import AfterToolsEvent
 from strands.models.model import Model
-from strands.multiagent.base import MultiAgentResult, NodeResult, Status
-from strands.multiagent.graph import Graph
-from strands.telemetry.metrics import EventLoopMetrics
 from strands.tools.mcp import MCPClient
 from strands.vended_plugins.skills import AgentSkills
 
 from agent.api.core.panel_a2a import (
     create_a2a_agent_factory,
-    create_panel_a2a_client,
     create_panel_a2a_server,
     mount_panel_a2a,
 )
 from agent.api.core.panel_tools import (
     accept_browser_elicitation,
-    ChildSpec,
-    GraphSpec,
-    ManagedMCP,
     PanelToolCatalog,
-    SwarmSpec,
     CORE_TOOL_NAMES,
     VENDORED_PACKAGE,
     import_vendored_module,
     build_core_tools,
     create_tool_catalog,
-    create_formation_tool,
-    create_skill_tool,
     serializable_event,
     skills_from_env,
 )
@@ -187,7 +178,7 @@ def test_managed_mcp_native_consumer_lifecycle_and_refresh():
         add, remove = client.add_consumer, client.remove_consumer
         client.add_consumer = Mock(wraps=add)
         client.remove_consumer = Mock(wraps=remove)
-        catalog = PanelToolCatalog(managed_mcp=[ManagedMCP(client)])
+        catalog = PanelToolCatalog(managed_mcp=[client])
         agent = Agent(model=OfflineModel(), tools=[catalog], callback_handler=None)
         catalog.bind(agent)
         assert len(client._consumers) == 1
@@ -209,14 +200,14 @@ def test_managed_mcp_partial_startup_cleanup():
     first, second = MCPClient(lambda: None), MCPClient(lambda: None)
     first.load_tools = AsyncMock(return_value=[alpha])
     second.load_tools = AsyncMock(side_effect=RuntimeError("offline"))
-    catalog = PanelToolCatalog(managed_mcp=[ManagedMCP(first), ManagedMCP(second)])
+    catalog = PanelToolCatalog(managed_mcp=[first, second])
     with pytest.raises(ValueError, match="offline"):
         Agent(model=OfflineModel(), tools=[catalog], callback_handler=None)
     assert not first._consumers
     assert not second._consumers
 
 
-def test_skills_environment_native_plugin_and_explicit_child_assignments(tmp_path):
+def test_skills_environment_native_plugin(tmp_path):
     directory = tmp_path / "example"
     directory.mkdir()
     (directory / "SKILL.md").write_text(
@@ -228,220 +219,9 @@ def test_skills_environment_native_plugin_and_explicit_child_assignments(tmp_pat
     with pytest.raises(ValueError, match="does not exist"):
         skills_from_env({"PANEL_SKILLS_DIR": str(tmp_path / "missing")})
 
-    async def scenario():
-        models = []
-        def factory(name):
-            value = OfflineModel(name)
-            models.append(value)
-            return value
-
-        parent = Agent(model=OfflineModel(), plugins=[plugin], callback_handler=None)
-        assert [skill.name for skill in plugin.get_available_skills(parent)] == ["example"]
-        value = create_skill_tool(skills=plugin, model_factory=factory, tool_assignments={"example": [alpha]})
-        _, result = await call_tool(value, {"skill_name": "example", "prompt": "help"}, agent=parent)
-        assert result["status"] == "success"
-        assert {spec["name"] for spec in models[0].calls[0]["tools"]} == {"alpha", "skills", "strands_manage_background_task"}
-        assert "Use alpha" in models[0].calls[0]["prompt"]
-        assert parent.messages == []
-        assert plugin.get_activated_skills(parent) == []
-        denied = create_skill_tool(skills=plugin, model_factory=factory, tool_assignments={})
-        _, result = await call_tool(denied, {"skill_name": "example", "prompt": "help"}, agent=parent)
-        assert result["status"] == "error"
-        assert len(models) == 1
-        parent.cleanup()
-
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize("kind", ["graph", "swarm", "nested"])
-def test_native_formations_execute_each_stream_once_and_serialize(kind, monkeypatch):
-    from strands.storage import InMemoryStorage
-    from agent.api.core import dreaming, panel_storage
-
-    monkeypatch.setattr(panel_storage, "_storage", InMemoryStorage())
-
-    async def scenario():
-        models = []
-        def factory(name):
-            value = OfflineModel(name)
-            models.append(value)
-            return value
-
-        one = ChildSpec("one", "First child", ())
-        two = ChildSpec("two", "Second child", ())
-        if kind == "swarm":
-            spec = SwarmSpec("team", (one, two))
-            expected = 1  # No model-requested handoff; native swarm finishes at entry.
-        elif kind == "nested":
-            spec = GraphSpec("team", {"inner": GraphSpec("inner", {"one": one}), "two": two}, (("inner", "two"),))
-            expected = 2
-        else:
-            spec = GraphSpec("team", {"one": one, "two": two}, (("one", "two"),))
-            expected = 2
-        value = create_formation_tool(spec, model_factory=factory, description="Offline formation")
-        # The children inherit the parent's second brain: its own search_memory and journal.
-        parent = Agent(model=OfflineModel(), tools=dreaming.agent_memory_tools("u1", "panel"), callback_handler=None)
-        events, result = await call_tool(value, {"prompt": "do work"}, agent=parent)
-        assert result["status"] == "success", result
-        called = [call for model in models for call in model.calls]
-        assert all({"search_memory", "memory", "journal"} <= {tool["name"] for tool in call["tools"]} for call in called)
-        assert all(call["prompt"].endswith(dreaming.MEMORY_PROTOCOL) for call in called)
-        payload = result["content"][0]["json"]["result"]
-        recovered = MultiAgentResult.from_dict(payload)
-        assert recovered.status is Status.COMPLETED
-        assert sum(len(model.calls) for model in models) == expected
-        json.dumps(serializable_event(events))
-        progress = [event["tool_stream_event"]["data"] for event in events if "tool_stream_event" in event]
-        assert any(item.get("event", {}).get("type") == "multiagent_node_start" for item in progress)
-        if kind == "nested":
-            assert isinstance(recovered.results["inner"].result, MultiAgentResult)
-        # A second tool invocation constructs fresh children, with fresh histories.
-        await call_tool(value, {"prompt": "new work"}, agent=parent)
-        assert sum(len(model.calls) for model in models) == expected * 2
-        assert all(len(model.calls) <= 1 for model in models)
-
-    asyncio.run(scenario())
-
-
-def test_graph_runs_more_than_twenty_nodes():
-    async def scenario():
-        names = [f"step_{index}" for index in range(25)]
-        spec = GraphSpec("long_graph",
-            {name: ChildSpec(name, "Complete this step", ()) for name in names},
-            tuple(zip(names, names[1:])), (names[0],))
-        assert spec.max_node_executions is spec.execution_timeout is spec.node_timeout is None
-        models = []
-
-        def factory(name):
-            model = OfflineModel(name)
-            models.append(model)
-            return model
-
-        value = create_formation_tool(spec, model_factory=factory, description="Long graph")
-        _, result = await call_tool(value, {"prompt": "Complete every step"})
-        assert result["status"] == "success", result
-        assert sum(len(model.calls) for model in models) == 25
-
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize("spec_type, fields", [
-    (GraphSpec, ("max_node_executions", "execution_timeout", "node_timeout")),
-    (SwarmSpec, ("max_handoffs", "max_iterations", "execution_timeout", "node_timeout")),
-])
-def test_formation_limits_are_opt_in(spec_type, fields):
-    spec = spec_type("team", {} if spec_type is GraphSpec else ())
-    assert all(getattr(spec, field) is None for field in fields)
-    for field in fields:
-        limited = spec_type("team", {} if spec_type is GraphSpec else (), **{field: 2})
-        assert getattr(limited, field) == 2
-        with pytest.raises(ValueError, match="must be positive"):
-            spec_type("team", {} if spec_type is GraphSpec else (), **{field: 0})
-
-
-def test_formation_missing_result_does_not_reexecute(monkeypatch):
-    calls = 0
-    async def broken(self, prompt):
-        nonlocal calls
-        calls += 1
-        yield {"type": "multiagent_node_start", "node_id": "one"}
-
-    monkeypatch.setattr(Graph, "stream_async", broken)
-    monkeypatch.setattr(Graph, "invoke_async", AsyncMock(side_effect=AssertionError("must not rerun")))
-    async def scenario():
-        value = create_formation_tool(
-            GraphSpec("team", {"one": ChildSpec("one", "First", ())}),
-            model_factory=OfflineModel,
-            description="Test",
-        )
-        _, result = await call_tool(value, {"prompt": "go"})
-        assert result["status"] == "error"
-        assert "without a MultiAgentResult" in result["content"][0]["text"]
-        assert calls == 1
-
-    asyncio.run(scenario())
-
-
-def test_checkpoint_config_rejected_and_nested_checkpoint_not_reported_success(monkeypatch):
-    with pytest.raises(ValueError, match="checkpoints are unsupported"):
-        ChildSpec("bad", "Bad", (), checkpointing=True)
-
-    checkpoint_result = AgentResult("checkpoint", {"role": "assistant", "content": []}, EventLoopMetrics(), {})
-    inner = MultiAgentResult(status=Status.COMPLETED, results={"child": NodeResult(checkpoint_result, status=Status.COMPLETED)})
-    outer = MultiAgentResult(status=Status.COMPLETED, results={"inner": NodeResult(inner, status=Status.COMPLETED)})
-    async def checkpoint_stream(self, prompt):
-        yield {"type": "multiagent_result", "result": outer}
-
-    monkeypatch.setattr(Graph, "stream_async", checkpoint_stream)
-    async def scenario():
-        value = create_formation_tool(
-            GraphSpec("team", {"one": ChildSpec("one", "First", ())}),
-            model_factory=OfflineModel,
-            description="Test",
-        )
-        _, result = await call_tool(value, {"prompt": "go"})
-        assert result["status"] == "error"
-        assert "checkpoint" in result["content"][0]["json"]["error"]
-        assert result["content"][0]["json"]["result"]["type"] == "multiagent_result"
-
-    asyncio.run(scenario())
-
-
-def test_formation_cancellation_joins_native_stream_before_provider_cleanup():
-    async def scenario():
-        entered, stopped = asyncio.Event(), asyncio.Event()
-        class BlockingModel(OfflineModel):
-            async def stream(self, *args, **kwargs):
-                entered.set()
-                try:
-                    await asyncio.Future()
-                    yield {}
-                finally:
-                    stopped.set()
-
-        client = MCPClient(lambda: None)
-        client.load_tools = AsyncMock(return_value=[alpha])
-        original_remove = client.remove_consumer
-        def remove(consumer_id, **kwargs):
-            assert stopped.is_set(), "Provider must outlive active child execution"
-            original_remove(consumer_id, **kwargs)
-
-        client.remove_consumer = Mock(side_effect=remove)
-        value = create_formation_tool(
-            GraphSpec("team", {"child": ChildSpec("child", "Help", (client,))}),
-            model_factory=lambda _: BlockingModel(), description="Cancelable formation",
-        )
-        task = asyncio.create_task(call_tool(value, {"prompt": "go"}))
-        await entered.wait()
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        assert stopped.is_set()
-        assert not client._consumers
-        assert client.remove_consumer.called
-
-    asyncio.run(scenario())
-
-
-def test_formation_build_failure_cleans_previously_created_children():
-    async def scenario():
-        client = MCPClient(lambda: None)
-        client.load_tools = AsyncMock(return_value=[alpha])
-        def model_factory(name):
-            if name == "bad":
-                raise RuntimeError("model unavailable")
-            return OfflineModel(name)
-
-        value = create_formation_tool(
-            GraphSpec("team", {"one": ChildSpec("one", "Help", (client,)), "bad": ChildSpec("bad", "Bad", ())}),
-            model_factory=model_factory, description="Failure cleanup",
-        )
-        _, result = await call_tool(value, {"prompt": "go"})
-        assert result["status"] == "error"
-        assert "model unavailable" in result["content"][0]["text"]
-        assert not client._consumers
-
-    asyncio.run(scenario())
+    parent = Agent(model=OfflineModel(), plugins=[plugin], callback_handler=None)
+    assert [skill.name for skill in plugin.get_available_skills(parent)] == ["example"]
+    parent.cleanup()
 
 
 def test_a2a_native_mount_client_stream_and_context_isolation():
@@ -470,7 +250,7 @@ def test_a2a_native_mount_client_stream_and_context_isolation():
         with pytest.raises(ValueError, match="already mounted"):
             mount_panel_a2a(app, integration, enabled=True)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
-            client = create_panel_a2a_client("http://test/a2a", client_config=ClientConfig(httpx_client=http))
+            client = A2AAgent("http://test/a2a", client_config=ClientConfig(httpx_client=http))
             card = await client.get_agent_card()
             assert card.capabilities.streaming
             assert card.url == "http://test/a2a/"
@@ -581,19 +361,17 @@ def generated(value: str) -> str:
         catalog.add_tools([*core, create_tool_catalog(catalog, library)])
         model = CreationModel()
         agent = Agent(model=model, tools=[catalog], callback_handler=None,
-                      background_tasks={"agentic": ["*"], "never": ["write", "tool_catalog", "mcp_client"], "wait_for_completion": True})
+                      background_tasks={"agentic": ["*"], "never": ["write", "tool_catalog", "mcp_router"], "wait_for_completion": True})
         catalog.bind(agent)
         assert set(CORE_TOOL_NAMES) <= set(agent.tool_registry.registry)
         result = await agent.invoke_async("Create and use a tool")
         assert str(result).strip() == "done"
         assert len(model.calls) == 5
         assert "generated" in agent.tool_registry.dynamic_tools
-        # Vendored module imported under the synthetic package; library dir never on sys.path;
-        # installed strands_tools distribution untouched.
+        # Vendored module imported under the synthetic package; library dir never on sys.path.
         assert f"{VENDORED_PACKAGE}.generated.generated" in sys.modules
         assert f"{VENDORED_PACKAGE}.research.errors" in sys.modules
         assert sys.path == path_before
-        assert "site-packages" in sys.modules["strands_tools"].__file__
         assert catalog.child_tools(["generated"])[0] is agent.tool_registry.registry["generated"]
         with pytest.raises(ValueError, match="separate child catalog"):
             catalog.child_tools(["tool_catalog"])
@@ -686,7 +464,7 @@ def test_mcp_callback_installed_before_start_chained_and_reconciled():
             return [alpha]
 
         client.load_tools = AsyncMock(side_effect=initial)
-        catalog = PanelToolCatalog(managed_mcp=[ManagedMCP(client)])
+        catalog = PanelToolCatalog(managed_mcp=[client])
         agent = Agent(model=OfflineModel(), tools=[catalog], callback_handler=None)
         catalog.bind(agent)
         assert agent.tool_registry.registry == {"beta": beta}
@@ -725,14 +503,6 @@ def legacy(tool, **kwargs):
         agent.cleanup()
 
     asyncio.run(scenario())
-
-
-def test_child_rejects_unowned_mcp_tool():
-    from mcp.types import Tool
-    from strands.tools.mcp.mcp_agent_tool import MCPAgentTool
-    value = MCPAgentTool(Tool(name="remote", inputSchema={"type": "object"}), MCPClient(lambda: None))
-    with pytest.raises(ValueError, match="Assign MCPClient"):
-        ChildSpec("child", "Help", (value,))
 
 
 def test_core_file_and_shell_tools_are_native_strands_vended_tools(tmp_path):

@@ -220,8 +220,8 @@ def test_message_foreground_progress_results_and_reload(offline, background):
             assert len(script.shell_builds) == 1
             assert script.executions == ["payload"]
             names = {spec["name"] for spec in agent.model.calls[0]["tools"]}
-            assert {"offline_shell", "ask_user", "load_tool", "subagent", "add_memory", "search_memory",
-                    "tool_catalog", "mcp_client", "read", "write", "edit", "shell", "environment", "http_request"} <= names
+            assert {"offline_shell", "ask_user", "subagent", "graph", "swarm", "add_memory", "search_memory",
+                    "tool_catalog", "mcp_router", "read", "write", "edit", "shell", "http_request"} <= names
             assert "think" not in names and "review" not in names
             assert "https://offline.invalid/first" in json.dumps(agent.model.calls[0]["messages"])
             inputs = of_type(events, "tool_input")
@@ -327,7 +327,7 @@ def test_checkpoint_resume_survives_manager_reload_without_repeating_tool(offlin
 
 def test_actual_ask_user_interrupt_round_trip_and_reload(offline):
     script, connect = offline
-    script.uses = [("ask_user", {"question": "Which option?"})]
+    script.uses = [("ask_user", {"message": "Which option?"})]
 
     async def scenario():
         async with connect() as (client, _):
@@ -336,7 +336,7 @@ def test_actual_ask_user_interrupt_round_trip_and_reload(offline):
             interrupt_event, = of_type(events, "interrupt")
             assert interrupt_event["interrupts"] == paused["interrupts"] == events[-1]["result"]["interrupts"]
             interrupt, = paused["interrupts"]
-            assert interrupt["name"] == "ask_user" and interrupt["reason"] == {"question": "Which option?"}
+            assert interrupt["name"] == "strands:handoff-to-user" and interrupt["reason"] == "Which option?"
             assert isinstance(interrupt["id"], str)
             assert not of_type(events, "tool_result")
 
@@ -434,24 +434,34 @@ def test_root_retry_scope_retains_previous_cycle(offline):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("formation,children", [
-    ("research_review", 2), ("reasoning_swarm", 1), ("nested_research_review", 3),
+@pytest.mark.parametrize("formation,payload,children", [
+    (
+        "graph",
+        {
+            "task": "analyze offline",
+            "nodes": [
+                {"name": "research", "instructions": "Analyze."},
+                {"name": "review", "instructions": "Review."},
+            ],
+            "edges": [{"from_node": "research", "to_node": "review"}],
+        },
+        2,
+    ),
+    (
+        "swarm",
+        {
+            "task": "analyze offline",
+            "agents": [
+                {"name": "research", "instructions": "Analyze."},
+                {"name": "review", "instructions": "Review."},
+            ],
+        },
+        1,
+    ),
 ])
-def test_live_native_formation_results_serialize_through_http(offline, formation, children):
+def test_live_native_formation_results_serialize_through_http(offline, formation, payload, children):
     script, connect = offline
-    script.uses = [(formation, {"prompt": "analyze offline"})]
-
-    def _collect_formation_deltas(value):
-        found = []
-        if isinstance(value, dict):
-            if value.get("data") == "child answer":
-                found.append(value["data"])
-            for v in value.values():
-                found.extend(_collect_formation_deltas(v))
-        elif isinstance(value, list):
-            for item in value:
-                found.extend(_collect_formation_deltas(item))
-        return found
+    script.uses = [(formation, payload)]
 
     async def scenario():
         async with connect() as (client, _):
@@ -459,20 +469,16 @@ def test_live_native_formation_results_serialize_through_http(offline, formation
             results = [e for e in of_type(events, "tool_result") if e["name"] == formation]
             assert len(results) == 1
             assert results[0]["status"] == "success"
-            payload = results[0]["content"][0]["json"]
-            assert payload["error"] is None
-            assert payload["result"]["type"] == "multiagent_result"
-            node_events = [e for e in of_type(events, "node_event") if formation in e["node_path"]]
+            node_events = [e for e in of_type(events, "node_event") if e["node_path"]]
             assert node_events
             child_deltas = [
                 e for e in of_type(events, "text_delta")
-                if formation in e["node_path"] and e["data"] == "child answer"
+                if e["node_path"] and e["data"] == "child answer"
             ]
             assert len(child_deltas) == children
             assert not of_type(events, "error")
             saved = await snapshot(client)
             assert saved["result"] == events[-1]["result"]
-            assert "multiagent_result" in json.dumps(saved["messages"])
 
         async with connect() as (client, _):
             assert await snapshot(client) == saved

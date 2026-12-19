@@ -20,18 +20,18 @@ def test_live_tools_are_native_and_exclude_tools_bidi_cannot_run():
     tools = build_live_tools("live-test-user", "panel")
     names = {value.tool_name for value in tools}
     for name in (
-        "read", "write", "edit", "shell", "environment", "http_request",
+        "read", "write", "edit", "shell", "http_request", "graph", "swarm",
         "list_learned_skills", "use_skill", "search_memory", "add_memory", "journal",
     ):
         assert name in names, name
-    # think is text-only; ask_user interrupts (unsupported in bidi); tool_catalog and mcp_client
-    # register tools after the connection has declared its tools.
+    # think is text-only; ask_user interrupts (unsupported in bidi); tool_catalog
+    # registers tools after the connection has declared its tools.
     for name in ("think", "ask_user", "tool_catalog", "mcp_client"):
         assert name not in names, name
     # The Brave tools are off unless RON_BRAVE_TOOLS=1.
     assert not {name for name in names if name.startswith("brave_")}
     host = [value for value in tools if value.tool_name in
-            ("read", "write", "edit", "shell", "environment", "http_request")]
+            ("read", "write", "edit", "shell", "http_request")]
     assert all(isinstance(value, (DecoratedFunctionTool, PythonAgentTool)) for value in host)
 
 

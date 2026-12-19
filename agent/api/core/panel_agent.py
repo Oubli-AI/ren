@@ -99,9 +99,10 @@ from agent.api.core.panel_storage import get_user_session_storage, thread_agent_
 from agent.api.core.tool_observation import trace_attributes
 from agent.api.core.panel_tools import (
     DOCUMENT_TOOL_NAMES,
-    ChildSpec, GraphSpec, ManagedMCP, PanelToolCatalog, SwarmSpec,
-    build_core_tools, create_formation_tool,
-    create_skill_tool, create_tool_catalog, skills_from_env,
+    PANEL_EXTRA_CORE_TOOL_NAMES,
+    PanelToolCatalog,
+    build_core_tools,
+    create_tool_catalog,
 )
 
 logger = logging.getLogger(__name__)
@@ -121,7 +122,6 @@ PROVIDERS: tuple[ProviderName, ...] = (
 #: Every agent's default provider while it has a key, on its own default model (owner, 2026-11-17); every other
 #: provider stays a choice.
 DEFAULT_PROVIDER: ProviderName = "mistral"
-CONFIG_DIR = Path(__file__).resolve().parent.parent / "configs"
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 #: Project tool library browsed/loaded by tool_catalog (never added to sys.path).
 PROJECT_TOOLS_DIR = PROJECT_ROOT / "agent" / "tools" / "strands_tools"
@@ -141,7 +141,7 @@ SKILLS_AND_SPECIALISTS_DIRECTIVE = (
     "their ordered SOPs. New skills become available immediately, including in this session."
     "\nFor a recurring specialised job, build a specialist agent with create_harness (its tools, "
     "skills and MCP servers), recall saved specialists with list_harness_agents, and delegate to "
-    "one with a2a_send_message at its a2a_url."
+    "one with call_specialist (by agent_id) or a2a_client (operation=\"send_message\")."
 ) + render_ui_directive() + DEEP_RESEARCH_DIRECTIVE
 
 
@@ -403,13 +403,6 @@ _MISTRAL_PREFIXES = (
     "open-mistral",
     "open-mixtral",
 )
-
-
-def config_path(provider: ProviderName) -> Path:
-    path = CONFIG_DIR / f"{provider}.json"
-    if not path.is_file():
-        raise FileNotFoundError(f"Agent config not found: {path}")
-    return path
 
 
 def provider_api_key(provider: ProviderName) -> str | None:
@@ -894,152 +887,6 @@ def _provider_model(
     raise ValueError(f"Unknown provider: {provider}")
 
 
-
-class _MCPToolView(ToolProvider):
-    """Exact registered-name grant with independent native consumer ownership.
-
-    No callbacks, filters or caches on the shared client are mutated. A fresh
-    child load filters the provider's current list again; newly advertised tools
-    never expand this grant. Missing assigned tools fail construction.
-    """
-
-    def __init__(self, client: MCPClient, names: list[str]) -> None:
-        self.client = client
-        self.names = frozenset(names)
-
-    def add_consumer(self, consumer_id: Any, **kwargs: Any) -> None:
-        self.client.add_consumer((self, consumer_id), **kwargs)
-
-    def remove_consumer(self, consumer_id: Any, **kwargs: Any) -> None:
-        self.client.remove_consumer((self, consumer_id), **kwargs)
-
-    async def load_tools(self, **kwargs: Any) -> list[AgentTool]:
-        tools = [value for value in await self.client.load_tools(**kwargs) if value.tool_name in self.names]
-        missing = self.names - {value.tool_name for value in tools}
-        if missing:
-            raise ValueError(f"Assigned MCP tools are no longer available: {sorted(missing)}")
-        return tools
-
-
-class _OwnedPanelCatalog(PanelToolCatalog):
-    """Catalog that can release its native provider consumers when construction fails."""
-
-    def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        self.consumers: set[Any] = set()
-
-    def add_consumer(self, consumer_id: Any, **kwargs: Any) -> None:
-        super().add_consumer(consumer_id, **kwargs)
-        self.consumers.add(consumer_id)
-
-    def remove_consumer(self, consumer_id: Any, **kwargs: Any) -> None:
-        self.consumers.discard(consumer_id)
-        super().remove_consumer(consumer_id, **kwargs)
-
-    def close(self) -> None:
-        for consumer in tuple(self.consumers):
-            self.remove_consumer(consumer)
-
-
-def _assigned_tools(agent: Agent, names: Any) -> tuple[Any, ...]:
-    from strands.tools.mcp.mcp_agent_tool import MCPAgentTool
-
-    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
-        raise ValueError("Tool assignments must be explicit arrays of registered tool names")
-    selected = []
-    mcp_assignments: dict[MCPClient, list[str]] = {}
-    seen = set()
-    for name in names:
-        if name in seen:
-            continue
-        seen.add(name)
-        if name in {"tool_catalog", "run_skill", "skills",
-                    "search_memory", "add_memory",
-                    # Context manager (agentic) and context offloader (auto/sliding).
-                    "retrieve_context", "summarize_context", "truncate_context", "pin_context",
-                    "retrieve_offloaded_content"}:
-            raise ValueError(f"Cannot assign parent-bound tool {name!r} to a child")
-        value = agent.tool_registry.registry.get(name)
-        if value is None:
-            raise ValueError(f"Assigned tool {name!r} is not registered")
-        # Plugin tools can capture their parent state; only catalog-owned local
-        # tools and MCP providers are supported as explicit child capabilities.
-        if (
-            name.startswith("strands_")
-            or value.tool_type == "agent"
-            or is_browser_tool(name)
-            or is_deep_research_tool(name)
-        ):
-            raise ValueError(f"Cannot assign parent-bound tool {name!r} to a child")
-        if isinstance(value, MCPAgentTool):
-            mcp_assignments.setdefault(value.mcp_client, []).append(value.tool_name)
-        else:
-            selected.append(value)
-    selected.extend(_MCPToolView(client, names) for client, names in mcp_assignments.items())
-    return tuple(selected)
-
-
-def _formation_spec(raw: Any, agent: Agent) -> ChildSpec | GraphSpec | SwarmSpec:
-    """Parse actual recursive graph topology, rejecting ambiguous assignments."""
-    if not isinstance(raw, dict) or not isinstance(raw.get("name"), str) or not raw["name"]:
-        raise ValueError("Each formation spec requires a nonempty name")
-    kind, name = raw.get("type"), raw["name"]
-    allowed = {
-        "agent": {"system_prompt", "tools"},
-        "graph": {"nodes", "edges", "entry_points", "execution_timeout", "node_timeout", "max_node_executions"},
-        "swarm": {"children", "execution_timeout", "node_timeout", "max_handoffs", "max_iterations"},
-    }
-    if kind not in allowed:
-        raise ValueError("Formation type must be agent, graph or swarm")
-    if unknown := raw.keys() - {"type", "name"} - allowed[kind]:
-        raise ValueError(f"Unknown {kind} spec fields: {sorted(unknown)}")
-    if kind == "agent":
-        if not isinstance(raw.get("system_prompt"), str) or "tools" not in raw:
-            raise ValueError("Agent specs require system_prompt and explicit tools")
-        return ChildSpec(name, raw["system_prompt"], _assigned_tools(agent, raw["tools"]))
-    limits = {key: raw[key] for key in ("execution_timeout", "node_timeout") if key in raw}
-    if kind == "swarm":
-        children = tuple(_formation_spec(child, agent) for child in raw.get("children", []))
-        if not children or any(not isinstance(child, ChildSpec) for child in children):
-            raise ValueError("Swarm children must be nonempty agent specs")
-        if len({child.name for child in children}) != len(children):
-            raise ValueError("Swarm child names must be unique")
-        limits.update({key: raw[key] for key in ("max_handoffs", "max_iterations") if key in raw})
-        return SwarmSpec(name, children, **limits)
-    if kind == "graph":
-        nodes = raw.get("nodes")
-        if not isinstance(nodes, dict) or not nodes:
-            raise ValueError("Graph nodes must be a nonempty node-id mapping")
-        edges, entries = raw.get("edges", []), raw.get("entry_points", [])
-        if not isinstance(edges, list) or any(
-            not isinstance(edge, list) or len(edge) != 2
-            or any(not isinstance(key, str) or key not in nodes for key in edge) for edge in edges
-        ):
-            raise ValueError("Graph edges must reference existing node IDs")
-        if not isinstance(entries, list) or not entries or any(
-            not isinstance(key, str) or key not in nodes for key in entries
-        ):
-            raise ValueError("Graph entry_points must reference existing node IDs")
-        if "max_node_executions" in raw:
-            limits["max_node_executions"] = raw["max_node_executions"]
-        return GraphSpec(name, {key: _formation_spec(value, agent) for key, value in nodes.items()},
-                         tuple(tuple(edge) for edge in edges), tuple(entries), **limits)
-    raise ValueError("Formation type must be agent, graph or swarm")
-
-
-def _default_formations() -> list[GraphSpec | SwarmSpec]:
-    research = ChildSpec("research", "Analyze the supplied material and identify evidence and uncertainties. "
-                         "You have no local tools or filesystem access.", ())
-    review = ChildSpec("review", "Critically review the supplied analysis and produce a concise synthesis. "
-                       "You have no local tools or filesystem access.", ())
-    graph = GraphSpec("research_review", {"research": research, "review": review},
-                      (("research", "review"),), ("research",))
-    swarm = SwarmSpec("reasoning_swarm", (research, review))
-    nested = GraphSpec("nested_research_review", {"research_review": graph, "swarm": swarm},
-                       (("research_review", "swarm"),), ("research_review",))
-    return [graph, swarm, nested]
-
-
 def user_memory_config(user_id: str, agent_scope: str = "panel", *, scope: MemoryScope | None = None) -> Any:
     """The user's memory (``core/memory.py``) plus the agent's read-only learned-skills store."""
     from agent.api.core.teaching import get_teaching_service
@@ -1101,20 +948,23 @@ def create_panel_agent(
     values win; hooks/plugins are appended to application hooks/plugins. User
     options are only the five documented configuration fields above.
     """
-    from strands import Agent, tool
+    from strands import Agent
     from strands.agent.conversation_manager import SlidingWindowConversationManager, SummarizingConversationManager
     from strands.vended_plugins.context_offloader import ContextOffloader
     from strands.hooks.events import AfterInvocationEvent
+    from strands.multiagent import AgentSpec
     from strands.tools.executors import ConcurrentToolExecutor, SequentialToolExecutor
     from strands.tools.mcp.mcp_agent_tool import MCPAgentTool
     from strands.vended_plugins.goal import GoalLoop, JudgeConfig
     from strands.vended_plugins.skills import AgentSkills
+    from strands.vended_tools import make_graph, make_handoff_to_user, make_swarm
 
     # Validate the browser target before any model/catalog construction.
     selected_browser = default_browser() if browser is None else browser
     if selected_browser not in BROWSERS:
         raise ValueError(f"browser must be one of {BROWSERS!r}, got {browser!r}")
-    path = config_path(provider)
+    if provider not in PROVIDERS:
+        raise ValueError(f"Unknown provider: {provider}")
     options, runtime = dict(options or {}), dict(runtime_options or {})
     unknown = options.keys() - {"context", "tool_execution", "checkpointing", "background", "goal"}
     if unknown:
@@ -1182,8 +1032,8 @@ def create_panel_agent(
         from agent.api.core.web_tools import APIFY_PROMPT
 
         system_prompt += APIFY_PROMPT
-    catalog = _OwnedPanelCatalog(
-        tools=local_tools, managed_mcp=[ManagedMCP(client) for client in extra_unpooled_mcp],
+    catalog = PanelToolCatalog(
+        tools=local_tools, managed_mcp=extra_unpooled_mcp,
         mcp_servers={} if is_document else {**browser_server_config(selected_browser), **phone_server, **local_server, **apify_server},
         # This user's browser MCP server runs their active `server` repair (PYTHONPATH), if any.
         mcp_client_factories={} if is_document else {browser_server: browser_client_factory(
@@ -1218,15 +1068,28 @@ def create_panel_agent(
                 return build_model(provider, model_id, reasoning_effort, session_id=session_id)
             return build_model(provider, model_id, reasoning_effort)
 
-        @tool(context=True)
-        async def ask_user(question: str, tool_context: ToolContext) -> Any:
-            """Ask the user a question and pause until a native interrupt response arrives.
-
-            Args:
-                question: Question to display to the user.
-                tool_context: Native invocation context.
-            """
-            return tool_context.interrupt("ask_user", reason={"question": question})
+        def _formation_member(spec: AgentSpec) -> Agent:
+            excluded = {
+                "search_memory", "add_memory", "memory", "journal", "remember_person",
+                "retrieve_context", "summarize_context", "truncate_context", "pin_context",
+                "retrieve_offloaded_content", "skills", "todo_write",
+            }
+            pool = {t.tool_name: t for t in skill_tools() if t.tool_name not in excluded}
+            if spec.tools is None:
+                child_tools = list(pool.values())
+            else:
+                child_tools = [pool[name] for name in spec.tools if name in pool]
+            return Agent(
+                name=spec.name,
+                model=spec.model or model_factory(spec.name),
+                system_prompt=(spec.instructions or "") + MEMORY_PROTOCOL,
+                tools=child_tools,
+                plugins=ensure_pacific_clock(),
+                memory_manager={"stores": agent_memory(user_id, agent_scope)},
+                callback_handler=None,
+                load_tools_from_directory=False,
+                sort_tools=True,
+            )
 
         tools_dir = PROJECT_TOOLS_DIR
         storage = get_user_session_storage(user_id)
@@ -1243,20 +1106,26 @@ def create_panel_agent(
             memory = {"stores": agent_memory(user_id, agent_scope)}
             system_prompt += MEMORY_PROTOCOL
             plugins: list[Any] = []
+            # Strands SDK's native Todos plugin (harness builtin_plugins=["todos"] emits a deprecation warning).
+            from strands.vended_plugins.todos import Todos
+            if PANEL_TODOS:
+                plugins.append(Todos())
         else:
-            core = build_core_tools(tools_dir)
+            core = build_core_tools(tools_dir, names=PANEL_EXTRA_CORE_TOOL_NAMES)
             catalog.add_tools([
                 *core,
                 *research_tools,
                 create_tool_catalog(catalog, tools_dir),
-                ask_user,
+                make_handoff_to_user(name="ask_user"),
+                make_graph(builder=_formation_member),
+                make_swarm(builder=_formation_member),
             ])
             from agent.api.core.teaching import create_learned_skill_tools
             def skill_tools() -> list[Any]:
                 available = list(agent.tool_registry.registry.values()) if agent is not None else [*core, *local_tools]
                 excluded = {
                     "use_skill", "list_learned_skills", "ask_user", "tool_catalog", "create_harness",
-                    "subagent",
+                    "subagent", "graph", "swarm",
                 }
                 return [
                     value for value in available
@@ -1292,11 +1161,7 @@ def create_panel_agent(
             from agent.api.endpoints.library import library_tools
             catalog.add_tools(library_tools(user_id))
             plugins: list[Any] = []
-            # Harness builtin plugin Todos (strands_harness.plugins) keeps the task list in agent.state —
-            # session-snapshotted and re-injected before every model call — so a stall-respawned instance resumes
-            # mid-task with its plan. Never EnvironmentContext: it reads `pwd` and AGENTS.md from os.getcwd()
-            # (strands/sandbox/not_a_sandbox_local_environment.py), which is Ren's own repository, and would hand the
-            # user's agent Ren's path and developer instructions.
+            # Strands SDK's native Todos plugin (harness builtin_plugins=["todos"] emits a deprecation warning).
             from strands.vended_plugins.todos import Todos
             if PANEL_TODOS:
                 plugins.append(Todos())
@@ -1304,9 +1169,7 @@ def create_panel_agent(
             # userTurn note "<tool> was repaired and is active", once per live session (agent.state).
             plugins.append(revision_notice(user_id))
 
-        # Every skill (library, configured folders, taught) through Strands' AgentSkills plugin; the configured
-        # folders alone also feed run_skill (PANEL_SKILL_TOOLS).
-        configured_skills = None if is_document else skills_from_env()
+        # Every skill (library, configured folders, taught) through Strands' AgentSkills plugin + use_skill.
         skills: AgentSkills | None = None
         if not is_document:
             from agent.api.core.teaching import agent_skills
@@ -1366,17 +1229,6 @@ def create_panel_agent(
         kwargs["hooks"] = [*hooks, *runtime.get("hooks", [])]
         # The catalog plus lifespan-owned native MCPClients own tools even when runtime overrides are supplied.
         kwargs["tools"] = [catalog, *shared_mcp_clients]
-        formations_file = os.getenv("PANEL_FORMATIONS_FILE")
-        raw_formations = json.loads(Path(formations_file).expanduser().read_text()) if formations_file else None
-        if raw_formations is not None and not isinstance(raw_formations, list):
-            raise ValueError("PANEL_FORMATIONS_FILE must contain an array of formation specs")
-        if raw_formations is not None and any(
-            not isinstance(raw, dict) or not isinstance(raw.get("name"), str) or not raw["name"]
-            for raw in raw_formations
-        ):
-            raise ValueError("Each formation spec requires a nonempty name")
-        formation_names = [raw["name"] for raw in raw_formations] \
-            if raw_formations is not None else [spec.name for spec in _default_formations()]
         if options.get("background", True) or kwargs["background_tasks"]:
             # Strands' agentic policy (never always=['*']): the model chooses foreground or background per call.
             background = kwargs["background_tasks"]
@@ -1388,19 +1240,26 @@ def create_panel_agent(
                 background["manage_tool_name"] = "strands_manage_background_task"
             never = list(dict.fromkeys([
                 *background.get("never", []),
-                "tool_catalog", "load_tool", "mcp_client", "ask_user", "todo_write",
+                "tool_catalog", "mcp_router", "ask_user", "todo_write",
                 *sorted(DEEP_RESEARCH_TOOL_NAMES),
             ]))
             background["never"] = never
             if "always" not in background:
                 background.setdefault("agentic", ["*"])
             kwargs["background_tasks"] = background
-        # Built by strands_harness create_harness (harness/configure docs). The panel's own tools, prompt, session,
-        # memory and plugins pass straight through; of the harness built-ins it takes only ``subagent``, the
-        # harness's native delegate (harness/configure/subagents), which rebuilds each child through this same
-        # factory so the child keeps the plugins (skills), hooks, interventions and tools. The Document agent has none.
-        harness: dict[str, Any] = {"builtin_tools": {"*": False, "subagent": not is_document}, "builtin_plugins": [],
-                   "skills": False, "caching": False}
+        # Built by strands_harness create_harness (harness/configure docs): shell, read, write, edit,
+        # programmatic_tool_caller and subagent come directly from the harness (never EnvironmentContext,
+        # which reads Ren's own repo cwd/AGENTS.md; Todos passes via plugins=[Todos()] as the harness
+        # deprecates builtin_plugins=["todos"]). Document agents keep built-ins off.
+        harness: dict[str, Any] = {
+            "builtin_tools": {"*": False} if is_document else {
+                "*": False, "shell": True, "read": True, "write": True, "edit": True,
+                "programmatic_tool_caller": True, "subagent": True,
+            },
+            "builtin_plugins": [],
+            "skills": False,
+            "caching": False,
+        }
         if skills is not None:
             # use_skill (core/use_skill.py): the harness subagent's copy, rebuilt from these same create_harness
             # arguments; it joins the consumer tools, so the subagent's children carry it too.
@@ -1411,40 +1270,12 @@ def create_panel_agent(
                 "plugins": kwargs["plugins"], "hooks": kwargs["hooks"], "tools": kwargs["tools"],
                 "memory": False, "session": False,
             }, skills.get_available_skills())
-        agent = create_harness(name=json.loads(path.read_text())["name"], **harness, **kwargs)
+        agent = create_harness(name="Ron", **harness, **kwargs)
         # SnapshotSessionManager restores the thread's saved prompt on construction (Agent.load_snapshot); the
         # Chat and Live agents share the thread, so each sets its own prompt through the SDK's system_prompt setter.
         agent.system_prompt = kwargs["system_prompt"]
         agent.add_hook(pause_gate, AfterInvocationEvent, order=200)
         catalog.bind(agent)
-        delegated: list[AgentTool] = []
-        if skills is not None and configured_skills is not None:
-            assignments = json.loads(os.getenv("PANEL_SKILL_TOOLS", "{}"))
-            if not isinstance(assignments, dict):
-                raise ValueError("PANEL_SKILL_TOOLS must be a skill-name to tool-name-array object")
-            available = {skill.name for skill in skills.get_available_skills(agent)}
-            if assignments.keys() - available:
-                raise ValueError("PANEL_SKILL_TOOLS references unavailable skills")
-            delegated.append(create_skill_tool(skills=skills, model_factory=model_factory,
-                tool_assignments={name: _assigned_tools(agent, names) for name, names in assignments.items()}))
-        elif os.getenv("PANEL_SKILL_TOOLS"):
-            raise ValueError("PANEL_SKILL_TOOLS requires PANEL_SKILLS_DIR(S)")
-        formations = (
-            []
-            if is_document
-            else ([_formation_spec(raw, agent) for raw in raw_formations] if raw_formations is not None else _default_formations())
-        )
-        for spec in formations:
-            if isinstance(spec, ChildSpec):
-                raise ValueError("Top-level formations must be graph or swarm specs")
-            delegated.append(create_formation_tool(spec, model_factory=model_factory,
-                description=f"Run the configured {spec.name} formation with explicitly assigned child tools."))
-        names = [value.tool_name.replace("-", "_") for value in delegated]
-        if len(set(names)) != len(names) or set(names) & {
-            name.replace("-", "_") for name in agent.tool_registry.registry
-        }:
-            raise ValueError("Delegated tool names conflict with registered tools")
-        _ = agent.tool_registry.process_tools(delegated)
         return agent
     except BaseException:
         try:

@@ -21,14 +21,12 @@ from agent.api.core.clock import ensure_pacific_clock
 from agent.api.core.panel_tools import PanelToolCatalog
 
 __all__ = [
-    "PanelA2A", "create_a2a_agent_factory", "create_panel_a2a_client",
+    "PanelA2A", "create_a2a_agent_factory",
     "create_panel_a2a_server", "mount_panel_a2a",
 ]
 
 if TYPE_CHECKING:
-    from a2a.client import ClientConfig
     from fastapi import FastAPI
-    from strands.agent.a2a_agent import A2AAgent
     from strands.multiagent.a2a import A2AServer
 
 
@@ -165,21 +163,3 @@ def mount_panel_a2a(
         raise ValueError(f"A route is already mounted at {path}")
     app.mount(path, integration.server.to_fastapi_app())
     return True
-
-
-def create_panel_a2a_client(
-    endpoint: str,
-    *,
-    name: str | None = None,
-    description: str | None = None,
-    timeout: int = 300,
-    client_config: ClientConfig | None = None,
-) -> A2AAgent:
-    """Lazy native async client. Supplied httpx clients remain caller-owned."""
-    from strands.agent.a2a_agent import A2AAgent
-
-    if timeout <= 0:
-        raise ValueError("timeout must be positive")
-    return A2AAgent(
-        _url(endpoint), name=name, description=description, timeout=timeout, client_config=client_config
-    )

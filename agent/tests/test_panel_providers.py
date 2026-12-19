@@ -282,14 +282,6 @@ def test_gemini_xai_mistral_hosted_tools(monkeypatch):
     assert xai._custom_client is None and xai.client_args["api_key"]
 
 
-@pytest.mark.parametrize("provider", panel_agent.PROVIDERS)
-def test_config_schema_and_hosted_tool_separation(provider):
-    payload = json.loads(panel_agent.config_path(provider).read_text())
-    Draft7Validator(AGENT_CONFIG_SCHEMA).validate(payload)
-    assert set(payload) == {"name", "prompt", "tools"}
-    assert payload["tools"] == []  # Composition supplies managed tools; hosted tools belong to models.
-
-
 def test_mistral_is_the_default_provider_and_nim_builds_the_sdk_openai_model(monkeypatch):
     from strands.models.openai import OpenAIModel
 

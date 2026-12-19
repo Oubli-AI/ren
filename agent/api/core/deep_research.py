@@ -230,17 +230,6 @@ def build_research_model(provider: ProviderName, model_id: str, reasoning_effort
     return build_model(provider, model_id, reasoning_effort, hosted_tools=False)
 
 
-def research_mcp_servers() -> dict[str, MCPServerConfig]:
-    """Exa's and Bright Data's hosted MCP servers, each where its key is set: the documented replacements for
-    strands_tools' deprecated ``exa`` and ``bright_data`` (Migrating from strands-agents-tools)."""
-    servers: dict[str, MCPServerConfig] = {}
-    if app_config.EXA_API_KEY:
-        servers["exa"] = {"url": "https://mcp.exa.ai/mcp", "headers": {"x-api-key": app_config.EXA_API_KEY}}
-    if app_config.BRIGHTDATA_API_KEY:
-        servers["brightdata"] = {"url": f"https://mcp.brightdata.com/mcp?token={app_config.BRIGHTDATA_API_KEY}"}
-    return servers
-
-
 #: The harness built-ins a Squad agent can be given, with the lead's settings for them.
 SQUAD_BUILTINS: Final[tuple[str, ...]] = ("shell", "read", "write", "edit", "programmatic_tool_caller")
 
@@ -304,8 +293,7 @@ def build_squad_agent(
     (Path.cwd() / "tools").mkdir(exist_ok=True)
     named: list[AgentTool] = [*([places_search] if app_config.APIFY_TOKEN else []), installed_http_request()]
     clients: list[MCPClient] = [
-        *hosted_web_clients(), *connection_clients(user_id), *mcp_app_clients(), *local_computer_clients(),
-        *MCPClient.load_servers(research_mcp_servers(), continue_on_error=True, prefix_with_server_name=True)]
+        *hosted_web_clients(), *connection_clients(user_id), *mcp_app_clients(), *local_computer_clients()]
     if outcome in REPORT_OUTCOMES:
         named.append(render_workflow)
     if outcome in BUILD_OUTCOMES:

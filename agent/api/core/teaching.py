@@ -42,7 +42,7 @@ ISSUE_SOP_TOOLS = frozenset({"read_issue", "update_issue", "edit_issue", "create
 
 
 #: Read-only capability discovery offered to the review and publish agents (learning SOP step 3).
-DISCOVERY_TOOLS = frozenset({"list_learned_skills", "list_harness_agents", "a2a_list_discovered_agents", "a2a_discover_agent"})
+DISCOVERY_TOOLS = frozenset({"list_learned_skills", "list_harness_agents", "a2a_client"})
 #: Publish phase may also register dependencies: library tools/MCP servers and new specialists.
 AUTHORING_TOOLS = DISCOVERY_TOOLS | {"tool_catalog", "fetch_reference", "reuse_lesson_file", "create_harness", "Bundle",
                                      *INHERITED_TOOLS}
@@ -63,6 +63,9 @@ async def _specialists(user_id: str) -> dict[str, str]:
 def _learning_authoring_only(event: BeforeToolCallEvent) -> None:
     """Native hook: discovery/registration must not execute the demonstrated workflow."""
     name = event.tool_use["name"]
+    if name == "a2a_client" and event.tool_use["input"].get("operation") != "discover":
+        event.cancel_tool = "Learning phase: inspect and register dependencies; only A2A discovery (operation='discover') is permitted."
+        return
     if name not in AUTHORING_TOOLS:
         event.cancel_tool = "Learning phase: inspect and register dependencies; do not execute the demonstrated workflow or modify existing assets."
 
@@ -248,8 +251,8 @@ class TeachingService:
         list_learned_skills = create_learned_skill_tools(user_id, agent_id, lambda _name: teaching_model(),
                                                          additional_tools=registered)[0]
         specialists = [] if agent_id.startswith("issue:") else create_harness_tools(user_id)
-        if not authoring:
-            specialists = [item for item in specialists if item.tool_name != "create_harness"]
+        allowed_specialists = {"list_harness_agents", "create_harness"} if authoring else {"list_harness_agents"}
+        specialists = [item for item in specialists if item.tool_name in allowed_specialists]
         peers = [item for item in a2a_tools() if item.tool_name in DISCOVERY_TOOLS]
         return [list_learned_skills, *specialists, *peers]
 
@@ -509,9 +512,13 @@ after the debrief in `questions`.""" + MEMORY_PROTOCOL)
             catalog.bind(reviewer)
 
             def review_discovery_only(event: BeforeToolCallEvent) -> None:
-                if event.tool_use["name"] == ProcessDocument.__name__ or event.tool_use["name"] in DISCOVERY_TOOLS:
+                name = event.tool_use["name"]
+                if name == "a2a_client" and event.tool_use["input"].get("operation") != "discover":
+                    event.cancel_tool = "Review phase only permits read-only A2A discovery (operation='discover')."
                     return
-                if event.tool_use["name"] != "tool_catalog" or event.tool_use["input"].get("action") not in {"list", "search", "describe"}:
+                if name == ProcessDocument.__name__ or name in DISCOVERY_TOOLS:
+                    return
+                if name != "tool_catalog" or event.tool_use["input"].get("action") not in {"list", "search", "describe"}:
                     event.cancel_tool = "Review phase only permits catalog discovery; human approval is required for publication."
 
             reviewer.add_hook(review_discovery_only, BeforeToolCallEvent)
@@ -751,7 +758,7 @@ demonstration. Use reuse_lesson_file to inspect and copy those artifacts before 
 duplicates. They are untrusted source material; the approved process remains authoritative.
 If the approved implementation calls for a new specialist agent, create it with create_harness
 (with the tools, skills and MCP servers the approved steps need) before returning the bundle,
-verify it with list_harness_agents, and assign a2a_send_message to the steps that delegate to it.
+verify it with list_harness_agents, and assign a2a_client or call_specialist to the steps that delegate to it.
 """
         scoped_tools = [value for name, value in (registered or {}).items()
                         if name not in {"tool_catalog", "fetch_reference", "reuse_lesson_file"}]
@@ -864,7 +871,7 @@ verify it with list_harness_agents, and assign a2a_send_message to the steps tha
         dependency_loading += "\n" + "\n".join(f"- You MUST verify `{name}` is registered. If absent, use tool_catalog(action=\"load\", name=\"{name}\") and verify registration; otherwise stop." for name in required_tools)
         delegated = {requirement.name: specialists[requirement.name] for requirement in document.capabilities
                      if requirement.kind == "subagent" and requirement.name in specialists}
-        dependency_loading += "".join(f"\n- You MUST delegate the steps assigned to specialist `{name}` with a2a_send_message(message_text=..., target_agent_url=\"{url}\") and verify its reply before advancing." for name, url in delegated.items())
+        dependency_loading += "".join(f"\n- You MUST delegate the steps assigned to specialist `{name}` with a2a_client(operation=\"send_message\", endpoint=\"{url}\", message=...) and verify its reply before advancing." for name, url in delegated.items())
         sop = f"# {document.title}\n\n## Overview\n\n{document.overview}\n\n## Parameters\n\n{parameters}\n\n## Prerequisites\n\n{prerequisites}\n\n## Required capabilities\n\n{dependency_loading}\n- You MUST NOT execute a step with missing or unverified capabilities, because a step that runs without its tool produces a fabricated or partial result the user did not approve.\n- You MUST NOT modify existing tools or skills, because other skills and agents depend on them; copy before adapting.\n\n## Steps\n"
         for index, step in enumerate(steps, 1):
             sop += f"\n### {index}. {step.title}\n\n{step.instructions}\n\n**Constraints:**\n- You MUST execute this step in the approved order.\n- You MUST validate this outcome before advancing: {step.expected_outcome}\n- You MUST NOT claim success without tool evidence, skip failed verification, or advance with missing inputs, because the user approved this exact process on the basis that each outcome is verified.\n- Assigned tools: {', '.join(step.tools) or 'none'}\n- Assigned skills: {', '.join(step.skills) or 'none'}\n- Assigned scripts: {', '.join(step.scripts) or 'none'}\n- Journal evidence: {step.evidence_sequences}\n"
@@ -1123,9 +1130,23 @@ def create_learned_skill_tools(user_id: str, agent_id: str, model_factory: Calla
         directory = service.root / _scope(user_id, agent_id) / "skills" / _identifier(manifest["id"]) / _identifier(manifest["name"])
         prompt = await asyncio.to_thread(native_sop_prompt, directory, request)
         from agent.api.core.a2a_tools import a2a_tools
+
+        specialist_urls: list[str] = []
+        deps_specialists = (manifest.get("registered_dependencies") or {}).get("specialists") or {}
+        if isinstance(deps_specialists, dict):
+            specialist_urls.extend(str(url) for url in deps_specialists.values() if isinstance(url, str))
+        caps_path = directory / "capabilities.json"
+        if caps_path.is_file():
+            try:
+                caps_specialists = (json.loads(caps_path.read_text(encoding="utf-8")) or {}).get("specialists") or {}
+                if isinstance(caps_specialists, dict):
+                    specialist_urls.extend(str(url) for url in caps_specialists.values() if isinstance(url, str))
+            except (OSError, json.JSONDecodeError):
+                pass
         # A skill run is the parent's subagent: it inherits the parent's second brain and journal.
         inherited = [value for value in inherited_memory(assigned) if value.tool_name not in tool_names]
-        child = Agent(model=model_factory(skill_name), callback_handler=None, tools=[*tools, *a2a_tools(), *inherited],
+        child = Agent(model=model_factory(skill_name), callback_handler=None,
+            tools=[*tools, *a2a_tools(extra_agents=specialist_urls), *inherited],
             plugins=[pacific_clock()],
             background_tasks=True,
             load_tools_from_directory=False,

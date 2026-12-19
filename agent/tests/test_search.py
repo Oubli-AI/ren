@@ -132,10 +132,10 @@ def test_native_strands_harness_configs_and_progressive_efforts(monkeypatch, tmp
         )
         assert type(agent.model) is OpenAIResponsesModel
         assert agent.model.config["model_id"] == "mistral-5-flash"
-        assert not any(name.startswith("x_") or name == "web_search" for name in agent.tool_names)
+        assert not any(name.startswith("x_") for name in agent.tool_names)
         assert {"subagent", "use_skill"} <= set(agent.tool_names)
         assert "manage_background_task" in set(agent.tool_names)
-        assert {"exa_search", "places_search", "http_request", "web_fetch"} <= set(agent.tool_names)
+        assert {"web_search", "places_search", "http_request", "web_fetch"} <= set(agent.tool_names)
         assert not any(name.startswith("brave_") for name in agent.tool_names)
         assert "brave_" not in cfg["instructions"]
         assert agent._session_manager is not None
@@ -148,7 +148,7 @@ def test_native_strands_harness_configs_and_progressive_efforts(monkeypatch, tmp
     shop_agent = sa.build_shopping_harness(location={"location": "Seattle, WA"}, country="US")
     assert type(shop_agent.model) is OpenAIResponsesModel
     assert shop_agent.model.config["model_id"] == "mistral-5-flash"
-    assert {"exa_search", "places_search"} <= set(shop_agent.tool_names)
+    assert {"web_search", "places_search"} <= set(shop_agent.tool_names)
     assert "Seattle, WA" in (shop_agent.system_prompt or "")
 
 

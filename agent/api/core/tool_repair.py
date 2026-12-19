@@ -82,7 +82,7 @@ STORAGE_PREFIX = "tool-repairs"
 MAX_CONTEXT_EXAMPLES = 4
 MAX_CONTEXT_RECORDED = 12
 #: Tools whose demonstrations must be dry runs (they change the outside world).
-SIDE_EFFECT_TOOLS = frozenset({"shell", "write", "edit", "editor", "environment", "mcp_client", "http_request", "use_skill"})
+SIDE_EFFECT_TOOLS = frozenset({"shell", "write", "edit", "editor", "mcp_router", "http_request", "use_skill"})
 #: Native evals fix types plus Ron's own classification layered on top.
 FIX_TYPES = ("SYSTEM_PROMPT_FIX", "TOOL_DESCRIPTION_FIX", "OTHERS", "WRAPPER_FIX")
 #: ``submit_repair`` statuses plus the lifecycle statuses the service/activation write.
@@ -96,16 +96,16 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def fixer_a2a_provider(urls: Sequence[str] | None = None) -> Any | None:
-    """The installed ``strands_tools`` ``A2AClientToolProvider`` (``a2a_discover_agent``,
-    ``a2a_list_discovered_agents``, ``a2a_send_message``) over the fixer's **own** peers only:
+def fixer_a2a_tools(urls: Sequence[str] | None = None) -> list[AgentTool]:
+    """Strands' native ``make_a2a_client`` tool over the fixer's **own** peers only:
     ``urls`` / ``RON_TOOL_REPAIR_A2A_AGENTS``. The panel A2A server (``/a2a``, Ron's agent with host
     shell tools) is deliberately not a fixer peer: the fixer is isolated, and a peer that executes
-    host tools on its behalf would defeat that. ``None`` when A2A is disabled or no peer is listed."""
-    from agent.api.core.a2a_tools import _valid, a2a_enabled, a2a_provider
+    host tools on its behalf would defeat that. ``[]`` when A2A is disabled or no peer is listed."""
+    from strands.vended_tools import make_a2a_client
+    from agent.api.core.a2a_tools import _valid, a2a_enabled
 
     if not a2a_enabled():
-        return None
+        return []
     raw = list(urls) if urls is not None else [u.strip() for u in config.RON_TOOL_REPAIR_A2A_AGENTS.split(",") if u.strip()]
     known: list[str] = []
     for url in raw:
@@ -113,8 +113,8 @@ def fixer_a2a_provider(urls: Sequence[str] | None = None) -> Any | None:
         if cleaned and _valid(cleaned) and cleaned not in known:
             known.append(cleaned)
     if not known:
-        return None
-    return a2a_provider(known)
+        return []
+    return [make_a2a_client(allowed_endpoints=known)]
 
 
 @dataclass(frozen=True)
@@ -189,7 +189,7 @@ def _record_context(agent: Agent, tool_use: dict[str, Any], outcome: dict[str, A
 NON_REPAIRABLE_TOOLS = frozenset({
     "record_demonstration", "submit_repair", "todo_write", "read", "write", "edit",
     "tool_catalog", "ask_user", "retrieve_offloaded_content", "strands_manage_background_task",
-    "a2a_discover_agent", "a2a_list_discovered_agents", "a2a_send_message",
+    "a2a_client", "call_specialist",
 })
 
 #: Where investigation starts are delivered. The hook is synchronous and must not await the
@@ -754,16 +754,15 @@ def mcp_server_package_dir() -> Path | None:
 
 
 def fixer_sources() -> dict[str, Path]:
-    """Read-only snapshots the fixer may inspect besides the library: Ron's wrapper code, the
-    installed ``strands_tools`` (core host tools) and the sibling ``electron-playwright-mcp``
-    server when its checkout exists (browser MCP tools)."""
+    """Read-only snapshots the fixer may inspect besides the library: Ron's core code, Strands'
+    vended tools and the sibling ``electron-playwright-mcp`` server when its checkout exists."""
     sources: dict[str, Path] = {"core": CORE_DIR}
     try:
-        import strands_tools
+        import strands.vended_tools as vended_tools
 
-        installed = Path(str(strands_tools.__file__)).resolve().parent
+        installed = Path(str(vended_tools.__file__)).resolve().parent
         if installed.is_dir():
-            sources["strands_tools"] = installed
+            sources["vended_tools"] = installed
     except ImportError:  # pragma: no cover
         pass
     package = mcp_server_package_dir()
@@ -998,9 +997,7 @@ def build_fixer(run: RepairRun, *, model_id: str, effort: str | None = None,
     environment, run.sandbox = sandbox or (sandbox_factory or create_sandbox)(run)
     tools: list[Any] = [*_repair_tools(run)]
     # Native A2A over fixer-only peers (never Ron's own /a2a agent, which runs host tools).
-    a2a = fixer_a2a_provider(a2a_agents)
-    if a2a is not None:
-        tools.extend(a2a.tools)  # the provider vends plain AgentTools (not an SDK ToolProvider)
+    tools.extend(fixer_a2a_tools(a2a_agents))
     from strands.vended_plugins.skills import AgentSkills
 
     from agent.api.core.teaching import agent_skills
@@ -1041,7 +1038,7 @@ in Ren's panel whether a verified revision is applied; the user applies it.
 
 Your shell, read, write and edit tools run inside an isolated workspace (a Docker container when available, or
 the local workspace otherwise). Read-only mounts in Docker: /sources/tools (vendored tool library),
-/sources/core (Ren's wrapper code), /sources/strands_tools (installed host tools), /sources/mcp (browser MCP
+/sources/core (Ren's core code), /sources/vended_tools (Strands vended tools), /sources/mcp (browser MCP
 server package). /workspace is the only writable area. Install what you need with pip inside the sandbox.
 A demonstration against a live server is a dry run. Count a demonstration as passed when you ran it; a belief
 that code works isn't one."""
@@ -1055,7 +1052,7 @@ def sop_parameters(run: RepairRun, request: dict[str, Any], failing_use: dict[st
     source_path = run.manifest.get("source_path")
     paths = fixer_paths(run)
     ws, lib = paths["workspace"], paths["tools"]
-    core, mcp, installed = paths.get("core", "(Ren core)"), paths.get("mcp", "(MCP package)"), paths.get("strands_tools", "(strands_tools)")
+    core, mcp, installed = paths.get("core", "(Ren core)"), paths.get("mcp", "(MCP package)"), paths.get("vended_tools", "(vended_tools)")
     if kind == "library":
         location = f"Source: {lib}/{source_path} (sha256 {run.manifest['base_sha256']}). A copy is at {ws}/files/{source_path}; edit the copy only."
     elif kind == "mcp":
@@ -1602,7 +1599,7 @@ def revision_notice(user_id: str) -> ContextInjector:
 
 __all__ = [
     "ADAPTER_HOOKS", "FIX_TYPES",
-    "fixer_a2a_provider", "MCP_SERVER_PACKAGE", "REPAIR_KINDS", "TARGET_KINDS", "active_adapter_file",
+    "fixer_a2a_tools", "MCP_SERVER_PACKAGE", "REPAIR_KINDS", "TARGET_KINDS", "active_adapter_file",
     "active_server_dirs", "browser_server_env", "fixer_sources", "load_adapter", "mcp_server_package_dir",
     "target_kind", "validate_adapter_source", "REPAIR_CONTEXT_STATE_KEY", "REPAIR_COUNTS_STATE_KEY", "REPAIR_HOOK_ORDER", "REPAIR_NOTICES_STATE_KEY",
     "REPAIR_REQUEST_STATE_KEY", "REVISION_STATUSES", "RepairConfig", "RepairRun", "RepairService", "RepairEvidence",

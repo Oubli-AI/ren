@@ -148,7 +148,7 @@ async def test_publish_lists_the_skill_with_teaching_and_republish_keeps_its_id_
         steps = _group_steps(manifest)  # the same validation use_skill runs
         project_tools = await document_skills._project_tool_names("default", project["id"])
         assert "read_issue" in project_tools and "create_issue" in project_tools
-        assert steps[0].tools == sorted({"http_request", "current_time", "mcp_client", *project_tools})
+        assert steps[0].tools == sorted({"http_request", "current_time", "mcp_router", *project_tools})
         assert manifest["approval"]["source"] == "document" and manifest["source_document"]["version"] == 1
 
         directory = service.root / _scope("default", "panel") / "skills" / skill_id / "weekly-brief"
@@ -162,7 +162,7 @@ async def test_publish_lists_the_skill_with_teaching_and_republish_keeps_its_id_
         reference = (directory / f"references/voice-guide-{voice['id'].replace('-', '')[:8]}.md").read_text()
         assert reference.startswith("# Voice guide") and "**No jargon.**" in reference
         sop = (directory / "workflow.sop.md").read_text()
-        assert "## Overview" in sop and 'mcp_client(action="connect", connection_id="user_browser"' in sop
+        assert "## Overview" in sop and 'mcp_router(command="connect", server_name="user_browser"' in sop
         assert "You MUST validate this outcome before advancing: at least three sources are read." in sop
 
         # Editing the page marks the skill stale until it is republished, under the same id and name.
@@ -247,7 +247,7 @@ async def test_reference_catalog_offers_assignable_tools_mcp_servers_skills_and_
         assert (await http.post(f"/projects/documents/{page['id']}/skill", json=GUEST)).status_code == 200
         catalog = (await http.get("/teaching/references", params={"user_id": "default"})).json()
     tools = {item["id"]: item for item in catalog["tools"]}
-    assert {"http_request", "render_ui", "mcp_client"} <= tools.keys()
+    assert {"http_request", "render_ui", "mcp_router"} <= tools.keys()
     assert tools["http_request"]["group"] == "Core tools" and tools["current_time"]["group"].startswith("Library · ")
     assert not {"use_skill", "think", "ask_user", "tool_catalog", "create_harness"} & tools.keys()
     assert not [name for name in tools if name.startswith("strands_")]
@@ -274,7 +274,9 @@ class SopChild(Model):
 
     async def stream(self, messages: list[dict[str, Any]], tool_specs: list[dict[str, Any]] | None = None,
                      system_prompt: str | None = None, **_: Any):
-        self.seen = {"tools": [spec["name"] for spec in tool_specs or []], "system": system_prompt or "",
+        self.seen = {"tools": [spec["name"] for spec in tool_specs or []],
+                     "specs": {spec["name"]: spec for spec in tool_specs or []},
+                     "system": system_prompt or "",
                      "prompt": "".join(block.get("text", "") for block in messages[0]["content"])}
         outcome = next(spec["name"] for spec in tool_specs or [] if spec["name"] == "StepOutcome")
         yield {"messageStart": {"role": "assistant"}}
@@ -303,7 +305,7 @@ async def test_use_skill_runs_a_published_page_through_the_native_sop(app: FastA
                                                        demonstrate=True)
     outcome = await use_skill(skill_name="weekly-brief", request="Brief me on solar power")  # type: ignore[operator]
     assert outcome["status"] == "completed" and outcome["results"][0]["result"] == "brief written"
-    assert {"http_request", "current_time", "read_skill_file", "a2a_send_message"} <= set(child.seen["tools"])
+    assert {"http_request", "current_time", "read_skill_file", "a2a_client"} <= set(child.seen["tools"])
     assert "# Weekly brief" in child.seen["system"] and "### 1. Gather sources" in child.seen["prompt"]
     assert "Brief me on solar power" in child.seen["prompt"]
 
@@ -320,3 +322,33 @@ async def test_use_skill_names_a_library_tool_the_agent_has_not_loaded(app: Fast
                                                        demonstrate=True)
     with pytest.raises(ValueError, match="SOP requires unavailable tools: current_time"):
         await use_skill(skill_name="weekly-brief", request="x")  # type: ignore[operator]
+
+
+@pytest.mark.asyncio
+async def test_use_skill_allows_user_specialists_from_capabilities_json(app: FastAPI) -> None:
+    async with client(app) as http:
+        project, voice = await _workspace(http)
+        page = (await http.post("/projects/documents", json={"project_id": project["id"], "title": "Weekly brief",
+                                                             "content": skill_page().replace("{doc}", voice["id"])})).json()
+        published = (await http.post(f"/projects/documents/{page['id']}/skill", json=GUEST)).json()
+    service = teaching.get_teaching_service()
+    skill_dir = service.root / _scope("default", "panel") / "skills" / published["skill"]["id"] / "weekly-brief"
+    specialist_url = "http://127.0.0.1:8765/a2a/agents/11111111-1111-4111-8111-111111111111"
+    caps_path = skill_dir / "capabilities.json"
+    caps = json.loads(caps_path.read_text(encoding="utf-8"))
+    caps["specialists"]["Analyst"] = specialist_url
+    caps_path.write_text(json.dumps(caps), encoding="utf-8")
+
+    from agent.api.core.panel_agent import PROJECT_TOOLS_DIR
+    from agent.api.core.panel_tools import load_library_tool
+
+    root = PROJECT_TOOLS_DIR.expanduser().resolve()
+    library = document_skills._library_tools()["current_time"]
+    assigned = [*document_skills._core_tools().values(), load_library_tool(root, root / library["path"], "current_time")]
+    child = SopChild()
+    _, use_skill = teaching.create_learned_skill_tools("default", "panel", lambda _name: child, additional_tools=assigned,
+                                                       demonstrate=True)
+    outcome = await use_skill(skill_name="weekly-brief", request="Delegate to Analyst")  # type: ignore[operator]
+    assert outcome["status"] == "completed"
+    a2a_desc = child.seen["specs"]["a2a_client"]["description"]
+    assert specialist_url in a2a_desc

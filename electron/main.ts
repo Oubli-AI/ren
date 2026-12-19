@@ -1980,12 +1980,6 @@ const agentBrowserTabs: AgentBrowserTabs = {
   select: (id) => tabsManager.switch(id),
   close: (id) => tabsManager.close(id),
   navigate: (id, url) => { tabsManager.navigateTab(id, url, true) },
-  keep: async (name, markdown) => {
-    const init: RequestInit = markdown === null ? { method: 'DELETE' } : { method: 'PUT', body: markdown }
-    if (renServerToken) init.headers = { 'X-Ren-Token': renServerToken }
-    const answer = await fetch(`${REN_SERVER}/pages/${name}`, init)
-    if (!answer.ok) throw new Error(`The server didn't take the page (HTTP ${answer.status}).`)
-  },
   back: () => tabsManager.goBackActive(),
   forward: () => tabsManager.goForwardActive(),
   reload: () => tabsManager.reloadActive(),

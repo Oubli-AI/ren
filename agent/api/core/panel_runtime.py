@@ -906,13 +906,7 @@ class SessionRun:
                 "event", "tool_stream_event", "current_tool_use", "message", "result", "delta",
                 "tool_result", "tool_interrupt_event",
             )) or str(data.get("type", "")).startswith("multiagent_")):
-                # panel_tools wraps formation/skill streams in {formation/skill, event}; native
-                # ToolStreamEvents (e.g. a harness subagent) carry the child's SDK event
-                # directly. Child events are re-emitted under node_path=[<tool use id>[, <formation name>]].
-                if ("formation" in data or "skill" in data) and isinstance(data.get("event"), Mapping):
-                    await self._translate(data["event"], (*child_path, str(data.get("formation", data.get("skill")))))
-                else:
-                    await self._translate(data, child_path)
+                await self._translate(data, child_path)
             else:
                 await self._emit("tool_progress", node_path=path, id=use["toolUseId"], name=use["name"], data=data)
             return

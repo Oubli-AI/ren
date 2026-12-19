@@ -167,14 +167,8 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     ``agent_kwargs`` go to ``Agent`` (the Agent Panel passes its session's ``agent_id``, ``session_manager`` and
     ``callback_handler`` here when the user talks to the specialist directly).
     """
-    from pathlib import Path
-    from strands.tools.loader import load_tools_from_module
-    from strands_tools import load_tool as load_tool_mod
-
-    from strands.vended_plugins.todos import Todos
-
     from agent.api.core.a2a_tools import a2a_tools
-    from agent.api.core.deep_research_tools import DEEP_RESEARCH_TOOL_NAMES, deep_research_tools
+    from agent.api.core.deep_research_tools import deep_research_tools
     from agent.api.core.connections import connection_clients
     from agent.api.core.mcp_apps import mcp_app_clients
     from agent.api.core.ren_mcp import local_computer_clients
@@ -199,15 +193,16 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     clients = [browser_client_factory(browsers[name])() for name in servers if name in browsers] if connect_mcp else []
     existing = list(kwargs.get("tools", []))
     seen_names = {getattr(t, "tool_name", None) for t in existing if getattr(t, "tool_name", None)}
-    loaded_tool = [t for t in load_tools_from_module(load_tool_mod, "load_tool") if t.tool_name == "load_tool"]
-    extra_web = [t for t in [*web_tools(), installed_http_request(), *loaded_tool] if t.tool_name not in seen_names]
+    extra_web = [t for t in [*web_tools(), installed_http_request()] if t.tool_name not in seen_names]
     seen_names.update(t.tool_name for t in extra_web)
     extra_research = [t for t in deep_research_tools(user_id=owner_id) if t.tool_name not in seen_names]
     kwargs["tools"] = [*existing, *clients, *extra_web, *hosted_web_clients(), *extra_research, *a2a_tools(),
                        *context_search_tools(owner_id), *connection_clients(owner_id), *mcp_app_clients(),
                        *local_computer_clients()]
     # Never the harness's "environment" plugin: it reads `pwd` and AGENTS.md from this server's working directory.
-    # Convert deprecated builtin_plugins=["todos"] to the native Todos() plugin.
+    # Convert deprecated harness builtin_plugins=["todos"] to Strands' native Todos() plugin (avoids UserWarning).
+    from strands.vended_plugins.todos import Todos
+
     raw_builtin = list(kwargs.get("builtin_plugins", harness_defaults.DEFAULT_BUILTIN_PLUGINS))
     resolved_plugins = list(kwargs.get("plugins") or [])
     if "todos" in raw_builtin and not any(isinstance(p, Todos) for p in resolved_plugins):
@@ -361,8 +356,8 @@ def create_harness_tools(user_id: str, *, table: Any = None, host: HarnessA2AHos
         "export": "<tool name>"}), skills (Agent Skill paths from list_learned_skills), mcpServers
         (user_browser / cloud_browser for Ren's browser, or {"url": "https://..."} servers),
         builtinTools, builtinPlugins and memory. The specialist is saved to the user's account and
-        served over A2A at the returned a2a_url: delegate with a2a_send_message(message_text=...,
-        target_agent_url=a2a_url), now or in any later session (list_harness_agents recalls it).
+        served over A2A at the returned a2a_url: delegate with call_specialist(agent_id=<id>, message=...)
+        now or in any later session (list_harness_agents recalls it).
 
         Args:
             config: The harness portable agent config.
@@ -395,13 +390,43 @@ def create_harness_tools(user_id: str, *, table: Any = None, host: HarnessA2AHos
     async def list_harness_agents() -> list[dict[str, Any]]:
         """Recall this user's saved specialist agents (name, description, harness config, a2a_url).
 
-        Delegate to one with a2a_send_message(message_text=..., target_agent_url=<a2a_url>).
+        Delegate to one with call_specialist(agent_id=<id>, message=...).
         """
         rows = (await (await current_table()).select("id,name,description,config,updated_at")
                 .eq("owner_id", owner_uuid(user_id)).order("updated_at", desc=True).execute()).data
         return [research_specialist_listing(), *(_listing(row) for row in rows)]
 
-    return [create_harness, list_harness_agents]
+    @tool
+    async def call_specialist(agent_id: str, message: str) -> dict[str, Any]:
+        """Send a message to one of this user's specialist agents (or the built-in Research Specialist)
+        over A2A via Strands' native ``A2AAgent``.
+
+        Args:
+            agent_id: Specialist UUID from ``create_harness`` or ``list_harness_agents``.
+            message: Task or question to send to the specialist.
+        """
+        from strands.agent.a2a_agent import A2AAgent
+        from agent.api.core.a2a_tools import a2a_enabled
+
+        if not a2a_enabled():
+            raise ValueError("A2A is disabled (PANEL_A2A_ENABLED=0)")
+        resolved_id = str(UUID(agent_id))
+        if resolved_id != RESEARCH_SPECIALIST_ID:
+            owner = owner_uuid(user_id)
+            rows = (await (await current_table()).select("id").eq("id", resolved_id)
+                    .eq("owner_id", owner).limit(1).execute()).data
+            if not rows:
+                raise ValueError(f"Specialist {resolved_id!r} was not found for this user.")
+        result = await A2AAgent(agent_url(resolved_id)).invoke_async(message)
+        task_state: str | None = result.state.get("a2a_task_state") if result.state else None
+        if task_state and task_state != "completed":
+            detail = " ".join(block["text"] for block in result.message["content"] if "text" in block)
+            raise RuntimeError(
+                f"Specialist {resolved_id!r} did not complete: task state is {task_state!r}. {detail}".rstrip()
+            )
+        return {"agent_id": resolved_id, "message": result.message}
+
+    return [create_harness, list_harness_agents, call_specialist]
 
 
 __all__ = [
