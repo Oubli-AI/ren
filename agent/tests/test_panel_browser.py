@@ -146,3 +146,19 @@ def test_without_the_hub_the_browser_server_runs_here(clean_env, monkeypatch):
     monkeypatch.setenv("RON_BROWSER_VIA_HUB", "1")
     monkeypatch.delenv("REN_HUB_URL", raising=False)
     assert browser_server_config("user")["user_browser"]["command"] == ELECTRON_MCP_COMMAND
+
+
+def test_resolve_electron_mcp_command_prefers_venv_else_path(tmp_path, monkeypatch):
+    monkeypatch.setattr(panel_browser, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(panel_browser.shutil, "which", lambda name: "/usr/local/bin/electron-playwright-mcp" if name == "electron-playwright-mcp" else None)
+
+    # Without a repo venv binary (e.g. Docker), fall back to PATH.
+    assert panel_browser.resolve_electron_mcp_command() == "/usr/local/bin/electron-playwright-mcp"
+    assert browser_server_config("cloud")["cloud_browser"]["command"] == "/usr/local/bin/electron-playwright-mcp"
+
+    # When the repo venv binary exists, prefer it over PATH.
+    venv_bin = tmp_path / "venv" / "bin" / "electron-playwright-mcp"
+    venv_bin.parent.mkdir(parents=True)
+    venv_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    assert panel_browser.resolve_electron_mcp_command() == str(venv_bin)
+    assert browser_server_config("cloud")["cloud_browser"]["command"] == str(venv_bin)

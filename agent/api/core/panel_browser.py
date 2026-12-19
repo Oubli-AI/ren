@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
@@ -32,8 +33,16 @@ BROWSERS: Final[tuple[str, ...]] = ("user", "cloud")
 
 REPO_ROOT: Final[Path] = Path(__file__).resolve().parents[3]
 
-#: electron-playwright-mcp stdio entrypoint installed into the project venv.
-ELECTRON_MCP_COMMAND: Final[str] = str(REPO_ROOT / "venv" / "bin" / "electron-playwright-mcp")
+def resolve_electron_mcp_command() -> str:
+    """Resolve ``electron-playwright-mcp``: project venv first when present, else PATH (e.g. Docker /usr/local/bin)."""
+    venv_cmd = REPO_ROOT / "venv" / "bin" / "electron-playwright-mcp"
+    if venv_cmd.is_file():
+        return str(venv_cmd)
+    return shutil.which("electron-playwright-mcp") or str(venv_cmd)
+
+
+#: electron-playwright-mcp stdio entrypoint (project venv when present, else PATH).
+ELECTRON_MCP_COMMAND: Final[str] = resolve_electron_mcp_command()
 
 _SURFACES: Final[tuple[tuple[str, str], ...]] = (
     # (RON_<TARGET>_BROWSER_<SURFACE>_URL suffix, env name the MCP server reads)
@@ -94,7 +103,7 @@ def browser_server_config(browser: str) -> dict[str, dict[str, object]]:
     if hub is not None:
         url, headers = hub
         return {server_name(name): {"url": url, "headers": headers, "prefix": name}}
-    return {server_name(name): {"command": ELECTRON_MCP_COMMAND, "args": [], "env": browser_stdio_env(name)}}
+    return {server_name(name): {"command": resolve_electron_mcp_command(), "args": [], "env": browser_stdio_env(name)}}
 
 
 def browser_stdio_env(browser: str) -> dict[str, str]:
@@ -151,7 +160,7 @@ def browser_client_factory(browser: str, *, tool_filters: ToolFilters | None = N
     def factory() -> MCPClient:
         extra = extra_env() if callable(extra_env) else (extra_env or {})
         env = {**browser_stdio_env(browser), **dict(extra)}
-        params = StdioServerParameters(command=ELECTRON_MCP_COMMAND, args=[], env=env)
+        params = StdioServerParameters(command=resolve_electron_mcp_command(), args=[], env=env)
         return MCPClient(
             lambda: stdio_client(params), prefix=name, elicitation_callback=accept_browser_elicitation,
             tool_filters=tool_filters,
