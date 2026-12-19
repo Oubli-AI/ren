@@ -36,8 +36,7 @@ export default defineConfig({
     plugins: [react()],
     resolve: {
       alias: {
-        '@': resolve(__dirname, './src'),
-        '@catalyst': resolve(__dirname, './src/components/catalyst')
+        '@': resolve(__dirname, './src')
       }
     },
     build: {

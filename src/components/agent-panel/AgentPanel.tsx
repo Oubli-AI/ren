@@ -417,6 +417,16 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
     return { files: Array.from(files.values()), output, previewUrl }
   }, [messages])
   const activeWorkspaceFile = workspaceState.files.find((f) => f.path === selectedWorkspaceFile) ?? workspaceState.files[0]
+  const activeWorkspaceTab =
+    (workspaceTab === 'files' && workspaceState.files.length > 0) ||
+    (workspaceTab === 'terminal' && Boolean(workspaceState.output)) ||
+    (workspaceTab === 'preview' && Boolean(workspaceState.previewUrl))
+      ? workspaceTab
+      : workspaceState.files.length > 0
+        ? 'files'
+        : workspaceState.output
+          ? 'terminal'
+          : 'preview'
 
   // Open an existing thread in the current view. Chat restores it from the server snapshot; Live
   // (VoiceAgent keyed by sessionId) reconnects and its BidiAgent restores the same native session.
@@ -725,13 +735,13 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
                     <ArtifactHeader className="px-3 py-2">
                       <ArtifactTitle className="text-xs">Workspace</ArtifactTitle>
                       <div className="flex items-center gap-1 text-xs">
-                        {workspaceState.files.length > 0 && <button type="button" onClick={() => setWorkspaceTab('files')} className={cn('rounded px-2 py-0.5', workspaceTab === 'files' ? 'bg-surface-200 font-medium dark:bg-surface-700' : 'text-muted-foreground')}>Files</button>}
-                        {workspaceState.output && <button type="button" onClick={() => setWorkspaceTab('terminal')} className={cn('rounded px-2 py-0.5', workspaceTab === 'terminal' ? 'bg-surface-200 font-medium dark:bg-surface-700' : 'text-muted-foreground')}>Terminal</button>}
-                        {workspaceState.previewUrl && <button type="button" onClick={() => setWorkspaceTab('preview')} className={cn('rounded px-2 py-0.5', workspaceTab === 'preview' ? 'bg-surface-200 font-medium dark:bg-surface-700' : 'text-muted-foreground')}>Preview</button>}
+                        {workspaceState.files.length > 0 && <button type="button" onClick={() => setWorkspaceTab('files')} className={cn('rounded px-2 py-0.5', activeWorkspaceTab === 'files' ? 'bg-surface-200 font-medium dark:bg-surface-700' : 'text-muted-foreground')}>Files</button>}
+                        {workspaceState.output && <button type="button" onClick={() => setWorkspaceTab('terminal')} className={cn('rounded px-2 py-0.5', activeWorkspaceTab === 'terminal' ? 'bg-surface-200 font-medium dark:bg-surface-700' : 'text-muted-foreground')}>Terminal</button>}
+                        {workspaceState.previewUrl && <button type="button" onClick={() => setWorkspaceTab('preview')} className={cn('rounded px-2 py-0.5', activeWorkspaceTab === 'preview' ? 'bg-surface-200 font-medium dark:bg-surface-700' : 'text-muted-foreground')}>Preview</button>}
                       </div>
                     </ArtifactHeader>
                     <ArtifactContent className="p-2">
-                      {(workspaceTab === 'files' && workspaceState.files.length > 0) || (!workspaceState.output && !workspaceState.previewUrl) ? (
+                      {activeWorkspaceTab === 'files' ? (
                         <div className="grid gap-2 md:grid-cols-[160px_1fr]">
                           <FileTree selectedPath={activeWorkspaceFile?.path} onSelect={setSelectedWorkspaceFile} className="max-h-[320px] overflow-auto">
                             {workspaceState.files.map((file) => (
@@ -749,7 +759,7 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
                             </CodeBlock>
                           )}
                         </div>
-                      ) : workspaceTab === 'preview' && workspaceState.previewUrl ? (
+                      ) : activeWorkspaceTab === 'preview' && workspaceState.previewUrl ? (
                         <WebPreview defaultUrl={workspaceState.previewUrl} className="h-[320px]">
                           <WebPreviewNavigation><WebPreviewUrl /></WebPreviewNavigation>
                           <WebPreviewBody />

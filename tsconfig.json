@@ -37,11 +37,10 @@
     "forceConsistentCasingInFileNames": true,
     "paths": {
       "@/*": ["./src/*"],
-      "@catalyst/*": ["./src/components/catalyst/*"],
       "three": ["./node_modules/@types/three/index.d.ts"]
     }
   },
   "include": ["src", "electron"],
-  "exclude": ["src/components/ai-elements/theapp", "src/elevenlabs"],
+  "exclude": ["src/elevenlabs"],
   "references": [{ "path": "./tsconfig.node.json" }, { "path": "./tsconfig.elevenlabs.json" }]
 }

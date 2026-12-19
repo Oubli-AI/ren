@@ -302,9 +302,12 @@ export function ModelSelector({ value, provider = '', effort = '', models, provi
 
       {loading && !sections.length && <p role="status" className={cn('px-3 py-2 text-xs', muted)}>Loading models…</p>}
       {failure && <RequestError message={failure} onRetry={onOpen} />}
+      {selectedProvider && providerErrors[selectedProvider] && (
+        <RequestError message={providerErrors[selectedProvider]} onRetry={onOpen} />
+      )}
 
       <AiModelSelectorList className="max-h-[280px] p-1">
-        {!loading && !failure && (
+        {!loading && !failure && !(selectedProvider && providerErrors[selectedProvider]) && (
           <AiModelSelectorEmpty className={cn('py-4 text-center text-xs', muted)}>
             {query ? 'No models match.' : 'No model provider is configured.'}
           </AiModelSelectorEmpty>
@@ -330,11 +333,10 @@ export function ModelSelector({ value, provider = '', effort = '', models, provi
               )
             })}
           </AiModelSelectorGroup>
-        ) : visibleSections.map((section, idx) => (
+        ) : visibleSections.filter((section) => section.models.length > 0).map((section, idx) => (
           <div key={section.id}>
             {idx > 0 && <AiModelSelectorSeparator />}
             <AiModelSelectorGroup heading={section.label}>
-              {section.error && <RequestError message={section.error} onRetry={onOpen} />}
               {section.models.map((model) => {
                 const current = model.id === value && model.provider === provider
                 return (
