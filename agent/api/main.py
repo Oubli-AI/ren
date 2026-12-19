@@ -8,7 +8,7 @@ _project_root = str(Path(__file__).resolve().parent.parent.parent)
 if _project_root not in sys.path:
     sys.path.append(_project_root)
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from agent.api.core import public_tunnel
@@ -16,6 +16,7 @@ from agent.api.core.config import CORS_ORIGINS, SESSION_STORAGE_DIR
 from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory, run_dreams
 from agent.api.core.panel_storage import flush_panel_storage, get_panel_storage
 from agent.api.core.provider_clients import close_all_clients, init_provider_clients
+from agent.api.core.server_pass import require_pass
 from agent.api.core.tool_observation import setup_evals_exporter
 from agent.api.endpoints import chat
 from agent.api.endpoints import articles
@@ -168,7 +169,8 @@ async def lifespan(app: FastAPI):
                 await close_all_clients()
 
 
-app = FastAPI(title="Ron Browser API", version="4.0.0", lifespan=lifespan)
+# Ren checks its pass itself on every route and WebSocket (core/server_pass.py).
+app = FastAPI(title="Ron Browser API", version="4.0.0", lifespan=lifespan, dependencies=[Depends(require_pass)])
 
 # The electron-vite renderer port drifts (5173 -> 5174 -> ...) whenever a stale
 # dev server holds the default, which made POST /chat preflights fail with

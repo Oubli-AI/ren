@@ -37,7 +37,7 @@ export function ChatHistory({ isOpen, onClose, onSelectSession, currentSessionId
   const fetchSessions = async () => {
     setLoading(true)
     try {
-      const res = await fetch(`${API_BASE_URL}/chat-sessions`)
+      const res = await fetch(`${API_BASE_URL}/chat-sessions`, { credentials: 'include' })
       if (res.ok) {
         const data = await res.json()
         setSessions(data)
@@ -55,6 +55,7 @@ export function ChatHistory({ isOpen, onClose, onSelectSession, currentSessionId
 
     try {
       const res = await fetch(`${API_BASE_URL}/chat-sessions/${sessionId}`, {
+        credentials: 'include',
         method: 'DELETE',
       })
       if (res.ok) {
