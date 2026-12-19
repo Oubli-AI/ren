@@ -25,7 +25,7 @@ import { CalendarPage } from '@/pages/CalendarPage'
 import { DeepResearchPage } from '@/pages/DeepResearchPage'
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
 import { BuildWorkbenchPage } from '@/components/build'
-import { SuperAgentInterface } from '@/components/superagent/SuperAgentInterface'
+import { VibePage } from '@/components/vibe'
 import { cleanTitle, plainDescription, previewArticle, readStoryUrl, youtubeVideoId, type ArticleAttachment, type Story } from '@/lib/articles'
 import {
   ROTATE_EVERY_MS, cardTilt, hashString, nextSlotToRotate, pickAnimation, stickerHue, swapVariants,
@@ -54,7 +54,7 @@ export function HomePage() {
   const { isSplitPane } = useTabPane()
   const activeTab = useNavigationStore((state) => state.activeTab)
   const effectiveTab =
-    isSplitPane && (activeTab === 'execute' || activeTab === 'build' || activeTab === 'research' || activeTab === 'documents')
+    isSplitPane && (activeTab === 'execute' || activeTab === 'build' || activeTab === 'vibe' || activeTab === 'research' || activeTab === 'documents')
       ? 'home'
       : activeTab
   // Home is the search page; it has no surface of its own (the content area shows through, Glass included).
@@ -67,7 +67,7 @@ export function HomePage() {
     {/* App routes 'execute' to ExecutePage directly; if HomePage is ever shown on that tab it renders the same real view. */}
     {effectiveTab === 'execute' && <ErrorBoundary componentName="ExecutePage"><ExecutePage /></ErrorBoundary>}
     {effectiveTab === 'calendar' && <ErrorBoundary componentName="Calendar"><CalendarPage /></ErrorBoundary>}
-    {effectiveTab === 'vibe' && <ErrorBoundary componentName="SuperAgentInterface"><SuperAgentInterface /></ErrorBoundary>}
+    {effectiveTab === 'vibe' && <ErrorBoundary componentName="VibePage"><VibePage /></ErrorBoundary>}
     {effectiveTab === 'build' && <BuildWorkbenchPage />}
   </div>
 }

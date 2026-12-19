@@ -330,7 +330,7 @@ class ChatRequest(BaseModel):
     #: message after the typed text (``core/prompt_attachments.py``), so the agent reads the full text and
     #: the thread keeps it.
     prompt_attachments: list[PromptAttachment] = Field(default_factory=list, max_length=ATTACHMENTS_MAX)
-    destination: Literal["panel", "search", "build", "document", "context", "issue"] = "panel"
+    destination: Literal["panel", "search", "build", "vibe", "document", "context", "issue"] = "panel"
     #: The issue an ``issue`` conversation belongs to (the issue workspace's Ron tab); sent on every issue turn and
     #: pinned into the session selection on the first. Required for ``issue``, rejected for every other destination.
     issue_id: str | None = None
@@ -436,8 +436,8 @@ async def _create_runtime_agent(*, user_id, session_id, selection, options, runt
         # would only start fixers.
         return await _create_issue_agent(user_id=user_id, session_id=session_id, selection=selection,
                                          options=options, runtime_options=runtime_options)
-    if destination == "build":
-        # Its own create_harness agent (core/build_agent.py). Routed before the repair trigger for the reason above:
+    if destination in ("build", "vibe"):
+        # Its own create_harness agent (core/build_agent.py); Vibe's is the same agent with Vibe's studio. Routed before the repair trigger for the reason above:
         # its shell/editor are not catalog tools, so a repaired revision could never be activated for them.
         return await _create_build_agent(user_id=user_id, session_id=session_id, selection=selection,
                                          options=options, runtime_options=runtime_options, browser=browser)
@@ -601,7 +601,7 @@ async def _create_build_agent(*, user_id, session_id, selection, options, runtim
     return await asyncio.to_thread(
         create_build_agent,
         user_id=user_id, session_id=session_id, model=model, browser=browser,
-        side_model_factory=side_model,
+        side_model_factory=side_model, destination=selection.get("destination", "build"),
         options=options, plugins=plugins, hooks=hooks, **runtime,
     )
 

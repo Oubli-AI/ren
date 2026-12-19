@@ -13,7 +13,7 @@ import type { PromptAttachment } from './prompt-attachments.ts'
 import { normalizeWorkflow, type WorkflowGraph } from './workflow.ts'
 
 /** `ChatRequest.destination`: which scoped agent answers (agent/api/endpoints/chat.py). */
-export type RonDestination = 'panel' | 'search' | 'build' | 'document' | 'context'
+export type RonDestination = 'panel' | 'search' | 'build' | 'vibe' | 'document' | 'context'
 
 export interface RonRunRequest {
   apiBase: string

@@ -170,3 +170,27 @@ def test_a_build_thread_saved_by_the_panel_composition_restores_into_the_build_a
     assert [message["role"] for message in agent.messages] == ["user", "assistant"]
     assert str(asyncio.run(agent.invoke_async("Which port?"))).strip() == "Hello from GLM."
     assert nim_server.requests[-1]["roles"] == ["system", "user", "assistant", "user"]
+
+
+def test_vibe_destination_is_the_build_agent_with_vibes_studio_and_googles_skills(providers):
+    from agent.api.core.build_workspace import workspace_root
+    from agent.api.endpoints import chat
+
+    agent = asyncio.run(chat._create_runtime_agent(
+        user_id="default", session_id="vibe-session", options={}, runtime_options={},
+        selection={"provider": "nim", "model_id": GLM_NIM, "destination": "vibe"}))
+    tools = set(agent.tool_registry.registry)
+    assert {"shell", "read", "write", "edit", "vibe_create", "vibe_voices", "vibe_library"} <= tools
+    assert "In Vibe you build games" in agent.system_prompt and str(workspace_root("default", "vibe-session")) in agent.system_prompt
+    assert agent.name == "Ren Vibe Agent"
+    assert {"genie-4-live-world", "gemini-omni-flash-api"} <= {path.name for path in build_agent.GEMINI_SKILLS.iterdir()}
+
+
+def test_the_build_agent_has_no_vibe_tools_or_gemini_skills(providers):
+    from agent.api.endpoints import chat
+
+    agent = asyncio.run(chat._create_runtime_agent(
+        user_id="default", session_id="build-session-2", options={}, runtime_options={},
+        selection={"provider": "nim", "model_id": GLM_NIM, "destination": "build"}))
+    assert not {"vibe_create", "vibe_voices", "vibe_library"} & set(agent.tool_registry.registry)
+    assert "In Vibe" not in agent.system_prompt

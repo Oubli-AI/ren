@@ -17,13 +17,26 @@ tools are those built-ins (the workbench reads ``shell``, ``write`` and ``edit``
 from __future__ import annotations
 
 import logging
-from typing import Any
+from pathlib import Path
+from typing import Any, Literal
 
 from agent.api.core.clock import ensure_pacific_clock
 from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
 from agent.api.core.panel_agent import build_model, compression_threshold
 
 logger = logging.getLogger(__name__)
+
+#: Google's Gemini skills (google-gemini/gemini-skills, Apache-2.0), for the Vibe agent only.
+GEMINI_SKILLS = Path(__file__).resolve().parents[2] / "skills" / "gemini"
+
+VIBE_PROMPT = (
+    "\nIn Vibe you build games the user can play and make pictures, clips, songs, sounds and voices. A game is a "
+    "self-contained index.html at the project root, which the user plays in the Play tab beside this chat. Make its "
+    "art, music and sound with vibe_create: what you make is kept in the user's Vibe library and copied into the "
+    "project's assets/ folder, so the game loads it from there. To change something already made, call vibe_create "
+    "with its id as source and say only what changes. Google's Gemini skills tell you how to prompt Gemini Omni "
+    "Flash and Genie 4; read the one you need before you use it."
+)
 
 
 def _installed_tool(module: Any, name: str) -> Any:
@@ -77,15 +90,16 @@ def _background(options: dict[str, Any]) -> Any:
 
 def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_factory: Any, browser: str,
                        options: dict[str, Any] | None = None, plugins: list[Any] | tuple[Any, ...] = (),
-                       hooks: list[Any] | tuple[Any, ...] = (), **agent_kwargs: Any) -> Any:
+                       hooks: list[Any] | tuple[Any, ...] = (), destination: Literal["build", "vibe"] = "build",
+                       **agent_kwargs: Any) -> Any:
     """The Build Agent for one session; callers offload this synchronous constructor.
 
     ``model`` is ``build_model(...)``; ``side_model_factory(name)`` builds the ``"summarizer"``'s and the
     ``"goal-judge"``'s model (``build_side_model``). ``plugins`` are the runtime's consumer plugins (its ``ContextInjector``), ``hooks`` the runtime's hooks
     (registered after construction, as the harness forwards constructor hooks to ``subagent`` children) and
-    ``agent_kwargs`` go to ``Agent`` (``agent_id``, ``session_manager``, ``callback_handler``).
+    ``agent_kwargs`` go to ``Agent`` (``agent_id``, ``session_manager``, ``callback_handler``). The ``vibe`` destination
+    is the same agent with Vibe's studio (``studio.VibeTools`` on this workspace) and Google's Gemini skills.
     """
-    from pathlib import Path
     from strands.tools.executors import ConcurrentToolExecutor, SequentialToolExecutor
     from strands.vended_plugins.context_offloader import ContextOffloader
     from strands.vended_plugins.goal import GoalLoop, JudgeConfig
@@ -105,7 +119,9 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
     from agent.api.core.tool_observation import trace_attributes
     from agent.api.core.teaching import agent_skills
     from agent.api.core.use_skill import with_use_skill
-    from strands.vended_plugins.skills import AgentSkills
+    from strands.vended_plugins.skills import AgentSkills, Skill
+
+    from agent.api.core.studio import VibeTools
 
     options = dict(options or {})
     context = options.get("context", "auto")
@@ -122,8 +138,9 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
         # The panel runtime supports GoalLoop only with preserve_context=True (panel_runtime.py docstring).
         consumer_plugins.append(GoalLoop(goal=goal, judge=JudgeConfig(model=side_model_factory("goal-judge")),
                                          preserve_context=True))
-    instructions = build_agent_prompt(workspace).strip() + MEMORY_PROTOCOL
-    skills = agent_skills(user_id, "build")
+    vibe = destination == "vibe"
+    instructions = build_agent_prompt(workspace).strip() + (VIBE_PROMPT if vibe else "") + MEMORY_PROTOCOL
+    skills = agent_skills(user_id, destination) + (Skill.from_directory(GEMINI_SKILLS) if vibe else [])
     # What the harness subagent and use_skill (core/use_skill.py) rebuild a child from.
     harness: dict[str, Any] = dict(
         model=model,
@@ -137,6 +154,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
             *library_tools(user_id, workspace_session_id=session_id),
             *connection_clients(user_id),
             *mcp_app_clients(),
+            *(VibeTools(user_id, Path(workspace)).tools if vibe else []),
         ],
         plugins=ensure_pacific_clock(consumer_plugins),
         builtin_tools={
@@ -160,9 +178,10 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
         **harness,
         instructions=instructions,
         mcp_servers=None,
-        memory=brain_memory(user_id, "build"),
-        name="Ren Build Agent",
-        description="Ren's Build Agent: builds software in the session's private workspace",
+        memory=brain_memory(user_id, destination),
+        name="Ren Vibe Agent" if vibe else "Ren Build Agent",
+        description="Ren's Vibe Agent: builds games and makes pictures, clips and music in the session's private workspace"
+        if vibe else "Ren's Build Agent: builds software in the session's private workspace",
         storage=storage,
         tool_executor=SequentialToolExecutor() if options.get("tool_execution") == "sequential" else ConcurrentToolExecutor(),
         checkpointing=bool(options.get("checkpointing", False)),
@@ -172,7 +191,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
         **context_kwargs,
         **agent_kwargs,
     )
-    for hook in (ThreadProjection(user_id=user_id, session_id=session_id, destination="build", agent="chat",
+    for hook in (ThreadProjection(user_id=user_id, session_id=session_id, destination=destination, agent="chat",
                                   browser=browser),
                  *hooks):
         agent.hooks.add_hook(hook)
