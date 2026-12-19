@@ -6,18 +6,7 @@ import type { WebContentsView } from 'electron'
  * title, address, text and interactive elements, each with a `ref` that `browser_click` and `browser_type` take. Refs
  * belong to the page as it was last read. Every answer is JSON text, the way a client tool answers; a failure throws,
  * and the SDK hands its message to the agent.
- *
- * A page read is handed over the way Strands' "auto" context mode hands over a tool result (docs:
- * user-guide/sdk/context-management/built-in-modes, "threshold: 1,500 tokens, preview: 750 tokens", at its
- * "characters / 4" estimate), since the ElevenLabs agents have no context management of their own: a short page whole,
- * a long one as a preview with the whole page kept on the server as a markdown file (`keep`) in the conversation's
- * folder (`conversation`, ElevenLabs' `system__conversation_id`), for their file tools there. `done` deletes the file,
- * and the server deletes the folder when the conversation ends; a page that is as it was last kept isn't sent again.
  */
-const WHOLE = 1_500 * 4
-const PREVIEW = 750 * 4
-/** The hub's folder for kept pages, as the agents' file tools on the server see it. */
-const PAGES = '/config/ren-pages'
 
 /** What the tools need of the window's tabs (`TabsManager`). */
 export interface AgentBrowserTabs {
@@ -33,12 +22,7 @@ export interface AgentBrowserTabs {
   /** The tab's web page; none for one of Ren's own pages (`ron://`), which the window draws itself. */
   view(id: string): WebContentsView | undefined
   displayed(id: string): boolean
-  /** Keeps a long page on Ren's hub as `name`, or deletes it there (`markdown` null). */
-  keep(name: string, markdown: string | null): Promise<void>
 }
-
-/** What each tab's long page last kept on the server was. */
-const kept = new Map<string, string>()
 
 /**
  * What the tools run in the page (ren mobile's `PAGE_SCRIPT`, without the vault, which is on the phone): `ren.read`
@@ -192,28 +176,13 @@ export async function runAgentBrowserTool(tabs: AgentBrowserTabs, name: string, 
     }
     case 'browser_read': {
       const id = tab()
-      const conversation = typeof input['conversation'] === 'string' && /^[A-Za-z0-9_-]+$/.test(input['conversation']) ? input['conversation'] : null
-      const name = `${conversation}/desktop-${id.replace(/[^A-Za-z0-9_-]/g, '-')}`
-      if (input['done'] === true && conversation) {
-        await tabs.keep(name, null)
-        kept.delete(name)
-        return JSON.stringify({ tab: id, deleted: `${PAGES}/${name}.md` })
-      }
       if (!tabs.view(id)) {
         const current = tabs.list().find((entry) => entry.id === id)
         return JSON.stringify({ tab: id, url: current?.url, title: current?.title, text: "One of Oubli's own pages. Use browser_navigate to go to a website." })
       }
       await settled(id)
       const page = markdown(await inPage(id, 'ren.read()'))
-      if (!conversation || page.length <= WHOLE) return JSON.stringify({ tab: id, page })
-      if (kept.get(name) !== page) {
-        await tabs.keep(name, page)
-        kept.set(name, page)
-      }
-      return JSON.stringify({
-        tab: id, file: `${PAGES}/${name}.md`, characters: page.length, lines: page.split('\n').length, preview: page.slice(0, PREVIEW),
-        note: "The whole page is in that file on the server: read it with your file tools. Call browser_read with done true when you're finished with it.",
-      })
+      return JSON.stringify({ tab: id, page })
     }
     case 'browser_click': return JSON.stringify(await click(tab(), integer(input, 'ref')))
     case 'browser_type': {
