@@ -53,6 +53,16 @@ def _no_telnyx_key_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_deepseek_key_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A developer's real DeepSeek key must not make tests list DeepSeek's catalogue over the network."""
+    from agent.api.core import config as app_config
+    from agent.api.core import panel_agent
+
+    monkeypatch.setattr(app_config, "DEEPSEEK_API_KEY", None)
+    monkeypatch.setattr(panel_agent, "_DEEPSEEK_CARDS", {})
+
+
+@pytest.fixture(autouse=True)
 def _every_chat_provider_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     """A developer's RON_CHAT_PROVIDERS allowlist (loaded from .env) must not change which providers tests see."""
     monkeypatch.delenv("RON_CHAT_PROVIDERS", raising=False)

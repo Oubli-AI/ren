@@ -56,6 +56,7 @@ logger = logging.getLogger(__name__)
 MISTRAL_MODELS_URL = "https://api.mistral.ai/v1/models"
 XAI_LANGUAGE_MODELS_URL = "https://api.x.ai/v1/language-models"
 TELNYX_MODELS_URL = f"{app_config.TELNYX_INFERENCE_BASE_URL}/models"
+DEEPSEEK_MODELS_URL = f"{app_config.DEEPSEEK_BASE_URL.rstrip('/')}/models"
 GEMINI_MODEL_DOCS = "https://aistudio.google.com/docs/models/"
 GEMINI_MULTIMODAL_FUNCTION_RESPONSES = "https://aistudio.google.com/docs/function-calling?generate-content=true#multimodal"
 ANTHROPIC_VISION_DOCS = "https://platform.claude.com/docs/en/build-with-claude/vision"
@@ -115,6 +116,12 @@ NIM_VISION_MODELS = frozenset({
     "nvidia/nemotron-3.5-super-vl-120b-a12b",
 })
 
+#: DeepSeek V4 input modalities (cold-cache fallback; inline PDF documents are not accepted on DeepSeek).
+DEEPSEEK_INPUTS: dict[str, frozenset[str]] = {
+    "deepseek-flash": frozenset({"image"}),
+    "deepseek-v4-pro": frozenset(),
+}
+
 
 @dataclass(frozen=True)
 class MediaCapability:
@@ -145,7 +152,7 @@ def _client() -> httpx.Client:
 def _api_key(provider: str) -> str | None:
     """The key for a provider whose model listing is read (``_FETCHERS``)."""
     return {"mistral": app_config.MISTRAL_API_KEY, "xai": app_config.XAI_API_KEY,
-            "telnyx": app_config.TELNYX_API_KEY}.get(provider)
+            "telnyx": app_config.TELNYX_API_KEY, "deepseek": app_config.DEEPSEEK_API_KEY}.get(provider)
 
 
 def _mistral_catalogue(payload: Any) -> dict[str, frozenset[str]]:
@@ -174,10 +181,33 @@ def _telnyx_catalogue(payload: Any) -> dict[str, frozenset[str]]:
             for item in payload.get("data") or [] if item.get("id")}
 
 
+def _deepseek_catalogue(payload: Any) -> dict[str, frozenset[str]]:
+    catalogue: dict[str, frozenset[str]] = {}
+    for item in payload.get("data") or []:
+        model_id = item.get("id")
+        if not model_id:
+            continue
+        modalities = item.get("input_modalities") or item.get("modalities")
+        if isinstance(modalities, list):
+            inputs = frozenset(str(value).lower() for value in modalities) & (_ALL - {"document"})
+        elif isinstance(item.get("capabilities"), dict):
+            caps = item["capabilities"]
+            inputs = frozenset(name for name, flag in (("image", caps.get("vision")), ("audio", caps.get("audio"))) if flag)
+        elif "is_vision_supported" in item or "vision" in item:
+            inputs = frozenset({"image"}) if (item.get("is_vision_supported") or item.get("vision")) else frozenset()
+        elif str(model_id) in DEEPSEEK_INPUTS:
+            inputs = DEEPSEEK_INPUTS[str(model_id)]
+        else:
+            inputs = frozenset()
+        catalogue[str(model_id)] = inputs
+    return catalogue
+
+
 _FETCHERS = {
     "mistral": (MISTRAL_MODELS_URL, _mistral_catalogue),
     "xai": (XAI_LANGUAGE_MODELS_URL, _xai_catalogue),
     "telnyx": (TELNYX_MODELS_URL, _telnyx_catalogue),
+    "deepseek": (DEEPSEEK_MODELS_URL, _deepseek_catalogue),
 }
 
 
@@ -219,17 +249,31 @@ def media_capability(provider: str, model_id: str) -> MediaCapability:
         url = _FETCHERS[provider][0]
         catalogue = _catalogue(provider)
         if catalogue is None:
+            if provider == "deepseek" and model_id in DEEPSEEK_INPUTS:
+                inputs = DEEPSEEK_INPUTS[model_id]
+                return MediaCapability(
+                    provider, model_id, inputs,
+                    tool_result_images=("image" in inputs),
+                    source=f"{url} (documented fallback)",
+                )
             return _unknown(provider, model_id, f"{url} unavailable")
         if model_id not in catalogue:
+            if provider == "deepseek" and model_id in DEEPSEEK_INPUTS:
+                inputs = DEEPSEEK_INPUTS[model_id]
+                return MediaCapability(
+                    provider, model_id, inputs,
+                    tool_result_images=("image" in inputs),
+                    source=f"{url} (documented fallback)",
+                )
             return _unknown(provider, model_id, f"not listed by {url}")
         inputs = catalogue[model_id]
-        # Native Strands OpenAIResponsesModel (telnyx) carries tool-result images; native MistralModel and
+        # Native Strands OpenAIResponsesModel (telnyx, deepseek) carries tool-result images; native MistralModel and
         # strands_xai.xAIModel carry images in user messages only (understand_media).
         return MediaCapability(
             provider,
             model_id,
             inputs,
-            tool_result_images=(provider == "telnyx" and "image" in inputs),
+            tool_result_images=(provider in ("telnyx", "deepseek") and "image" in inputs),
             source=url,
         )
     if provider == "gemini":
@@ -309,9 +353,12 @@ def cached_accepted_mime_types(provider: str, model_id: str) -> tuple[str, ...] 
         catalogue = _catalogues.get(provider)
     if catalogue is None:
         _schedule_warm(provider)
+        if provider == "deepseek" and model_id in DEEPSEEK_INPUTS:
+            inputs = DEEPSEEK_INPUTS[model_id]
+            return tuple(mime for kind in sorted(inputs) for mime in _MIME_FAMILIES.get(kind, ()))
         return None
-    inputs = catalogue.get(model_id, frozenset())
-    kinds = sorted(inputs - (set() if provider == "telnyx" else {"image"}))
+    inputs = catalogue.get(model_id, DEEPSEEK_INPUTS.get(model_id, frozenset()) if provider == "deepseek" else frozenset())
+    kinds = sorted(inputs - (set() if provider in ("telnyx", "deepseek") else {"image"}))
     return tuple(mime for kind in kinds for mime in _MIME_FAMILIES.get(kind, ()))
 
 
@@ -346,13 +393,15 @@ async def warm_media_capabilities(*, providers: tuple[str, ...] | None = None) -
 def cached_tool_result_images(provider: str, model_id: str) -> bool | None:
     """Non-blocking read for model adapters: ``None`` until the provider's listing has been fetched."""
     if provider in _FETCHERS:
-        if provider != "telnyx":
+        if provider not in ("telnyx", "deepseek"):
             return False
         with _lock:
             catalogue = _catalogues.get(provider)
         if catalogue is None:
+            if provider == "deepseek" and model_id in DEEPSEEK_INPUTS:
+                return "image" in DEEPSEEK_INPUTS[model_id]
             return None
-        return "image" in catalogue.get(model_id, frozenset())
+        return "image" in catalogue.get(model_id, DEEPSEEK_INPUTS.get(model_id, frozenset()) if provider == "deepseek" else frozenset())
     return media_capability(provider, model_id).tool_result_images
 
 
@@ -366,5 +415,5 @@ def has_tool_result_images(messages: Any) -> bool:
                if "toolResult" in block for item in block["toolResult"].get("content", []))
 
 
-__all__ = ["ANTHROPIC_VISION_MODELS", "accepted_mime_types", "GEMINI_INPUTS", "NIM_VISION_MODELS", "MediaCapability", "cached_tool_result_images",
+__all__ = ["ANTHROPIC_VISION_MODELS", "DEEPSEEK_INPUTS", "accepted_mime_types", "GEMINI_INPUTS", "NIM_VISION_MODELS", "MediaCapability", "cached_tool_result_images",
            "has_tool_result_images", "load_capability", "media_capability"]

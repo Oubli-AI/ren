@@ -74,5 +74,6 @@ def test_build_model_sends_mistral_no_output_limit(monkeypatch):
     _install(monkeypatch, [])
     # Mistral's own default applies: the request carries no max_tokens.
     codestral = panel_agent.build_model("mistral", "codestral-latest")
-    assert "max_tokens" not in codestral.get_config()
-    assert "max_tokens" not in codestral.format_request([{"role": "user", "content": [{"text": "hi"}]}])
+    cfg = codestral.get_config()
+    params = cfg.get("params") or {}
+    assert "max_tokens" not in cfg and "max_output_tokens" not in params and "max_tokens" not in params

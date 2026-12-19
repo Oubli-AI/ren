@@ -30,6 +30,9 @@ TELNYX_API_KEY = os.getenv("TELNYX_API_KEY")
 TELNYX_INFERENCE_BASE_URL = os.getenv("TELNYX_INFERENCE_BASE_URL") or "https://api.telnyx.com/v2/ai/openai"
 TELNYX_DEFAULT_MODEL = os.getenv("TELNYX_MODEL") or "moonshotai/Kimi-K3.1-Pro"
 MISTRAL_API_KEY = os.getenv("MISTRAL_API_KEY")
+DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY")
+DEEPSEEK_BASE_URL = (os.getenv("DEEPSEEK_BASE_URL") or "https://api.deepseek.com").rstrip("/")
+DEEPSEEK_DEFAULT_MODEL = os.getenv("DEEPSEEK_MODEL") or "deepseek-flash"
 
 # Brave Search API (Discover homepage feed: web/news/images/videos/places,
 # suggest/spellcheck, local POIs/descriptions, rich search). Backend-only:
@@ -213,6 +216,8 @@ AGENT_SANDBOX_ROOT = Path(os.getenv("RON_AGENT_SANDBOX_ROOT", str(Path.home() / 
 AGENT_SANDBOX_ROOT.mkdir(parents=True, exist_ok=True)
 
 # --- Memory (core/memory.py): native FileMemoryStores, search_memory/add_memory, userTurn injection ---
+#: Background memory dreaming loop (`core/dreaming.py`); enabled on the single authoritative server only.
+RON_MEMORY_DREAMING = os.getenv("RON_MEMORY_DREAMING", "0").strip().lower() in {"1", "true", "yes", "on"}
 #: Seconds a user journals nothing before their dream files the journals into the brain (core/dreaming.py).
 RON_MEMORY_IDLE_SECONDS = float(os.getenv("RON_MEMORY_IDLE_SECONDS", "300"))
 
