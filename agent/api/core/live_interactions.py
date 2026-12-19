@@ -145,7 +145,7 @@ class GeminiLiveInteractionsModel(BidiModel, AudioCapable):
         params = self._config.get("params") or {}
         generation: dict[str, Any] = {"audio_config": {"input_stream": "audio/pcm;rate=16000"}}
         if self._voice is not None:
-            generation["speech_config"] = {"voice": self._voice}
+            generation["speech_config"] = [{"voice": self._voice}]
         request: dict[str, Any] = {
             "model": self._config["model_id"],
             "store": False,

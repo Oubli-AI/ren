@@ -103,7 +103,7 @@ async def test_start_creates_the_interaction_as_google_documents_it() -> None:
         "store": False,
         "generation_config": {
             "audio_config": {"input_stream": "audio/pcm;rate=16000"},
-            "speech_config": {"voice": "Kore"},
+            "speech_config": [{"voice": "Kore"}],
             "thinking_level": "high",
         },
         "system_instruction": "Be brief.",
