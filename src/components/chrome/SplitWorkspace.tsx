@@ -231,6 +231,7 @@ function SplitPaneCell({
   onRearrange,
 }: SplitPaneCellProps) {
   const isExternal = !tab.url.startsWith('ron://') && tab.url !== 'about:blank'
+  const [paneRoot, setPaneRoot] = useState<HTMLDivElement | null>(null)
   const origin = formatPaneOrigin(tab.url)
   const showOrigin =
     Boolean(origin) &&
@@ -475,12 +476,19 @@ function SplitPaneCell({
           />
         ) : (
           <div
-            className="min-h-0 flex-1 overflow-auto bg-surface-0 scrollbar-thin dark:bg-surface-900"
+            ref={setPaneRoot}
+            data-testid={`split-pane-root-${slot}`}
+            className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
             style={{ borderRadius: SPLIT_VIEWPORT_RADIUS_PX }}
           >
-            <TabPaneProvider tabId={tab.id} url={tab.url} isSplitPane>
-              <TabRouteContent tabId={tab.id} url={tab.url} />
-            </TabPaneProvider>
+            <div
+              className="min-h-0 flex-1 overflow-auto bg-surface-0 scrollbar-thin dark:bg-surface-900"
+              style={{ borderRadius: SPLIT_VIEWPORT_RADIUS_PX }}
+            >
+              <TabPaneProvider tabId={tab.id} url={tab.url} isSplitPane paneRoot={paneRoot}>
+                <TabRouteContent tabId={tab.id} url={tab.url} />
+              </TabPaneProvider>
+            </div>
           </div>
         )}
       </div>
