@@ -227,6 +227,10 @@ async def observe(websocket: WebSocket, session_id: str, user_id: str, agent_id:
         learned = create_learned_skill_tools(
             user_id, agent_id, lambda _name: teaching_model(),
         )
+        from agent.api.core.teaching import agent_skills
+        from agent.api.core.use_skill import for_tools
+        use_skill = for_tools(lambda _name: teaching_model(), [], agent_skills(user_id, agent_id))
+        learned = [*learned, *([use_skill] if use_skill is not None else [])]
         agent = BidiAgent(
             model=live_model(model, voice),
             name="Ren skill teacher",

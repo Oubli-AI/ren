@@ -40,7 +40,8 @@ agent/                  Python backend and agent stack
       teaching.py / teaching_observe.py   Teach Ron REST + the observe WebSocket (native BidiAgent lesson)
     core/
       panel_runtime.py  PanelRuntimeManager: server-owned sessions/runs, versioned SSE envelopes
-      panel_agent.py    Composition root: create_panel_agent() via strands config_to_agent + overrides
+      panel_agent.py    Composition root: create_panel_agent() via strands_harness create_harness + overrides
+      use_skill.py      The use_skill agent tool every agent carries: a copy of the harness subagent, one preset per skill
       panel_browser.py  Browser targets (user/cloud) and browser_client_factory (native MCPClient)
       panel_tools.py    PanelToolCatalog, ManagedMCP, core native strands.vended_tools (read/write/edit/shell/http_request), vendored tool loading
       memory.py         Long-term memory: native FileMemoryStores (facts/remember/feedback/tasks + project/issue), MemoryManager config

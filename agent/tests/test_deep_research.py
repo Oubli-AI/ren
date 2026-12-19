@@ -170,9 +170,11 @@ def test_the_lead_holds_strands_graph_and_swarm_tools_and_the_documented_options
 ) -> None:
     lead = _lead()
     names = set(lead.tool_names)
-    assert {"graph", "swarm", "subagent", "programmatic_tool_caller", "shell", "read", "write", "edit",
-            "skills", "todo_write", "render_workflow"} <= names
-    assert not {"load_tool", "computer_start_process", "register_application", "handoff_to_agent"} & names
+    # The lead only forms the team: the work tools are the members' (assigned through the tools field).
+    assert {"graph", "swarm", "subagent", "use_skill", "skills", "todo_write"} <= names
+    assert not {"load_tool", "computer_start_process", "register_application", "handoff_to_agent", "shell", "read",
+                "write", "edit", "programmatic_tool_caller", "render_workflow"} & names
+    assert deep_research.SQUAD_LEAD_ROLE in (lead.system_prompt or "")
     assert isinstance(lead._session_manager, SnapshotSessionManager)
     assert any(isinstance(plugin, Todos) for plugin in lead._plugin_registry._plugins.values())
     prompt = lead.system_prompt or ""
@@ -181,6 +183,33 @@ def test_the_lead_holds_strands_graph_and_swarm_tools_and_the_documented_options
     graph_spec = next(spec for spec in lead.tool_registry.get_all_tool_specs() if spec["name"] == "graph")
     # The run page draws each graph and swarm from its stream, so neither is offered the background.
     assert "_background_execution" not in graph_spec["inputSchema"]["json"]["properties"]
+    assignable = graph_spec["inputSchema"]["json"]["properties"]["nodes"]["items"]["properties"]["tools"]["items"]["enum"]
+    assert {"render_workflow", "http_request", "shell", "read", "write", "edit", "programmatic_tool_caller",
+            "graph", "swarm"} <= set(assignable)
+
+
+def test_a_member_is_a_harness_agent_with_its_assigned_tools_skills_subagent_and_use_skill(
+    isolated: None, scripted: ScriptedModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from strands.multiagent import AgentSpec
+
+    builders: list[Any] = []
+    make_graph = deep_research.make_graph
+
+    def capture(**kwargs: Any) -> Any:
+        builders.append(kwargs["builder"])
+        return make_graph(**kwargs)
+
+    monkeypatch.setattr(deep_research, "make_graph", capture)
+    _lead()
+    member = builders[0](AgentSpec(name="writer", instructions="Write the report.", tools=["write", "swarm"]))
+    try:
+        names = set(member.tool_names)
+        assert {"write", "swarm", "subagent", "use_skill", "skills", "todo_write"} <= names
+        assert not {"shell", "read", "graph", "render_workflow"} & names
+        assert member.name == "writer" and (member.system_prompt or "").endswith("Write the report.")
+    finally:
+        member.cleanup()
 
 
 @pytest.mark.parametrize("outcome", sorted(deep_research.BUILD_OUTCOMES))
@@ -191,7 +220,9 @@ def test_a_build_outcome_has_opencode_build_it(
     prompt = lead.system_prompt or ""
     assert deep_research.BUILD_NOTES[outcome] in prompt
     assert "REN_USER_ID=u1 opencode run" in prompt and "--continue" in prompt and "report.md" not in prompt
-    assert {"computer_start_process", "register_application"} <= set(lead.tool_names)
+    graph_spec = next(spec for spec in lead.tool_registry.get_all_tool_specs() if spec["name"] == "graph")
+    assert "register_application" in graph_spec["inputSchema"]["json"]["properties"]["nodes"]["items"]["properties"][
+        "tools"]["items"]["enum"]
 
 
 def test_the_web_tools_are_the_documented_mcp_servers(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -694,5 +725,5 @@ async def test_transient_timeout_retries_and_the_chosen_model_is_the_only_model(
 def test_squad_defaults_have_no_timeouts(isolated: None, scripted: ScriptedModel) -> None:
     """The graph and swarm the lead runs and programmatic_tool_caller impose no timeouts."""
     assert math.isinf(app_config.RON_DEEP_RESEARCH_EXECUTION_TIMEOUT)
-    assert app_config.RON_DEEP_RESEARCH_NODE_TIMEOUT is None
+    assert app_config.RON_DEEP_RESEARCH_NODE_TIMEOUT == float("inf")
     assert {"graph", "swarm"} <= set(_lead().tool_names)

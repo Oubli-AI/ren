@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import html
@@ -34,7 +34,7 @@ import re
 import shutil
 import sys
 import time
-from typing import Final, Literal, NotRequired, TypedDict
+from typing import Any, Final, Literal, NotRequired, TypedDict
 import uuid
 
 from PIL import Image
@@ -48,11 +48,10 @@ from strands.types.content import ContentBlock
 from strands.types.tools import AgentTool
 from strands.types.exceptions import StorageError
 from strands.types.session import encode_bytes_values
-from strands.vended_plugins.skills import Skill
 from strands.vended_plugins.todos import Todos
 from strands.vended_tools.graph import make_graph
 from strands.vended_tools.swarm import make_swarm
-from strands_harness import create_harness
+from strands_harness import BuiltinToolsConfig, create_harness
 
 from agent.api.core import config as app_config
 from agent.api.core.context_agent import OPENCODE_BUILD, Application, computer_client, register_application_tool
@@ -241,6 +240,36 @@ def research_mcp_servers() -> dict[str, MCPServerConfig]:
     return servers
 
 
+#: The harness built-ins a Squad agent can be given, with the lead's settings for them.
+SQUAD_BUILTINS: Final[tuple[str, ...]] = ("shell", "read", "write", "edit", "programmatic_tool_caller")
+
+
+def squad_builtins(chosen: Collection[str]) -> BuiltinToolsConfig:
+    """The harness built-ins of a Squad agent given the ``chosen`` tools; each has its own ``subagent``."""
+    return {
+        "*": False, "subagent": True, "shell": "shell" in chosen, "read": "read" in chosen,
+        "write": "write" in chosen, "edit": "edit" in chosen,
+        "programmatic_tool_caller": {"timeout": None} if "programmatic_tool_caller" in chosen else False,
+    }
+
+SQUAD_LEAD_ROLE: Final[str] = (
+    "## Your role\n"
+    "You lead this run and do not do its work yourself. Your job is to form the team: decide which agents the "
+    "outcome needs, what each one does, which tools each one gets, and how they connect, then run them.\n"
+    "- Use the graph tool for steps that depend on each other, running independent steps in parallel, and the "
+    "swarm tool for agents that hand work back and forth. A graph node can run its own swarm and a swarm agent "
+    "can run its own graph, so nest a formation wherever a step is a team's job.\n"
+    "- Give each agent only the tools its job needs (the tools field). Every agent also has the run's web, "
+    "account and computer tools, its own subagent, use_skill and the skills, and can activate a skill with the "
+    "skills tool.\n"
+    "- Write each agent's instructions as a best-practice prompt: its role and goal, the context it needs, the "
+    "skills to use, the exact output with its absolute path in the workspace, and how to verify its work before "
+    "it finishes.\n"
+    "- When the team is done, have an agent check the results against what this run makes, and run more agents "
+    "for any gap.\n\n"
+)
+
+
 def build_squad_agent(
     *,
     session_id: str,
@@ -252,67 +281,103 @@ def build_squad_agent(
     steering: UserSteering | None = None,
     failure_note: FailureNote | None = None,
 ) -> Agent:
-    """The run's lead: a harness agent with Strands' ``graph`` and ``swarm`` tools, which forms its own team."""
+    """The run's lead: a harness agent that forms the team with Strands' ``graph`` and ``swarm`` tools.
+
+    The lead assigns each member its tools (the tools axis, ``Choice``) and writes its instructions (``Open``).
+    Every member is built by ``create_harness``, so it keeps the skills, Todos, interventions, its own ``subagent``
+    and ``use_skill``; the default builder passes no plugins (vended-tools index, "Multi-agent tools").
+    """
+    from strands.multiagent import AgentSpec, Choice
+    from strands.vended_plugins.skills import AgentSkills
+
     from agent.api.core.build_agent import _context_kwargs
     # The user's connected accounts (Vercel, Netlify, GitHub, GitLab, Supabase, Bitbucket): an app or a site the run
     # builds is pushed and deployed with them.
     from agent.api.core.connections import connection_clients
     from agent.api.core.mcp_apps import mcp_app_clients
+    from agent.api.core.teaching import agent_skills
+    from agent.api.core.use_skill import build_use_skill
 
     workspace = artifacts_dir(session_id).resolve()
     workspace.mkdir(parents=True, exist_ok=True)
     (Path.cwd() / "tools").mkdir(exist_ok=True)
-    # ``Fixed`` hands every child the lead's own model (``Preset.model`` and ``Agent(model=)`` take it).
-    graph = make_graph(
-        model=Fixed(model),
-        execution_timeout=app_config.RON_DEEP_RESEARCH_EXECUTION_TIMEOUT,
-        node_timeout=app_config.RON_DEEP_RESEARCH_NODE_TIMEOUT,
-    )
-    swarm = make_swarm(
-        model=Fixed(model),
-        execution_timeout=app_config.RON_DEEP_RESEARCH_EXECUTION_TIMEOUT,
-        node_timeout=app_config.RON_DEEP_RESEARCH_NODE_TIMEOUT,
-        repetitive_handoff_detection_window=8,
-        repetitive_handoff_min_unique_agents=3,
-    )
-    tools: list[AgentTool | MCPClient] = [
-        graph, swarm, *([places_search] if app_config.APIFY_TOKEN else []), *hosted_web_clients(),
-        installed_http_request(), *connection_clients(user_id), *mcp_app_clients(), *local_computer_clients()]
+    named: list[AgentTool] = [*([places_search] if app_config.APIFY_TOKEN else []), installed_http_request()]
+    clients: list[MCPClient] = [
+        *hosted_web_clients(), *connection_clients(user_id), *mcp_app_clients(), *local_computer_clients(),
+        *MCPClient.load_servers(research_mcp_servers(), continue_on_error=True, prefix_with_server_name=True)]
     if outcome in REPORT_OUTCOMES:
-        tools.append(render_workflow)
+        named.append(render_workflow)
     if outcome in BUILD_OUTCOMES:
         computer = computer_client()
         if computer is not None:
-            tools.append(computer)
-        tools.append(register_application_tool(user_id, on_application))
+            clients.append(computer)
+        named.append(register_application_tool(user_id, on_application))
     outcome_note = build_note(outcome, user_id) if outcome in BUILD_OUTCOMES else OUTCOME_FILES[outcome]
-    # Parsed skills, so a child the graph or swarm builds can use the ``skills`` tool it inherits.
-    skills: list[Path | Skill | str] = [*Skill.from_directory(DEEP_RESEARCH_SKILLS_DIR)]
+    skills = agent_skills(user_id, "deep-research")
+    pool = {value.tool_name: value for value in named}
+    # What every member, and the use_skill agent over the same tools, is built from (create_harness arguments).
+    member_config: dict[str, Any] = {
+        "skills": AgentSkills(skills=[*skills]), "plugins": [Todos()], "builtin_plugins": [],
+        "caching": False, "interventions": None if steering is None else [steering], "session": False,
+        "memory": False, "load_tools_from_directory": False, "sort_tools": True, "callback_handler": None,
+        "retry_strategy": TimeoutRetryStrategy(),
+    }
+    use_skill = build_use_skill(create_harness, {
+        **member_config, "model": model, "tools": [*named, *clients],
+        "builtin_tools": squad_builtins(SQUAD_BUILTINS),
+    }, skills)
+
+    # The graph and swarm tools, made below from ``member``; a member can be given either one.
+    formations: list[AgentTool] = []
+
+    def member(spec: AgentSpec) -> Agent:
+        chosen = list(pool) + list(SQUAD_BUILTINS) + ["graph", "swarm"] if spec.tools is None else spec.tools
+        return create_harness(
+            **member_config,
+            name=spec.name,
+            model=spec.model or model,
+            instructions=spec.instructions,
+            tools=[*(pool[name] for name in chosen if name in pool),
+                   *(formation for formation in formations if formation.tool_name in chosen),
+                   *clients, *([use_skill] if use_skill is not None else [])],
+            builtin_tools=squad_builtins(chosen),
+            background_tasks={"agentic": ["*"], "never": [*formations]},
+        )
+
+    assignable = Choice([*pool, *SQUAD_BUILTINS, "graph", "swarm"], multiple=True)
+    # ``Fixed`` hands every member the lead's own model.
+    graph: AgentTool = make_graph(
+        builder=member,
+        tools=assignable,
+        model=Fixed(model),
+        execution_timeout=app_config.RON_DEEP_RESEARCH_EXECUTION_TIMEOUT,
+        node_timeout=app_config.RON_DEEP_RESEARCH_NODE_TIMEOUT,
+    )
+    swarm: AgentTool = make_swarm(
+        builder=member,
+        tools=assignable,
+        model=Fixed(model),
+        execution_timeout=app_config.RON_DEEP_RESEARCH_EXECUTION_TIMEOUT,
+        node_timeout=app_config.RON_DEEP_RESEARCH_NODE_TIMEOUT,
+    )
+    formations.extend([graph, swarm])
     return create_harness(
         name="squad",
         model=model,
         instructions=(
-            f"## What this run makes\n{outcome_note}\n\n"
+            SQUAD_LEAD_ROLE
+            + f"## What this run makes\n{outcome_note}\n\n"
             f"The user chose the research depth {depth}, on the scale {', '.join(VALID_DEPTHS)}.\n\n"
             "## Workspace\n"
-            f"Every file of this run is in {workspace}. Save the run's files there under absolute paths.\n"
+            f"Every file of this run is in {workspace}. Agents save the run's files there under absolute paths.\n"
             f"- Python: {sys.executable}"
             + local_prompt_section(staged=False)
             + MEMORY_PROTOCOL
         ),
-        tools=tools,
-        mcp_servers=research_mcp_servers(),
-        skills=skills,
+        tools=[graph, swarm, *([use_skill] if use_skill is not None else [])],
+        skills=AgentSkills(skills=[*skills]),
         plugins=[Todos()] if failure_note is None else [Todos(), failure_note],
-        builtin_tools={
-            "*": False,
-            "shell": True,
-            "read": True,
-            "write": True,
-            "edit": True,
-            "programmatic_tool_caller": {"timeout": None},
-            "subagent": True,
-        },
+        builtin_tools={"*": False, "subagent": True},
         builtin_plugins=[],
         caching=False,
         # The graph, swarm and subagent children share the lead's handlers, so the user can message any of them.

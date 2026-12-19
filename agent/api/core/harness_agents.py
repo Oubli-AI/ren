@@ -147,6 +147,10 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
         own = [] if configured is None else configured if isinstance(configured, list) else [configured]
         agent_kwargs = {**agent_kwargs, "interventions": [*own, *agent_kwargs["interventions"]]}
     merged = {"callback_handler": None, **kwargs, **agent_kwargs}
+    # use_skill (core/use_skill.py): the harness subagent's copy, rebuilt from the specialist's own arguments.
+    from agent.api.core.teaching import agent_skills
+    from agent.api.core.use_skill import with_use_skill_from_kwargs
+    merged["tools"] = with_use_skill_from_kwargs(harness_factory, merged, agent_skills(owner_id, str(config["name"])))
     agent = harness_factory(**merged)
     # SnapshotSessionManager restores the thread's saved prompt on construction (Agent.load_snapshot); this agent keeps its own.
     agent.system_prompt = merged.get("system_prompt") or build_system_prompt(merged.get("instructions"))

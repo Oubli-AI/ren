@@ -1,9 +1,8 @@
-"""Agent Panel construction via Strands experimental Agent Config.
+"""Agent Panel construction via strands_harness ``create_harness``.
 
-``config_to_agent`` only maps JSON keys ``name``, ``model``, ``prompt``, and
-string ``tools``. A bare string ``model`` selects Bedrock, so explicit
-provider instances, native managers/plugins and the managed async tool catalog
-are passed as constructor overrides. Config-file string tools are not loaded.
+The provider config file names the agent; its prompt and string tools are not
+used. Explicit provider instances, native managers/plugins and the managed
+async tool catalog are passed straight through to the harness.
 
 Composition configuration (read at construction):
 * options: context=auto|agentic|sliding, tool_execution=concurrent|sequential,
@@ -12,8 +11,10 @@ Composition configuration (read at construction):
   panel model; the summary is written back into this thread's session).
   ``agentic`` is the native context-manager tools. ``sliding`` trims with
   ``SlidingWindowConversationManager`` and still offloads oversized tool results.
-* PANEL_SKILLS_DIR(S) enables AgentSkills; PANEL_SKILL_TOOLS is a JSON object
-  mapping skill names to explicit tool-name arrays (including [] for no tools).
+* AgentSkills carries Ren's skill library, PANEL_SKILLS_DIR(S) and the agent's taught
+  skills; use_skill (core/use_skill.py) runs any of them as its own harness agent.
+  PANEL_SKILL_TOOLS is a JSON object mapping configured skill names to explicit
+  tool-name arrays (including [] for no tools) for run_skill.
 * PANEL_FORMATIONS_FILE is a JSON array of recursive specs. Each spec has name
   and type=agent|graph|swarm. Agents require system_prompt and tools (names).
   Graphs require nodes (node-id -> spec), edges ([[source,target],...]) and
@@ -54,7 +55,7 @@ from typing import Any, Literal
 
 from strands import ModelRetryStrategy
 from strands.agent.agent import Agent
-from strands.experimental import config_to_agent
+from strands_harness import create_harness
 from strands.session import SnapshotSessionManager
 from strands.hooks import HookProvider
 from strands.tools import ToolProvider
@@ -1027,6 +1028,7 @@ def create_panel_agent(
     from strands.tools.executors import ConcurrentToolExecutor, SequentialToolExecutor
     from strands.tools.mcp.mcp_agent_tool import MCPAgentTool
     from strands.vended_plugins.goal import GoalLoop, JudgeConfig
+    from strands.vended_plugins.skills import AgentSkills
 
     # Validate the browser target before any model/catalog construction.
     selected_browser = default_browser() if browser is None else browser
@@ -1163,14 +1165,11 @@ def create_panel_agent(
             plugins: list[Any] = []
         else:
             core = build_core_tools(tools_dir)
-            # Strands' own subagent tool as shipped (vended-tools/subagent.mdx quickstart).
-            from strands.vended_tools.subagent import subagent
             catalog.add_tools([
                 *core,
                 *research_tools,
                 create_tool_catalog(catalog, tools_dir),
                 ask_user,
-                subagent,
             ])
             from agent.api.core.teaching import create_learned_skill_tools
             def skill_tools() -> list[Any]:
@@ -1222,8 +1221,13 @@ def create_panel_agent(
             # userTurn note "<tool> was repaired and is active", once per live session (agent.state).
             plugins.append(revision_notice(user_id))
 
-        skills = None if is_document else skills_from_env()
-        if skills is not None:
+        # Every skill (library, configured folders, taught) through Strands' AgentSkills plugin; the configured
+        # folders alone also feed run_skill (PANEL_SKILL_TOOLS).
+        configured_skills = None if is_document else skills_from_env()
+        skills: AgentSkills | None = None
+        if not is_document:
+            from agent.api.core.teaching import agent_skills
+            skills = AgentSkills(skills=list(agent_skills(user_id, agent_scope)))
             plugins.append(skills)
         if goal:
             plugins.append(GoalLoop(goal=goal, judge=JudgeConfig(model=model_factory("goal-judge"))
@@ -1295,6 +1299,10 @@ def create_panel_agent(
             background = kwargs["background_tasks"]
             background = dict(background) if isinstance(background, dict) else {}
             background["wait_for_completion"] = True
+            # The SDK's own manage-tool name (the harness renames it ``manage_background_task``); the panel
+            # stream and tool repair know the SDK name.
+            if "manage_tool_name" not in background:
+                background["manage_tool_name"] = "strands_manage_background_task"
             never = list(dict.fromkeys([
                 *background.get("never", []),
                 "tool_catalog", "load_tool", "mcp_client", "ask_user", "todo_write",
@@ -1304,14 +1312,30 @@ def create_panel_agent(
             if "always" not in background:
                 background.setdefault("agentic", ["*"])
             kwargs["background_tasks"] = background
-        agent = config_to_agent(str(path), **kwargs)
+        # Built by strands_harness create_harness (harness/configure docs). The panel's own tools, prompt, session,
+        # memory and plugins pass straight through; of the harness built-ins it takes only ``subagent``, the
+        # harness's native delegate (harness/configure/subagents), which rebuilds each child through this same
+        # factory so the child keeps the plugins (skills), hooks, interventions and tools. The Document agent has none.
+        harness: dict[str, Any] = {"builtin_tools": {"*": False, "subagent": not is_document}, "builtin_plugins": [],
+                   "skills": False, "caching": False}
+        if skills is not None:
+            # use_skill (core/use_skill.py): the harness subagent's copy, rebuilt from these same create_harness
+            # arguments; it joins the consumer tools, so the subagent's children carry it too.
+            from agent.api.core.use_skill import with_use_skill
+            kwargs["tools"] = with_use_skill(create_harness, {
+                **harness, "model": kwargs["model"], "context_manager": kwargs["context_manager"],
+                "background_tasks": kwargs["background_tasks"], "interventions": kwargs["interventions"],
+                "plugins": kwargs["plugins"], "hooks": kwargs["hooks"], "tools": kwargs["tools"],
+                "memory": False, "session": False,
+            }, skills.get_available_skills())
+        agent = create_harness(name=json.loads(path.read_text())["name"], **harness, **kwargs)
         # SnapshotSessionManager restores the thread's saved prompt on construction (Agent.load_snapshot); the
         # Chat and Live agents share the thread, so each sets its own prompt through the SDK's system_prompt setter.
         agent.system_prompt = kwargs["system_prompt"]
         agent.add_hook(pause_gate, AfterInvocationEvent, order=200)
         catalog.bind(agent)
-        delegated = []
-        if skills is not None:
+        delegated: list[AgentTool] = []
+        if skills is not None and configured_skills is not None:
             assignments = json.loads(os.getenv("PANEL_SKILL_TOOLS", "{}"))
             if not isinstance(assignments, dict):
                 raise ValueError("PANEL_SKILL_TOOLS must be a skill-name to tool-name-array object")
@@ -1337,7 +1361,7 @@ def create_panel_agent(
             name.replace("-", "_") for name in agent.tool_registry.registry
         }:
             raise ValueError("Delegated tool names conflict with registered tools")
-        agent.tool_registry.process_tools(delegated)
+        _ = agent.tool_registry.process_tools(delegated)
         return agent
     except BaseException:
         try:

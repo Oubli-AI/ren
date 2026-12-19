@@ -139,6 +139,11 @@ def build_live_tools(
     learned = create_learned_skill_tools(
         user_id, agent_scope, child_model, additional_tools=skill_tools(), tool_supplier=skill_tools,
     )
+    # use_skill (core/use_skill.py): each skill as its own harness agent with the host tools.
+    from agent.api.core.teaching import agent_skills
+    from agent.api.core.use_skill import for_tools
+    use_skill = for_tools(child_model, skill_tools(), agent_skills(user_id, agent_scope))
+    learned = [*learned, *([use_skill] if use_skill is not None else [])]
     # BidiAgent takes no plugins: the native manager's search_memory/add_memory over the same stores
     # as Chat are registered directly (no injection, no extraction on Live).
     from agent.api.core.a2a_tools import a2a_tools

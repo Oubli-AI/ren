@@ -93,14 +93,14 @@ def offline(monkeypatch, tmp_path):
         return value
 
     monkeypatch.setattr(composition, "_OwnedPanelCatalog", catalog)
-    native_config = composition.config_to_agent
+    native_config = composition.create_harness
 
-    def config(path, **kwargs):
-        value = native_config(path, **kwargs)
+    def config(**kwargs):
+        value = native_config(**kwargs)
         constructed.append((value, kwargs))
         return value
 
-    monkeypatch.setattr(composition, "config_to_agent", config)
+    monkeypatch.setattr(composition, "create_harness", config)
 
     def build(**kwargs):
         return composition.create_panel_agent(provider="mistral", model_id="offline",
@@ -117,7 +117,7 @@ def test_real_constructor_defaults_stream_and_complete_cleanup(offline):
     agent = build()
     kwargs = constructed[-1][1]
     assert isinstance(agent, Agent)
-    assert kwargs["tools"] == catalogs
+    assert kwargs["tools"][:-1] == catalogs and kwargs["tools"][-1].tool_name == "use_skill"
     assert isinstance(kwargs["session_manager"], SnapshotSessionManager)
     assert kwargs["storage"] is storage
     assert agent.memory_manager is not None
@@ -390,7 +390,7 @@ def test_bind_failure_and_postconstruction_failure_cleanup(offline, monkeypatch)
 
 def test_constructor_failure_also_releases_catalog_children(offline, monkeypatch):
     build, _, catalogs, _, _ = offline
-    monkeypatch.setattr(composition, "config_to_agent", Mock(side_effect=ValueError("constructor failure")))
+    monkeypatch.setattr(composition, "create_harness", Mock(side_effect=ValueError("constructor failure")))
     cleanups = []
     native_cleanup = Agent.cleanup
 
@@ -817,3 +817,57 @@ def test_lifespan_mcp_clients_attach_directly_to_agent_across_sessions(offline, 
     finally:
         shared._background_thread = None
         provider_clients.evict_mcp_clients(lambda key: key == ("test-shared",))
+
+
+def test_the_harness_subagent_builds_a_child_with_the_panels_tools_and_plugins(offline):
+    """The main agent is a harness agent: its ``subagent`` is the harness's own, and the child it builds is a
+    harness agent carrying the panel's catalog tools (use_skill included), MCP clients and plugins."""
+    from strands.multiagent import AgentSpec
+
+    build, _, catalogs, _, _ = offline
+    agent = build()
+    tool = agent.tool_registry.registry["subagent"]
+    child = tool._builder(AgentSpec(instructions="Child task"))
+    try:
+        names = set(child.tool_registry.registry)
+        assert {"use_skill", "ask_user", "subagent"} <= names
+        assert child.system_prompt.endswith("Child task")
+        assert asyncio.run(child.invoke_async("hello")).stop_reason == "end_turn"
+        assert {type(plugin) for plugin in agent._plugin_registry._plugins.values()} >= {
+            type(plugin) for plugin in child._plugin_registry._plugins.values()}
+    finally:
+        child.cleanup()
+    # The parent keeps its catalog after the child is cleaned up.
+    assert not catalogs[0]._closed
+
+
+def test_use_skill_is_an_agent_tool_with_one_preset_per_skill(offline):
+    """``use_skill`` is Strands' vended subagent tool; each child is a harness agent following the skill, with the
+    panel's tools, every skill, its own subagent and use_skill."""
+    from strands.multiagent import AgentSpec
+
+    build, *_ = offline
+    agent = build()
+    assert "skills" in agent.tool_registry.registry
+    use_skill = agent.tool_registry.registry["use_skill"]
+    presets = use_skill.tool_spec["inputSchema"]["json"]["properties"]["agent_type"]
+    names = [option.get("const", option.get("enum", [None])[0]) for option in presets.get("oneOf", [])] \
+        or presets.get("enum", [])
+    assert "research" in names
+    child = use_skill._builder(AgentSpec(agent_type="research"))
+    try:
+        assert {"use_skill", "subagent", "skills", "read", "shell"} <= set(child.tool_registry.registry)
+        from strands.vended_plugins.skills import Skill
+        from agent.api.core.use_skill import LIBRARY_DIRS
+        research = Skill.from_file(LIBRARY_DIRS[0] / "research")
+        # SKILL.md is the system prompt (the skills plugin adds the skill list with each location).
+        assert child.system_prompt.startswith(research.instructions)
+        assert asyncio.run(child.invoke_async("hello")).stop_reason == "end_turn"
+    finally:
+        child.cleanup()
+    # The harness subagent's child carries use_skill too.
+    sub = agent.tool_registry.registry["subagent"]._builder(AgentSpec())
+    try:
+        assert "use_skill" in sub.tool_registry.registry
+    finally:
+        sub.cleanup()

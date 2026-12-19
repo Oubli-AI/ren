@@ -101,6 +101,9 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
     from agent.api.core.panel_tools import installed_http_request
     from agent.api.core.threads import ThreadProjection
     from agent.api.core.tool_observation import trace_attributes
+    from agent.api.core.teaching import agent_skills
+    from agent.api.core.use_skill import with_use_skill
+    from strands.vended_plugins.skills import AgentSkills
 
     options = dict(options or {})
     context = options.get("context", "auto")
@@ -118,10 +121,11 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
         consumer_plugins.append(GoalLoop(goal=goal, judge=JudgeConfig(model=side_model_factory("goal-judge")),
                                          preserve_context=True))
     instructions = build_agent_prompt(workspace).strip() + MEMORY_PROTOCOL
-    agent = create_harness(
+    skills = agent_skills(user_id, "build")
+    # What the harness subagent and use_skill (core/use_skill.py) rebuild a child from.
+    harness: dict[str, Any] = dict(
         model=model,
         caching=False,
-        instructions=instructions,
         tools=[
             _installed_tool(load_tool, "load_tool"),
             installed_http_request(),
@@ -132,7 +136,6 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
             *mcp_app_clients(),
         ],
         plugins=consumer_plugins,
-        mcp_servers=None,
         builtin_tools={
             "*": False,
             "shell": True,
@@ -145,9 +148,16 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
         builtin_plugins=[],
         background_tasks=_background(options),
         session=False,
-        skills=False,
-        memory=brain_memory(user_id, "build"),
+        skills=AgentSkills(skills=[*skills]),
         interventions=agent_kwargs.pop("interventions", None),
+        context_manager=context_kwargs.pop("context_manager"),
+    )
+    harness["tools"] = with_use_skill(create_harness, harness, skills)
+    agent = create_harness(
+        **harness,
+        instructions=instructions,
+        mcp_servers=None,
+        memory=brain_memory(user_id, "build"),
         name="Ren Build Agent",
         description="Ren's Build Agent: builds software in the session's private workspace",
         storage=storage,

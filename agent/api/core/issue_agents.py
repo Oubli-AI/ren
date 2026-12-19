@@ -21,7 +21,6 @@ from typing import Any
 from a2a.types import Message, MessageSendParams, Part, Task, TaskArtifactUpdateEvent, TaskIdParams, TaskStatusUpdateEvent, TextPart
 from fastapi import HTTPException
 from strands import Agent, BackgroundTasksConfig, tool
-from strands.experimental import config_to_agent
 from strands.multiagent.a2a import A2AServer
 from strands.session import SnapshotSessionManager
 from strands.vended_plugins.goal import GoalLoop, JudgeConfig
@@ -371,10 +370,15 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
         *(agent_kwargs.pop("hooks", None) or []),
     ]
     instructions = issue_agent_prompt(issue) + ISSUE_CHAT_ADDENDUM + MEMORY_PROTOCOL
-    agent = create_harness(
+    from strands.vended_plugins.skills import AgentSkills
+
+    from agent.api.core.teaching import agent_skills
+    from agent.api.core.use_skill import with_use_skill
+    skills = agent_skills(owner_id, agent_scope)
+    # What use_skill (core/use_skill.py) rebuilds a child from: these same create_harness arguments.
+    harness: dict[str, Any] = dict(
         model=model,
         caching=False,
-        instructions=instructions,
         tools=[
             *assigned,
             installed_http_request(),
@@ -389,15 +393,21 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
             *a2a_tools(),
         ],
         plugins=consumer_plugins,
-        mcp_servers=None,
-        builtin_tools=[],
+        builtin_tools={"*": False},
         builtin_plugins=[],
         background_tasks=_issue_chat_background(options),
         context_manager={"auto": "auto", "agentic": "agentic", "sliding": False}[context],
         session=False,
-        skills=False,
-        memory=brain_memory(user_id, agent_scope, [get_teaching_service().get_memory_store(owner_id, agent_scope)]),
+        skills=AgentSkills(skills=[*skills]),
+        hooks=issue_hooks,
         interventions=agent_kwargs.pop("interventions", None),
+    )
+    harness["tools"] = with_use_skill(create_harness, harness, skills)
+    agent = create_harness(
+        **harness,
+        instructions=instructions,
+        mcp_servers=None,
+        memory=brain_memory(user_id, agent_scope, [get_teaching_service().get_memory_store(owner_id, agent_scope)]),
         name="Issue Ren",
         description="Ren for one canonical issue, in the issue's Ren tab",
         storage=storage,
@@ -406,7 +416,6 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
         trace_attributes=trace_attributes(session_id=session_id, user_id=user_id),
         load_tools_from_directory=False,
         sort_tools=True,
-        hooks=issue_hooks,
         **agent_kwargs,
     )
     # SnapshotSessionManager restores the thread's saved prompt on construction (Agent.load_snapshot); this agent keeps its own.
@@ -535,8 +544,10 @@ class IssueAgentRuntime:
                 learned = create_learned_skill_tools(service.identity.user_id, agent_scope,
                     lambda _: self.model_factory(agent_record["provider"], agent_record["model_id"], hosted_tools=False),
                     additional_tools=assigned)
-                # Strands' own subagent tool as shipped (vended-tools/subagent.mdx quickstart).
-                from strands.vended_tools.subagent import subagent
+                from strands_harness import create_harness
+                from strands.vended_plugins.skills import AgentSkills
+                from agent.api.core.teaching import agent_skills
+                from agent.api.core.use_skill import with_use_skill
                 from strands_harness.tools.programmatic_tool_caller import make_programmatic_tool_caller
 
                 from agent.api.core.a2a_tools import a2a_tools
@@ -552,15 +563,24 @@ class IssueAgentRuntime:
                     provider=agent_record["provider"], model_id=agent_record["model_id"])]
                 base_issue_tools = [*assigned, *intake, *web_tools(), *learned, make_programmatic_tool_caller()]
 
-                agent = config_to_agent({"name": "Task Ren", "model": agent_record["model_id"], "prompt": prompt + MEMORY_PROTOCOL, "tools": []},
+                skills = agent_skills(service.identity.user_id, agent_scope)
+                # Built by the harness: its own subagent, and use_skill (core/use_skill.py) rebuilt from these arguments.
+                harness: dict[str, Any] = dict(
                     model=model,
-                    tools=[*base_issue_tools, *hosted_web_clients(), subagent, *deep_research_tools(user_id=service.identity.user_id), *connection_clients(service.identity.user_id), *mcp_app_clients(), *a2a_tools()],
+                    tools=[*base_issue_tools, *hosted_web_clients(), *deep_research_tools(user_id=service.identity.user_id), *connection_clients(service.identity.user_id), *mcp_app_clients(), *a2a_tools()],
+                    plugins=plugins, hooks=[activity], skills=AgentSkills(skills=[*skills]),
+                    builtin_tools={"*": False, "subagent": True}, builtin_plugins=[], caching=False,
+                    context_manager=False, session=False,
+                    # The SDK's own manage-tool name (the harness renames it).
+                    background_tasks={"agentic": ["*"], "manage_tool_name": "strands_manage_background_task"},
+                )
+                harness["tools"] = with_use_skill(create_harness, harness, skills)
+                agent = create_harness(**harness, name="Task Ren", system_prompt=prompt + MEMORY_PROTOCOL,
                     description="Private canonical issue assistant",
                     memory_manager={"stores": [*agent_memory(service.identity.user_id, agent_scope),
                                                get_teaching_service().get_memory_store(service.identity.user_id, agent_scope)]},
-                    background_tasks=True,
                     agent_id=agent_record["id"], session_manager=session, callback_handler=None,
-                    checkpointing=False, load_tools_from_directory=False, sort_tools=True, plugins=plugins, hooks=[activity])
+                    checkpointing=False, load_tools_from_directory=False, sort_tools=True)
                 agents.append(agent)
 
                 def factory(context_id: str) -> Agent:
