@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 import pytest
 
+from agent.api.core import harness_agents
 from agent.api.core.harness_agents import HarnessA2AHost, SignInRequired, create_harness_tools, harness_table, owner_uuid
 
 OWNER = str(uuid.uuid4())
@@ -113,7 +114,9 @@ async def test_create_harness_stores_the_portable_config_and_upserts_by_name(tab
     assert first["a2a_url"].endswith(f"/a2a/agents/{first['id']}")
     second = await create(config={**echo_config, "description": "Echoes tasks loudly."})
     assert second["id"] == first["id"] and len(postgrest.rows) == 1
-    assert [item["description"] for item in await listing()] == ["Echoes tasks loudly."]
+    listed = await listing()
+    assert listed[0]["id"] == harness_agents.RESEARCH_SPECIALIST_ID
+    assert [item["description"] for item in listed[1:]] == ["Echoes tasks loudly."]
     with pytest.raises(ModuleNotFoundError):  # the harness's own loader error reaches the model unchanged
         await create(config={**echo_config, "tools": [{"module": "./research/no_such_tool.py", "export": "x"}]})
     assert len(postgrest.rows) == 1, "a definition the harness cannot construct is never saved"
@@ -268,3 +271,33 @@ def test_panel_session_talks_to_a_stored_specialist_directly(table, echo_config,
             missing = await client.post("/chat", json={**body, "session_id": "other", "agent": {"kind": "specialist", "id": str(uuid.uuid4())}})
             assert missing.status_code == 404
     asyncio.run(scenario())
+
+
+def test_builtin_research_specialist_is_read_only_and_requires_citations() -> None:
+    from strands.models import Model
+
+    class StubModel(Model):
+        def get_config(self):
+            return {"model_id": "stub", "stateful": False}
+
+        def update_config(self, **kwargs):
+            pass
+
+        async def structured_output(self, *args, **kwargs):
+            raise NotImplementedError
+            yield
+
+        async def stream(self, *args, **kwargs):
+            raise NotImplementedError
+            yield
+
+    agent = harness_agents.build_research_specialist("u1", model=StubModel(), connect_mcp=False)
+    try:
+        tools = set(agent.tool_registry.registry)
+        assert {"read", "shell", "web_fetch", "subagent"} <= tools
+        assert "write" not in tools
+        assert "edit" not in tools
+        assert "file:line" in (agent.system_prompt or "")
+        assert "official documentation" in (agent.system_prompt or "").lower()
+    finally:
+        agent.cleanup()

@@ -19,7 +19,7 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Final
 from urllib.parse import urlsplit
 
 from strands.types.tools import AgentTool
@@ -27,6 +27,7 @@ from strands.types.tools import AgentTool
 logger = logging.getLogger(__name__)
 
 A2A_TOOL_NAMES = ("a2a_discover_agent", "a2a_list_discovered_agents", "a2a_send_message")
+RESEARCH_SPECIALIST_ID: Final[str] = "00000000-0000-4000-8000-000000007273"
 
 
 def a2a_enabled() -> bool:
@@ -47,10 +48,11 @@ def _valid(url: str) -> bool:
 
 
 def a2a_agent_urls(extra: Sequence[str] | None = None) -> list[str]:
-    """Ron's A2A endpoints: the panel server (when enabled) plus ``RON_A2A_AGENTS`` and ``extra``."""
+    """Ron's A2A endpoints: the panel server, built-in SDK & Codebase Research Specialist, plus ``RON_A2A_AGENTS`` and ``extra``."""
     if not a2a_enabled():
         return []
-    urls: list[str] = [panel_a2a_url()]
+    base = panel_a2a_url()
+    urls: list[str] = [base, f"{base}/agents/{RESEARCH_SPECIALIST_ID}"]
     configured = os.getenv("RON_A2A_AGENTS", "")
     for raw in [*configured.split(","), *(extra or [])]:
         url = raw.strip().rstrip("/")
