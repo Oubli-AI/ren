@@ -582,7 +582,7 @@ def _assignments(refs: list[Reference], resolved: dict[str, Any]) -> tuple[list[
         if ref.kind == "tool":
             tools.append(value["name"])
         elif ref.kind == "mcp":
-            tools.append("mcp_client")
+            tools.append("mcp_router")
         elif ref.kind == "skill":
             skills.append(value["name"])
         elif ref.kind == "agent" and value["kind"] == "project":
@@ -597,18 +597,16 @@ def _required_capabilities(resolved: dict[str, Any]) -> list[str]:
         if kind == "tool":
             lines.append(f"- You MUST use the `{value['name']}` tool where a step assigns it and verify its result before advancing.")
         elif kind == "mcp":
-            config = value["config"]
             lines.append(
                 f"- You MUST connect the `{value['name']}` MCP server before the steps that use it with "
-                f"mcp_client(action=\"connect\", connection_id=\"{value['name']}\", transport=\"stdio\", "
-                f"command={json.dumps(config['command'])}, args={json.dumps(config['args'])}, env={json.dumps(config['env'])}), "
-                f"list its tools with mcp_client(action=\"list_tools\", connection_id=\"{value['name']}\") and call them with "
-                f"mcp_client(action=\"call_tool\", connection_id=\"{value['name']}\", tool_name=..., tool_args=...).")
+                f"mcp_router(command=\"connect\", server_name=\"{value['name']}\", connection_id=\"{value['name']}\"), "
+                f"list its tools with mcp_router(command=\"list_tools\", connection_id=\"{value['name']}\") and call them with "
+                f"mcp_router(command=\"call_tool\", connection_id=\"{value['name']}\", tool_name=..., arguments=...).")
         elif kind == "skill":
             lines.append(f"- You MUST run the skill `{value['name']}` with use_assigned_skill(name=\"{value['name']}\", request=...) where a step assigns it.")
         elif kind == "agent" and value["kind"] in {"ron", "specialist"}:
-            lines.append(f"- You MUST delegate the steps that name `{value['name']}` with a2a_send_message(message_text=..., "
-                         f"target_agent_url=\"{value['url']}\") and verify its reply before advancing.")
+            lines.append(f"- You MUST delegate the steps that name `{value['name']}` with a2a_client(operation=\"send_message\", "
+                         f"endpoint=\"{value['url']}\", message=...) and verify its reply before advancing.")
         elif kind == "agent":
             lines.append(f"- The steps that name the project agent `{value['name']}` use that project's tools "
                          f"({', '.join(value['tools'])}). They act with the user's own project access and exist only when this "

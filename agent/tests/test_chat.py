@@ -301,20 +301,6 @@ def test_xai_build_model_rejects_unsupported_effort(monkeypatch):
     assert model.config["reasoning_effort"] == "xhigh"
 
 
-def test_agent_config_files_match_sdk_schema():
-    validator = Draft7Validator(AGENT_CONFIG_SCHEMA)
-    names = {f"{provider}.json" for provider in panel_agent.PROVIDERS}
-    files = {path.name for path in CONFIG_DIR.glob("*.json")}
-    assert files == names
-    for name in names:
-        payload = json.loads((CONFIG_DIR / name).read_text())
-        validator.validate(payload)
-        assert "model" not in payload
-        # Constructor overrides own the actual async catalog. Config files
-        # contain only the experimental loader's supported JSON structure.
-        assert all(isinstance(value, str) for value in payload.get("tools", []))
-
-
 def test_infer_provider_distinguishes_catalogue_from_native():
     assert panel_agent.infer_provider("grok-4.3") == "xai"
     assert panel_agent.infer_provider("gemini-2.5-flash") == "gemini"

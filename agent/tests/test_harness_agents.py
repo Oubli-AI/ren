@@ -102,11 +102,11 @@ def test_guests_must_sign_in_and_the_service_key_is_required(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_create_harness_stores_the_portable_config_and_upserts_by_name(table, postgrest, echo_config):
-    create, listing = create_harness_tools(OWNER, table=table, host=HarnessA2AHost(table))
+    create, listing, _call_specialist = create_harness_tools(OWNER, table=table, host=HarnessA2AHost(table))
     config = {**echo_config, "tools": [{"module": "./research/exa.py", "export": "exa_search"}],
               "mcpServers": {"user_browser": {"command": "electron-playwright-mcp"}}}
     first = await create(config=config)
-    assert {"exa_search", "a2a_send_message"} <= set(first["registered_tools"])
+    assert {"exa_search", "a2a_client"} <= set(first["registered_tools"])
     stored = postgrest.rows[first["id"]]["config"]
     assert stored["tools"] == [{"kind": "tool", "module": "./research/exa.py", "export": "exa_search"}]
     assert stored["mcpServers"] == {"user_browser": {"command": "electron-playwright-mcp"}}
@@ -188,17 +188,20 @@ def test_stored_specialist_answers_over_native_a2a(table, echo_config, monkeypat
         card = httpx.get(f"{created['a2a_url']}/.well-known/agent-card.json", timeout=10).json()
         assert card["name"] == "Echo" and card["url"].rstrip("/") == created["a2a_url"]
         assert httpx.get(f"http://127.0.0.1:{port}/a2a/agents/{uuid.uuid4()}/.well-known/agent-card.json").status_code == 404
-        send = next(tool for tool in a2a_tools() if tool.tool_name == "a2a_send_message")
+        send = next(tool for tool in a2a_tools(extra_agents=[created["a2a_url"]]) if tool.tool_name == "a2a_client")
 
         async def call() -> Any:
             result = None
-            async for event in send.stream({"toolUseId": "t", "name": "a2a_send_message",
-                                            "input": {"message_text": "save three videos", "target_agent_url": created["a2a_url"]}}, {}):
+            async for event in send.stream({"toolUseId": "t", "name": "a2a_client",
+                                            "input": {"operation": "send_message", "endpoint": created["a2a_url"], "message": "save three videos"}}, {}):
                 result = event
             return result["tool_result"] if isinstance(result, dict) and "tool_result" in result else result
 
         reply = asyncio.run(call())
         assert reply["status"] == "success" and "specialist saw: save three videos" in json.dumps(reply["content"])
+        call_spec = create_harness_tools(OWNER, table=table, host=host)[2]
+        direct = asyncio.run(call_spec(agent_id=created["id"], message="direct specialist ping"))
+        assert "specialist saw: direct specialist ping" in json.dumps(direct["message"])
     finally:
         server.should_exit = True
         thread.join(timeout=10)

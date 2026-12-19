@@ -304,8 +304,7 @@ def build_squad_agent(
     (Path.cwd() / "tools").mkdir(exist_ok=True)
     named: list[AgentTool] = [*([places_search] if app_config.APIFY_TOKEN else []), installed_http_request()]
     clients: list[MCPClient] = [
-        *hosted_web_clients(), *connection_clients(user_id), *mcp_app_clients(), *local_computer_clients(),
-        *MCPClient.load_servers(research_mcp_servers(), continue_on_error=True, prefix_with_server_name=True)]
+        *hosted_web_clients(), *connection_clients(user_id), *mcp_app_clients(), *local_computer_clients()]
     if outcome in REPORT_OUTCOMES:
         named.append(render_workflow)
     if outcome in BUILD_OUTCOMES:

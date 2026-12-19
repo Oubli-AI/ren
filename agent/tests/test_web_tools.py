@@ -1,4 +1,4 @@
-"""``core/web_tools.py``: Exa and Bright Data as strands_tools vends them, and Apify and Firecrawl, each where its key is set."""
+"""``core/web_tools.py``: native Exa ``web_search`` + hosted Exa/Bright Data/Apify/Firecrawl MCP clients."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from agent.api.core.live_tools import live_host_tools
 from agent.api.core.panel_agent import PROJECT_TOOLS_DIR
 from agent.api.core.panel_tools import DOCUMENT_TOOL_NAMES, build_core_tools
 
-VENDED = (*web.EXA_TOOL_NAMES, *web.BRIGHT_DATA_TOOL_NAMES)
+VENDED = (*web.EXA_TOOL_NAMES,)
 
 
 @pytest.fixture
@@ -31,12 +31,17 @@ def test_no_keys_no_web_tools(keys: pytest.MonkeyPatch) -> None:
 
 
 def test_each_provider_joins_with_its_key(keys: pytest.MonkeyPatch) -> None:
-    keys.setattr(app_config, "EXA_API_KEY", "set")
-    assert tuple(t.tool_name for t in web.web_tools()) == web.EXA_TOOL_NAMES
-    keys.setattr(app_config, "BRIGHTDATA_API_KEY", "set")
-    assert tuple(t.tool_name for t in web.web_tools()) == VENDED
-    keys.setattr(app_config, "APIFY_TOKEN", "set")
-    assert tuple(t.tool_name for t in web.web_tools()) == (*VENDED, "places_search")
+    web.close_pooled_web_clients()
+    try:
+        keys.setattr(app_config, "EXA_API_KEY", "set")
+        assert tuple(t.tool_name for t in web.web_tools()) == web.EXA_TOOL_NAMES
+        keys.setattr(app_config, "BRIGHTDATA_API_KEY", "set")
+        prefixes = [client._prefix for client in web.hosted_web_clients(brave=False)]
+        assert prefixes == [web.EXA_PREFIX, web.BRIGHT_DATA_PREFIX]
+        keys.setattr(app_config, "APIFY_TOKEN", "set")
+        assert tuple(t.tool_name for t in web.web_tools()) == (*web.EXA_TOOL_NAMES, "places_search")
+    finally:
+        web.close_pooled_web_clients()
 
 
 def test_every_agent_tool_set_carries_them(keys: pytest.MonkeyPatch) -> None:
@@ -56,7 +61,8 @@ def test_http_request_is_strands_vended_tool() -> None:
 
 
 def test_web_tool_names() -> None:
-    assert web.is_web_tool("exa_search") and web.is_web_tool("places_search") and web.is_web_tool("apify_call-actor")
+    assert web.is_web_tool("web_search") and web.is_web_tool("exa_search") and web.is_web_tool("brightdata_scrape")
+    assert web.is_web_tool("places_search") and web.is_web_tool("apify_call-actor")
     assert web.is_web_tool("firecrawl_scrape") and not web.is_web_tool("brave_answers")
     assert not web.is_web_tool("tavily_search") and not web.is_web_tool("olostep_answers")
 

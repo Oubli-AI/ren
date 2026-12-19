@@ -25,40 +25,27 @@ fixed when the socket starts, and it holds only tools the bidi loop can run:
 
 from __future__ import annotations
 
-import importlib
-import json
-import os
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from strands import Agent
 from strands.bidi import BidiAgent
-from strands.tools.loader import load_tools_from_module
+from strands.multiagent import AgentSpec
 from strands.types.content import Messages
 from strands.tools.mcp import MCPClient
 from strands.types.tools import AgentTool
-from strands.vended_tools import make_mcp_router
+from strands.vended_tools import make_graph, make_mcp_router, make_swarm
 
 from agent.api.core import config
-from agent.api.core.clock import BidiPacificClockHook, with_pacific_clock
-from agent.api.core.panel_agent import (
-    PROJECT_TOOLS_DIR,
-    _assigned_tools,
-    _default_formations,
-    _formation_spec,
-    build_model,
-)
+from agent.api.core.clock import BidiPacificClockHook, ensure_pacific_clock, with_pacific_clock
+from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory
+from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, build_model
 from agent.api.core.panel_browser import browser_client_factory, is_browser_tool, server_name
-from agent.api.core.panel_tools import (
-    ChildSpec,
-    create_formation_tool,
-    create_skill_tool,
-    skills_from_env,
-)
 
-#: Native Strands vended + installed host tools the text agent also registers (``mcp_client`` excluded).
-LIVE_HOST_TOOLS = ("read", "write", "edit", "shell", "environment", "http_request")
+#: Native Strands vended host tools the text agent also registers.
+LIVE_HOST_TOOLS = ("read", "write", "edit", "shell", "http_request")
 
 def live_system_prompt(browser: str) -> str:
     """The text agent's full prompt for ``browser`` plus the Live deltas (``chat.live_system_prompt``).
@@ -92,17 +79,8 @@ def live_host_tools(tools_dir: Path) -> list[AgentTool]:
         "shell": shell,
         "http_request": installed_http_request(),
     }
-    tools: list[AgentTool] = []
-    for name in LIVE_HOST_TOOLS:
-        if name in vended_host:
-            tools.append(vended_host[name])
-            continue
-        module = importlib.import_module(f"strands_tools.{name}")
-        loaded = [value for value in load_tools_from_module(module, name) if value.tool_name == name]
-        if not loaded:
-            raise RuntimeError(f"strands_tools.{name} did not export a tool named {name!r}")
-        tools.append(loaded[0])
-    # Brave (while RON_BRAVE_TOOLS turns it on), Exa and Bright Data, as the text agent carries them.
+    tools: list[AgentTool] = [vended_host[name] for name in LIVE_HOST_TOOLS]
+    # Native Exa web_search and Apify places_search, as the text agent carries them.
     from agent.api.core.web_tools import web_tools
 
     tools.extend(web_tools())
@@ -155,6 +133,19 @@ def build_live_tools(
     from agent.api.core.mcp_apps import mcp_app_clients
     from agent.api.core.ren_mcp import local_computer_servers
 
+    def _live_member(spec: AgentSpec) -> Agent:
+        return Agent(
+            name=spec.name,
+            model=child_model(spec.name),
+            system_prompt=(spec.instructions or "") + MEMORY_PROTOCOL,
+            tools=list(spec.tools or []),
+            plugins=ensure_pacific_clock(),
+            memory_manager={"stores": agent_memory(user_id, agent_scope)},
+            callback_handler=None,
+            load_tools_from_directory=False,
+            sort_tools=True,
+        )
+
     tools = [
         *host,
         *learned,
@@ -164,6 +155,8 @@ def build_live_tools(
         *music_generation_tools(user_id),
         *VibeTools(user_id).tools,
         *deep_research_tools(user_id=user_id),
+        make_graph(builder=_live_member),
+        make_swarm(builder=_live_member),
     ]
     from agent.api.core.web_tools import brave_servers, hosted_web_clients
 
@@ -262,11 +255,6 @@ def create_live_agent(
         raise
     agent.live_id = live_id  # type: ignore[attr-defined]
     created["agent"] = agent
-    try:
-        _register_delegated_tools(agent)
-    except BaseException:
-        agent.tool_registry.cleanup()
-        raise
     if music is not None:
         LIVE_MUSIC_SESSIONS[live_id] = music
     return agent, server_name(browser)
@@ -308,34 +296,3 @@ music_playlist_delete group them into playlists or albums (kind "album") that th
 order or shuffled; a song must be saved before it can join one. Before the first music_set_weighted_prompts call, activate the
 lyria-realtime-prompting skill with the skills tool and follow it. The audio plays in the user's Vibe
 music deck, not to you; say in one sentence what you changed."""
-
-
-def _register_delegated_tools(agent: BidiAgent) -> None:
-    """Formations and the optional skill tool, registered before the connection declares tools."""
-    formations_file = os.getenv("PANEL_FORMATIONS_FILE")
-    raw_formations = json.loads(Path(formations_file).expanduser().read_text()) if formations_file else None
-    if raw_formations is not None and not isinstance(raw_formations, list):
-        raise ValueError("PANEL_FORMATIONS_FILE must contain an array of formation specs")
-    formations = (
-        [_formation_spec(raw, agent) for raw in raw_formations]
-        if raw_formations is not None else _default_formations()
-    )
-    delegated = []
-    skills = skills_from_env()
-    if skills is not None:
-        assignments = json.loads(os.getenv("PANEL_SKILL_TOOLS", "{}"))
-        if not isinstance(assignments, dict):
-            raise ValueError("PANEL_SKILL_TOOLS must be a skill-name to tool-name-array object")
-        delegated.append(create_skill_tool(
-            skills=skills, model_factory=child_model,
-            tool_assignments={name: _assigned_tools(agent, names) for name, names in assignments.items()},
-        ))
-    for spec in formations:
-        if isinstance(spec, ChildSpec):
-            raise ValueError("Top-level formations must be graph or swarm specs")
-        delegated.append(create_formation_tool(
-            spec, model_factory=child_model,
-            description=f"Run the configured {spec.name} formation with explicitly assigned child tools.",
-        ))
-    if delegated:
-        agent.tool_registry.process_tools(delegated)

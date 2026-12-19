@@ -39,15 +39,6 @@ VIBE_PROMPT = (
 )
 
 
-def _installed_tool(module: Any, name: str) -> Any:
-    from strands.tools.loader import load_tools_from_module
-
-    loaded = [value for value in load_tools_from_module(module, name) if value.tool_name == name]
-    if not loaded:
-        raise RuntimeError(f"strands_tools.{name} did not export a tool named {name!r}")
-    return loaded[0]
-
-
 def build_side_model(provider: str, model_id: str, effort: str | None) -> Any:
     """The chosen model, for the goal judge and the summarizer."""
     return build_model(provider, model_id, effort, hosted_tools=False)
@@ -84,7 +75,7 @@ def _background(options: dict[str, Any]) -> Any:
     return {
         "agentic": ["*"],
         "wait_for_completion": True,
-        "never": ["load_tool", "todo_write", *sorted(DEEP_RESEARCH_TOOL_NAMES)],
+        "never": ["todo_write", *sorted(DEEP_RESEARCH_TOOL_NAMES)],
     }
 
 
@@ -105,7 +96,6 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
     from strands.vended_plugins.goal import GoalLoop, JudgeConfig
     from strands.vended_plugins.todos import Todos
     from strands_harness import build_system_prompt, create_harness
-    from strands_tools import load_tool
 
     from agent.api.core.web_tools import hosted_web_clients, web_tools
     from agent.api.endpoints.library import library_tools
@@ -146,7 +136,6 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
         model=model,
         caching=False,
         tools=[
-            _installed_tool(load_tool, "load_tool"),
             installed_http_request(),
             *web_tools(),
             *hosted_web_clients(),

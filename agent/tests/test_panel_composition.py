@@ -22,7 +22,7 @@ from strands.vended_plugins.goal import GoalLoop
 
 from agent.api.core import panel_agent as composition
 from agent.api.core.panel_runtime import PanelRuntimeManager
-from agent.api.core.panel_tools import ChildSpec, accept_browser_elicitation, create_child_agent
+from agent.api.core.panel_tools import accept_browser_elicitation
 
 
 class OfflineModel(Model):
@@ -85,14 +85,14 @@ def offline(monkeypatch, tmp_path):
         return value
 
     monkeypatch.setattr(composition, "build_model", model)
-    native_catalog = composition._OwnedPanelCatalog
+    native_catalog = composition.PanelToolCatalog
 
     def catalog(**kwargs):
         value = native_catalog(**kwargs)
         catalogs.append(value)
         return value
 
-    monkeypatch.setattr(composition, "_OwnedPanelCatalog", catalog)
+    monkeypatch.setattr(composition, "PanelToolCatalog", catalog)
     native_config = composition.create_harness
 
     def config(**kwargs):
@@ -142,8 +142,8 @@ def test_real_constructor_defaults_stream_and_complete_cleanup(offline):
     assert set(CORE_TOOL_NAMES) <= names
     assert not any(name.startswith("brave_") for name in names)
     assert "think" not in names
-    assert {"ask_user", "load_tool", "subagent", "research_review", "reasoning_swarm",
-            "nested_research_review", "retrieve_offloaded_content"} <= names
+    assert {"ask_user", "subagent", "graph", "swarm",
+            "retrieve_offloaded_content"} <= names
     assert "review" not in names and "discover_tools" not in names
     # The summarizer is one long-lived Agent on the panel model. think/formations still build per call.
     assert len(models) == 1
@@ -227,30 +227,25 @@ def test_sync_extra_tool_is_adapted(offline, monkeypatch):
     assert len(results) == 1 and results[0]["status"] == "success" and results[0]["content"] == [{"text": "adapted"}]
 
 
-@pytest.mark.parametrize("formation", ["research_review", "reasoning_swarm", "nested_research_review"])
-def test_default_native_formations_execute_and_release_children(offline, monkeypatch, formation):
+def test_default_native_formations_execute(offline):
     build, models, _, _, _ = offline
     agent = build()
-    cleanups = []
-    from agent.api.core import panel_tools
-    original = panel_tools.create_child_agent
-
-    async def create(*args, **kwargs):
-        child = await original(*args, **kwargs)
-        assert set(child.tool_registry.registry) == {"search_memory", "memory", "journal", "strands_manage_background_task"}
-        cleanup = Mock(wraps=child.cleanup)
-        child.cleanup = cleanup
-        cleanups.append(cleanup)
-        return child
-
-    monkeypatch.setattr(panel_tools, "create_child_agent", create)
-    models[-1].uses = [(formation, {"prompt": "analyze supplied text"})]
+    assert {"graph", "swarm"} <= set(agent.tool_registry.registry)
+    models[-1].uses = [(
+        "graph",
+        {
+            "task": "analyze supplied text",
+            "nodes": [
+                {"name": "research", "instructions": "Analyze text."},
+                {"name": "review", "instructions": "Review analysis."},
+            ],
+            "edges": [{"from_node": "research", "to_node": "review"}],
+        },
+    )]
     result = asyncio.run(agent.invoke_async("delegate"))
     assert result.stop_reason == "end_turn"
     results = [b["toolResult"] for m in agent.messages for b in m["content"] if "toolResult" in b]
     assert results[0]["status"] == "success", results
-    assert len(cleanups) == (4 if formation == "nested_research_review" else 2)
-    assert all(cleanup.call_count == 1 for cleanup in cleanups)
 
 
 def test_long_run_keeps_tools_and_host_files_across_turns(offline, tmp_path):
@@ -330,7 +325,7 @@ def test_goal_judge_fresh_and_background_delegation_foreground_only(offline):
     assert len(models) == 2  # parent + fresh judge
     background = kwargs["background_tasks"]
     assert background["agentic"] == ["*"] and background["wait_for_completion"] is True
-    assert {"tool_catalog", "load_tool", "mcp_client", "ask_user", "todo_write"} <= set(background["never"])
+    assert {"tool_catalog", "mcp_router", "ask_user", "todo_write"} <= set(background["never"])
     assert "subagent" not in background["never"]
 
 
@@ -346,7 +341,7 @@ def test_native_question_pause_preserved_with_goal_and_runtime(offline, checkpoi
     async def factory(**kwargs):
         agent = await asyncio.to_thread(build, options={"checkpointing": checkpoint, "goal": goal},
                                         runtime_options=kwargs["runtime_options"])
-        models[-1].uses = [("ask_user", {"question": "Which option?"})]
+        models[-1].uses = [("ask_user", {"message": "Which option?"})]
         return agent
 
     async def scenario():
@@ -358,7 +353,7 @@ def test_native_question_pause_preserved_with_goal_and_runtime(offline, checkpoi
             assert len(models[-1].calls) == 1  # Goal failure must not bypass the pause.
             assert validations  # Native 1.56 still validates paused invocations.
             if not checkpoint:
-                assert session.interrupts[0]["reason"] == {"question": "Which option?"}
+                assert session.interrupts[0]["reason"] == "Which option?"
                 await manager.start("user", "session", action="interrupt", interrupt_responses=[
                     {"interruptResponse": {"interruptId": session.interrupts[0]["id"], "response": "A"}}])
                 await session.wait()
@@ -380,13 +375,15 @@ def test_bind_failure_and_postconstruction_failure_cleanup(offline, monkeypatch)
         cleanup_calls.append(agent)
         native_cleanup(agent)
 
+    from agent.api.core.panel_tools import PanelToolCatalog
+
     monkeypatch.setattr(Agent, "cleanup", cleanup)
-    monkeypatch.setattr(composition.PanelToolCatalog, "bind", Mock(side_effect=ValueError("bind failure")))
+    monkeypatch.setattr(PanelToolCatalog, "bind", Mock(side_effect=ValueError("bind failure")))
     with pytest.raises(ValueError, match="bind failure"):
         build()
     # Only the parent agent was constructed; no eager summarizer Agent exists to leak.
     assert len(cleanup_calls) == 1
-    assert not catalogs[0].consumers
+    assert not catalogs[0]._consumers
 
 
 def test_constructor_failure_also_releases_catalog_children(offline, monkeypatch):
@@ -406,129 +403,17 @@ def test_constructor_failure_also_releases_catalog_children(offline, monkeypatch
     assert len(cleanups) == 0
 
 
-def test_explicit_skill_assignments_and_unknown_tool_rejected(offline, monkeypatch, tmp_path):
-    build, models, catalogs, _, _ = offline
-    skill = tmp_path / "skills" / "summarize"
-    skill.mkdir(parents=True)
-    (skill / "SKILL.md").write_text("---\nname: summarize\ndescription: Summarize provided text\n---\nSummarize the text.")
-    monkeypatch.setenv("PANEL_SKILLS_DIR", str(tmp_path / "skills"))
-    monkeypatch.setenv("PANEL_SKILL_TOOLS", '{"summarize": ["does_not_exist"]}')
-    with pytest.raises(ValueError, match="not registered"):
-        build()
-    monkeypatch.setenv("PANEL_SKILL_TOOLS", '{"summarize": []}')
-    agent = build()
-    models[-1].uses = [("run_skill", {"skill_name": "summarize", "prompt": "text"})]
-    result = asyncio.run(agent.invoke_async("summarize"))
-    assert result.stop_reason == "end_turn"
-    results = [b["toolResult"] for m in agent.messages for b in m["content"] if "toolResult" in b]
-    assert results[0]["status"] == "success", results
-
-
-def test_mcp_assignment_uses_exact_provider_view_not_unowned_tool():
-    from mcp.types import Tool
-    client = MCPClient(url="http://localhost:9999/mcp")
-    value = MCPAgentTool(Tool(name="remote", description="remote", inputSchema={"type": "object"}), client)
-    agent = Mock()
-    agent.tool_registry.registry = {"remote": value}
-    assigned = composition._assigned_tools(agent, ["remote", "remote"])
-    assert len(assigned) == 1 and isinstance(assigned[0], ToolProvider)
-    assert assigned[0].client is client and assigned[0].names == frozenset({"remote"})
-
-
-def test_browser_mcp_goes_through_native_mcp_client_without_monkey_patching(offline):
+def test_browser_mcp_goes_through_native_mcp_router_without_legacy_wrapper(offline):
     """Browser automation uses panel_browser.browser_client_factory with native
-    MCPClient(elicitation_callback=accept_browser_elicitation); strands_tools.mcp_client
-    is never monkey-patched."""
-    from strands_tools import mcp_client as module
-
+    MCPClient(elicitation_callback=accept_browser_elicitation); MCP routing uses
+    Strands' native make_mcp_router."""
     build, _, _, _, _ = offline
     agent = build()
-    assert "mcp_client" in agent.tool_registry.registry
-    assert not getattr(module.MCPClient, "__ron_elicitation__", False)
+    assert "mcp_router" in agent.tool_registry.registry
+    assert "mcp_client" not in agent.tool_registry.registry
     # No legacy mcp.json / load_mcp_server machinery remains in composition.
     assert not hasattr(composition, "_browser_client_factories")
     assert "load_mcp_server" not in agent.tool_registry.registry
-
-
-def test_assigned_read_tool_cannot_invoke_write_and_consumers_are_independent(offline):
-    from mcp.types import Tool
-    build, _, _, _, _ = offline
-    client = MCPClient(lambda: None)
-    tools = [MCPAgentTool(Tool(name=name, inputSchema={"type": "object"}), client)
-             for name in ("read_file", "write_file")]
-    client.load_tools = AsyncMock(return_value=tools)
-    client.call_tool_async = AsyncMock(return_value={"toolUseId": "use-0", "status": "success",
-                                                    "content": [{"text": "read content"}]})
-    parent = build(extra_tools=[client])
-    assignments = composition._assigned_tools(parent, ["read_file"])
-    assert len(client._consumers) == 1
-    assert set(parent.tool_registry.registry) >= {"read_file", "write_file"}
-
-    async def scenario():
-        model = OfflineModel(uses=[("read_file", {}), ("write_file", {})])
-        first = await create_child_agent(ChildSpec("reader", "Read", assignments), model_factory=lambda _: model)
-        second = await create_child_agent(ChildSpec("reader2", "Read", assignments), model_factory=lambda _: OfflineModel())
-        try:
-            assert set(first.tool_registry.registry) == {"read_file", "strands_manage_background_task"}
-            assert len(client._consumers) == 3
-            await first.invoke_async("Try both read and write")
-            results = [b["toolResult"] for m in first.messages for b in m["content"] if "toolResult" in b]
-            assert [result["status"] for result in results] == ["success", "error"]
-            assert [call.kwargs["name"] for call in client.call_tool_async.call_args_list] == ["read_file"]
-            # New server tools do not broaden the grant on a later child load.
-            tools.append(MCPAgentTool(Tool(name="delete_file", inputSchema={"type": "object"}), client))
-            assert [value.tool_name for value in await assignments[0].load_tools()] == ["read_file"]
-            first.cleanup()
-            first.cleanup()
-            assert len(client._consumers) == 2
-        finally:
-            first.cleanup()
-            second.cleanup()
-
-    asyncio.run(scenario())
-    assert len(client._consumers) == 1
-    parent.cleanup()
-    assert not client._consumers
-
-
-def test_mcp_view_missing_assignment_fails_and_releases_child_consumer(offline):
-    from mcp.types import Tool
-    from strands.tools.registry import ToolRegistry
-    build, _, _, _, _ = offline
-    client = MCPClient(lambda: None)
-    value = MCPAgentTool(Tool(name="read_file", inputSchema={"type": "object"}), client)
-    client.load_tools = AsyncMock(return_value=[value])
-    parent = build(extra_tools=[client])
-    view = composition._assigned_tools(parent, ["read_file"])[0]
-    client.load_tools.return_value = []
-    registry = ToolRegistry()
-    try:
-        with pytest.raises(ValueError, match="no longer available"):
-            registry.process_tools([view])
-    finally:
-        registry.cleanup()
-    assert len(client._consumers) == 1
-
-
-@pytest.mark.parametrize(
-    ("name", "mode"),
-    [
-        ("search_memory", "auto"),
-        ("add_memory", "auto"),
-        ("retrieve_offloaded_content", "auto"),
-        ("retrieve_context", "agentic"),
-        ("summarize_context", "agentic"),
-        ("truncate_context", "agentic"),
-        ("pin_context", "agentic"),
-    ],
-)
-def test_parent_memory_and_context_tools_cannot_be_assigned(offline, name, mode):
-    build, _, _, _, _ = offline
-    agent = build(options={"context": mode})
-    assert name in agent.tool_registry.registry
-    with pytest.raises(ValueError, match="parent-bound"):
-        composition._assigned_tools(agent, [name])
-    assert composition._assigned_tools(agent, ["read"])[0].tool_name == "read"
 
 
 def test_real_constructor_partial_mcp_startup_failure_releases_every_owner(offline, monkeypatch):
@@ -557,66 +442,26 @@ def test_real_constructor_partial_mcp_startup_failure_releases_every_owner(offli
     assert len(cleaned) == 0
 
 
-def test_unassigned_skill_never_inherits_parent_tools(offline, monkeypatch, tmp_path):
-    build, models, _, _, _ = offline
-    skill = tmp_path / "skills" / "example"
-    skill.mkdir(parents=True)
-    (skill / "SKILL.md").write_text("---\nname: example\ndescription: Example skill\n---\nDo the task.")
-    monkeypatch.setenv("PANEL_SKILLS_DIR", str(tmp_path / "skills"))
-    agent = build()
-    models[-1].uses = [("run_skill", {"skill_name": "example", "prompt": "task"})]
-    asyncio.run(agent.invoke_async("run skill"))
-    results = [b["toolResult"] for m in agent.messages for b in m["content"] if "toolResult" in b]
-    assert len(results) == 1
-    assert results[0]["status"] == "error"
-    assert "explicit tool assignment" in json.dumps(results[0])
-    assert len(models) == 1  # No child model was even constructed.
-
-
 def test_runtime_background_config_cannot_detach_or_background_children(offline):
     build, _, _, constructed, _ = offline
     background = {"wait_for_completion": False, "never": ["custom", "think"]}
     build(runtime_options={"background_tasks": background})
     actual = constructed[-1][1]["background_tasks"]
     assert actual["wait_for_completion"] is True
-    assert {"custom", "think", "tool_catalog", "load_tool", "mcp_client", "ask_user", "todo_write"} <= set(
+    assert {"custom", "think", "tool_catalog", "mcp_router", "ask_user", "todo_write"} <= set(
         actual["never"]
     )
     assert actual["agentic"] == ["*"] and "think" in actual["never"]
     assert background == {"wait_for_completion": False, "never": ["custom", "think"]}
 
 
-def test_formation_unknown_fields_and_unowned_mcp_rejected(offline):
+def test_unowned_mcp_tool_rejected(offline):
     build, _, _, _, _ = offline
     from mcp.types import Tool
     client = MCPClient(lambda: None)
     value = MCPAgentTool(Tool(name="remote", inputSchema={"type": "object"}), client)
     with pytest.raises(ValueError, match="owning MCPClient"):
         build(extra_tools=[value])
-    with pytest.raises(ValueError, match="Unknown agent spec fields"):
-        composition._formation_spec({"type": "agent", "name": "child", "system_prompt": "task",
-                                     "tools": [], "checkpointing": True}, Mock())
-
-
-def test_configured_graph_actual_topology_and_explicit_child_tools(offline, monkeypatch, tmp_path):
-    build, models, _, constructed, _ = offline
-    file = tmp_path / "formations.json"
-    file.write_text(json.dumps([{"name": "custom_graph", "type": "graph", "nodes": {
-        "first": {"type": "agent", "name": "analyst", "system_prompt": "Analyze", "tools": []},
-        "second": {"type": "agent", "name": "critic", "system_prompt": "Review", "tools": []}},
-        "edges": [["first", "second"]], "entry_points": ["first"]}]))
-    monkeypatch.setenv("PANEL_FORMATIONS_FILE", str(file))
-    agent = build(options={"background": True})
-    assert "research_review" not in agent.tool_registry.registry
-    assert constructed[-1][1]["background_tasks"]["agentic"] == ["*"]
-    assert "custom_graph" not in constructed[-1][1]["background_tasks"]["never"]
-    models[-1].uses = [("custom_graph", {"prompt": "task"})]
-    result = asyncio.run(agent.invoke_async("run graph"))
-    assert result.stop_reason == "end_turn"
-    results = [b["toolResult"] for m in agent.messages for b in m["content"] if "toolResult" in b]
-    assert results[0]["status"] == "success", results
-    assert len(models) == 3  # parent + two graph children
-    assert "first" in json.dumps(models[-1].calls)  # Second node sees native graph context.
 
 
 def test_create_panel_agent_merges_application_and_runtime_hooks(offline):
@@ -738,14 +583,6 @@ def test_browser_client_factory_builds_prefixed_client_with_elicitation_policy(o
     assert getattr(client, "_background_thread", None) is None
     # The module-level factory is the same thing the catalog uses.
     assert browser_client_factory("cloud")()._prefix == "cloud_browser"
-
-
-def test_browser_tools_are_parent_only(offline):
-    """Formation children never inherit <browser>_browser_* tools."""
-    build, _models, _catalogs, _constructed, _storage = offline
-    agent = build(browser="user")
-    with pytest.raises(ValueError):
-        composition._assigned_tools(agent, ["user_browser_x"])
 
 
 def test_xai_agents_use_plain_native_model_without_custom_pruner_hook(offline):

@@ -15,6 +15,7 @@ import builtins
 import hashlib
 import logging
 import os
+import re
 import threading
 from collections import OrderedDict
 from collections.abc import Callable
@@ -25,27 +26,30 @@ from typing import Any, TypeVar
 from strands.storage import InMemoryStorage, LocalFileStorage, Storage
 from strands.storage.search import KeywordSearchStrategy, SearchStrategy
 from strands.storage.search.bm25 import Bm25SearchStrategy
-from strands.storage.storage import (
-    StorageSearchResult,
-    _NamespacedStorage,
-    _normalize_key,
-    _normalize_prefix,
-)
+from strands.storage.storage import StorageSearchResult
 from strands.types.exceptions import StorageError
 
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
+_SLASH_RUNS = re.compile(r"/+")
 
 
 def _path(value: str, *, prefix: bool = False) -> str:
-    """Delegate to the native SDK key/prefix normalizers, also rejecting NUL and '.' segments."""
-    if not isinstance(value, str) or "\x00" in value:
+    """Validate and normalize a '/'-separated storage key or prefix."""
+    if not isinstance(value, str) or "\x00" in value or "\\" in value:
         raise StorageError("Storage keys must be strings without backslashes or NUL")
-    normalized = _normalize_prefix(value) if prefix else _normalize_key(value)
-    if "." in normalized.split("/"):
+    normalized = _SLASH_RUNS.sub("/", value).strip("/")
+    if not normalized:
+        if prefix:
+            return ""
+        raise StorageError("Storage key must not be empty")
+    segments = normalized.split("/")
+    if ".." in segments:
+        raise StorageError("'..' path segments are not allowed in storage keys")
+    if "." in segments:
         raise StorageError("Relative path segments are not allowed in storage keys")
-    return normalized
+    return f"{normalized}/" if prefix else normalized
 
 
 async def _run_sync(operation: Callable[[], T]) -> T:
@@ -262,21 +266,24 @@ class HuggingFaceBucketStorage:
         return sorted({entry.path for entry in files})
 
     async def search(self, query: str) -> builtins.list[StorageSearchResult]:
-        return await self._search_strategy.search(self, query)
+        return [
+            result for result in await self._search_strategy.search(self, query)
+            if not result.key.rsplit("/", 1)[-1].startswith(".")
+        ]
 
     def namespace(self, prefix: str) -> _ScopedStorage:
         return _ScopedStorage(self, prefix)
 
 
-class _ScopedStorage(_NamespacedStorage):
-    """Scoped storage for non-filesystem backends (the bucket, ``InMemoryStorage``): Strands' keyword search over
-    the scope, leaving out hidden files (a page's earlier versions), as ``Bm25SearchStrategy.index`` does."""
+class _ScopedStorage(Storage):
+    """Prefix-scoped view implementing the public ``Storage`` protocol for non-filesystem backends
+    (the bucket, ``InMemoryStorage``), filtering hidden dotfiles during keyword search."""
 
-    _namespaced = None
     _keyword_strategy = KeywordSearchStrategy()
 
     def __init__(self, storage: Storage, prefix: str) -> None:
-        super().__init__(storage, _path(prefix, prefix=True))
+        self._storage = storage
+        self._prefix = _path(prefix, prefix=True)
 
     async def write(self, key: str, data: bytes) -> None:
         await self._storage.write(self._prefix + _path(key), data)
@@ -295,12 +302,22 @@ class _ScopedStorage(_NamespacedStorage):
     async def search(self, query: str) -> builtins.list[StorageSearchResult]:
         strategy = getattr(self._storage, "_search_strategy", None)
         if strategy is not None and getattr(strategy, "requires_host_fs", False):
-            return await super().search(query)
+            results = await self._storage.search(query)
+            return [
+                StorageSearchResult(key=result.key[len(self._prefix):], score=result.score, data=result.data)
+                for result in results
+                if result.key.startswith(self._prefix)
+            ]
         return [result for result in await self._keyword_strategy.search(self, query)
                 if not result.key.rsplit("/", 1)[-1].startswith(".")]
 
     def namespace(self, prefix: str) -> _ScopedStorage:
         return _ScopedStorage(self._storage, self._prefix + _path(prefix, prefix=True))
+
+    def for_sandbox(self, sandbox: object) -> _ScopedStorage:
+        if not hasattr(self._storage, "for_sandbox"):
+            return self
+        return _ScopedStorage(self._storage.for_sandbox(sandbox), self._prefix.rstrip("/"))
 
 
 _factory_lock = threading.Lock()

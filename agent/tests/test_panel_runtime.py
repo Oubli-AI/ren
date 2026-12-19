@@ -355,9 +355,9 @@ def test_nested_translation_ids_results_and_background_callback_threads():
         await session.wait()
         before = session.sequence
         use = {"toolUseId": "parent", "name": "formation", "input": {}}
-        nested = {"tool_stream_event": {"tool_use": use, "data": {"formation": "team", "event": {
+        nested = {"tool_stream_event": {"tool_use": use, "data": {
             "type": "multiagent_node_stream", "node_id": "graph", "event": {
-                "type": "multiagent_node_stream", "node_id": "child", "event": {"data": "child text", "delta": {}}}}}}}
+                "type": "multiagent_node_stream", "node_id": "child", "event": {"data": "child text", "delta": {}}}}}}
         await session._translate(nested)
         await session._translate({"tool_stream_event": {"tool_use": use, "data": {"type": "progress", "percent": 50}}})
         await session._translate({"event": {"contentBlockDelta": {"delta": {"text": "duplicate raw"}}}})
@@ -371,7 +371,7 @@ def test_nested_translation_ids_results_and_background_callback_threads():
         if session._callback_tasks:
             await asyncio.gather(*session._callback_tasks)
         events = [e async for e in session.events(before)]
-        assert events[0]["node_path"] == ["parent", "team", "graph", "child"]
+        assert events[0]["node_path"] == ["parent", "graph", "child"]
         assert events[0]["data"] == "child text"
         assert events[1]["type"] == "tool_progress"
         assert events[1]["data"] == {"type": "progress", "percent": 50}

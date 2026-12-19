@@ -16,9 +16,7 @@ import os
 import sys
 import threading
 import weakref
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
-from contextlib import aclosing
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeAlias
@@ -29,22 +27,15 @@ from mcp.types import ElicitRequestParams, ElicitResult
 if TYPE_CHECKING:
     from mcp.shared.context import RequestContext
 from strands import Agent, tool
-from strands.agent.agent_result import AgentResult
 from strands.hooks.events import AfterToolsEvent, BeforeInvocationEvent
 from strands.models.model import Model
-from strands.multiagent import GraphBuilder, Swarm
-from strands.multiagent.graph import Graph
-from strands.multiagent.base import MultiAgentResult, NodeResult, Status
 from strands.tools import ToolProvider
 from strands.tools.loader import load_tools_from_file_path, load_tools_from_module
-from strands.tools.mcp import MCPClient
+from strands.tools.mcp import MCPClient, MCPServerConfig
 from strands.tools.mcp.mcp_agent_tool import MCPAgentTool
 from strands.tools.registry import ToolRegistry
 from strands.types.tools import AgentTool, ToolContext
 from strands.vended_plugins.skills import AgentSkills
-
-from agent.api.core.clock import ensure_pacific_clock
-from agent.api.core.dreaming import MEMORY_PROTOCOL, inherited_memory
 
 ModelFactory: TypeAlias = Callable[[str], Model]
 AsyncToolLoader: TypeAlias = Callable[[], Awaitable[Sequence[AgentTool]]]
@@ -52,27 +43,34 @@ ToolAssignment: TypeAlias = AgentTool | ToolProvider
 MCPClientFactory: TypeAlias = Callable[[], MCPClient]
 
 __all__ = [
-    "AsyncToolLoader", "ChildSpec", "GraphSpec", "MCPClientFactory",
-    "ManagedMCP", "ModelFactory", "PanelToolCatalog",
-    "SwarmSpec", "ToolAssignment", "create_child_agent",
-    "create_formation_tool", "create_skill_tool",
+    "AsyncToolLoader", "MCPClientFactory",
+    "ModelFactory", "PanelToolCatalog",
+    "ToolAssignment",
     "serializable_event", "skills_from_env",
     "accept_browser_elicitation",
-    "CORE_TOOL_NAMES", "DOCUMENT_TOOL_NAMES", "VENDORED_PACKAGE", "build_core_tools", "create_tool_catalog",
+    "CORE_TOOL_NAMES", "DOCUMENT_TOOL_NAMES", "PANEL_EXTRA_CORE_TOOL_NAMES", "VENDORED_PACKAGE",
+    "build_core_tools", "create_tool_catalog", "installed_http_request", "installed_mcp_router",
     "import_vendored_module", "import_vendored_revision", "load_library_tool", "scan_vendored_tools", "stamp_source",
 ]
 
-#: Always-registered tool names (user-mandated). `tool_catalog` is appended by
-#: create_tool_catalog; `ask_user` (native interrupt) is composed separately.
+#: Always-registered tool names across the panel agent (`read`, `write`, `edit`, `shell`,
+#: `programmatic_tool_caller` come from `create_harness` built-in tools; `tool_catalog` is
+#: appended by `create_tool_catalog`; `ask_user` is native `make_handoff_to_user`).
 CORE_TOOL_NAMES = (
-    "mcp_client", "read", "write", "edit", "shell", "environment", "load_tool", "http_request",
+    "mcp_router", "read", "write", "edit", "shell", "http_request",
     "render_ui", "render_workflow", "programmatic_tool_caller", "tool_catalog",
+)
+
+#: Core tools NOT supplied by `create_harness` `builtin_tools` (used when `create_harness` enables
+#: `read`/`write`/`edit`/`shell`/`programmatic_tool_caller` natively).
+PANEL_EXTRA_CORE_TOOL_NAMES = (
+    "mcp_router", "http_request", "web_search", "places_search", "render_ui", "render_workflow",
 )
 
 #: Scoped research + diagram tool set for the Document Agent (no host shell/editor/MCP/UI tools).
 DOCUMENT_TOOL_NAMES = (
     "http_request",
-    "exa_search", "exa_get_contents", "bright_data",
+    "web_search",
     "render_workflow",
 )
 
@@ -115,13 +113,6 @@ def _validated(tools: Sequence[AgentTool]) -> dict[str, AgentTool]:
     return dict(registry.registry)
 
 
-@dataclass(frozen=True)
-class ManagedMCP:
-    """A catalog-owned native ``MCPClient``; its ``on_tools_changed`` supplies refreshed lists."""
-
-    client: MCPClient
-
-
 #: agent -> bound catalog (weak on the agent so closed sessions are collected).
 _BOUND_CATALOGS: "weakref.WeakKeyDictionary[Agent, PanelToolCatalog]" = weakref.WeakKeyDictionary()
 
@@ -139,14 +130,16 @@ class PanelToolCatalog(ToolProvider):
         self,
         *,
         tools: Sequence[AgentTool] = (),
-        managed_mcp: Sequence[ManagedMCP] = (),
+        managed_mcp: Sequence[MCPClient] = (),
         loader: AsyncToolLoader | None = None,
         mcp_servers: Mapping[str, Any] | None = None,
         mcp_client_factories: Mapping[str, MCPClientFactory] | None = None,
     ) -> None:
         self._static = tuple(_validated(tools).values())
         self._mcp = tuple(managed_mcp)
-        if len({id(entry.client) for entry in self._mcp}) != len(self._mcp):
+        if any(not isinstance(client, MCPClient) for client in self._mcp):
+            raise TypeError("managed_mcp entries must be native MCPClient instances")
+        if len({id(client) for client in self._mcp}) != len(self._mcp):
             raise ValueError("Register each managed MCP client only once")
         self._loader = loader
         self._registry = ToolRegistry()
@@ -244,6 +237,13 @@ class PanelToolCatalog(ToolProvider):
         if self._closed:
             self._cleanup()
 
+    def close(self) -> None:
+        """Release every active consumer and shut down catalog-owned MCP registries."""
+        with self._lock:
+            consumers = tuple(self._consumers)
+        for consumer in consumers:
+            self.remove_consumer(consumer)
+
     def _initialize_providers(self) -> None:
         with self._lock:
             if self._closed:
@@ -251,10 +251,10 @@ class PanelToolCatalog(ToolProvider):
             if self._initialized:
                 return
         try:
-            for entry in self._mcp:
-                self._watch(entry.client)
+            for client in self._mcp:
+                self._watch(client)
                 # Native registry owns add_consumer/load_tools/cleanup.
-                names = self._registry.process_tools([entry.client])
+                names = self._registry.process_tools([client])
                 self._provider_tools.append([self._registry.registry[name] for name in names])
             self._initialized = True
         except BaseException:
@@ -267,8 +267,8 @@ class PanelToolCatalog(ToolProvider):
         if self._applied < 0:
             with self._lock:
                 generation = self._generation
-                providers = [self._provider_updates.get(entry.client, previous)
-                             for entry, previous in zip(self._mcp, self._provider_tools, strict=True)]
+                providers = [self._provider_updates.get(client, previous)
+                             for client, previous in zip(self._mcp, self._provider_tools, strict=True)]
             try:
                 dynamic = await self._loader() if self._loader else ()
                 snapshot = _validated([*self._static, *dynamic, *self._loaded.values(), *(t for p in providers for t in p)])
@@ -319,8 +319,8 @@ class PanelToolCatalog(ToolProvider):
             return
 
         dynamic = await self._loader() if self._loader else ()
-        providers = [updates.get(entry.client, previous)
-                     for entry, previous in zip(entries, previous_tools, strict=True)]
+        providers = [updates.get(client, previous)
+                     for client, previous in zip(entries, previous_tools, strict=True)]
         desired = _validated([*self._static, *dynamic, *loaded.values(), *(t for p in providers for t in p)])
         registry = event.agent.tool_registry
         # Check both maps before changing anything. SDK plugin/dynamic-only tools
@@ -338,11 +338,9 @@ class PanelToolCatalog(ToolProvider):
         if any(name.replace("-", "_") in foreign for name in desired):
             raise ValueError("Refreshed catalog conflicts with a tool owned by another registry participant")
 
-        # No awaits from here to snapshot commit. 1.56 has replace() but no
-        # unregister(); removal must update both public maps to avoid ghosts.
+        # No awaits from here to snapshot commit.
         for name in self._snapshot.keys() - desired.keys():
-            registry.registry.pop(name, None)
-            registry.dynamic_tools.pop(name, None)
+            registry.remove(name)
         for name, value in desired.items():
             if name in registry.registry:
                 registry.replace(value)
@@ -506,7 +504,7 @@ class PanelToolCatalog(ToolProvider):
                     foreign = (agent.tool_registry.registry.keys() | agent.tool_registry.dynamic_tools.keys()) - self._snapshot.keys()
                     if {value.tool_name.replace("-", "_") for value in values} & {key.replace("-", "_") for key in foreign}:
                         raise ValueError("MCP tool name belongs to another registry participant")
-                    self._mcp = (*self._mcp, ManagedMCP(client))
+                    self._mcp = (*self._mcp, client)
                     self._provider_tools.append(values)
                     self._extra_registries.append(registry)
                     self._active_servers.add(name)
@@ -538,17 +536,16 @@ class PanelToolCatalog(ToolProvider):
             if name not in self._active_servers:
                 return []
             with self._lock:
-                old_entry = next((entry for entry in self._mcp if any(
+                old_client = next((client for client in self._mcp if any(
                     value.tool_name.startswith(f"{name}_") for group in self._provider_tools
-                    for value in group if getattr(value, "mcp_client", None) is entry.client)), None)
-            if old_entry is None:
+                    for value in group if getattr(value, "mcp_client", None) is client)), None)
+            if old_client is None:
                 return []
-            old_client = old_entry.client
             old_registry = next((reg for reg in self._extra_registries
                                  if any(getattr(v, "mcp_client", None) is old_client for v in reg.registry.values())), None)
             with self._lock:
-                index = self._mcp.index(old_entry)
-                self._mcp = tuple(entry for entry in self._mcp if entry is not old_entry)
+                index = self._mcp.index(old_client)
+                self._mcp = tuple(client for client in self._mcp if client is not old_client)
                 retired = self._provider_tools.pop(index)
                 self._restarting[name] = [value.tool_name for value in retired]
                 self._provider_updates.pop(old_client, None)
@@ -831,35 +828,39 @@ def installed_http_request() -> AgentTool:
     return http_request
 
 
-def build_core_tools(project_tools_dir: Path, *, names: Sequence[str] | None = None) -> list[AgentTool]:
-    """The always-registered tool set (minus `tool_catalog`, which needs the catalog).
+def installed_mcp_router(servers: Mapping[str, MCPServerConfig] | None = None) -> AgentTool | None:
+    """Strands' native ``mcp_router`` over configured MCP servers (``mcp.json`` + browser servers)."""
+    from strands.vended_tools import make_mcp_router
+    from agent.api.core.document_skills import mcp_servers
 
-    File and shell operations use Strands' native vended tools (``read``, ``write``, ``edit``,
-    ``shell``, ``http_request``). ``mcp_client``, ``environment``, and ``load_tool`` come from
-    the installed ``strands_tools`` package.
-    When ``names`` is given (e.g. ``DOCUMENT_TOOL_NAMES``), only matching tools are built.
+    resolved = dict(mcp_servers() if servers is None else servers)
+    if not resolved:
+        return None
+    return make_mcp_router(servers=resolved)
+
+
+def build_core_tools(project_tools_dir: Path, *, names: Sequence[str] | None = None) -> list[AgentTool]:
+    """Native core tool set (minus `tool_catalog`, which needs the catalog).
+
+    File, shell, HTTP, and MCP routing operations use Strands' native vended tools
+    (``read``, ``write``, ``edit``, ``shell``, ``http_request``, ``mcp_router``).
+    When ``names`` is given (e.g. ``DOCUMENT_TOOL_NAMES`` or ``PANEL_EXTRA_CORE_TOOL_NAMES``),
+    only matching tools are built.
     """
     from strands.vended_tools import edit, read, shell, write
-    from strands_tools import environment, load_tool, mcp_client
 
     allowed = set(names) if names is not None else None
     tools: list[AgentTool] = []
     for vended in (read, write, edit, shell):
         if allowed is None or vended.tool_name in allowed:
             tools.append(vended)
-    for module in (mcp_client, environment, load_tool):
-        short = module.__name__.rsplit(".", 1)[-1]
-        if allowed is not None and short not in allowed:
-            continue
-        # load_tools_from_module handles both @tool modules and TOOL_SPEC modules
-        # (environment is TOOL_SPEC-style in strands_tools 0.8.6).
-        loaded = [t for t in load_tools_from_module(module, short) if t.tool_name == short]
-        if not loaded:
-            raise RuntimeError(f"strands_tools.{short} did not export a tool named {short!r}")
-        tools.append(loaded[0])
+    if allowed is None or "mcp_router" in allowed:
+        router = installed_mcp_router()
+        if router is not None:
+            tools.append(router)
     if allowed is None or "http_request" in allowed:
         tools.append(installed_http_request())
-    # Exa, Bright Data, Apify and Firecrawl, each where its key is set; a tool set that names any of them gets them all.
+    # Exa (native exa_web_search) and Apify places_search, each where its key is set.
     from agent.api.core.web_tools import is_web_tool, web_tools
 
     if allowed is None or any(is_web_tool(name) for name in allowed):
@@ -912,112 +913,6 @@ def serializable_event(value: Any) -> Any:
     return {"type": type(value).__name__, "opaque": True}
 
 
-@dataclass(frozen=True)
-class ChildSpec:
-    name: str
-    system_prompt: str
-    tools: tuple[ToolAssignment, ...]  # Required: even an empty assignment is explicit.
-    description: str = "Delegated panel task"
-    checkpointing: bool = False
-
-    def __post_init__(self) -> None:
-        if self.checkpointing:
-            raise ValueError("Child checkpoints are unsupported until formation resume is implemented")
-        for value in self.tools:
-            if isinstance(value, MCPAgentTool):
-                raise ValueError("Assign MCPClient or a scoped ToolProvider to a child, not an unowned MCPAgentTool")
-            if not isinstance(value, (ToolProvider, AgentTool)):
-                raise TypeError("Child tools must be AgentTool or ToolProvider instances")
-
-
-async def create_child_agent(
-    spec: ChildSpec, *, model_factory: ModelFactory, plugins: Sequence[Any] = (), parent: Agent | None = None
-) -> Agent:
-    """Build an isolated child. Caller owns cleanup; no parent session/state. The child inherits ``parent``'s
-    second brain: its ``search_memory`` and ``journal`` (``dreaming.inherited_memory``)."""
-    assigned = {value.tool_name for value in spec.tools if isinstance(value, AgentTool)}
-    inherited = [value for value in inherited_memory(parent.tool_registry.registry if parent is not None else {})
-                 if value.tool_name not in assigned]
-
-    def build() -> Agent:
-        model = model_factory(spec.name)
-        if not isinstance(model, Model):
-            raise TypeError("model_factory must return an explicit Strands Model instance")
-        return Agent(
-            name=spec.name,
-            description=spec.description,
-            model=model,
-            system_prompt=spec.system_prompt + (MEMORY_PROTOCOL if inherited else ""),
-            tools=[*spec.tools, *inherited],
-            plugins=ensure_pacific_clock(plugins),
-            background_tasks=True,
-            callback_handler=None,
-            session_manager=None,
-            checkpointing=False,
-            load_tools_from_directory=False,
-            sort_tools=True,
-        )
-
-    # Constructors may synchronously initialize plugins and managed MCP clients.
-    # Shield startup so cancellation cannot orphan a successfully built child.
-    startup = asyncio.create_task(asyncio.to_thread(build))
-    try:
-        return await asyncio.shield(startup)
-    except asyncio.CancelledError:
-        child = await startup
-        await asyncio.to_thread(child.cleanup)
-        raise
-
-
-def create_skill_tool(
-    *,
-    skills: AgentSkills,
-    model_factory: ModelFactory,
-    tool_assignments: Mapping[str, Sequence[ToolAssignment]],
-) -> AgentTool:
-    """Expose an isolated skill child with application-assigned tools only."""
-    assignments = {name: tuple(values) for name, values in tool_assignments.items()}
-
-    @tool(name="run_skill", context=True)
-    async def run_skill(skill_name: str, prompt: str, tool_context: ToolContext) -> AsyncIterator[dict[str, Any]]:
-        """Run a configured skill in an isolated child conversation.
-
-        Args:
-            skill_name: Name of an available, application-assigned skill.
-            prompt: Task for the skill child.
-            tool_context: Native tool invocation context.
-        """
-        available = {skill.name: skill for skill in skills.get_available_skills(tool_context.agent)}
-        if skill_name not in available or skill_name not in assignments:
-            raise ValueError(f"Skill {skill_name!r} is unavailable or has no explicit tool assignment")
-        skill = available[skill_name]
-        spec = ChildSpec(
-            name=f"skill-{skill_name}",
-            system_prompt=skill.instructions,
-            tools=assignments[skill_name],
-            description=skill.description,
-        )
-        child = await create_child_agent(spec, model_factory=model_factory, plugins=[AgentSkills(skills=[skill])],
-                                         parent=tool_context.agent)
-        try:
-            result = None
-            async with aclosing(child.stream_async(prompt)) as stream:
-                async for event in stream:
-                    if "result" in event:
-                        result = event["result"]
-                    yield {"skill": skill_name, "event": serializable_event(event)}
-            if result is None:
-                raise RuntimeError("Skill child did not produce an AgentResult")
-            error = _incomplete(result)
-            yield {
-                "status": "error" if error else "success",
-                "content": [{"json": {"result": serializable_event(result), "error": error}}],
-            }
-        finally:
-            await asyncio.to_thread(child.cleanup)
-
-    return run_skill
-
 def current_request_text(messages: Any) -> str | None:
     """Text of the user's current request: the newest user message that is not a tool-result or
     ``[ui_action ...]`` turn. Used as repair evidence (``tool_repair.RepairEvidence``)."""
@@ -1031,136 +926,3 @@ def current_request_text(messages: Any) -> str | None:
         if text and not text.startswith("[ui_action "):
             return text
     return None
-
-
-@dataclass(frozen=True)
-class GraphSpec:
-    name: str
-    nodes: Mapping[str, ChildSpec | GraphSpec | SwarmSpec]
-    edges: tuple[tuple[str, str], ...] = ()
-    entry_points: tuple[str, ...] = ()
-    max_node_executions: int | None = None
-    execution_timeout: float | None = None
-    node_timeout: float | None = None
-
-    def __post_init__(self) -> None:
-        if any(value is not None and value <= 0 for value in
-               (self.max_node_executions, self.execution_timeout, self.node_timeout)):
-            raise ValueError("Graph execution limits must be positive")
-
-
-@dataclass(frozen=True)
-class SwarmSpec:
-    name: str
-    children: tuple[ChildSpec, ...]
-    max_handoffs: int | None = None
-    max_iterations: int | None = None
-    execution_timeout: float | None = None
-    node_timeout: float | None = None
-
-    def __post_init__(self) -> None:
-        if any(value is not None and value <= 0 for value in
-               (self.max_handoffs, self.max_iterations, self.execution_timeout, self.node_timeout)):
-            raise ValueError("Swarm execution limits must be positive")
-
-
-def _incomplete(result: Any) -> str | None:
-    if isinstance(result, AgentResult):
-        if result.stop_reason == "checkpoint" or result.checkpoint is not None:
-            return "Child checkpoint encountered; formation/skill resume is unsupported (not completed)"
-        if result.stop_reason not in ("end_turn", "stop_sequence"):
-            return f"Child stopped with {result.stop_reason!r}; not completed and resume is unsupported"
-    if isinstance(result, NodeResult):
-        return _incomplete(result.result) or (
-            None if result.status is Status.COMPLETED else f"Node status: {result.status.value}"
-        )
-    if isinstance(result, MultiAgentResult):
-        for node in result.results.values():
-            if error := _incomplete(node):
-                return error
-        if result.status is not Status.COMPLETED:
-            return f"Formation status: {result.status.value}; resume is unsupported"
-    if isinstance(result, Exception):
-        return str(result)
-    return None
-
-
-def create_formation_tool(
-    spec: GraphSpec | SwarmSpec, *, model_factory: ModelFactory, description: str
-) -> AgentTool:
-    """Build a fresh native Graph/Swarm (including nested Graphs) per tool call."""
-    async def build(node: ChildSpec | GraphSpec | SwarmSpec, owned: list[Agent], parent: Agent | None) -> Agent | Graph | Swarm:
-        if isinstance(node, ChildSpec):
-            child = await create_child_agent(node, model_factory=model_factory, parent=parent)
-            owned.append(child)
-            return child
-        if isinstance(node, SwarmSpec):
-            if not node.children or len({c.name for c in node.children}) != len(node.children):
-                raise ValueError("Swarm children must be nonempty with unique names")
-            children = [await build(child, owned, parent) for child in node.children]
-            return Swarm(
-                children,
-                id=node.name,
-                # SDK 1.56 compares these directly (None is unsupported), and
-                # logs counts with %d. Use the platform maximum integer rather
-                # than infinity for counts; graph limits natively accept None.
-                max_handoffs=node.max_handoffs if node.max_handoffs is not None else sys.maxsize,
-                max_iterations=node.max_iterations if node.max_iterations is not None else sys.maxsize,
-                execution_timeout=node.execution_timeout if node.execution_timeout is not None else float("inf"),
-                node_timeout=node.node_timeout,
-            )
-        builder = GraphBuilder()
-        builder.set_graph_id(node.name)
-        if node.max_node_executions is not None:
-            builder.set_max_node_executions(node.max_node_executions)
-        if node.execution_timeout is not None:
-            builder.set_execution_timeout(node.execution_timeout)
-        if node.node_timeout is not None:
-            builder.set_node_timeout(node.node_timeout)
-        for name, child_spec in node.nodes.items():
-            builder.add_node(await build(child_spec, owned, parent), name)
-        for source, target in node.edges:
-            builder.add_edge(source, target)
-        for name in node.entry_points:
-            builder.set_entry_point(name)
-        return builder.build()
-
-    @tool(name=spec.name, description=description)
-    async def formation(prompt: str, agent: Agent | None = None) -> AsyncIterator[dict[str, Any]]:
-        """Execute the configured formation once and stream node envelopes.
-
-        Args:
-            prompt: Task for the formation.
-            agent: The calling agent, which the SDK passes in; its children inherit its second brain.
-        """
-        owned: list[Agent] = []
-        try:
-            executor = await build(spec, owned, agent)
-            final: MultiAgentResult | None = None
-            async with aclosing(executor.stream_async(prompt)) as stream:
-                async for event in stream:
-                    if isinstance(event.get("result"), MultiAgentResult):
-                        if final is not None:
-                            raise RuntimeError("Formation emitted multiple final results")
-                        final = event["result"]
-                    yield {"formation": spec.name, "event": serializable_event(event)}
-            if final is None:
-                raise RuntimeError("Formation stream ended without a MultiAgentResult; execution was not retried")
-            error = _incomplete(final)
-            # Async-generator tools use the LAST yield as their tool result.
-            # Keep the complete native serialized result, not just its text.
-            yield {
-                "status": "error" if error else "success",
-                "content": [{"json": {"result": serializable_event(final), "error": error}}],
-            }
-        finally:
-            errors = []
-            for child in reversed(owned):
-                try:
-                    await asyncio.to_thread(child.cleanup)
-                except Exception as exc:
-                    errors.append(exc)
-            if errors:
-                raise ExceptionGroup("Formation child cleanup failed", errors)
-
-    return formation

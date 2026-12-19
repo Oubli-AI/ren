@@ -148,7 +148,7 @@ async def test_publish_lists_the_skill_with_teaching_and_republish_keeps_its_id_
         steps = _group_steps(manifest)  # the same validation use_skill runs
         project_tools = await document_skills._project_tool_names("default", project["id"])
         assert "read_issue" in project_tools and "create_issue" in project_tools
-        assert steps[0].tools == sorted({"http_request", "current_time", "mcp_client", *project_tools})
+        assert steps[0].tools == sorted({"http_request", "current_time", "mcp_router", *project_tools})
         assert manifest["approval"]["source"] == "document" and manifest["source_document"]["version"] == 1
 
         directory = service.root / _scope("default", "panel") / "skills" / skill_id / "weekly-brief"
@@ -162,7 +162,7 @@ async def test_publish_lists_the_skill_with_teaching_and_republish_keeps_its_id_
         reference = (directory / f"references/voice-guide-{voice['id'].replace('-', '')[:8]}.md").read_text()
         assert reference.startswith("# Voice guide") and "**No jargon.**" in reference
         sop = (directory / "workflow.sop.md").read_text()
-        assert "## Overview" in sop and 'mcp_client(action="connect", connection_id="user_browser"' in sop
+        assert "## Overview" in sop and 'mcp_router(command="connect", server_name="user_browser"' in sop
         assert "You MUST validate this outcome before advancing: at least three sources are read." in sop
 
         # Editing the page marks the skill stale until it is republished, under the same id and name.
@@ -247,7 +247,7 @@ async def test_reference_catalog_offers_assignable_tools_mcp_servers_skills_and_
         assert (await http.post(f"/projects/documents/{page['id']}/skill", json=GUEST)).status_code == 200
         catalog = (await http.get("/teaching/references", params={"user_id": "default"})).json()
     tools = {item["id"]: item for item in catalog["tools"]}
-    assert {"http_request", "render_ui", "mcp_client"} <= tools.keys()
+    assert {"http_request", "render_ui", "mcp_router"} <= tools.keys()
     assert tools["http_request"]["group"] == "Core tools" and tools["current_time"]["group"].startswith("Library · ")
     assert not {"use_skill", "think", "ask_user", "tool_catalog", "create_harness"} & tools.keys()
     assert not [name for name in tools if name.startswith("strands_")]
@@ -303,7 +303,7 @@ async def test_use_skill_runs_a_published_page_through_the_native_sop(app: FastA
                                                        demonstrate=True)
     outcome = await use_skill(skill_name="weekly-brief", request="Brief me on solar power")  # type: ignore[operator]
     assert outcome["status"] == "completed" and outcome["results"][0]["result"] == "brief written"
-    assert {"http_request", "current_time", "read_skill_file", "a2a_send_message"} <= set(child.seen["tools"])
+    assert {"http_request", "current_time", "read_skill_file", "a2a_client"} <= set(child.seen["tools"])
     assert "# Weekly brief" in child.seen["system"] and "### 1. Gather sources" in child.seen["prompt"]
     assert "Brief me on solar power" in child.seen["prompt"]
 
