@@ -54,6 +54,7 @@ from strands.vended_tools.swarm import make_swarm
 from strands_harness import BuiltinToolsConfig, create_harness
 
 from agent.api.core import config as app_config
+from agent.api.core.clock import ensure_pacific_clock
 from agent.api.core.context_agent import OPENCODE_BUILD, Application, computer_client, register_application_tool
 from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
 from agent.api.core.failure_note import FailureNote
@@ -317,7 +318,7 @@ def build_squad_agent(
     pool = {value.tool_name: value for value in named}
     # What every member, and the use_skill agent over the same tools, is built from (create_harness arguments).
     member_config: dict[str, Any] = {
-        "skills": AgentSkills(skills=[*skills]), "plugins": [Todos()], "builtin_plugins": [],
+        "skills": AgentSkills(skills=[*skills]), "plugins": ensure_pacific_clock([Todos()]), "builtin_plugins": [],
         "caching": False, "interventions": None if steering is None else [steering], "session": False,
         "memory": False, "load_tools_from_directory": False, "sort_tools": True, "callback_handler": None,
         "retry_strategy": TimeoutRetryStrategy(),
@@ -376,7 +377,7 @@ def build_squad_agent(
         ),
         tools=[graph, swarm, *([use_skill] if use_skill is not None else [])],
         skills=AgentSkills(skills=[*skills]),
-        plugins=[Todos()] if failure_note is None else [Todos(), failure_note],
+        plugins=ensure_pacific_clock([Todos()] if failure_note is None else [Todos(), failure_note]),
         builtin_tools={"*": False, "subagent": True},
         builtin_plugins=[],
         caching=False,

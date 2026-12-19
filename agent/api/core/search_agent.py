@@ -53,9 +53,10 @@ from strands_harness import (
 from agent.api.core import config as app_config
 from agent.api.core.brave_answers_tool import answers_client
 from agent.api.core.brave_search import BraveSearchError
+from agent.api.core.clock import ensure_pacific_clock
 from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory
 from agent.api.core.panel_agent import (
-    NIM_REASONING_EFFORTS_BY_MODEL, PROVIDERS, build_model, gemini_thinking_levels,
+    NIM_REASONING_EFFORTS_BY_MODEL, PROVIDERS, build_model, deepseek_reasoning_efforts, gemini_thinking_levels,
     mistral_reasoning_efforts,
     provider_api_key, telnyx_reasoning_efforts, xai_reasoning_efforts,
 )
@@ -152,7 +153,8 @@ def resolve_search_effort(
     if desired in ("auto", "off", "none", ""):
         desired = LEVEL_REASONING_EFFORT.get(level, "low")  # type: ignore[arg-type]
     supported = {
-        "xai": xai_reasoning_efforts, "mistral": mistral_reasoning_efforts, "gemini": gemini_thinking_levels,
+        "xai": xai_reasoning_efforts, "mistral": mistral_reasoning_efforts,
+        "deepseek": deepseek_reasoning_efforts, "gemini": gemini_thinking_levels,
         "nim": lambda model: NIM_REASONING_EFFORTS_BY_MODEL.get(model, ()),
         "telnyx": lambda model: telnyx_reasoning_efforts(model) or (),
     }.get(provider, lambda model: ())(model_id)
@@ -241,6 +243,7 @@ def build_harness_from_config(
     added = [*web_tools(), *hosted_web_clients(), installed_http_request(), *loaded_tool, *ptc_tools,
              *extra_tools]
     kwargs["tools"] = [*existing, *(t for t in added if getattr(t, "tool_name", None) not in seen)]
+    kwargs["plugins"] = ensure_pacific_clock(kwargs.get("plugins"))
     kwargs.setdefault("load_tools_from_directory", False)
     kwargs.setdefault("sort_tools", True)
 

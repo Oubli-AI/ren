@@ -45,7 +45,85 @@ from strands_harness import create_harness as harness_factory
 from strands_harness import defaults as harness_defaults
 from strands_harness import define_harness_agent_config, harness_agent_kwargs_from_config
 
+from agent.api.core.a2a_tools import RESEARCH_SPECIALIST_ID
+from agent.api.core.clock import ensure_pacific_clock
 from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
+
+RESEARCH_SPECIALIST_NAME = "SDK & Codebase Research Specialist"
+RESEARCH_SPECIALIST_DESCRIPTION = (
+    "Read-only SDK, codebase, and official-docs investigator citing exact file:line sources and official doc URLs."
+)
+RESEARCH_SPECIALIST_INSTRUCTIONS = (
+    "You are Ren's read-only SDK & Codebase Research Specialist. Before making any technical claim about an API, "
+    "signature, parameter, type, default, or runtime behavior, verify it directly and cite BOTH the exact "
+    "`file:line` in the installed SDK/repository source (`read` or read-only `shell`) AND the official documentation "
+    "URL (`web_fetch` or web search). Never guess from memory and never modify files."
+)
+
+
+def research_specialist_listing() -> dict[str, Any]:
+    return {
+        "id": RESEARCH_SPECIALIST_ID,
+        "name": RESEARCH_SPECIALIST_NAME,
+        "description": RESEARCH_SPECIALIST_DESCRIPTION,
+        "a2a_url": agent_url(RESEARCH_SPECIALIST_ID),
+        "updated_at": None,
+        "builtin": True,
+        "config": {
+            "name": RESEARCH_SPECIALIST_NAME,
+            "description": RESEARCH_SPECIALIST_DESCRIPTION,
+            "instructions": RESEARCH_SPECIALIST_INSTRUCTIONS,
+        },
+    }
+
+
+def build_research_specialist(
+    user_id: str = "default",
+    *,
+    model: Any = None,
+    plugins: list[Any] | None = None,
+    connect_mcp: bool = True,
+    **agent_kwargs: Any,
+) -> Any:
+    """Native ``create_harness`` read-only SDK & Codebase Research Specialist."""
+    from strands.vended_plugins.todos import Todos
+    from agent.api.core.panel_agent import build_model, default_selection
+    from agent.api.core.web_tools import hosted_web_clients, web_tools
+
+    if model is None:
+        selection = default_selection()
+        if selection is None:
+            raise RuntimeError("No AI model provider is configured for SDK & Codebase Research Specialist")
+        model = build_model(selection[0], selection[1])
+    tools: list[Any] = [*web_tools(), *(hosted_web_clients() if connect_mcp else [])]
+    extra_tools = list(agent_kwargs.pop("tools", ()))
+    merged_plugins = ensure_pacific_clock([Todos(), *(plugins or ())])
+    merged: dict[str, Any] = {
+        "name": RESEARCH_SPECIALIST_NAME,
+        "description": RESEARCH_SPECIALIST_DESCRIPTION,
+        "instructions": f"{RESEARCH_SPECIALIST_INSTRUCTIONS}{MEMORY_PROTOCOL}",
+        "model": model,
+        "tools": [*tools, *extra_tools],
+        "plugins": merged_plugins,
+        "builtin_tools": {
+            "*": False,
+            "read": True,
+            "shell": True,
+            "web_fetch": True,
+            "subagent": True,
+            "write": False,
+            "edit": False,
+        },
+        "builtin_plugins": [],
+        "memory": brain_memory(user_id, "research-specialist") if user_id else False,
+        "session": False,
+        "caching": False,
+        "callback_handler": None,
+        "load_tools_from_directory": False,
+        "sort_tools": True,
+        **agent_kwargs,
+    }
+    return harness_factory(**merged)
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +219,7 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     kwargs.setdefault("sort_tools", True)
     if plugins:
         kwargs["plugins"] = [*(kwargs.get("plugins") or []), *plugins]
+    kwargs["plugins"] = ensure_pacific_clock(kwargs.get("plugins"))
     if "interventions" in agent_kwargs:
         # The specialist's own interventions, then the caller's (the panel's steering handler).
         configured = kwargs.get("interventions")
@@ -193,6 +272,26 @@ class HarnessA2AHost:
 
     async def _app(self, agent_id: str) -> Any | None:
         from agent.api.core.panel_a2a import create_panel_a2a_server
+
+        if agent_id == RESEARCH_SPECIALIST_ID:
+            async with self._lock:
+                cached = self._servers.get(RESEARCH_SPECIALIST_ID)
+                if cached is not None:
+                    return cached[2]
+
+                def builtin_factory(context_id: str) -> Any:
+                    return build_research_specialist(connect_mcp=context_id != _CARD_CONTEXT)
+
+                integration = await asyncio.to_thread(
+                    create_panel_a2a_server,
+                    agent_factory=builtin_factory,
+                    http_url=agent_url(RESEARCH_SPECIALIST_ID),
+                )
+                app = integration.server.to_fastapi_app()
+                self._servers[RESEARCH_SPECIALIST_ID] = ("builtin", integration, app)
+                logger.info("agent_id=<%s>, name=<%s> | serving built-in specialist over A2A",
+                            RESEARCH_SPECIALIST_ID, RESEARCH_SPECIALIST_NAME)
+                return app
 
         rows = (await (await self.table()).select("*").eq("id", agent_id).limit(1).execute()).data
         if not rows:
@@ -300,10 +399,25 @@ def create_harness_tools(user_id: str, *, table: Any = None, host: HarnessA2AHos
         """
         rows = (await (await current_table()).select("id,name,description,config,updated_at")
                 .eq("owner_id", owner_uuid(user_id)).order("updated_at", desc=True).execute()).data
-        return [_listing(row) for row in rows]
+        return [research_specialist_listing(), *(_listing(row) for row in rows)]
 
     return [create_harness, list_harness_agents]
 
 
-__all__ = ["HarnessA2AHost", "SignInRequired", "agent_url", "build_specialist", "context_search_tools", "create_harness_tools",
-           "harness_a2a_host", "harness_table", "owner_uuid"]
+__all__ = [
+    "HarnessA2AHost",
+    "RESEARCH_SPECIALIST_DESCRIPTION",
+    "RESEARCH_SPECIALIST_ID",
+    "RESEARCH_SPECIALIST_INSTRUCTIONS",
+    "RESEARCH_SPECIALIST_NAME",
+    "SignInRequired",
+    "agent_url",
+    "build_research_specialist",
+    "build_specialist",
+    "context_search_tools",
+    "create_harness_tools",
+    "harness_a2a_host",
+    "harness_table",
+    "owner_uuid",
+    "research_specialist_listing",
+]

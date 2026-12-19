@@ -30,6 +30,7 @@ from strands_agents_sops.utils import load_external_sops
 
 from agent.api.core import config
 from agent.api.core.articles import public_address
+from agent.api.core.clock import ensure_pacific_clock, pacific_clock
 from agent.api.core.dreaming import INHERITED_TOOLS, MEMORY_PROTOCOL, brain_memory, inherited_memory
 from agent.api.core.native_sop import learning_sop_injector, native_sop_prompt
 from agent.api.core.process_document import ProcessDocument, render_process_document
@@ -477,7 +478,7 @@ class TeachingService:
             learning_sop = await asyncio.to_thread(learning_sop_injector)
             logger.info("lesson=<%s>, phase=<review>, sop=<learning-a-new-skill> | preparing process review", session["id"])
             reviewer = Agent(model=teaching_model(),
-                plugins=[learning_sop],
+                plugins=ensure_pacific_clock([learning_sop]),
                 memory_manager=brain_memory(session["user_id"], "teaching-reviewer"),
                 tools=[catalog], callback_handler=None, system_prompt="""Turn the actual teaching brief and timestamped journal into a process document for human approval.
 The user taught an OUTCOME and their judgement of a good result, not a click script: the
@@ -763,7 +764,7 @@ verify it with list_harness_agents, and assign a2a_send_message to the steps tha
         logger.info("lesson=<%s>, phase=<publish>, sop=<learning-a-new-skill> | compiling approved process", session["id"])
         compiler = teaching_model()
         agent = Agent(model=compiler,
-            plugins=[learning_sop],
+            plugins=ensure_pacific_clock([learning_sop]),
             memory_manager=brain_memory(session["user_id"], "teaching-compiler"),
             system_prompt=prompt + ("\nThis is an issue-scoped agent. Use only the supplied issue tools. "
                 "General core shell/browser tools are not assigned; published SOP scripts are explicit taught capabilities."
@@ -1073,6 +1074,7 @@ def create_learned_skill_tools(user_id: str, agent_id: str, model_factory: Calla
                 "Validate the requested outcome using actual results. If you cannot complete it, explicitly report the missing requirements."
                 + (MEMORY_PROTOCOL if inherited else ""),
                 tools=[*[assigned[name] for name in names], _configured_file_reader(skill), *a2a_tools(), *inherited],
+                plugins=[pacific_clock()],
                 background_tasks=True,
                 load_tools_from_directory=False,
                 sort_tools=True,
@@ -1124,6 +1126,7 @@ def create_learned_skill_tools(user_id: str, agent_id: str, model_factory: Calla
         # A skill run is the parent's subagent: it inherits the parent's second brain and journal.
         inherited = [value for value in inherited_memory(assigned) if value.tool_name not in tool_names]
         child = Agent(model=model_factory(skill_name), callback_handler=None, tools=[*tools, *a2a_tools(), *inherited],
+            plugins=[pacific_clock()],
             background_tasks=True,
             load_tools_from_directory=False,
             sort_tools=True,

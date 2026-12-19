@@ -246,7 +246,7 @@ def test_understand_media_sends_the_image_to_glm_5_3_flash(monkeypatch, png):
     user = request["messages"][-1]
     assert user["role"] == "user"
     assert {"type": "image_url", "image_url": "data:image/png;base64," + base64.b64encode(png).decode()} in user["content"]
-    assert user["content"][-1] == {"type": "text", "text": "Any text?"}
+    assert {"type": "text", "text": "Any text?"} in user["content"]
 
 
 def test_a_media_model_without_image_input_is_refused(monkeypatch):

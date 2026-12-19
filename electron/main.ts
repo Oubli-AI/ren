@@ -1363,7 +1363,7 @@ async function createWindow() {
     { urls: ['*://*/*'] },
     (details, callback) => {
       if (details.resourceType !== 'subFrame' || !details.responseHeaders) {
-        callback({ responseHeaders: details.responseHeaders })
+        callback(details.responseHeaders ? { responseHeaders: details.responseHeaders } : {})
         return
       }
       const responseHeaders: Record<string, string[]> = {}
@@ -1981,8 +1981,9 @@ const agentBrowserTabs: AgentBrowserTabs = {
   close: (id) => tabsManager.close(id),
   navigate: (id, url) => { tabsManager.navigateTab(id, url, true) },
   keep: async (name, markdown) => {
-    const headers = renServerToken ? { 'X-Ren-Token': renServerToken } : undefined
-    const answer = await fetch(`${REN_SERVER}/pages/${name}`, markdown === null ? { method: 'DELETE', headers } : { method: 'PUT', body: markdown, headers })
+    const init: RequestInit = markdown === null ? { method: 'DELETE' } : { method: 'PUT', body: markdown }
+    if (renServerToken) init.headers = { 'X-Ren-Token': renServerToken }
+    const answer = await fetch(`${REN_SERVER}/pages/${name}`, init)
     if (!answer.ok) throw new Error(`The server didn't take the page (HTTP ${answer.status}).`)
   },
   back: () => tabsManager.goBackActive(),
@@ -1994,6 +1995,9 @@ const agentBrowserTabs: AgentBrowserTabs = {
 
 ipcMain.handle('agent-browser:run', (event, name: string, parameters: unknown) => {
   if (!validateIpcSender(event.senderFrame)) throw new Error('Not allowed.')
+  if (userTakeoverActive) {
+    throw new Error('Browser takeover is active: wait until the user hands control back.')
+  }
   return runAgentBrowserTool(agentBrowserTabs, name, parameters)
 })
 

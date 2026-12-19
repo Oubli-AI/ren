@@ -68,6 +68,7 @@ from strands.vended_memory_stores.file_memory_store import FileMemoryStore
 from strands.vended_memory_stores.file_memory_store.store import _slugify
 
 from agent.api.core import config
+from agent.api.core.clock import pacific_clock
 from agent.api.core.panel_storage import get_panel_storage, get_user_session_storage
 
 logger = logging.getLogger(__name__)
@@ -125,16 +126,15 @@ MEMORY_TOOL: Final = (
 
 #: Appended to agents that carry :func:`agent_memory`: what memory is for, not rigid rules
 #: (https://www.anthropic.com/research/components-of-agent-memory).
-MEMORY_PROTOCOL: Final = """
-
-## Memory
-You have a long-term memory: a wiki of linked pages about the people, projects and topics this user cares about, with an index and a log. It's there so you can pick up where earlier conversations left off.
+MEMORY_PROTOCOL_BODY: Final = """You have a long-term memory: a wiki of linked pages about the people, projects and topics this user cares about, with an index and a log. It's there so you can pick up where earlier conversations left off.
 
 Relevant pages may arrive with a message. When you need more, open /memories/wiki/index.md and follow the links, or use `search_memory`. When an answer rests on your memory, you can mention which pages it came from.
 
 When you learn something worth keeping for a later conversation, write it on the right page in your folder with its date, your name and whether the user confirmed it, like (2026-12-11, panel, confirmed). If it changes an earlier fact, keep both with their dates. Save a good answer as its own page when it would help again.
 
 Use the `journal` for passing notes. Memory work can stay in the background unless the user asks about it."""
+
+MEMORY_PROTOCOL: Final = f"\n\n## Memory\n{MEMORY_PROTOCOL_BODY}"
 
 DREAM_PROMPT: Final = f"""You keep the long-term memory of Ren, a personal browser with several AI agents. \
 While the user is away you add one agent's journal to the memory wiki. Your add_memory calls are what count: the \
@@ -686,6 +686,7 @@ async def _file(user_id: str, head: str, body: str, stores: list[Proposal], prom
         FileMemoryStore(name="context", description="What the user saved: pages, files and notes.",
                         storage=storage, writable=False)]
     dreamer = Agent(model=dream_model(), system_prompt=prompt, callback_handler=None,
+                    plugins=[pacific_clock()],
                     memory_manager=MemoryManager(stores=[*stores, *readable], add_tool_config=True))
     rules = (schema.decode("utf-8", "replace") if schema is not None else SCHEMA_SEED) + "\n\n"
     taught = ("How this user wants their memory kept, from their reviews of earlier dreams:\n"
@@ -694,6 +695,19 @@ async def _file(user_id: str, head: str, body: str, stores: list[Proposal], prom
     writes = result.metrics.tool_metrics.get("add_memory")
     if writes and not writes.success_count:
         raise RuntimeError("none of the dream's writes succeeded")
+
+
+def _is_rate_limit_error(error: BaseException) -> bool:
+    """True when an error or its cause indicates HTTP 429 / rate limiting."""
+    status = getattr(error, "status_code", None) or getattr(getattr(error, "response", None), "status_code", None)
+    if status == 429:
+        return True
+    cause = error.__cause__
+    if cause is not None and cause is not error and _is_rate_limit_error(cause):
+        return True
+    name = type(error).__name__.lower()
+    text = str(error).lower()
+    return "ratelimit" in name or "429" in text or "rate limit" in text or "too many requests" in text
 
 
 async def dream_versions(storage: Storage) -> list[tuple[str, DreamRecord]]:
@@ -749,6 +763,9 @@ async def dream(user_id: str) -> str | None:
                             await storage.delete(filed)
                         batch = {}
             except Exception as error:  # noqa: BLE001 - one agent's failure must not cost the others their dream
+                if _is_rate_limit_error(error):
+                    logger.warning("dream paused on rate limit (429) for agent %s: %s", agent, error)
+                    raise
                 logger.warning("dream failed for agent %s: %s", agent, error)
         if not any(key.endswith(".md") for key in await storage.list("memory/journal/")):
             await get_panel_storage().delete(_pending_key(user_id))
@@ -890,7 +907,13 @@ async def dream_due() -> None:
             continue
         newest = datetime.strptime(max(journal).split("-", 1)[0], "%Y%m%dT%H%M%S%f").replace(tzinfo=UTC)
         if (datetime.now(UTC) - newest).total_seconds() >= config.RON_MEMORY_IDLE_SECONDS:
-            await dream(user_id)
+            try:
+                await dream(user_id)
+            except Exception as error:  # noqa: BLE001 - stop sweep on 429; isolate other errors
+                if _is_rate_limit_error(error):
+                    logger.warning("dream sweep stopped on rate limit (429) at user %s: %s", user_id, error)
+                    return
+                logger.warning("dream failed for user %s: %s", user_id, error)
 
 
 async def run_dreams() -> None:

@@ -50,6 +50,12 @@ NIM_CONTEXT_WINDOWS = {
     "nvidia/nemotron-3.5-super-vl-120b-a12b": 1_048_576,
 }
 
+#: Documented direct DeepSeek V4 context windows (fallback when /models omits or cannot be read).
+DEEPSEEK_CONTEXT_WINDOWS = {
+    "deepseek-flash": 1_048_576,
+    "deepseek-v4-pro": 1_048_576,
+}
+
 #: Transport for metadata requests; ``None`` is the network. Tests set an ``httpx.MockTransport``.
 HTTP_TRANSPORT: httpx.BaseTransport | None = None
 
@@ -71,16 +77,17 @@ def _key(provider: str) -> str | None:
     return provider_api_key(provider)  # type: ignore[arg-type]
 
 
-def _catalogue(provider: str, field: str, url: str) -> dict[str, int]:
+def _catalogue(provider: str, field: str | tuple[str, ...], url: str) -> dict[str, int]:
     """``{id or alias: window}`` from a provider's ``/v1/models`` list (cached once it succeeds)."""
     with _lock:
         cached = _catalogues.get(provider)
     if cached is not None:
         return cached
     payload = _get(url, headers={"Authorization": f"Bearer {_key(provider)}"})
+    fields = (field,) if isinstance(field, str) else field
     windows: dict[str, int] = {}
     for card in payload.get("data", []):
-        window = card.get(field)
+        window = next((card.get(name) for name in fields if isinstance(card.get(name), int) and card.get(name) > 0), None)
         if isinstance(window, int) and window > 0:
             for name in (card.get("id"), *(card.get("aliases") or [])):
                 if isinstance(name, str):
@@ -94,9 +101,20 @@ def provider_context_window(provider: str, model_id: str) -> int | None:
     """The model's context window in tokens from its provider's metadata, or None when unpublished."""
     if provider == "nim":
         return NIM_CONTEXT_WINDOWS.get(model_id)
-    if provider not in ("xai", "mistral", "gemini", "telnyx") or not _key(provider):
+    if provider == "deepseek" and not _key("deepseek"):
+        return DEEPSEEK_CONTEXT_WINDOWS.get(model_id)
+    if provider not in ("xai", "mistral", "gemini", "telnyx", "deepseek") or not _key(provider):
         return None
     try:
+        if provider == "deepseek":
+            from agent.api.core.config import DEEPSEEK_BASE_URL
+
+            window = _catalogue(
+                "deepseek",
+                ("context_length", "max_context_length", "context_window"),
+                f"{DEEPSEEK_BASE_URL.rstrip('/')}/models",
+            ).get(model_id)
+            return window or DEEPSEEK_CONTEXT_WINDOWS.get(model_id)
         if provider == "telnyx":
             from agent.api.core.config import TELNYX_INFERENCE_BASE_URL
 
@@ -119,7 +137,7 @@ def provider_context_window(provider: str, model_id: str) -> int | None:
     except (httpx.HTTPError, ValueError) as error:
         logger.warning("provider=<%s>, model_id=<%s>, error=<%s> | context window metadata unavailable; "
                        "the SDK's own resolution applies", provider, model_id, error)
-        return None
+        return DEEPSEEK_CONTEXT_WINDOWS.get(model_id) if provider == "deepseek" else None
 
 
 def _schedule_warm(provider: str) -> None:
@@ -154,13 +172,13 @@ def cached_context_window(provider: str, model_id: str) -> int | None:
         return NIM_CONTEXT_WINDOWS.get(model_id)
     if HTTP_TRANSPORT is not None:
         return provider_context_window(provider, model_id)
-    if provider not in ("xai", "mistral", "gemini", "telnyx"):
+    if provider not in ("xai", "mistral", "gemini", "telnyx", "deepseek"):
         return None
     with _lock:
         if provider == "xai":
             table = _catalogues.get("xai")
             lookup = model_id.removeprefix("xai/")
-        elif provider in ("mistral", "telnyx"):
+        elif provider in ("mistral", "telnyx", "deepseek"):
             table = _catalogues.get(provider)
             lookup = model_id
         else:
@@ -172,8 +190,11 @@ def cached_context_window(provider: str, model_id: str) -> int | None:
                     return per_model.get(model_id)
     if table is None:
         _schedule_warm(provider)
-        return None
-    return table.get(lookup)
+        return DEEPSEEK_CONTEXT_WINDOWS.get(model_id) if provider == "deepseek" else None
+    window = table.get(lookup)
+    if window is None and provider == "deepseek":
+        return DEEPSEEK_CONTEXT_WINDOWS.get(model_id)
+    return window
 
 
 async def warm_context_windows(*, providers: tuple[str, ...] | None = None) -> None:
@@ -181,15 +202,16 @@ async def warm_context_windows(*, providers: tuple[str, ...] | None = None) -> N
     from agent.api.core import config as app_config
     from agent.api.core.provider_clients import shared_http_client
 
-    wanted = set(providers) if providers is not None else {"xai", "mistral", "telnyx", "gemini"}
-    specs = (
+    wanted = set(providers) if providers is not None else {"xai", "mistral", "telnyx", "gemini", "deepseek"}
+    specs: tuple[tuple[str, str | tuple[str, ...], str], ...] = (
         ("xai", "context_length", XAI_MODELS_URL),
         ("mistral", "max_context_length", MISTRAL_MODELS_URL),
         ("telnyx", "context_length", f"{app_config.TELNYX_INFERENCE_BASE_URL}/models"),
+        ("deepseek", ("context_length", "max_context_length", "context_window"), f"{app_config.DEEPSEEK_BASE_URL.rstrip('/')}/models"),
     )
     client = shared_http_client()
 
-    async def _fetch_one(provider: str, field: str, url: str) -> None:
+    async def _fetch_one(provider: str, field: str | tuple[str, ...], url: str) -> None:
         with _lock:
             if provider in _catalogues:
                 return
@@ -200,9 +222,10 @@ async def warm_context_windows(*, providers: tuple[str, ...] | None = None) -> N
             response = await client.get(url, headers={"Authorization": f"Bearer {key}"})
             response.raise_for_status()
             payload = response.json()
+            fields = (field,) if isinstance(field, str) else field
             windows: dict[str, int] = {}
             for card in payload.get("data", []):
-                window = card.get(field)
+                window = next((card.get(name) for name in fields if isinstance(card.get(name), int) and card.get(name) > 0), None)
                 if isinstance(window, int) and window > 0:
                     for name in (card.get("id"), *(card.get("aliases") or [])):
                         if isinstance(name, str):

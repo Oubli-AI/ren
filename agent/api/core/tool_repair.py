@@ -57,6 +57,7 @@ from strands.vended_plugins.context_injector import ContextInjector, InjectionCo
 from strands_harness import create_harness
 
 from agent.api.core import config
+from agent.api.core.clock import ensure_pacific_clock
 from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
 from agent.api.core.native_sop import native_sop_prompt
 from agent.api.core.panel_storage import _user_scope, get_user_session_storage
@@ -958,10 +959,12 @@ class RepairAdapter(HookProvider):
         event.tool_use = use
 
     async def after_tool_call(self, event: AfterToolCallEvent) -> None:
+        if event.result is None:
+            return
         transform = getattr(self._active(event.tool_use["name"]), "transform_result", None)
         if transform is None:
             return
-        value = transform(dict(event.result), event.tool_use["input"])
+        value = transform(dict(event.result), dict(event.tool_use["input"] or {}))
         event.result = await value if asyncio.iscoroutine(value) else value
 
 
@@ -1008,6 +1011,7 @@ def build_fixer(run: RepairRun, *, model_id: str, effort: str | None = None,
     # children are rebuilt from these same create_harness arguments, so they run in the same sandbox.
     harness: dict[str, Any] = {
         "model": model, "tools": tools,
+        "plugins": ensure_pacific_clock(),
         "builtin_tools": {
             "*": False,
             "shell": True,
@@ -1518,8 +1522,15 @@ async def rollback(user_id: str, tool_name: str) -> dict[str, Any]:
     return {"tool_name": tool_name, "previous": active, "rolled_back_at": _now()}
 
 
+_RESTORED_USERS_LOCK = threading.Lock()
+_RESTORED_USERS: set[tuple[int, str, str]] = set()
+_RESTORE_INFLIGHT: dict[tuple[int, str, str], asyncio.Task[int]] = {}
+
+
 async def restore_active_markers(user_id: str) -> int:
     """After a restart: materialize every active revision from storage so the sync loader finds it."""
+    from agent.api.core.panel_storage import get_panel_storage
+
     count = 0
     for manifest in await list_repairs(user_id):
         if manifest.get("active"):
@@ -1529,7 +1540,29 @@ async def restore_active_markers(user_id: str) -> int:
             await materialize_revision(user_id, manifest["tool_name"], manifest["revision"])
             _write_active_marker(user_id, manifest["tool_name"], active)
             count += 1
+    with _RESTORED_USERS_LOCK:
+        _RESTORED_USERS.add((id(get_panel_storage()), str(config.SESSION_STORAGE_DIR), user_id))
     return count
+
+
+async def ensure_active_markers_restored(user_id: str) -> int:
+    """Restore a user's active repair markers once per (storage, session_dir, user_id), single-flight."""
+    from agent.api.core.panel_storage import get_panel_storage
+
+    key = (id(get_panel_storage()), str(config.SESSION_STORAGE_DIR), user_id)
+    with _RESTORED_USERS_LOCK:
+        if key in _RESTORED_USERS:
+            return 0
+        inflight = _RESTORE_INFLIGHT.get(key)
+        if inflight is None:
+            inflight = asyncio.create_task(restore_active_markers(user_id))
+            _RESTORE_INFLIGHT[key] = inflight
+    try:
+        return await asyncio.shield(inflight)
+    finally:
+        with _RESTORED_USERS_LOCK:
+            if _RESTORE_INFLIGHT.get(key) is inflight and inflight.done():
+                _RESTORE_INFLIGHT.pop(key, None)
 
 
 def revision_notice_render(user_id: str) -> Callable[[InjectionContext], str | None]:
@@ -1575,7 +1608,7 @@ __all__ = [
     "REPAIR_REQUEST_STATE_KEY", "REVISION_STATUSES", "RepairConfig", "RepairRun", "RepairService", "RepairEvidence",
     "Investigation", "NON_REPAIRABLE_TOOLS", "approval_token", "artifact_digest", "fixer_paths", "sandbox_run_args",
     "RepairAdapter", "RevisionConflict", "SOP_NAME", "ToolRepairTrigger", "activate", "active_revision_file", "build_fixer", "sop_parameters", "sop_task",
-    "create_sandbox", "destroy_sandbox", "diagnose", "is_side_effecting", "list_repairs", "materialize_revision", "pending_proposal",
+    "create_sandbox", "destroy_sandbox", "diagnose", "ensure_active_markers_restored", "is_side_effecting", "list_repairs", "materialize_revision", "pending_proposal",
     "read_active", "read_manifest", "repair_storage", "restore_active_markers", "revision_notice", "revision_notice_render", "revision_resolver",
     "rollback", "route_fix", "select_context_examples", "write_manifest",
 ]

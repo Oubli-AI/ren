@@ -1,5 +1,5 @@
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
-import { BookOpen, Calendar, Columns3, Compass, FileText, Globe, Hammer, House, Microscope, Music2, Plus, Search, X, type LucideIcon } from 'lucide-react'
+import { BookOpen, Calendar, Columns3, Compass, FileText, Globe, Hammer, House, Library, Microscope, Music2, Plus, Search, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { RenMark, RenWordmark } from '@/components/brand'
@@ -222,6 +222,7 @@ const INTERNAL_PAGE_ICONS: Record<string, LucideIcon> = {
   board: Columns3,
   projects: Columns3,
   documents: FileText,
+  library: Library,
   read: BookOpen,
   calendar: Calendar,
   vibe: Music2,

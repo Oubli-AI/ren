@@ -90,14 +90,12 @@ def test_base_keeps_core_guidance_and_drops_old_ritual(clean_env):
 
 @pytest.mark.parametrize("browser", ["user", "cloud"])
 def test_live_prompt_is_the_text_prompt_plus_live_deltas(clean_env, browser):
-    """The Live (BidiAgent) prompt is composed from the same sources as the text agent, never a subset."""
+    """The Live (BidiAgent) prompt shares the text prompt's discipline without claiming tools BidiAgent cannot run."""
     from agent.api.core import live_tools
     from agent.api.core.memory import MEMORY_DIRECTIVE
     from agent.api.core.panel_agent import SKILLS_AND_SPECIALISTS_DIRECTIVE
 
-    text = system_prompt_for(browser=browser)
     live = chat.live_system_prompt(browser)
-    assert live.startswith(text)
     assert SKILLS_AND_SPECIALISTS_DIRECTIVE in live
     assert MEMORY_DIRECTIVE in live
     assert live.endswith(chat.LIVE_ADDENDUM.format(server=f"{browser}_browser"))
@@ -109,15 +107,28 @@ def test_live_prompt_is_the_text_prompt_plus_live_deltas(clean_env, browser):
         f"{browser}_browser_playwright_browser_snapshot",
         "to see whether it took effect",
         "## Memory",
+        "end_conversation",
     ):
         assert phrase in live, phrase
-    # Live deltas: tools BidiAgent cannot run are named, and errors must be explained and recovered from.
+    # Zero contradictions: no duplicate ## Memory headers, no disabled/unavailable tools claimed.
+    assert live.count("## Memory") == 1
+    assert MEMORY_DIRECTIVE.count("## Memory") == 1
+    for unavailable in (
+        "tool_catalog",
+        "mcp_client",
+        "ask_user",
+        "## Tool discovery",
+        f"{browser}_browser_playwright_browser_take_screenshot",
+    ):
+        assert unavailable not in live, unavailable
     assert "## Voice session (Live) differences" in live
-    assert f"{browser}_browser_playwright_browser_take_screenshot" in live
-    assert "rather than stopping at the report" in live
+    assert "rather than stopping at the" in live
     assert live.count("## Voice session (Live) differences") == 1
     # live_tools composes through the same function (no second hand-written prompt).
     assert live_tools.live_system_prompt(browser) == live
+    # Document agent prompt does not hardcode disabled Brave search tool names.
+    for disabled in ("brave_web_search", "brave_news_search", "brave_image_search", "brave_video_search", "brave_answers"):
+        assert disabled not in chat.DOCUMENT_AGENT_SYSTEM_PROMPT
 
 
 def test_host_tool_consent_is_bypassed_for_the_tty_less_api():

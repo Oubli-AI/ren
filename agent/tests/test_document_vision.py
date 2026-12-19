@@ -162,3 +162,36 @@ def test_document_agent_scope_excludes_host_shell_editor_and_repo_environment(mo
         assert built_candidates == [("nim", "minimaxai/minimax-m3.1-flash", None)]
     finally:
         agent.cleanup()
+
+
+def test_document_vision_has_no_hidden_fallback_to_other_model(monkeypatch):
+    data_url = _sample_png_data_url()
+    fallback_called = False
+
+    def forbidden_fallback():
+        nonlocal fallback_called
+        fallback_called = True
+        raise AssertionError("hidden fallback must not be called")
+
+    monkeypatch.setattr("agent.api.core.media_understanding.build_media_model", forbidden_fallback)
+    monkeypatch.setattr("agent.api.core.panel_agent.provider_api_key", lambda _p: "")
+
+    with pytest.raises(ValueError, match="NVIDIA_NIM_API_KEY"):
+        asyncio.run(
+            document_vision.describe_document_screen_with_minimax(
+                b"\x89PNG\r\n\x1a\n",
+                "png",
+                user_goal="Summarize this page",
+            )
+        )
+    image_blocks, note = asyncio.run(
+        document_vision.prepare_document_screen_input(
+            screen_frame=data_url,
+            provider="nim",
+            model_id="z-ai/glm5.3",
+            user_goal="Summarize this page",
+        )
+    )
+    assert image_blocks == []
+    assert note is None
+    assert fallback_called is False

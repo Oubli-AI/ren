@@ -20,6 +20,8 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Final, Literal, NotRequired, TypedDict, TypeIs, get_args
 
+from agent.api.core.clock import PACIFIC_TZ
+
 GridCell = str | int | float | bool | None
 
 
@@ -554,10 +556,10 @@ def _compare(kind: str, held: GridCell, tested: str | int | float | bool, shown:
     """Below 0 when the cell is less than the tested value, 0 when they are the same (``compare``)."""
     if kind in ("date", "datetime"):
         day = cell_day(held) or ""
-        # A day counted from today, on the server's clock: "today", "today+7", "today-30".
+        # A day counted from today in Pacific time (America/Los_Angeles): "today", "today+7", "today-30".
         counted = re.fullmatch(r"today([+-]\d+)?", str(tested).strip(), re.IGNORECASE)
         if counted:
-            other = (datetime.now(UTC) + timedelta(days=int(counted.group(1) or 0))).date().isoformat()
+            other = (datetime.now(PACIFIC_TZ) + timedelta(days=int(counted.group(1) or 0))).date().isoformat()
         elif isinstance(tested, (int, float)) and not isinstance(tested, bool):
             other = cell_day(tested) or ""
         else:

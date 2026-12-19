@@ -8,9 +8,9 @@
  * It carries exactly what the drawer did, plus the vertical tab list:
  * - the search composer (context picker, article/text attachments, Brave
  *   assist, search depth, submit → ron://search?q=…&level=…), focused by ⌘K
- * - the destinations (Home, Discover, Execute, Documents, Calendar, Vibe, Build; `destinations.ts`);
- *   Documents opens the library (ron://documents) and is the one lit while it shows
- * - Applications: the web apps OpenCode built for the account, as icons (`ApplicationsSection`)
+ * - the destinations (Home, Discover, Squad, Execute, Documents, Library, Calendar, Vibe, Build; `destinations.ts`);
+ *   Documents opens pages (`ron://documents`) and Library opens apps, games & media (`ron://library`)
+ * - Applications: Cloud Desktop (24/7) Watch/Take Over plus web and Android apps built for the account (`ApplicationsSection`)
  * - open tabs
  */
 import { useEffect, useRef, useState } from 'react'

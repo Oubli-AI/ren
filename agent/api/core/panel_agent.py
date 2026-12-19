@@ -63,8 +63,11 @@ from strands.tools.mcp import MCPClient
 from strands.types.tools import AgentTool, ToolContext
 
 from agent.api.core import config as app_config
+from agent.api.core.clock import ensure_pacific_clock
 from agent.api.core.render_ui_tool import render_ui_directive
 from agent.api.core.config import (
+    DEEPSEEK_BASE_URL,
+    DEEPSEEK_DEFAULT_MODEL,
     GEMINI_DEFAULT_MODEL,
     MISTRAL_DEFAULT_MODEL,
     NIM_DEFAULT_MODEL,
@@ -103,7 +106,7 @@ from agent.api.core.panel_tools import (
 
 logger = logging.getLogger(__name__)
 
-ProviderName = Literal["telnyx", "gemini", "nim", "xai", "mistral", "openai", "anthropic"]
+ProviderName = Literal["telnyx", "gemini", "nim", "xai", "mistral", "deepseek", "openai", "anthropic"]
 #: Order is preference: after ``DEFAULT_PROVIDER``, the first configured provider is the default (``default_selection``).
 PROVIDERS: tuple[ProviderName, ...] = (
     "telnyx",
@@ -111,6 +114,7 @@ PROVIDERS: tuple[ProviderName, ...] = (
     "nim",
     "xai",
     "mistral",
+    "deepseek",
     "openai",
     "anthropic",
 )
@@ -247,6 +251,17 @@ NATIVE_PROVIDER_CAPABILITIES = {
             "reasoning": "response.reasoning_text / reasoning_summary_text deltas -> reasoningContent natively in OpenAIResponsesModel",
         },
     },
+    "deepseek": {
+        "adapter": "strands OpenAIResponsesModel on https://api.deepseek.com, stateful=False",
+        "hosted_tools_configurable": (),
+        "hosted_tools_default": (),
+        "env": "DEEPSEEK_API_KEY, DEEPSEEK_MODEL, DEEPSEEK_BASE_URL, DEEPSEEK_MAX_RETRIES",
+        "hosted_tool_support": {
+            "all": "none",
+            "reasoning": "reasoning.effort in ('low', 'high', 'max'); thinking stays on (none/minimal forbidden)",
+        },
+        "stateful": False,
+    },
 }
 
 
@@ -372,6 +387,12 @@ GEMINI_FALLBACK_MODELS = (
 MISTRAL_BASE_URL = "https://api.mistral.ai/v1"
 MISTRAL_FALLBACK_MODELS = ("mistral-5-flash", "mistral-5-nano")
 
+#: Documented direct DeepSeek V4 models and reasoning efforts (thinking stays ON; none/minimal forbidden).
+DEEPSEEK_FALLBACK_MODELS: tuple[str, ...] = ("deepseek-flash", "deepseek-v4-pro")
+DEEPSEEK_REASONING_EFFORTS: tuple[str, ...] = ("low", "high", "max")
+_DEEPSEEK_FORBIDDEN_EFFORTS = frozenset({"none", "minimal"})
+_DEEPSEEK_CARDS: dict[str, dict[str, Any]] = {}
+
 _MISTRAL_PREFIXES = (
     "mistral",
     "magistral",
@@ -398,6 +419,7 @@ def provider_api_key(provider: ProviderName) -> str | None:
     return {
         "nim": app_config.NVIDIA_NIM_API_KEY,
         "mistral": app_config.MISTRAL_API_KEY,
+        "deepseek": app_config.DEEPSEEK_API_KEY,
         "xai": app_config.XAI_API_KEY,
         "gemini": app_config.GEMINI_API_KEY,
         "telnyx": app_config.TELNYX_API_KEY,
@@ -415,6 +437,7 @@ def provider_default_model(provider: ProviderName) -> str:
     return {
         "nim": NIM_DEFAULT_MODEL,
         "mistral": MISTRAL_DEFAULT_MODEL,
+        "deepseek": DEEPSEEK_DEFAULT_MODEL,
         "xai": XAI_DEFAULT_MODEL,
         "gemini": GEMINI_DEFAULT_MODEL,
         "telnyx": TELNYX_DEFAULT_MODEL,
@@ -446,10 +469,12 @@ def infer_provider(model_id: str) -> ProviderName | None:
     lowered = model_id.lower()
     if model_id in NIM_MODELS:
         return "nim"
-    if lowered.startswith(("moonshotai/", "zai-org/", "poolside/", "qwen/")):
+    if lowered.startswith(("moonshotai/", "zai-org/", "poolside/", "qwen/", "deepseek-ai/")):
         return "telnyx"
     if lowered.startswith("z-ai/"):
         return "nim"
+    if lowered.startswith("deepseek-"):
+        return "deepseek"
     if lowered.startswith("claude-"):
         return "anthropic"
     if lowered.startswith(("gpt-", "chatgpt-", "o1", "o3", "o4")):
@@ -489,6 +514,32 @@ def _efforts_by_family(table: dict[str, tuple[str, ...]], model_id: str) -> tupl
 def mistral_reasoning_efforts(model_id: str) -> tuple[str, ...]:
     """No ``reasoning.effort`` is configured for Mistral."""
     return ()
+
+
+def deepseek_catalogue(*, refresh: bool = False) -> dict[str, dict[str, Any]]:
+    """Direct DeepSeek ``GET /models`` entries by id via the OpenAI SDK."""
+    global _DEEPSEEK_CARDS
+    if _DEEPSEEK_CARDS and not refresh:
+        return _DEEPSEEK_CARDS
+    from openai import OpenAI
+
+    with OpenAI(**_native_client_args("deepseek"), base_url=DEEPSEEK_BASE_URL) as client:
+        cards = {item.id: item.model_dump(warnings=False) for item in client.models.list() if item.id}
+    _DEEPSEEK_CARDS = cards
+    return cards
+
+
+def deepseek_reasoning_efforts(model_id: str) -> tuple[str, ...]:
+    """Supported DeepSeek reasoning efforts: ``("low", "high", "max")`` (thinking stays ON)."""
+    declared = (_DEEPSEEK_CARDS.get(model_id) or {}).get("supported_reasoning_efforts")
+    if isinstance(declared, list) and declared:
+        filtered = tuple(
+            str(value) for value in declared
+            if str(value).lower() not in _DEEPSEEK_FORBIDDEN_EFFORTS and str(value) in DEEPSEEK_REASONING_EFFORTS
+        )
+        if filtered:
+            return filtered
+    return DEEPSEEK_REASONING_EFFORTS
 
 
 def gemini_thinking_levels(model_id: str) -> tuple[str, ...]:
@@ -653,7 +704,7 @@ def _provider_model(
         if reasoning_effort:
             nim_config["params"] = {"reasoning_effort": reasoning_effort}
         return OpenAIModel(
-            client_args={"api_key": api_key, "base_url": NVIDIA_NIM_BASE_URL, "max_retries": 0},
+            client_args={**_native_client_args(provider), "base_url": NVIDIA_NIM_BASE_URL},
             **nim_config,
         )
 
@@ -748,6 +799,35 @@ def _provider_model(
         return OpenAIResponsesModel(
             client_args={**_native_client_args(provider), "base_url": MISTRAL_BASE_URL},
             **mistral_config,
+        )
+
+    if provider == "deepseek":
+        api_key = provider_api_key("deepseek")
+        if not api_key:
+            raise ValueError("DEEPSEEK_API_KEY is not configured.")
+        from strands.models.openai_responses import OpenAIResponsesModel
+
+        deepseek_config: OpenAIResponsesModel.OpenAIResponsesConfig = {
+            "model_id": model_id,
+            "stateful": False,
+            "cache_config": None,
+        }
+        if reasoning_effort:
+            if reasoning_effort.lower() in _DEEPSEEK_FORBIDDEN_EFFORTS:
+                raise ValueError(
+                    f"DeepSeek reasoning_effort={reasoning_effort!r} is forbidden (thinking must remain ON); "
+                    f"supported: {', '.join(DEEPSEEK_REASONING_EFFORTS)}"
+                )
+            supported = deepseek_reasoning_efforts(model_id)
+            if reasoning_effort not in supported:
+                raise ValueError(
+                    f"{model_id} does not accept reasoning_effort={reasoning_effort!r}; "
+                    f"supported: {', '.join(supported)}"
+                )
+            deepseek_config["params"] = {"reasoning": {"effort": reasoning_effort}}
+        return OpenAIResponsesModel(
+            client_args={**_native_client_args(provider), "base_url": DEEPSEEK_BASE_URL},
+            **deepseek_config,
         )
 
     if provider == "xai":
@@ -1208,6 +1288,9 @@ def create_panel_agent(
             # Vibe's studio (songs, sounds, speech, voices), kept in the user's Vibe library.
             from agent.api.core.studio import VibeTools
             catalog.add_tools(VibeTools(user_id).tools)
+            # Ren Library: publish built apps, static sites, or media to the user's library.
+            from agent.api.endpoints.library import library_tools
+            catalog.add_tools(library_tools(user_id))
             plugins: list[Any] = []
             # Harness builtin plugin Todos (strands_harness.plugins) keeps the task list in agent.state —
             # session-snapshotted and re-injected before every model call — so a stall-respawned instance resumes
@@ -1276,7 +1359,7 @@ def create_panel_agent(
                 proactive_compression={"compression_threshold": compression_threshold(panel_model)},
             )
         kwargs.update(runtime)
-        kwargs["plugins"] = [*plugins, *runtime.get("plugins", [])]
+        kwargs["plugins"] = ensure_pacific_clock([*plugins, *runtime.get("plugins", [])])
         kwargs["interventions"] = [*(resolve_interventions(PANEL_INTERVENTIONS) if PANEL_INTERVENTIONS else []),
                                    *runtime.get("interventions", [])]
         # Application hooks (e.g. browser availability) register before runtime hooks (order 200).
@@ -1489,6 +1572,23 @@ def list_provider_models(provider: ProviderName) -> list[dict[str, str]]:
         return models or [
             {"id": model_id, "owned_by": "google", "provider": "gemini"}
             for model_id in GEMINI_FALLBACK_MODELS
+        ]
+
+    if provider == "deepseek":
+        if not provider_api_key("deepseek"):
+            return []
+        try:
+            cards = deepseek_catalogue(refresh=True)
+            models = [
+                {"id": model_id, "owned_by": str(card.get("owned_by") or "deepseek"), "provider": "deepseek"}
+                for model_id, card in cards.items()
+            ]
+        except Exception as error:
+            logger.warning("provider=<deepseek>, error=<%s> | model listing failed; falling back to documented models", error)
+            models = []
+        return models or [
+            {"id": model_id, "owned_by": "deepseek", "provider": "deepseek"}
+            for model_id in DEEPSEEK_FALLBACK_MODELS
         ]
 
     if provider == "mistral":

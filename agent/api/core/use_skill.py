@@ -32,6 +32,8 @@ from strands.vended_plugins.skills import Skill
 from strands.vended_tools.subagent import make_subagent
 from strands_harness import defaults
 
+from agent.api.core.clock import ensure_pacific_clock
+
 if TYPE_CHECKING:
     from strands import Agent
 
@@ -116,6 +118,7 @@ def build_use_skill(
         references = knowledge_base(skill)
         child_config["memory"] = {"stores": [references]} if references is not None else False
         child_config["session"] = False
+        child_config["plugins"] = ensure_pacific_clock(child_config.get("plugins"))
         return build_agent(**child_config)
 
     # web_search is resolved per model, not selectable; subagent stays in, bounded by the depth guard.
@@ -178,6 +181,7 @@ def for_tools(model_factory: Callable[[str], Any], tools: list[Any], skills: lis
     tools = list(tools)
     use_skill = build_use_skill(build_agent, {
         "model": None, "tools": tools, "skills": AgentSkills(skills=[*skills]),
+        "plugins": ensure_pacific_clock(),
         "builtin_tools": {"*": False, "subagent": True}, "builtin_plugins": [], "caching": False,
     }, skills)
     if use_skill is not None:

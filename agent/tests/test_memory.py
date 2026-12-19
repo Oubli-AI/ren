@@ -209,7 +209,8 @@ def test_writes_across_threads_land_in_one_file() -> None:
 def test_directive_names_every_store_and_forbids_acting_on_tasks() -> None:
     assert all(f"- {name}:" in mem.MEMORY_DIRECTIVE for name in mem.CATEGORIES)
     assert "not your current" in mem.MEMORY_DIRECTIVE and "remember_person" in mem.MEMORY_DIRECTIVE
-    assert mem.MEMORY_DIRECTIVE.endswith(dreaming.MEMORY_PROTOCOL)
+    assert mem.MEMORY_DIRECTIVE.count("## Memory") == 1
+    assert mem.MEMORY_DIRECTIVE.endswith(dreaming.MEMORY_PROTOCOL_BODY)
 
 
 # --- /memory API: owner-bound view/add/edit/delete --------------------------------------------

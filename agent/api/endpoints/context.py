@@ -171,7 +171,13 @@ async def delete_item(item_id: str, user_id: Identifier = "default") -> dict[str
 @router.get("/agents")
 async def list_agents(request: Request, user_id: Identifier = "default") -> dict[str, Any]:
     """The user's saved specialists (``harness_agents``), newest first, each with its schedule. Guests must sign in."""
-    from agent.api.core.harness_agents import SignInRequired, _listing, harness_table, owner_uuid
+    from agent.api.core.harness_agents import (
+        SignInRequired,
+        _listing,
+        harness_table,
+        owner_uuid,
+        research_specialist_listing,
+    )
 
     try:
         owner = owner_uuid(user_id)
@@ -189,7 +195,9 @@ async def list_agents(request: Request, user_id: Identifier = "default") -> dict
             schedules = await scheduler.schedules(owner)
         except Exception as error:  # the agents still list; their schedules show as unset
             logger.warning("owner=<%s>, error=<%s> | agent schedules could not be read", owner, error)
-    return {"agents": [{**_listing(row), "schedule": schedules.get(row["id"])} for row in rows], "sign_in_required": False}
+    builtin = {**research_specialist_listing(), "schedule": None}
+    saved = [{**_listing(row), "schedule": schedules.get(row["id"])} for row in rows]
+    return {"agents": [builtin, *saved], "sign_in_required": False}
 
 
 # ----------------------------------------------------------------------------- scheduled runs (core/agent_schedules.py)

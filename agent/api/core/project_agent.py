@@ -43,7 +43,7 @@ def project_agent_prompt(project_id: str) -> str:
         "JSON or field data). Pass an issue's latest `version`; on a "
         "conflict reread it and retry once.\n"
         "Improve context: put research findings, sources and notes into an issue's Context with add_issue_context so the "
-        "issue's own agent has them; research with your web search tools (brave_web_search, exa_search and the others you have), fetch pages "
+        "issue's own agent has them; research with your available web search tools, fetch pages "
         "with http_request, or launch multi-stage asynchronous investigations with deep_research_start and check "
         "progress/reports with deep_research_status before saving findings via add_issue_context. "
         "Project pages: list_project_documents and read_project_document (Markdown).\n"

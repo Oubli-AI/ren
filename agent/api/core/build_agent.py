@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from agent.api.core.clock import ensure_pacific_clock
 from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
 from agent.api.core.panel_agent import build_model, compression_threshold
 
@@ -93,6 +94,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
     from strands_tools import load_tool
 
     from agent.api.core.web_tools import hosted_web_clients, web_tools
+    from agent.api.endpoints.library import library_tools
     from agent.api.core.build_workspace import build_agent_prompt, ensure_workspace
     from agent.api.core.deep_research_tools import deep_research_tools
     from agent.api.core.connections import connection_clients
@@ -132,10 +134,11 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
             *web_tools(),
             *hosted_web_clients(),
             *deep_research_tools(user_id=user_id),
+            *library_tools(user_id, workspace_session_id=session_id),
             *connection_clients(user_id),
             *mcp_app_clients(),
         ],
-        plugins=consumer_plugins,
+        plugins=ensure_pacific_clock(consumer_plugins),
         builtin_tools={
             "*": False,
             "shell": True,

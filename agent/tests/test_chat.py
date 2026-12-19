@@ -24,6 +24,7 @@ CONFIG_DIR = Path(__file__).resolve().parents[1] / "api" / "configs"
 
 def _clear_provider_keys(monkeypatch):
     monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "")
+    monkeypatch.setattr(app_config, "DEEPSEEK_API_KEY", "")
     monkeypatch.setattr(app_config, "XAI_API_KEY", "")
     monkeypatch.setattr(app_config, "GEMINI_API_KEY", "")
     for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
@@ -270,7 +271,7 @@ def test_mistral_and_gemini_build_model_validate_effort(monkeypatch):
     monkeypatch.setattr(app_config, "GEMINI_API_KEY", "gemini-test")
     from strands.models.openai_responses import OpenAIResponsesModel
 
-    with pytest.raises(ValueError, match="does not accept reasoning_effort"):
+    with pytest.raises(ValueError, match="Mistral reasoning_effort is not configured|does not accept reasoning_effort"):
         panel_agent.build_model("mistral", "mistral-large-latest", "high")
     model = panel_agent.build_model("mistral", "zai-glm-5-3")
     assert type(model) is OpenAIResponsesModel
@@ -346,6 +347,7 @@ def test_config_endpoint_reports_only_panel_providers(monkeypatch):
     assert body["providers"] == {
         "nim": False,
         "mistral": False,
+        "deepseek": False,
         "xai": True,
         "gemini": False,
         "openai": False,

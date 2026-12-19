@@ -3,7 +3,7 @@ import test from 'node:test'
 import { destinationForUrl, internalTitleForUrl, urlForDestination, type RenDestination } from './internal-routes.ts'
 
 test('every Ren destination has a distinct ron:// URL and round-trips to itself', () => {
-  const destinations: RenDestination[] = ['home', 'discover', 'research', 'execute', 'documents', 'calendar', 'vibe', 'build']
+  const destinations: RenDestination[] = ['home', 'discover', 'research', 'execute', 'documents', 'calendar', 'vibe', 'build', 'library']
   const urls = destinations.map(urlForDestination)
   assert.equal(new Set(urls).size, destinations.length)
   for (const destination of destinations) {
@@ -23,6 +23,7 @@ test('new home tabs always resolve to home regardless of other destinations or e
   assert.equal(destinationForUrl('ron://documents/doc-1'), 'documents')
   assert.equal(destinationForUrl('ron://projects'), 'execute')
   assert.equal(destinationForUrl('ron://project/demo'), 'execute')
+  assert.equal(destinationForUrl('ron://library?filter=game'), 'library')
 })
 
 test('internalTitleForUrl titles every internal destination cleanly', () => {
@@ -34,5 +35,7 @@ test('internalTitleForUrl titles every internal destination cleanly', () => {
   assert.equal(internalTitleForUrl('ron://calendar'), 'Calendar')
   assert.equal(internalTitleForUrl('ron://vibe'), 'Vibe')
   assert.equal(internalTitleForUrl('ron://build'), 'Build')
+  assert.equal(internalTitleForUrl('ron://library'), 'Library')
+  assert.equal(internalTitleForUrl('ron://library?filter=mobile_app'), 'Library')
   assert.equal(internalTitleForUrl('ron://search?q=test'), 'Search')
 })

@@ -118,31 +118,19 @@ async def describe_document_screen_with_minimax(
     context_summary: str = "",
 ) -> str:
     """Invoke NVIDIA NIM ``minimaxai/minimax-m3.1-flash`` to inspect the document screenshot for a non-vision lead."""
-    from agent.api.core.media_understanding import build_media_model
     from agent.api.core.panel_agent import build_model, provider_api_key
 
+    if not provider_api_key(DOCUMENT_VISION_PROVIDER):
+        raise ValueError("NVIDIA_NIM_API_KEY is not configured for document vision.")
     prompt = build_minimax_screen_prompt(user_goal=user_goal, context_summary=context_summary)
-
-    if provider_api_key(DOCUMENT_VISION_PROVIDER):
-        try:
-            model = await asyncio.to_thread(
-                build_model,
-                DOCUMENT_VISION_PROVIDER,
-                DOCUMENT_VISION_MODEL,
-                DOCUMENT_VISION_EFFORT,
-                hosted_tools=False,
-            )
-            text = await _stream_vision_model(model, image_bytes, fmt, prompt)
-            if text:
-                return text
-        except Exception as exc:
-            logger.warning(
-                "MiniMax M3.1 Flash document vision call failed (%s); falling back to RON_MEDIA_MODEL",
-                exc,
-            )
-
-    fallback_model = await asyncio.to_thread(build_media_model)
-    return await _stream_vision_model(fallback_model, image_bytes, fmt, prompt)
+    model = await asyncio.to_thread(
+        build_model,
+        DOCUMENT_VISION_PROVIDER,
+        DOCUMENT_VISION_MODEL,
+        DOCUMENT_VISION_EFFORT,
+        hosted_tools=False,
+    )
+    return await _stream_vision_model(model, image_bytes, fmt, prompt)
 
 
 async def prepare_document_screen_input(
