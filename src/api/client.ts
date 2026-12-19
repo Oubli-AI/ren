@@ -164,6 +164,7 @@ class ApiClient {
         : controller.signal
 
       const response = await fetch(url, {
+        credentials: 'include',
         method,
         headers,
         ...(body ? { body: JSON.stringify(body) } : {}),

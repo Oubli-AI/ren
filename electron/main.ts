@@ -1328,18 +1328,12 @@ async function createWindow() {
     callback(true)
   })
 
-  // 0) Requests to Ren on the server (its API, WebSockets and Build's preview frames) carry the hub's token, which
-  //    Caddy checks there; Electron's webRequest covers every one of them, the page code included.
   // 1) Ensure embedded YouTube iframes inside the reader (`ron://read`) always send a valid HTTPS
   //    Referer even when the packaged app loads from `file://` (avoids YouTube player Error 153).
   // 2) Rewrite Sec-Fetch-Dest for subFrames so sites that block `Sec-Fetch-Dest: iframe` render in Embed Tabs.
   win.webContents.session.webRequest.onBeforeSendHeaders(
     { urls: ['*://*/*'] },
     (details, callback) => {
-      if (renServerToken && details.url.startsWith(`${REN_SERVER}/`)) {
-        callback({ requestHeaders: { ...details.requestHeaders, 'X-Ren-Token': renServerToken } })
-        return
-      }
       const isYouTubeEmbed = details.url.startsWith('https://www.youtube.com/embed/') ||
         details.url.startsWith('https://www.youtube-nocookie.com/embed/')
       if (!isYouTubeEmbed && details.resourceType !== 'subFrame') {
@@ -1727,7 +1721,7 @@ function builtFrom(): string | null {
     ? meta.renRepo : null
 }
 
-/** The hub's token from the checkout's `.env`; the server's Ren takes it as `X-Ren-Token`. */
+/** The hub's token from the checkout's `.env`: Ren's pass on the server. */
 function renToken(repo: string): string | null {
   const env = join(repo, '.env')
   const match = existsSync(env) ? /^REN_HUB_TOKEN=(.*)$/m.exec(readFileSync(env, 'utf8')) : null
@@ -1849,6 +1843,13 @@ app.whenReady().then(async () => {
     const repo = builtFrom()
     if (repo) {
       renServerToken = renToken(repo)
+      // Ren's pass for the server's Ren, as the phone app gives its pages: the browser itself sends it on the pages'
+      // calls (`credentials: 'include'`), WebSockets and frames (https://www.electronjs.org/docs/latest/api/cookies).
+      if (renServerToken) {
+        await session.defaultSession.cookies.set({
+          url: REN_SERVER, name: 'ren_token', value: renServerToken, secure: true, httpOnly: true, sameSite: 'no_restriction',
+        })
+      }
       startDesktopLink(repo)
     }
   }
