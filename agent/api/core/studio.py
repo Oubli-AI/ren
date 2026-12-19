@@ -1,16 +1,28 @@
-"""Vibe's studio: songs, sounds, speech and voices made with Gemini and ElevenLabs, kept in the user's library.
+"""Vibe's studio: pictures, clips, songs, sounds, speech and voices made with Gemini and ElevenLabs, kept in the user's library.
 
 Gemini, on the Gemini API key (`GEMINI_API_KEY`) with google-genai as its docs show it:
 - Lyria RealTime is ren's own `LiveMusicSession` (`live_music.py`), which the phone's Vibe page drives over `/vibe/music`
   (`endpoints/vibe.py`); a take is kept from its recorder.
-- Lyria 3.5 songs are ren's `lyria_generate` (`agent/api/core/music_generation.py`).
+- Lyria songs are the Interactions API call below; the lyrics come back with the song.
 - Voice design is `voices.create` with a description (https://ai.google.dev/gemini-api/docs/voice-design), and speech
   is `interactions.create` on `gemini-3.8-flash-tts` with a built-in or designed voice
   (https://ai.google.dev/gemini-api/docs/speech-generation).
 
+Pictures, clips and songs from Google are one direct `interactions.create` call each, as Google's docs and skills write
+it: Nano Banana 3 (`gemini-nano-banana-3`) for pictures, Gemini Omni Flash (`gemini-omni-1.2-flash`, Google's
+gemini-omni-flash-api skill) for clips, Lyria (`lyria-4`, `lyria-3.5`, `lyria-3-clip-preview`) for songs. A change to
+something made is the same call with `previous_interaction_id`, so the model keeps working on its own result. Every
+picture, clip or sound the model returns is kept (a layered picture comes back as several pictures); `delivery: "uri"`
+results come down with `files.download`, as Google's skill does. Genie 4 worlds (`models/genie-4`, Google's
+genie-4-live-world skill) are made here and played in the browser: `world()` makes the interaction and its short-lived
+token, and the page connects to it itself.
+
 ElevenLabs, on `ELEVENLABS_TOOLS_API_KEY` (its tools only; the ElevenLabs agents aren't involved): voice design
 (`text_to_voice.design`, then `text_to_voice.create` from its first preview), speech (`text_to_speech`), music
-(`music.compose`) and sound effects (`text_to_sound_effects`).
+(`music.compose`) and sound effects (`text_to_sound_effects`); pictures and clips on its Flows models
+(`flows.image.create_and_wait`, `flows.video.create_and_wait`, the SDK's own wait), conversations between voices
+(`text_to_dialogue`), a recording re-spoken in another voice (`speech_to_speech`), a voice cleaned of its background
+(`audio_isolation`), a song split into stems (`music.separate_stems`) and music scored to a clip (`music.video_to_music`).
 
 What is made is kept under `<SESSION_STORAGE_DIR>/vibe/<user>/`: the audio and a JSON record beside it. The agents get the same
 studio as tools (`VibeTools`), so what they make shows in Vibe too.
@@ -18,26 +30,30 @@ studio as tools (`VibeTools`), so what they make shows in Vibe too.
 
 import base64
 import json
+import mimetypes
 import os
 import re
+import shutil
+import typing
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from datetime import datetime, timezone
 from functools import cache
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
-from elevenlabs import AsyncElevenLabs
+import httpx
+from elevenlabs import AsyncElevenLabs, DialogueInput
+from elevenlabs.types.image_generation_request import ImageGenerationRequest
+from elevenlabs.types.video_generation_request import VideoGenerationRequest
 from google import genai
 from google.genai.interactions import Interaction
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 from strands import tool
 from strands.types.tools import AgentTool
 
 from agent.api.core import config
-from agent.api.core.music_generation import lyria_generate
-
-Kind = Literal["music", "song", "sound", "speech", "voice"]
+Kind = Literal["music", "song", "sound", "speech", "voice", "image", "video", "dialogue", "stems", "isolated"]
 Provider = Literal["gemini", "elevenlabs"]
 
 LIBRARY = config.SESSION_STORAGE_DIR / "vibe"
@@ -47,6 +63,26 @@ ELEVENLABS_VOICE_MODEL = "eleven_ttv_v3"
 #: What ElevenLabs returns, as ren's batch music keeps it.
 ELEVENLABS_FORMAT = "mp3_44100_128"
 USER = re.compile(r"[A-Za-z0-9_-]{1,64}")
+#: Google's models for what Vibe makes, first the one Vibe starts on.
+GOOGLE_MODELS: dict[str, tuple[str, ...]] = {
+    "image": ("gemini-nano-banana-3",),
+    "video": ("gemini-omni-1.2-flash",),
+    "song": ("lyria-3.5", "lyria-4", "lyria-3-clip-preview"),
+}
+GENIE = "models/genie-4"
+
+
+def _model_ids(request: Any) -> list[str]:
+    """The model ids an ElevenLabs Flows request union names, as the SDK lists them."""
+    union = typing.get_args(request)[0]
+    return [typing.get_args(variant.model_fields["model_id"].annotation)[0] for variant in typing.get_args(union)]
+
+
+#: ElevenLabs' Flows models, as its SDK lists them.
+ELEVENLABS_MODELS: dict[str, list[str]] = {
+    "image": _model_ids(ImageGenerationRequest),
+    "video": _model_ids(VideoGenerationRequest),
+}
 
 
 class Item(BaseModel):
@@ -61,6 +97,13 @@ class Item(BaseModel):
     created_at: str
     #: The voice a voice item made, or the one speech was spoken in.
     voice: str | None = None
+    #: The model that made it, and Google's interaction for it, which a change continues.
+    model: str | None = None
+    interaction: str | None = None
+    #: The item this one was made from.
+    source: str | None = None
+    #: What the model said with it: a song's lyrics.
+    text: str = ""
 
 
 class Voice(BaseModel):
@@ -99,8 +142,9 @@ def folder(user: str) -> Path:
     return path
 
 
-def keep(user: str, kind: Kind, provider: Provider, prompt: str, title: str, audio: bytes, mime: str, voice: str | None = None) -> Item:
-    """Adds [audio] to the user's library."""
+def keep(user: str, kind: Kind, provider: Provider, prompt: str, title: str, audio: bytes, mime: str, voice: str | None = None,
+         **made: str | None) -> Item:
+    """Adds [audio] (or a picture, a clip, a zip of stems) to the user's library; [made] fills the item's other fields."""
     item = Item(
         id=uuid.uuid4().hex,
         kind=kind,
@@ -110,6 +154,7 @@ def keep(user: str, kind: Kind, provider: Provider, prompt: str, title: str, aud
         mime=mime,
         created_at=datetime.now(timezone.utc).isoformat(),
         voice=voice,
+        **{key: value for key, value in made.items() if value is not None},
     )
     path = folder(user)
     (path / item.id).write_bytes(audio)
@@ -158,6 +203,135 @@ async def speech(provider: Provider, text: str, voice: str, style: str = "") -> 
     return base64.b64decode(output.data), output.mime_type or "audio/wav"
 
 
+def kind_of(mime: str) -> Kind:
+    """What an uploaded file is in the library."""
+    return "image" if mime.startswith("image/") else "video" if mime.startswith("video/") else "song"
+
+
+def upload(user: str, name: str, data: bytes, mime: str) -> Item:
+    """Keeps a file the user brought, to make from or to change."""
+    return keep(user, kind_of(mime), "gemini", "", name, data, mime)
+
+
+def _part(user: str, item: str) -> dict[str, str]:
+    """A library item as an Interactions API content block, its bytes inline."""
+    path, record = audio(user, item)
+    kind = record.mime.split("/")[0]
+    if kind not in ("image", "video", "audio"):
+        raise ValueError(f"{record.title} can't be given to the model.")
+    return {"type": kind, "data": base64.b64encode(path.read_bytes()).decode(), "mime_type": record.mime}
+
+
+async def _google(user: str, kind: Kind, model: str, prompt: str, title: str, references: Sequence[str], source: str,
+                  options: dict[str, Any]) -> list[Item]:
+    """One `interactions.create` call; changing a Google-made item continues its interaction."""
+    previous = None
+    inputs: list[str] = list(references)
+    if source:
+        _, made = audio(user, source)
+        if made.interaction and made.model == model:
+            previous = made.interaction
+        else:
+            inputs.insert(0, source)
+    content: list[dict[str, str]] = [_part(user, item) for item in inputs]
+    content.append({"type": "text", "text": prompt})
+    asked: dict[str, Any] = {"model": model, "input": content, "stream": False}
+    if previous:
+        asked["previous_interaction_id"] = previous
+    # A song asks for no format, so Lyria also writes its lyrics (an audio-only format leaves them out).
+    if kind != "song":
+        # Google's gemini-omni-flash-api skill asks for a clip by uri and downloads it with files.download.
+        asked["response_format"] = {"type": kind, **({"delivery": "uri"} if kind == "video" else {}), **options}
+    interaction = await gemini().aio.interactions.create(**asked)
+    if not isinstance(interaction, Interaction):
+        raise RuntimeError("Google returned no interaction.")
+    outputs = [
+        item
+        for step in interaction.steps or []
+        if step.type == "model_output"
+        for item in getattr(step, "content", None) or []
+        if item.type in ("image", "video", "audio")
+    ]
+    if not outputs:
+        raise RuntimeError(f"{model} made nothing ({interaction.status}): {interaction.output_text or 'the prompt may have been filtered'}")
+    kept = []
+    for output in outputs:
+        data = base64.b64decode(output.data) if output.data else await gemini().aio.files.download(file=output.uri)
+        kept.append(keep(user, kind, "gemini", prompt, title, data, output.mime_type or mimetypes.guess_type(output.uri or "")[0] or "",
+                         model=model, interaction=interaction.id, source=source or None, text=interaction.output_text or ""))
+    return kept
+
+
+def _reference(user: str, item: str) -> dict[str, str]:
+    """A library item as an ElevenLabs Flows reference, its bytes inline."""
+    path, record = audio(user, item)
+    return {"type": "inline_base64", "content_base64": base64.b64encode(path.read_bytes()).decode(), "mime_type": record.mime}
+
+
+async def _flows(user: str, kind: Literal["image", "video"], model: str, prompt: str, title: str, references: Sequence[str],
+                 source: str, options: dict[str, Any]) -> list[Item]:
+    """An ElevenLabs Flows picture or clip; the SDK's `create_and_wait` waits as the server asks."""
+    pictures = [_reference(user, item) for item in ([source] if source else []) + list(references)]
+    request: dict[str, Any] = {"model_id": model, "prompt": prompt, **options}
+    if pictures:
+        request["images"] = pictures
+    client = elevenlabs()
+    if kind == "image":
+        done = await client.flows.image.create_and_wait(request=TypeAdapter(ImageGenerationRequest).validate_python(request))
+    else:
+        done = await client.flows.video.create_and_wait(request=TypeAdapter(VideoGenerationRequest).validate_python(request))
+    if done.status != "completed":
+        raise RuntimeError(f"ElevenLabs couldn't make it: {done.error_message}")
+    async with httpx.AsyncClient() as http:
+        fetched = await http.get(done.content_url)
+        fetched.raise_for_status()
+    return [keep(user, kind, "elevenlabs", prompt, title, fetched.content, done.content_mime_type, model=model, source=source or None)]
+
+
+async def make(user: str, kind: Kind, provider: Provider, prompt: str, title: str = "", voice: str = "", style: str = "",
+               seconds: float | None = None, *, model: str = "", references: Sequence[str] = (), source: str = "",
+               options: dict[str, Any] | None = None) -> list[Item]:
+    """Makes [kind] from [prompt] with [provider] and keeps all of it, newest first.
+
+    [source] is a library item to change: Google continues its own interaction (or takes the item as input), ElevenLabs
+    re-speaks it in [voice] (speech), cleans it (isolated), splits it (stems) or scores it (a song from a clip).
+    [references] are library items the model works from; [options] go to the model as its own fields (Google's
+    `response_format`, an ElevenLabs Flows model's request), and for a dialogue carry its `lines` of voice and text."""
+    options = dict(options or {})
+    if kind in ("image", "video") and provider == "gemini":
+        return await _google(user, kind, model or GOOGLE_MODELS[kind][0], prompt, title, references, source, options)
+    if kind in ("image", "video"):
+        if not model:
+            raise ValueError("Pick an ElevenLabs model.")
+        return await _flows(user, kind, model, prompt, title, references, source, options)
+    if kind == "song" and provider == "gemini":
+        return await _google(user, kind, model or GOOGLE_MODELS["song"][0], prompt, title, references, source, options)
+    client = elevenlabs()
+    if kind == "dialogue":
+        lines = [DialogueInput(voice_id=line["voice"], text=line["text"]) for line in options.get("lines", [])]
+        if not lines:
+            raise ValueError("Write the lines and pick a voice for each.")
+        spoken = client.text_to_dialogue.convert(inputs=lines, output_format=ELEVENLABS_FORMAT)
+        return [keep(user, kind, "elevenlabs", prompt or "\n".join(line.text for line in lines), title, await joined(spoken), "audio/mpeg")]
+    if kind in ("stems", "isolated") or (kind in ("speech", "song") and source):
+        if not source:
+            raise ValueError("Pick what to work on.")
+        path, record = audio(user, source)
+        file = (record.title, path.read_bytes(), record.mime)
+        if kind == "stems":
+            made, mime = client.music.separate_stems(file=file, output_format=ELEVENLABS_FORMAT), "application/zip"
+        elif kind == "isolated":
+            made, mime = client.audio_isolation.convert(audio=file), "audio/mpeg"
+        elif kind == "speech":
+            if not voice:
+                raise ValueError("Pick a voice to speak in.")
+            made, mime = client.speech_to_speech.convert(voice_id=voice, audio=file, output_format=ELEVENLABS_FORMAT), "audio/mpeg"
+        else:
+            made, mime = client.music.video_to_music(videos=[file], description=prompt or None, output_format=ELEVENLABS_FORMAT), "audio/mpeg"
+        return [keep(user, kind, "elevenlabs", prompt, title or record.title, await joined(made), mime, voice or None, source=source)]
+    return [await create(user, kind, provider, prompt, title, voice, style, seconds)]
+
+
 async def create(user: str, kind: Kind, provider: Provider, prompt: str, title: str = "", voice: str = "", style: str = "", seconds: float | None = None) -> Item:
     """Makes [kind] from [prompt] with [provider] and keeps it. Speech speaks [prompt] in [voice]."""
     if not prompt.strip():
@@ -183,8 +357,7 @@ async def create(user: str, kind: Kind, provider: Provider, prompt: str, title: 
         saved = await client.text_to_voice.create(voice_name=name, voice_description=prompt, generated_voice_id=preview.generated_voice_id)
         return keep(user, kind, provider, prompt, name, base64.b64decode(preview.audio_base_64), preview.media_type, saved.voice_id)
     if kind == "song" and provider == "gemini":
-        song = await lyria_generate(prompt)
-        return keep(user, kind, provider, prompt, title, song["audio"], song["mime_type"])
+        return (await _google(user, kind, GOOGLE_MODELS["song"][0], prompt, title, (), "", {}))[0]
     if kind == "song":
         length = None if seconds is None else int(seconds * 1000)
         composed = elevenlabs().music.compose(prompt=prompt, music_length_ms=length, output_format=ELEVENLABS_FORMAT)
@@ -193,6 +366,20 @@ async def create(user: str, kind: Kind, provider: Provider, prompt: str, title: 
         sound = elevenlabs().text_to_sound_effects.convert(text=prompt, duration_seconds=seconds, output_format=ELEVENLABS_FORMAT)
         return keep(user, kind, "elevenlabs", prompt, title, await joined(sound), "audio/mpeg")
     raise ValueError("Live music is made on the music stream, not here.")
+
+
+async def world(user: str, prompt: str, picture: str = "") -> dict[str, str]:
+    """A Genie 4 world for the page to play: the interaction and its short-lived token (Google's genie-4-live-world
+    skill: the key never reaches the browser). The page sends `world_setup` with [prompt] and [picture] itself."""
+    folder(user)
+    client = gemini()
+    interaction = await client.aio.interactions.create(model=GENIE)
+    try:
+        token = await client.aio.interactions.auth_tokens.create(interaction.id)
+    except Exception:
+        await client.aio.interactions.cancel(interaction.id)
+        raise
+    return {"interactionId": interaction.id, "authToken": token.auth_token or "", "prompt": prompt, "picture": picture}
 
 
 async def voices(provider: Provider, user: str) -> list[Voice]:
@@ -239,41 +426,77 @@ async def voices(provider: Provider, user: str) -> list[Voice]:
 
 
 class VibeTools:
-    """The studio as the agents' tools, for one user; what they make is kept in that user's Vibe library."""
+    """The studio as the agents' tools, for one user; what they make is kept in that user's Vibe library. With a
+    [project] (the Vibe agent's workspace), what is made is also copied into its `assets/` folder for the game to use."""
 
-    def __init__(self, user: str) -> None:
+    def __init__(self, user: str, project: Path | None = None) -> None:
         self.user = user
+        self.project = project
 
     @property
     def tools(self) -> list[AgentTool]:
         return [self.vibe_create, self.vibe_voices, self.vibe_library]
 
+    def _report(self, items: list[Item]) -> str:
+        made = []
+        for item in items:
+            record = item.model_dump()
+            if self.project is not None:
+                path, _ = audio(self.user, item.id)
+                target = self.project / "assets" / f"{item.id}{mimetypes.guess_extension(item.mime) or ''}"
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, target)
+                record["project_file"] = str(target)
+            made.append(record)
+        return f"Made and kept in Vibe: {json.dumps(made)}"
+
     @tool
     async def vibe_create(
         self,
-        kind: Literal["song", "sound", "speech", "voice"],
+        kind: Literal["image", "video", "song", "sound", "speech", "voice", "dialogue", "stems", "isolated"],
         prompt: str,
         provider: Literal["gemini", "elevenlabs"] = "gemini",
         title: str = "",
+        model: str = "",
+        source: str = "",
+        references: list[str] | None = None,
         voice: str = "",
         style: str = "",
         seconds: float = 0,
+        lines: list[dict[str, str]] | None = None,
+        options: dict[str, Any] | None = None,
     ) -> str:
-        """Make audio for the user and keep it in their Vibe library, where they can play it.
+        """Make a picture, a clip, a song, a sound or speech for the user and keep it in their Vibe library. To change
+        something already made, pass its library id as source and say only what changes.
 
         Args:
-            kind: song (music with vocals or instrumental: Gemini's Lyria 3.5 or ElevenLabs Music), sound (a sound
-                effect, ElevenLabs), speech (prompt spoken aloud in a voice), or voice (design a new voice from a
-                description of its age, timbre, accent and delivery).
-            prompt: What to make; for speech, the words to speak.
-            provider: gemini or elevenlabs. Sound is always elevenlabs.
+            kind: image (Gemini's Nano Banana 3, or an ElevenLabs image model), video (Gemini Omni Flash, 3-15 s with
+                sound, or an ElevenLabs video model), song (Lyria: lyria-3.5, lyria-4, which can change one part of a
+                song it made, or lyria-3-clip-preview; or ElevenLabs Music, which with a video source scores it),
+                sound (an ElevenLabs sound effect), speech (prompt spoken in voice; with an audio source, ElevenLabs
+                re-speaks the recording in voice), voice (design a voice from a description), dialogue (ElevenLabs:
+                lines spoken by several voices), stems (ElevenLabs splits the source song into stems, a zip),
+                isolated (ElevenLabs cleans the source recording of its background).
+            prompt: What to make or what to change.
+            provider: gemini or elevenlabs.
             title: A title for the library.
+            model: The model; empty for Gemini's default. ElevenLabs images and videos need one of its Flows models.
+            source: A library id to change, re-speak, clean, split or score.
+            references: Library ids the model works from (pictures of a character, a style, a first frame).
             voice: For speech, a voice id from vibe_voices of the same provider.
             style: For Gemini speech, how to say it, such as "whispered" or "cheerful".
             seconds: For an ElevenLabs song or sound, its length; 0 lets the model choose.
+            lines: For dialogue, each line as {"voice": <ElevenLabs voice id>, "text": <what is said>}.
+            options: The model's own output fields: for a Google image aspect_ratio ("4:5"), image_size ("2K") or
+                background ("transparent"); for a Google video aspect_ratio ("16:9" or "9:16"), duration ("8s") or
+                resolution ("1080p").
         """
-        item = await create(self.user, kind, provider, prompt, title, voice, style, seconds or None)
-        return f"Made and kept in Vibe: {item.model_dump_json()}"
+        settings = dict(options or {})
+        if lines:
+            settings["lines"] = lines
+        items = await make(self.user, kind, provider, prompt, title, voice, style, seconds or None, model=model,
+                           references=references or (), source=source, options=settings)
+        return self._report(items)
 
     @tool
     async def vibe_voices(self, provider: Literal["gemini", "elevenlabs"] = "gemini") -> str:

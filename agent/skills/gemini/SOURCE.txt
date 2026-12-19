@@ -1,0 +1,2 @@
+Google's Gemini skills, copied unchanged from https://github.com/google-gemini/gemini-skills at f4f25e3 (Apache-2.0, LICENSE).
+The Vibe agent (core/build_agent.py) loads them; no other agent does.

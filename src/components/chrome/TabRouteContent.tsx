@@ -7,7 +7,7 @@ import {
 import { BuildWorkbenchPage } from '@/components/build'
 import { SearchHome } from '@/components/home/SearchHome'
 import { SearchChat } from '@/components/search-results'
-import { SuperAgentInterface } from '@/components/superagent/SuperAgentInterface'
+import { VibePage } from '@/components/vibe'
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
 import { parseResearchUrl } from '@/lib/deep-research-api'
 import { parseDocumentsLibraryUrl } from '@/lib/project-documents'
@@ -153,11 +153,7 @@ export function TabRouteContent({ tabId, url, singleSearchOverride }: TabRouteCo
   }
 
   if (url === 'ron://vibe' || url === 'ron://vibe/') {
-    return (
-      <div className="h-full overflow-auto bg-surface-0 text-ink dark:bg-surface-900 dark:text-ink-inverse">
-        <ErrorBoundary componentName="SuperAgentInterface"><SuperAgentInterface /></ErrorBoundary>
-      </div>
-    )
+    return <ErrorBoundary componentName="VibePage"><VibePage /></ErrorBoundary>
   }
 
   if (url === 'ron://build' || url === 'ron://build/') {

@@ -62,7 +62,7 @@ const headerIconButton = 'inline-flex h-8 w-8 shrink-0 items-center justify-cent
 const HEADER_TITLES: Partial<Record<AgentDestination, string>> = { build: 'Build', search: 'Search' }
 /** GLM 5.3 Flash on NVIDIA NIM and on Mistral: the Build Agent runs it at max reasoning unless another level is picked. */
 const GLM_53_FLASH = new Set(['z-ai/glm-5.3-flash', 'zai-glm-5-3-flash'])
-const defaultEffort = (destination: AgentDestination, model: string) => destination === 'build' && GLM_53_FLASH.has(model) ? 'max' : ''
+const defaultEffort = (destination: AgentDestination, model: string) => (destination === 'build' || destination === 'vibe') && GLM_53_FLASH.has(model) ? 'max' : ''
 /** Prompt starters for an empty conversation: they fill the composer, they never send on their own. */
 const STARTERS: Partial<Record<AgentDestination, string[]>> = {
   panel: ['Summarize this page', 'Research a topic and cite sources', 'Fill in this form for me', 'Make me a song to focus to'],
@@ -133,7 +133,7 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
   const [selection, setSelection] = useState<AgentModelSelection>(DEFAULT_SELECTION)
   // In Build they also work on the conversation's project files, which the Studio shows.
   const buildTools = useCallback((sessionId: string) => buildClientTools(createBuildRequest(API_BASE_URL), user, sessionId), [user])
-  const elevenLabs = useElevenLabsAgents(user, destination === 'build' ? buildTools : undefined)
+  const elevenLabs = useElevenLabsAgents(user, destination === 'build' || destination === 'vibe' ? buildTools : undefined)
   // Who the panel talks to. Always Ren, unless a chat was started for a specialist or a project agent elsewhere
   // (Chat in the Context widget, Ask the project agent); the known agents below name such a chat when it reopens.
   const [agentChoice, setAgentChoice] = useState<AgentChoice>(RON_AGENT)

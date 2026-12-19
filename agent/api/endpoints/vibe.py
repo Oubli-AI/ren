@@ -1,9 +1,12 @@
-"""Vibe's studio (``core/studio.py``) for the phone's Vibe page: the user's library, what to make in it, the voices, a
-typed reply read aloud in Ren's voice, and Lyria RealTime on ren's own music session."""
+"""Vibe's studio (``core/studio.py``) for the Vibe pages: the user's library, what to make or change in it, files the
+user brings, the models, the voices, Genie 4 worlds, a typed reply read aloud in Ren's voice, and Lyria RealTime on
+ren's own music session."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Response, WebSocket, WebSocketDisconnect
+from typing import Annotated, Any
+
+from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -41,6 +44,57 @@ class Make(BaseModel):
     voice: str = ""
     style: str = ""
     seconds: float | None = None
+
+
+class Change(Make):
+    """What to make or change with every model and option (`studio.make`)."""
+
+    model: str = ""
+    references: list[str] = []
+    source: str = ""
+    options: dict[str, Any] = {}
+
+
+@router.post("/make")
+async def vibe_change(change: Change) -> list[studio.Item]:
+    try:
+        return await studio.make(change.user_id, change.kind, change.provider, change.prompt, change.title, change.voice,
+                                 change.style, change.seconds, model=change.model, references=change.references,
+                                 source=change.source, options=change.options)
+    except (ValueError, FileNotFoundError) as error:
+        raise HTTPException(400, str(error)) from error
+    except Exception as error:
+        raise HTTPException(502, f"{type(error).__name__}: {error}") from error
+
+
+@router.post("/upload")
+async def vibe_upload(user_id: Annotated[str, Form()], file: Annotated[UploadFile, File()]) -> studio.Item:
+    try:
+        return studio.upload(user_id, file.filename or "Upload", await file.read(), file.content_type or "application/octet-stream")
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
+@router.get("/models")
+async def vibe_models() -> dict[str, dict[str, Any]]:
+    """The models each provider makes pictures, clips and songs with."""
+    return {"gemini": dict(studio.GOOGLE_MODELS), "elevenlabs": dict(studio.ELEVENLABS_MODELS)}
+
+
+class World(BaseModel):
+    user_id: str
+    prompt: str
+    picture: str = ""
+
+
+@router.post("/world")
+async def vibe_world(world: World) -> dict[str, str]:
+    try:
+        return await studio.world(world.user_id, world.prompt, world.picture)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+    except Exception as error:
+        raise HTTPException(502, f"{type(error).__name__}: {error}") from error
 
 
 @router.get("/library")
