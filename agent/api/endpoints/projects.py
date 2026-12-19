@@ -59,6 +59,7 @@ class IssueUpdate(StrictModel):
     # Explicit whitelist; immutable identity/ownership columns cannot be patched.
     title: str | None = Field(default=None, min_length=1, max_length=500)
     description: str | None = None
+    description_markdown: str | None = None
     type: str | None = None
     parent_id: UUID | None = None
     status: Literal["backlog", "in-progress", "review", "blocked", "done"] | None = None
@@ -110,6 +111,7 @@ class DocumentMove(StrictModel):
 class CommentCreate(StrictModel):
     #: Checked after trimming by ProjectService.add_comment (blank or longer than COMMENT_MAX is a 422).
     body: str
+    agent_name: str | None = Field(default=None, max_length=120)
 
 
 class CommentUpdate(StrictModel):
@@ -282,6 +284,20 @@ async def create_issue(body: IssueCreate, identity: Identity):
     return await ProjectService(identity).create_issue(body.model_dump(mode="json"))
 
 
+@router.get("/issues/{issue_id}")
+async def get_issue(issue_id: UUID, identity: Identity) -> dict[str, Any]:
+    """Read one canonical issue with hydrated attached page context and ``description_markdown``."""
+    from agent.api.core.media_understanding import html_to_markdown, with_current_pages
+
+    service = ProjectService(identity)
+    current = await service.issue(str(issue_id))
+    return {
+        **current,
+        "context": await with_current_pages(service, current),
+        "description_markdown": html_to_markdown(current.get("description") or ""),
+    }
+
+
 @router.get("/issues/{issue_id}/context")
 async def issue_context(issue_id: UUID, identity: Identity):
     return await ProjectService(identity).context(str(issue_id))
@@ -289,8 +305,12 @@ async def issue_context(issue_id: UUID, identity: Identity):
 
 @router.patch("/issues/{issue_id}")
 async def update_issue(issue_id: UUID, body: IssueUpdate, identity: Identity):
-    return await ProjectService(identity).update_issue(str(issue_id), body.version,
-        body.model_dump(mode="json", exclude={"version"}, exclude_unset=True))
+    patch = body.model_dump(mode="json", exclude={"version", "description_markdown"}, exclude_unset=True)
+    if body.description_markdown is not None:
+        from agent.api.core.media_understanding import markdown_to_html
+
+        patch["description"] = markdown_to_html(body.description_markdown)
+    return await ProjectService(identity).update_issue(str(issue_id), body.version, patch)
 
 
 @router.post("/links")
@@ -317,8 +337,8 @@ async def list_comments(issue_id: UUID, identity: Identity, offset: int = Query(
 
 @router.post("/issues/{issue_id}/comments")
 async def add_comment(issue_id: UUID, body: CommentCreate, identity: Identity):
-    """A person's comment; agents comment through their tools (ProjectService.add_comment with agent_name)."""
-    return await ProjectService(identity).add_comment(str(issue_id), body.body)
+    """A person's comment, or an agent's when ``agent_name`` is supplied (e.g. ElevenLabs ``add_comment`` client tool)."""
+    return await ProjectService(identity).add_comment(str(issue_id), body.body, agent_name=body.agent_name)
 
 
 @router.patch("/comments/{comment_id}")

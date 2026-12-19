@@ -128,3 +128,40 @@ def test_agents_comment_under_their_name_and_their_comments_are_deleted_never_ed
         assert (await projects.edit_comment(person['id'], 1, 'Thanks, all!'))['version'] == 2
 
     asyncio.run(scenario())
+
+
+def test_http_agent_comment_and_description_markdown_roundtrip(tmp_path, monkeypatch):
+    monkeypatch.setenv('PROJECTS_GUEST_DB', str(tmp_path / 'projects.db'))
+
+    async def scenario():
+        async with client() as http:
+            project = (await http.post('/projects', json={'name': 'Voice', 'key': 'VOC'})).json()
+            issue = (await http.post('/projects/issues', json={
+                'project_id': project['id'], 'type': 'task', 'title': 'ElevenLabs sync',
+            })).json()
+
+            posted = await http.post(
+                f"/projects/issues/{issue['id']}/comments",
+                json={'body': 'Added from ElevenLabs tool.', 'agent_name': 'Issue agent'},
+            )
+            assert posted.status_code == 200
+            comment = posted.json()
+            assert comment['author_kind'] == 'agent'
+            assert comment['agent_name'] == 'Issue agent'
+
+            updated = await http.patch(
+                f"/projects/issues/{issue['id']}",
+                json={'version': issue['version'], 'description_markdown': '## Plan\n\n- Step **one**'},
+            )
+            assert updated.status_code == 200
+            body = updated.json()
+            assert '<h2>Plan</h2>' in body['description']
+            assert '<strong>one</strong>' in body['description']
+
+            fetched = await http.get(f"/projects/issues/{issue['id']}")
+            assert fetched.status_code == 200
+            data = fetched.json()
+            assert '## Plan' in data['description_markdown']
+            assert isinstance(data['context'], list)
+
+    asyncio.run(scenario())
