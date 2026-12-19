@@ -1084,7 +1084,7 @@ test('the fixer never alters the main run: the main text and reasoning stay whol
     state = reducePanelEvent(state, { ...event(++sequence, kind, { data: 'fixer ' }), node_path: ['repair:r1'] })
   }
   state = reducePanelEvent(state, { ...event(++sequence, 'tool_input', { id: 'fx-1', name: 'shell', input: { command: 'pytest -q' } }), node_path: ['repair:r1'] })
-  assert.deepEqual(state.messages[0]!.parts.map((part) => [part.kind, part.kind === 'tool' ? part.name : part.text]),
+  assert.deepEqual(state.messages[0]!.parts.map((part) => [part.kind, part.kind === 'tool' ? part.name : 'text' in part ? part.text : part.kind]),
     [['reasoning', '**Plan**\n\nI will check it.'], ['text', '- two **bold**\n']])
   assert.deepEqual(state.fixer?.parts.map((part) => [part.kind, part.path]), [['reasoning', []], ['text', []], ['tool', []]])
   const repair = { tool: 'flaky', rev: 'r1', state: 'investigating' as const, demonstrations: [] }
