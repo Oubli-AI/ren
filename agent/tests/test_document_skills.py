@@ -299,7 +299,8 @@ async def test_use_skill_runs_a_published_page_through_the_native_sop(app: FastA
     library = document_skills._library_tools()["current_time"]
     assigned = [*document_skills._core_tools().values(), load_library_tool(root, root / library["path"], "current_time")]
     child = SopChild()
-    _, use_skill = teaching.create_learned_skill_tools("default", "panel", lambda _name: child, additional_tools=assigned)
+    _, use_skill = teaching.create_learned_skill_tools("default", "panel", lambda _name: child, additional_tools=assigned,
+                                                       demonstrate=True)
     outcome = await use_skill(skill_name="weekly-brief", request="Brief me on solar power")  # type: ignore[operator]
     assert outcome["status"] == "completed" and outcome["results"][0]["result"] == "brief written"
     assert {"http_request", "current_time", "read_skill_file", "a2a_send_message"} <= set(child.seen["tools"])
@@ -315,6 +316,7 @@ async def test_use_skill_names_a_library_tool_the_agent_has_not_loaded(app: Fast
                                                              "content": skill_page().replace("{doc}", voice["id"])})).json()
         assert (await http.post(f"/projects/documents/{page['id']}/skill", json=GUEST)).status_code == 200
     _, use_skill = teaching.create_learned_skill_tools("default", "panel", lambda _name: SopChild(),
-                                                       additional_tools=list(document_skills._core_tools().values()))
+                                                       additional_tools=list(document_skills._core_tools().values()),
+                                                       demonstrate=True)
     with pytest.raises(ValueError, match="SOP requires unavailable tools: current_time"):
         await use_skill(skill_name="weekly-brief", request="x")  # type: ignore[operator]

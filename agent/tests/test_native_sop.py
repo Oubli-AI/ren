@@ -98,7 +98,7 @@ async def test_learned_execution_uses_one_agent_with_real_native_sop_prompt(tmp_
             return SimpleNamespace(structured_output=output)
 
     monkeypatch.setattr(teaching, "Agent", Agent)
-    tools = teaching.create_learned_skill_tools("owner", "panel", lambda _: object(), [read_example])
+    tools = teaching.create_learned_skill_tools("owner", "panel", lambda _: object(), [read_example], demonstrate=True)
     result = await tools[1](skill_name="example", request="Run approved procedure")
     assert result["status"] == "completed"
     assert len(constructed) == 1, "Native SOP must not become a custom per-step agent loop"

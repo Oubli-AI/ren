@@ -133,7 +133,7 @@ def test_native_strands_harness_configs_and_progressive_efforts(monkeypatch, tmp
         assert type(agent.model) is OpenAIResponsesModel
         assert agent.model.config["model_id"] == "mistral-5-flash"
         assert not any(name.startswith("x_") or name == "web_search" for name in agent.tool_names)
-        assert "subagent" in set(agent.tool_names)
+        assert {"subagent", "use_skill"} <= set(agent.tool_names)
         assert "manage_background_task" in set(agent.tool_names)
         assert {"exa_search", "places_search", "http_request", "web_fetch"} <= set(agent.tool_names)
         assert not any(name.startswith("brave_") for name in agent.tool_names)

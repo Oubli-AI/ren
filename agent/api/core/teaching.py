@@ -596,7 +596,8 @@ after the debrief in `questions`.""" + MEMORY_PROTOCOL)
                         await asyncio.to_thread(client.start)
                         stack.callback(client.stop, None, None, None)
                         tools += await asyncio.to_thread(client.list_tools_sync)
-                use_skill = create_learned_skill_tools(user_id, agent_id, lambda _name: teaching_model(), additional_tools=tools)[1]
+                use_skill = create_learned_skill_tools(user_id, agent_id, lambda _name: teaching_model(), additional_tools=tools,
+                                                       demonstrate=True)[1]
                 outcome = await use_skill(skill_name=session["id"], request=json.dumps(dict(
                     phase="demonstrate", objective=session["objective"], context=session.get("context", "")), ensure_ascii=False))
             result = (outcome.get("results") or [outcome])[0]
@@ -1011,9 +1012,28 @@ def get_teaching_service() -> TeachingService:
     return _service
 
 
+def taught_skills(user_id: str, agent_id: str) -> list[Skill]:
+    """This user and agent's published taught skills, newest last, as Agent Skills folders."""
+    scope = get_teaching_service().root / _scope(user_id, agent_id) / "skills"
+    manifests = [json.loads(path.read_text()) for path in scope.glob("*/manifest.json")] if scope.is_dir() else []
+    return [Skill.from_file(scope / _identifier(item["id"]) / _identifier(item["name"]))
+            for item in sorted(manifests, key=lambda item: item["created_at"])
+            if item.get("memory_registered")
+            and (scope / _identifier(item["id"]) / _identifier(item["name"]) / "SKILL.md").is_file()]
+
+
+def agent_skills(user_id: str, agent_id: str) -> list[Skill]:
+    """Every skill an agent uses: Ren's library, the configured skill folders and this agent's taught skills."""
+    from agent.api.core.use_skill import library_skills
+    return [*library_skills(), *_configured_skills().values(), *taught_skills(user_id, agent_id)]
+
+
 def create_learned_skill_tools(user_id: str, agent_id: str, model_factory: Callable[[str], Any],
                                additional_tools: Sequence[Any] = (),
-                               tool_supplier: Callable[[], Sequence[Any]] | None = None) -> list[Any]:
+                               tool_supplier: Callable[[], Sequence[Any]] | None = None,
+                               *, demonstrate: bool = False) -> list[Any]:
+    """``list_learned_skills``. Each agent carries the ``use_skill`` agent tool itself (core/use_skill.py);
+    ``demonstrate`` adds Teach Ren's own check of a just-published skill."""
     service = get_teaching_service()
     service.register_tools(user_id, agent_id, additional_tools)
 
@@ -1122,7 +1142,7 @@ def create_learned_skill_tools(user_id: str, agent_id: str, model_factory: Calla
         """Run a taught or configured skill using the native Agent SOP instructions and approved tools."""
         return await execute(skill_name, request, (), resolve_tools())
 
-    return [list_learned_skills, use_skill]
+    return [list_learned_skills, use_skill] if demonstrate else [list_learned_skills]
 
 
 mcp = FastMCP("Ren taught skills and agent SOPs")
@@ -1167,7 +1187,7 @@ async def use_skill(user_id: str, agent_id: str, skill_name: str, request: str) 
     else:
         additional_tools = build_core_tools(PROJECT_TOOLS_DIR)
     tools = create_learned_skill_tools(user_id, agent_id,
-        lambda _name: teaching_model(), additional_tools=additional_tools)
+        lambda _name: teaching_model(), additional_tools=additional_tools, demonstrate=True)
     return await tools[1](skill_name=skill_name, request=request)
 
 

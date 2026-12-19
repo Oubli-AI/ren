@@ -40,6 +40,7 @@ from strands.memory import MemoryManager
 from strands.memory.types import MemoryStore
 from strands.multiagent.spec import AgentSpec, Choice, Fixed, Preset
 from strands.types.tools import AgentTool
+from strands.vended_plugins.skills import Skill
 from strands.vended_tools.subagent import make_subagent
 from strands_harness import (
     HARNESS_CONTRACT,
@@ -175,6 +176,7 @@ def build_harness_from_config(
     session_override: bool | dict[str, Any] | None = None,
     instructions_suffix: str | None = None,
     memory: Sequence[MemoryStore] = (),
+    skills: Sequence[Skill] = (),
 ) -> Agent:
     """Construct a ``strands.Agent`` from a portable Strands Harness config via ``create_harness()``.
 
@@ -244,6 +246,9 @@ def build_harness_from_config(
 
     if memory:
         kwargs["memory"] = MemoryManager(stores=list(memory))
+    # 5. ``skills`` are offered through the use_skill agent tool (core/use_skill.py), a copy of the harness subagent.
+    from agent.api.core.use_skill import with_use_skill_from_kwargs
+    kwargs["tools"] = with_use_skill_from_kwargs(create_harness, kwargs, skills)
     return create_harness(callback_handler=None, **kwargs)
 
 
@@ -277,6 +282,7 @@ def build_shopping_harness(
     location: Any | None = None,
     country: str = "US",
     memory: Sequence[MemoryStore] = (),
+    skills: Sequence[Skill] = (),
 ) -> Agent:
     """Build the Shopping Specialist via ``create_harness()`` from ``shopping.json``. On its own it has its own
     folder (``shopping``); as the Search agent's subagent it gets its parent's ``memory``."""
@@ -292,6 +298,7 @@ def build_shopping_harness(
         session_override=False,
         instructions_suffix=loc_note or None,
         memory=memory,
+        skills=skills,
     )
 
 
@@ -304,6 +311,7 @@ def build_shopping_subagent_tool(
     builder_override: Callable[[AgentSpec], Agent] | None = None,
     on_invoked: Callable[[], None] | None = None,
     memory: Sequence[MemoryStore] = (),
+    skills: Sequence[Skill] = (),
 ) -> AgentTool:
     """Build the native ``subagent`` tool (``make_subagent``) backed by ``create_harness()``."""
     shopping_cfg = load_search_harness_config("shopping")
@@ -322,6 +330,7 @@ def build_shopping_subagent_tool(
             location=location,
             country=country,
             memory=memory,
+            skills=skills,
         )
 
     return make_subagent(
@@ -359,6 +368,8 @@ def create_search_agent(
         raise ValueError(f"Unknown search level {level!r}; expected one of {SEARCH_LEVELS}")
     config = load_search_harness_config(level)
     memory = agent_memory(user_id, SEARCH_PAGE_FOLDER)
+    from agent.api.core.teaching import agent_skills
+    skills = agent_skills(user_id, SEARCH_PAGE_FOLDER)
     resolved_provider = (provider or app_config.RON_SEARCH_PROVIDER).strip().lower()
     resolved_model_id = model_id or app_config.RON_SEARCH_AGENT_MODEL
     effort = resolve_search_effort(resolved_provider, resolved_model_id, level, str(config.get("effort") or "low"))
@@ -371,6 +382,7 @@ def create_search_agent(
         builder_override=shopping_builder,
         on_invoked=on_shopping_invoked,
         memory=memory,
+        skills=skills,
     )
 
     session_opt: bool | dict[str, Any] = (
@@ -391,6 +403,7 @@ def create_search_agent(
         session_override=session_opt,
         instructions_suffix="\n\n".join(suffix_parts) if suffix_parts else None,
         memory=memory,
+        skills=skills,
     )
 
 
@@ -987,12 +1000,14 @@ async def _shopping_events(
     """The ``create_harness()`` Shopping agent for ``q`` as ``shopping.*`` events."""
     import asyncio
 
+    from agent.api.core.teaching import agent_skills
+
     if not search_provider_configured(provider):
         raise SearchAgentError("not_configured", f"The {provider} API key is not set", status=503)
     shopping_agent = await asyncio.to_thread(
         build_shopping_harness,
         provider=provider, model_id=model_id, location=location, country=country,
-        memory=agent_memory(user_id, SHOPPING_FOLDER),
+        memory=agent_memory(user_id, SHOPPING_FOLDER), skills=agent_skills(user_id, SHOPPING_FOLDER),
     )
     text: list[str] = []
     try:

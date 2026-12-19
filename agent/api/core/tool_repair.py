@@ -998,19 +998,34 @@ def build_fixer(run: RepairRun, *, model_id: str, effort: str | None = None,
     a2a = fixer_a2a_provider(a2a_agents)
     if a2a is not None:
         tools.extend(a2a.tools)  # the provider vends plain AgentTools (not an SDK ToolProvider)
-    return create_harness(
-        model=model, instructions=FIXER_PROMPT + MEMORY_PROTOCOL, tools=tools,
-        builtin_tools={
+    from strands.vended_plugins.skills import AgentSkills
+
+    from agent.api.core.teaching import agent_skills
+    from agent.api.core.use_skill import with_use_skill
+
+    skills = agent_skills(run.user_id, "tool-fixer")
+    # Like every Ren agent: the harness's own subagent and the use_skill agent tool (core/use_skill.py), whose
+    # children are rebuilt from these same create_harness arguments, so they run in the same sandbox.
+    harness: dict[str, Any] = {
+        "model": model, "tools": tools,
+        "builtin_tools": {
             "*": False,
             "shell": True,
             "read": True,
             "write": True,
             "edit": True,
             "programmatic_tool_caller": True,
+            "subagent": True,
         },
-        builtin_plugins=["environment"] if run.sandbox == "docker" else [],
-        sandbox=environment, memory=brain_memory(run.user_id, "tool-fixer"), session=False, skills=False, caching=None,
-        interventions=[steering] if steering is not None else None, callback_handler=None, load_tools_from_directory=False,
+        "builtin_plugins": ["environment"] if run.sandbox == "docker" else [],
+        "sandbox": environment, "skills": AgentSkills(skills=[*skills]), "caching": None,
+        "interventions": [steering] if steering is not None else None,
+    }
+    harness["tools"] = with_use_skill(create_harness, {**harness, "memory": False, "session": False}, skills)
+    return create_harness(
+        **harness, instructions=FIXER_PROMPT + MEMORY_PROTOCOL,
+        memory=brain_memory(run.user_id, "tool-fixer"), session=False,
+        callback_handler=None, load_tools_from_directory=False,
         name=FIXER_NAME,
         description="Reproduces a failed Ren tool, repairs it in its workspace and submits a revision for the user's approval.",
     )

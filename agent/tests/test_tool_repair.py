@@ -837,7 +837,8 @@ def test_fixer_defaults_to_active_provider_with_harness_builtins(monkeypatch):
         assert seen == [("mistral", "mistral-large-latest", "high", True)]
         names = set(fixer.tool_registry.registry)
         assert {"shell", "read", "write", "edit", "record_demonstration", "submit_repair"} <= names
-        assert not names & {"todo_write", "editor", "environment", "mcp_client", "http_request", "subagent", "web_fetch"}
+        assert {"subagent", "use_skill"} <= names, "the harness subagent and use_skill, like every Ren agent"
+        assert not names & {"todo_write", "editor", "environment", "mcp_client", "http_request", "web_fetch"}
         # The panel A2A server is not a fixer peer (isolation): no a2a tools unless RON_TOOL_REPAIR_A2A_AGENTS lists one.
         assert not names & {"a2a_send_message", "a2a_discover_agent"}
         assert fixer.name == "Ren Tool Fixer"

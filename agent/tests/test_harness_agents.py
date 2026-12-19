@@ -154,6 +154,7 @@ async def test_ron_providers_are_built_by_build_model_and_passed_as_the_model_in
     config = {key: value for key, value in echo_config.items() if key != "modelModule"}
     agent = build_specialist({**config, "model": "mistral/mistral-large-latest"}, OWNER, connect_mcp=False)
     assert isinstance(agent.model, RonModel) and built == [("mistral", "mistral-large-latest")]
+    assert "use_skill" in agent.tool_names, "every specialist carries the use_skill agent tool"
     agent.cleanup()
     stored = await create_harness_tools(OWNER, table=table, host=HarnessA2AHost(table))[0](config=config)
     assert stored["config"]["model"] == "mistral/mistral-large-latest", "an omitted model is Ron's default provider"

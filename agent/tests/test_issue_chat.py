@@ -197,9 +197,11 @@ def test_issue_chat_streams_its_own_harness_agent_with_the_callers_access(monkey
             call = harness_calls[0]
             from strands.vended_plugins.todos import Todos
 
-            assert call["builtin_tools"] == [] and call["builtin_plugins"] == []
+            assert call["builtin_tools"] == {"*": False} and call["builtin_plugins"] == []
             assert any(isinstance(plugin, Todos) for plugin in call["plugins"])
-            assert call["skills"] is False and call["session"] is False and call["mcp_servers"] is None
+            from strands.vended_plugins.skills import AgentSkills
+
+            assert isinstance(call["skills"], AgentSkills) and call["session"] is False and call["mcp_servers"] is None
             assert isinstance(call["memory"], MemoryManager) and len(call["interventions"]) == 1
             assert call["background_tasks"]["agentic"] == ["*"] and call["checkpointing"] is False
             session = await manager.get(user, "issue-chat")

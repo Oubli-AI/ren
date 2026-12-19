@@ -229,8 +229,8 @@ class PanelToolCatalog(ToolProvider):
         with self._lock:
             if self._closed:
                 raise RuntimeError("Catalog is closed; create a catalog per panel agent")
-            if self._consumers and consumer_id not in self._consumers:
-                raise RuntimeError("A panel catalog cannot be shared across agents")
+            # The harness's subagent children load the same tools (ToolProvider: one provider, many consumers;
+            # it cleans up when the last one leaves). Catalog-management tools still run only on the bound parent.
             self._consumers.add(consumer_id)
 
     def remove_consumer(self, consumer_id: Any, **kwargs: Any) -> None:
