@@ -631,3 +631,39 @@ def test_dream_due_stops_sweep_on_429_rate_limit(monkeypatch: pytest.MonkeyPatch
         assert len(attempted) == 1
 
     asyncio.run(run())
+
+
+def test_pending_dream_negative_caches_pointer_without_relisting(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def run() -> None:
+        storage = panel_storage.get_user_session_storage("u1")
+        list_calls: list[str] = []
+        original_list = storage.list
+
+        async def counted_list(query: str = "", *, recursive: bool = True) -> list[str]:
+            list_calls.append(query)
+            return await original_list(query, recursive=recursive)
+
+        monkeypatch.setattr(storage, "list", counted_list)
+        monkeypatch.setattr(dreaming, "get_user_session_storage", lambda _uid: storage)
+
+        # Cold miss scans once and backfills {"version": null}.
+        assert await dreaming.pending_dream("u1") is None
+        assert list_calls == ["memory/dreams/"]
+        assert json.loads(await _read(dreaming.PENDING_POINTER) or "{}") == {"version": None}
+
+        # Subsequent checks hit the negative pointer with zero listing.
+        assert await dreaming.pending_dream("u1") is None
+        assert list_calls == ["memory/dreams/"]
+
+        # Applying a pending dream writes {"version": null}, so later checks still skip list().
+        version = "20261121T000000000000"
+        record = {"status": "pending", "topics": {"memory/brain/shared/a.md": {"before": None, "after": "# A"}},
+                  "applied": []}
+        await storage.write(f"memory/dreams/{version}.json", json.dumps(record).encode("utf-8"))
+        await dreaming._write_pending_pointer(storage, version)
+        assert await dreaming.apply_dream("u1", version, []) == []
+        assert json.loads(await _read(dreaming.PENDING_POINTER) or "{}") == {"version": None}
+        assert await dreaming.pending_dream("u1") is None
+        assert list_calls == ["memory/dreams/"]
+
+    asyncio.run(run())

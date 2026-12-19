@@ -323,6 +323,7 @@ def test_a_pending_dream_shows_before_and_after_and_reaches_memory_only_when_app
     asyncio.run(storage.write(f"memory/dreams/{version}.json", json.dumps({"status": "pending", "applied": [], "topics": {
         "memory/brain/panel/travel.md": {"before": None, "after": "# Travel\nThe user flies from SLC."},
         "memory/brain/panel/old.md": {"before": "# Old", "after": None}}}).encode()))
+    asyncio.run(dreaming._write_pending_pointer(storage, version))
     dream = client.get("/context/dream", params={"user_id": "u1"}).json()["dream"]
     assert dream == {"version": version, "checkup": False, "topics": [
         {"key": "memory/brain/panel/travel.md", "text": "# Travel\nThe user flies from SLC.", "before": None},
