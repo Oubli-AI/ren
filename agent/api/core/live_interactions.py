@@ -20,7 +20,6 @@ from typing import Any, cast
 
 from google import genai
 from google.genai._interactions import AsyncStream, RateLimitError
-from google.genai.interactions import ModalityTokens, Usage
 from strands.bidi.models.configs import AudioConfig, AudioStreamConfig, ModelConfig
 from strands.bidi.models.model import AudioCapable, BidiModel, ConnectionTimeoutError
 from strands.bidi.types.content import BidiContentDelta, BidiMessage
@@ -39,7 +38,6 @@ from strands.bidi.types.events import (
     BidiTranscriptStopEvent,
     BidiUsageEvent,
     Role,
-    TokenDetails,
 )
 from strands.bidi.types.media import AudioDelta
 from strands.types.content import Messages, TextBlock
@@ -87,15 +85,6 @@ class _Turn:
         events.append(BidiResponseStopEvent(self.response_id))
         self.response_id = None
         return events
-
-
-def _by_modality(counts: list[ModalityTokens] | None) -> TokenDetails:
-    """Token counts by modality, as ``GoogleGeminiLiveModel._modality_token_counts`` builds them."""
-    return cast(TokenDetails, {
-        count.modality: count.tokens
-        for count in counts or []
-        if count.tokens is not None and count.modality in ("text", "audio", "image", "video")
-    })
 
 
 class GeminiLiveInteractionsModel(BidiModel, AudioCapable):
@@ -258,31 +247,9 @@ class GeminiLiveInteractionsModel(BidiModel, AudioCapable):
             kind == "interaction.status_update" and event.status in ("failed", "cancelled", "completed")
         ):
             raise ConnectionError(f"Gemini Live interaction ended: {kind} {getattr(event, 'status', '')}".strip())
-        if kind == "usage_update":
-            # gemini-live-1's per-turn token deltas (live-interactions, server events). The SDK has no type for this
-            # event; Google's own client reads `event.usage ?? event` (gemini-live-api-examples, liveClient.ts).
-            payload = event.model_dump()
-            return [self._usage_update(Usage.model_validate(payload.get("usage") or payload))]
         if kind == "interaction.status_update" and event.status == "idle":
             return [*self._usage_event(event.usage), *turn.close()]
         return []
-
-    @staticmethod
-    def _usage_update(usage: Usage) -> BidiUsageEvent:
-        """A per-turn delta as a usage event, with details as Strands' ``GoogleGeminiLiveModel`` reports them."""
-        inputs = _by_modality(usage.input_tokens_by_modality)
-        outputs = _by_modality(usage.output_tokens_by_modality)
-        if usage.total_cached_tokens is not None:
-            inputs["cache_read"] = usage.total_cached_tokens
-        if usage.total_thought_tokens is not None:
-            outputs["reasoning"] = usage.total_thought_tokens
-        return BidiUsageEvent(
-            input_tokens=usage.total_input_tokens or 0,
-            output_tokens=usage.total_output_tokens or 0,
-            total_tokens=usage.total_tokens or 0,
-            input_token_details=inputs or None,
-            output_token_details=outputs or None,
-        )
 
     def _usage_event(self, usage: Any) -> list[BidiOutputEvent]:
         if usage is None:
