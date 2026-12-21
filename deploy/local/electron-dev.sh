@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Mac Ron desktop dev: clean stale listeners, start the local API on 8765 and Electron against it.
+# Mac Ron desktop dev: clean stale listeners, start the local API on 8765 and Electron against it. Either one exiting
+# stops the other (`--kill-others`), so closing the window leaves no API running behind it.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -19,6 +20,6 @@ export VITE_LIVE_API_BASE_URL="$VITE_API_BASE_URL"
 unset VITE_SEARCH_API_URL
 
 echo "Ron dev: local API and Electron → $VITE_API_BASE_URL" >&2
-exec npx concurrently -n backend,electron -c blue,green \
+exec npx concurrently --kill-others -n backend,electron -c blue,green \
   "bash deploy/local/dev-backend.sh" \
   "npm run dev:vite"
