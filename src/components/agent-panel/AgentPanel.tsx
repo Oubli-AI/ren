@@ -48,7 +48,7 @@ import { RepairPanel } from './RepairPanel'
 import { useTextAssist } from '@/hooks/useTextAssist'
 import { TextAssist, handleAssistKey } from '@/components/shared/TextAssist'
 import { OubliMark } from '@/components/brand'
-import { ArrowLeft, ArrowUp, ArrowUpRight, GlobeIcon, ImageIcon, Maximize2, Minimize2, SearchIcon, SparklesIcon, Square } from 'lucide-react'
+import { ArrowLeft, ArrowUp, ArrowUpRight, GlobeIcon, ImageIcon, Maximize2, Minimize2, SearchIcon, SparklesIcon, Square, X } from 'lucide-react'
 import { agentFromSelection, projectChoices, RON_AGENT, specialistChoices, type AgentChoice } from '@/lib/panel-agents'
 import { createContextClient } from '@/lib/context-api'
 import { API_BASE_URL } from '@/lib/api-base'
@@ -1035,7 +1035,8 @@ export function PanelRunNotices({ chat, fixer }: { chat: PanelChat; fixer?: { op
     {status === 'interrupted' && <InterruptForm key={`${chat.sessionId}-${chat.runId}`} interrupts={chat.interrupts}
       onSubmit={(responses) => sendMessage('', 'interrupt_response', responses)} />}
     {chat.repair && fixer && !fixer.open && <FixerWindow repair={chat.repair} summary={fixerSummary(chat.repair, chat.fixer)}
-      blinking={chat.repair.state !== 'investigating' && fixer.seen !== `${chat.repair.rev}:${chat.repair.state}`} onOpen={fixer.onOpen} />}
+      blinking={chat.repair.state !== 'investigating' && fixer.seen !== `${chat.repair.rev}:${chat.repair.state}`} onOpen={fixer.onOpen}
+      onClose={() => void chat.repairAction('dismiss', chat.repair!.tool)} />}
     {chat.repair && !fixer && <RepairPanel repair={chat.repair} busy={chat.controlBusy}
       onApprove={() => void chat.repairAction('approve', chat.repair!.tool, chat.repair!.rev, chat.repair!.approvalToken)}
       onDecline={() => void chat.repairAction('decline', chat.repair!.tool, chat.repair!.rev)}
@@ -1046,10 +1047,12 @@ export function PanelRunNotices({ chat, fixer }: { chat: PanelChat; fixer?: { op
 }
 
 /** The tool fixer, minimized: its tool and a live three to five word summary. Finished, it blinks until opened. */
-function FixerWindow({ repair, summary, blinking, onOpen }: { repair: NonNullable<PanelChat['repair']>; summary: string; blinking: boolean; onOpen: () => void }) {
-  return <button type="button" onClick={onOpen} aria-label={`Open the tool fixer: ${summary}`} data-tool-fixer data-state={repair.state}
-    className={cn('mx-4 mb-3 flex shrink-0 items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors',
-      blinking ? 'animate-pulse border-volt bg-volt text-white' : 'border-surface-200 bg-surface-0 hover:bg-surface-100 dark:border-surface-700 dark:bg-surface-900 dark:hover:bg-surface-800')}>
+function FixerWindow({ repair, summary, blinking, onOpen, onClose }: { repair: NonNullable<PanelChat['repair']>; summary: string; blinking: boolean; onOpen: () => void; onClose: () => void }) {
+  return <div data-tool-fixer data-state={repair.state}
+    className={cn('mx-4 mb-3 flex shrink-0 items-center gap-1 rounded-xl border pr-1.5 transition-colors',
+      blinking ? 'animate-pulse border-volt bg-volt text-white' : 'border-surface-200 bg-surface-0 dark:border-surface-700 dark:bg-surface-900')}>
+  <button type="button" onClick={onOpen} aria-label={`Open the tool fixer: ${summary}`}
+    className={cn('flex min-w-0 flex-1 items-center gap-2.5 rounded-l-xl px-3 py-2 text-left', !blinking && 'hover:bg-surface-100 dark:hover:bg-surface-800')}>
     <span aria-hidden className={cn('h-1.5 w-1.5 shrink-0 rounded-full', blinking ? 'bg-white' : 'bg-volt', repair.state === 'investigating' && 'animate-pulse')} />
     <span className="min-w-0 flex-1">
       <span className={cn('block text-[10px] font-semibold uppercase tracking-wide', blinking ? 'text-white/80' : 'text-ink-muted dark:text-ink-inverse-muted')}>Tool fixer · {repair.tool}</span>
@@ -1057,6 +1060,11 @@ function FixerWindow({ repair, summary, blinking, onOpen }: { repair: NonNullabl
     </span>
     <Maximize2 aria-hidden className="h-4 w-4 shrink-0" />
   </button>
+  <button type="button" onClick={onClose} aria-label="Close the tool fixer notice"
+    className={cn('shrink-0 rounded-md p-1.5', blinking ? 'hover:bg-white/20' : 'text-ink-muted hover:bg-surface-100 hover:text-ink dark:text-ink-inverse-muted dark:hover:bg-surface-800 dark:hover:text-ink-inverse')}>
+    <X aria-hidden className="h-4 w-4" />
+  </button>
+  </div>
 }
 
 /** The tool fixer, maximized in the panel: its own run in the same UI as every agent, a composer that messages it,

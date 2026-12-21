@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { X } from 'lucide-react'
 import type { RepairInvestigation } from '@/lib/panel-stream'
 import { plainText } from '@/lib/panel-stream'
@@ -98,11 +97,9 @@ function Actions({ repair, busy, onApprove, onDecline, onCancel, onRollback, onD
  */
 export function RepairPanel(props: RepairPanelProps) {
   const { repair, compact, onOpen, onDecline, onDismiss } = props
-  // X hides the card for this revision; the fixer keeps working and a later state shows again.
-  const [hidden, setHidden] = useState('')
-  if (hidden === `${repair.rev}:${repair.state}`) return null
-  const close = <button type="button" aria-label="Hide" className="-m-1 shrink-0 rounded-md p-1 text-ink-muted hover:bg-surface-100 hover:text-ink dark:text-ink-inverse-muted dark:hover:bg-surface-800 dark:hover:text-ink-inverse"
-    onClick={() => setHidden(`${repair.rev}:${repair.state}`)}><X className="h-3.5 w-3.5" aria-hidden /></button>
+  // X closes the notice for good (the fixer keeps working; a fix waiting for approval shows again).
+  const close = <button type="button" aria-label="Close" className="-m-1 shrink-0 rounded-md p-1 text-ink-muted hover:bg-surface-100 hover:text-ink dark:text-ink-inverse-muted dark:hover:bg-surface-800 dark:hover:text-ink-inverse"
+    onClick={onDismiss}><X className="h-3.5 w-3.5" aria-hidden /></button>
   if (compact) {
     return <div role={repair.state === 'approval' ? 'alertdialog' : 'status'} aria-live="polite" data-tool-repair data-state={repair.state} data-status={repair.status} className="p-3 text-xs">
       <div className="flex items-start gap-2">
