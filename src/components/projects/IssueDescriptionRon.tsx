@@ -196,7 +196,7 @@ export function IssueDescriptionRon({ issueId, issueTitle, currentDescription, e
     return (
       <div className="flex flex-wrap items-center gap-3">
         <Button type="button" variant="outline" disabled={disabled}
-          className="h-8 gap-2 rounded-full border-surface-200 bg-surface-0 px-3.5 text-[13px] font-semibold text-ink shadow-none transition-colors duration-150 ease-out hover:border-blurple-300 hover:bg-blurple-50 hover:text-ink dark:border-surface-800 dark:bg-surface-900 dark:text-ink-inverse dark:hover:border-blurple-800 dark:hover:bg-blurple-950/40 dark:hover:text-ink-inverse"
+          className="h-8 gap-2 rounded-full border-surface-200 bg-surface-0 px-3.5 text-[13px] font-semibold text-ink shadow-none transition-colors duration-150 ease-out hover:border-blurple-600 hover:bg-blurple-50 hover:text-ink dark:border-surface-800 dark:bg-surface-900 dark:text-ink-inverse dark:hover:border-blurple-800 dark:hover:bg-blurple-950/40 dark:hover:text-ink-inverse"
           onClick={() => { setGoal(false); setNotice(''); setOpen(true) }}>
           <OubliMark className="size-4" />Ask Oubli to write
         </Button>

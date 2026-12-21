@@ -160,7 +160,7 @@ export function AttachmentEditor({ attachment, editable, onTextChange, onClose, 
             <SearchIcon aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-muted dark:text-ink-inverse-muted" />
             <WebPreviewUrl aria-label={`Search ${title}`} autoComplete="off" spellCheck={false} value={query}
               placeholder={editable ? 'Search or edit below…' : 'Search this attachment…'}
-              className="h-8 w-full rounded-full border-black/[0.08] bg-white pl-8 pr-3 text-[12.5px] shadow-[inset_0_1px_2px_rgb(11_12_23/0.06)] placeholder:text-ink-muted/80 focus-visible:border-blurple-400 focus-visible:ring-2 focus-visible:ring-blurple-500/20 dark:border-white/[0.08] dark:bg-white/[0.05] dark:placeholder:text-ink-inverse-muted/80"
+              className="h-8 w-full rounded-full border-black/[0.08] bg-white pl-8 pr-3 text-[12.5px] shadow-[inset_0_1px_2px_rgb(11_12_23/0.06)] placeholder:text-ink-muted/80 focus-visible:border-blurple-600 focus-visible:ring-2 focus-visible:ring-blurple-500/20 dark:border-white/[0.08] dark:bg-white/[0.05] dark:placeholder:text-ink-inverse-muted/80"
               onChange={(event) => { setQuery(event.currentTarget.value); setActiveIndex(0) }}
               onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
                 if (event.key === 'Enter') { event.preventDefault(); moveMatch(event.shiftKey ? -1 : 1) }
@@ -292,11 +292,11 @@ export function PromptAttachmentCard({ attachment, editable, onRemove, onTextCha
         onPointerLeave={() => { pointerInside.current = false }}
         className={cn('group/att relative h-auto w-max max-w-[17rem] cursor-pointer items-center gap-2.5 rounded-[14px] py-1.5 pl-1.5 pr-3 text-left font-normal',
           'border border-black/[0.07] bg-white/75 shadow-[inset_0_1px_0_rgb(255_255_255/0.75),0_10px_26px_-20px_rgb(11_12_23/0.55)] backdrop-blur-md',
-          'transition-[border-color,box-shadow,transform,background-color] duration-200 ease-out hover:-translate-y-px hover:border-blurple-300 hover:bg-white/90 hover:text-ink',
+          'transition-[border-color,box-shadow,transform,background-color] duration-200 ease-out hover:-translate-y-px hover:border-blurple-600 hover:bg-white/90 hover:text-ink',
           'hover:shadow-[inset_0_1px_0_rgb(255_255_255/0.75),0_16px_34px_-18px_rgb(85_67_255/0.5)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blurple-500/40',
           'dark:border-white/[0.09] dark:bg-white/[0.05] dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.05),0_12px_30px_-18px_rgb(0_0_0/0.85)]',
           'dark:hover:border-blurple-400/45 dark:hover:bg-white/[0.08] dark:hover:text-ink-inverse',
-          open && 'border-blurple-300 dark:border-blurple-400/45')}>
+          open && 'border-blurple-600 dark:border-blurple-400/45')}>
         <AttachmentTile attachment={attachment} favicon={favicon} dot={dot} />
         <span className="min-w-0 flex-1">
           <span className={cn('block truncate text-[12.5px] font-semibold leading-tight tracking-[-0.01em] text-ink dark:text-ink-inverse',

@@ -219,7 +219,7 @@ export function CodePane({ request, userId, sessionId, workspace, onChanged, ope
           <form onSubmit={(event) => void create(event)} className="flex items-center gap-1 border-b border-surface-200/80 p-2 dark:border-surface-800">
             <input autoFocus value={newPath} onChange={(event) => setNewPath(event.target.value)} placeholder="src/new-file.ts" aria-label="New file path"
               onKeyDown={(event) => { if (event.key === 'Escape') setCreating(false) }}
-              className="h-7 min-w-0 flex-1 rounded-md border border-surface-200 bg-surface-0 px-2 font-mono text-[12px] text-ink outline-none focus:border-blurple-400 focus:ring-2 focus:ring-blurple-500/20 dark:border-surface-700 dark:bg-surface-950 dark:text-ink-inverse" />
+              className="h-7 min-w-0 flex-1 rounded-md border border-surface-200 bg-surface-0 px-2 font-mono text-[12px] text-ink outline-none focus:border-blurple-600 focus:ring-2 focus:ring-blurple-500/20 dark:border-surface-700 dark:bg-surface-950 dark:text-ink-inverse" />
             <button type="submit" className={primaryButton} disabled={!newPath.trim()}>Add</button>
           </form>
         )}

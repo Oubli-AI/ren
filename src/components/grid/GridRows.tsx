@@ -481,7 +481,7 @@ export function GridRows({ value, view, editable, leave, onShow, onWrite, onShee
           <div className="mx-auto mt-6 grid max-w-2xl grid-cols-1 gap-2 text-left min-[420px]:grid-cols-2 sm:grid-cols-3">
             {GRID_TEMPLATES.map((each) => (
               <button key={each.sheet.name} type="button" onClick={() => onGrid(each.sheet)}
-                className="flex items-start gap-2.5 rounded-xl border border-surface-200 p-3 text-left transition-colors duration-150 hover:border-blurple-300 hover:bg-blurple-50/50 dark:border-surface-800 dark:hover:border-blurple-400/40 dark:hover:bg-blurple-400/5">
+                className="flex items-start gap-2.5 rounded-xl border border-surface-200 p-3 text-left transition-colors duration-150 hover:border-blurple-600 hover:bg-blurple-50/50 dark:border-surface-800 dark:hover:border-blurple-400/40 dark:hover:bg-blurple-400/5">
                 <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-blurple-50 text-blurple-600 dark:bg-blurple-400/10 dark:text-blurple-300"><Table2 className="size-4" /></span>
                 <span className="min-w-0">
                   <span className="block text-[13.5px] font-semibold text-ink dark:text-ink-inverse">{each.sheet.name}</span>
@@ -489,7 +489,7 @@ export function GridRows({ value, view, editable, leave, onShow, onWrite, onShee
                 </span>
               </button>
             ))}
-            <label className="col-span-full flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-surface-300 text-[13px] font-medium text-ink-secondary transition-colors duration-150 hover:border-blurple-300 hover:text-blurple-700 dark:border-surface-700 dark:text-ink-inverse-secondary dark:hover:text-blurple-300">
+            <label className="col-span-full flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-surface-300 text-[13px] font-medium text-ink-secondary transition-colors duration-150 hover:border-blurple-600 hover:text-blurple-700 dark:border-surface-700 dark:text-ink-inverse-secondary dark:hover:text-blurple-300">
               <Upload className="size-4" />Bring in a CSV file
               <input type="file" hidden accept=".csv,.tsv,.txt" onChange={(event) => {
                 const file = event.target.files?.[0]

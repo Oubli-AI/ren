@@ -356,8 +356,8 @@ export function ArticleAgentActions({
             aria-label={`Ask Oubli: ${headline}`}
             title="Ask Oubli about this story"
             className={cn(
-              // Electric orange with white type in Light, Dark and Glass alike.
-              'inline-flex h-7 items-center gap-1 rounded-full bg-blurple-600 pl-2 pr-2.5 text-[12px] font-semibold text-white shadow-sm transition-[opacity,background-color] duration-150 ease-out hover:bg-blurple-700 active:bg-blurple-800 focus-visible:opacity-100',
+              // The main action's fill: ink on paper, bone on obsidian.
+              'inline-flex h-7 items-center gap-1 rounded-full bg-blurple-600 pl-2 pr-2.5 text-[12px] font-semibold text-white shadow-sm transition-[opacity,background-color] duration-150 ease-out hover:bg-blurple-700 active:bg-blurple-800 focus-visible:opacity-100 dark:bg-blurple-400 dark:text-ink dark:hover:bg-blurple-300',
               className,
             )}
           >
@@ -369,7 +369,7 @@ export function ArticleAgentActions({
             type="button"
             aria-label="Ask Oubli about this article"
             className={cn(
-              'inline-flex h-8 items-center gap-1.5 rounded-full bg-blurple-600 pl-2.5 pr-3 text-[13px] font-semibold text-white shadow-subtle transition-colors duration-150 ease-out hover:bg-blurple-700 active:bg-blurple-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blurple-400 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-surface-900',
+              'inline-flex h-8 items-center gap-1.5 rounded-full bg-blurple-600 pl-2.5 pr-3 text-[13px] font-semibold text-white shadow-subtle transition-colors duration-150 ease-out hover:bg-blurple-700 active:bg-blurple-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blurple-600 focus-visible:ring-offset-2 dark:bg-blurple-400 dark:text-ink dark:hover:bg-blurple-300 dark:focus-visible:ring-blurple-400 dark:focus-visible:ring-offset-surface-900',
               className,
             )}
           >

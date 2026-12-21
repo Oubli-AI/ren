@@ -19,6 +19,22 @@ const EMBER = {
   '950': '#451304',
 }
 
+// The interface's working accent is ink, not colour: flat ink on paper in Light (500-900 and the 50-200 washes),
+// bone on obsidian in Dark (200-400 and the 900-950 washes). Orange stays the one mark (ember, volt).
+const INK_ACCENT = {
+  '50': '#F4F2EE',
+  '100': '#EAE7E1',
+  '200': '#DCD8D0',
+  '300': '#FFFFFF',
+  '400': '#F5F3EF',
+  '500': '#111114',
+  '600': '#111114',
+  '700': '#2E313B',
+  '800': '#3A3D48',
+  '900': '#1E2028',
+  '950': '#16181E',
+}
+
 // Smoked Obsidian neutrals: warm alabaster paper in Light (50-300), then deep velvety charcoal
 // and obsidian smoke in Dark (400-950). Warm enough to harmonize with Electric Orange, never blue.
 const SMOKE = {
@@ -110,7 +126,7 @@ const config: Config = {
         'accent-subtle': '#FFCCA0',
         ember: EMBER,
         volt: EMBER,
-        blurple: EMBER,
+        blurple: INK_ACCENT,
         indigo: EMBER,
         violet: EMBER,
         purple: EMBER,
