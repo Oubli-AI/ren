@@ -42,11 +42,11 @@ export function SearchBar() {
             rounded-2xl
             transition-all duration-400 ease-smooth
             ${isFocused 
-              ? 'bg-surface-0 dark:bg-surface-850 shadow-bold dark:shadow-dark-bold ring-2 ring-accent/20 dark:ring-accent-light/20' 
+              ? 'bg-surface-0 dark:bg-surface-850 shadow-bold dark:shadow-dark-bold ring-2 ring-blurple-600/20 dark:ring-blurple-400/20' 
               : 'bg-surface-50 dark:bg-surface-800 shadow-soft dark:shadow-dark-soft'
             }
             border border-surface-200 dark:border-surface-700
-            ${isFocused ? 'border-accent/30 dark:border-accent-light/30' : ''}
+            ${isFocused ? 'border-blurple-600/30 dark:border-blurple-400/30' : ''}
           `}
         >
           {/* Glow effect on focus */}
@@ -109,7 +109,7 @@ export function SearchBar() {
 
           {/* Subtle underline indicator */}
           <motion.div
-            className="absolute bottom-0 left-0 right-0 h-0.5 bg-accent dark:bg-accent-light"
+            className="absolute bottom-0 left-0 right-0 h-0.5 bg-blurple-600 dark:bg-blurple-400"
             initial={{ scaleX: 0, opacity: 0 }}
             animate={{
               scaleX: isFocused ? 1 : 0,

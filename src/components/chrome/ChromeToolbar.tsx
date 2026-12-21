@@ -44,7 +44,7 @@ export function ChromeIconButton({
         'text-ink-secondary hover:bg-ink/[0.06] hover:text-ink active:scale-[0.95]',
         'dark:text-ink-inverse-secondary dark:hover:bg-white/[0.07] dark:hover:text-ink-inverse dark:active:bg-white/[0.11]',
         'disabled:pointer-events-none disabled:opacity-35',
-        pressed && 'bg-ink/[0.08] text-ember-600 dark:bg-white/[0.09] dark:text-ember-400',
+        pressed && 'bg-ink/[0.08] text-ink dark:bg-white/[0.09] dark:text-ink-inverse',
         className,
       )}
     >

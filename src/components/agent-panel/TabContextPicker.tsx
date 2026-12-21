@@ -82,7 +82,7 @@ export function TabContextPicker({ selectedTabIds, onSelectionChange, className 
         <div className="flex items-center gap-2">
           <button
             onClick={selectAll}
-            className="text-body-xs text-accent dark:text-accent-light hover:underline"
+            className="text-body-xs text-blurple-700 dark:text-blurple-300 hover:underline"
           >
             Select all
           </button>
@@ -118,9 +118,9 @@ export function TabContextPicker({ selectedTabIds, onSelectionChange, className 
         <motion.div
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
-          className="px-4 py-2 border-t border-surface-200 dark:border-surface-700 bg-accent/5 dark:bg-accent-light/5"
+          className="px-4 py-2 border-t border-surface-200 dark:border-surface-700 bg-blurple-600/5 dark:bg-blurple-400/5"
         >
-          <p className="text-body-xs text-accent dark:text-accent-light">
+          <p className="text-body-xs text-blurple-700 dark:text-blurple-300">
             {selectedTabIds.length} tab{selectedTabIds.length !== 1 ? 's' : ''} selected
           </p>
         </motion.div>
@@ -151,7 +151,7 @@ function TabContextItem({ tab, isSelected, onToggle }: TabContextItemProps) {
         'hover:bg-surface-50 dark:hover:bg-surface-800',
         'transition-colors duration-200',
         'text-left group',
-        isSelected && 'bg-accent/5 dark:bg-accent-light/5'
+        isSelected && 'bg-blurple-600/5 dark:bg-blurple-400/5'
       )}
     >
       {/* Checkbox */}
@@ -160,11 +160,11 @@ function TabContextItem({ tab, isSelected, onToggle }: TabContextItemProps) {
           'flex-shrink-0 w-4 h-4 rounded border flex items-center justify-center',
           'transition-all duration-200',
           isSelected
-            ? 'bg-accent dark:bg-accent-light border-accent dark:border-accent-light'
+            ? 'bg-blurple-600 dark:bg-blurple-400 border-blurple-600 dark:border-blurple-400'
             : 'border-surface-300 dark:border-surface-600 group-hover:border-surface-400 dark:group-hover:border-surface-500'
         )}
       >
-        {isSelected && <CheckIcon className="w-3 h-3 text-white" />}
+        {isSelected && <CheckIcon className="w-3 h-3 text-white dark:text-ink" />}
       </div>
 
       {/* Favicon */}
@@ -180,8 +180,8 @@ function TabContextItem({ tab, isSelected, onToggle }: TabContextItemProps) {
           className={cn(
             'text-body-sm font-medium truncate',
             isSelected
-              ? 'text-accent dark:text-accent-light'
-              : 'text-ink dark:text-ink-inverse group-hover:text-accent dark:group-hover:text-accent-light'
+              ? 'text-blurple-700 dark:text-blurple-300'
+              : 'text-ink dark:text-ink-inverse group-hover:text-blurple-700 dark:group-hover:text-blurple-300'
           )}
         >
           {tab.title || 'Untitled'}

@@ -10,8 +10,8 @@ test('a custom font size survives a colour class next to it', () => {
   assert.equal(cn('text-label text-ink-muted'), 'text-label text-ink-muted')
   assert.equal(cn('text-display-sm', 'dark:text-ink-inverse', 'text-ink'), 'text-display-sm dark:text-ink-inverse text-ink')
   assert.equal(
-    cn('block text-body-sm font-medium truncate', true ? 'text-accent dark:text-accent-light' : 'text-ink dark:text-ink-inverse'),
-    'block text-body-sm font-medium truncate text-accent dark:text-accent-light',
+    cn('block text-body-sm font-medium truncate', true ? 'text-blurple-700 dark:text-blurple-300' : 'text-ink dark:text-ink-inverse'),
+    'block text-body-sm font-medium truncate text-blurple-700 dark:text-blurple-300',
   )
 })
 
@@ -19,7 +19,7 @@ test('custom and built-in font sizes still override each other', () => {
   assert.equal(cn('text-body-sm', 'text-sm'), 'text-sm')
   assert.equal(cn('text-xs', 'text-body-md'), 'text-body-md')
   assert.equal(cn('text-body-xs', 'text-label'), 'text-label')
-  assert.equal(cn('text-ink', 'text-accent'), 'text-accent')
+  assert.equal(cn('text-ink', 'text-blurple-700 dark:text-blurple-300'), 'text-blurple-700 dark:text-blurple-300')
 })
 
 test('both cn helpers are the same configured function', () => {

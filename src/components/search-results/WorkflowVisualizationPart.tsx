@@ -66,7 +66,7 @@ export interface WorkflowVisualizationUIPart {
 
 const AgentWorkflowNode = memo(({ data }: any) => {
   const nodeClassName = data.isAgentActive
-    ? 'border border-accent/60 dark:border-accent-light/60 shadow-glow-accent animate-pulse-glow'
+    ? 'border border-blurple-600/60 dark:border-blurple-400/60 shadow-glow-accent animate-pulse-glow'
     : ''
 
   return (
