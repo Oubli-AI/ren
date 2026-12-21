@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime, time as day_time, timedelta
@@ -42,8 +43,6 @@ SUMMARY_CHARS: Final = 600
 ERROR_CHARS: Final = 2000
 #: Due schedules one check starts at most; the rest are due on the next check.
 DUE_BATCH: Final = 20
-#: Longest sleep when no schedule or bot is due sooner (seconds).
-MAX_IDLE_SLEEP: Final = 300.0
 RUN_STATUSES: Final = ("completed", "failed", "cancelled", "interrupted", "checkpointed")
 
 RUN_PROMPT: Final = (
@@ -178,23 +177,22 @@ class AgentScheduler:
         self._also_due = also_due
         self._client: Any = None
         self._client_lock = asyncio.Lock()
-        self._wake = asyncio.Event()
         self._loop: asyncio.Task[None] | None = None
         self._watchers: dict[str, asyncio.Task[None]] = {}
-
-    def notify(self) -> None:
-        """Wake the scheduler loop immediately after schedules or bots change."""
-        self._wake.set()
 
     # ------------------------------------------------------------------ storage
 
     async def client(self) -> Any:
-        """The pooled official async Supabase client (service-role key) for this process."""
-        if self._client is not None:
-            return self._client
-        from agent.api.core.provider_clients import get_supabase_service_client
+        """One official async Supabase client (service-role key) for this process."""
+        async with self._client_lock:
+            if self._client is None:
+                from supabase import acreate_client
 
-        return await get_supabase_service_client()
+                url, key = os.getenv("SUPABASE_URL", ""), os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+                if not url or not key:
+                    raise RuntimeError("Scheduled agents need SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY on the Oubli API host.")
+                self._client = await acreate_client(url, key)
+            return self._client
 
     async def _agent(self, owner: str, agent_id: str) -> dict[str, Any] | None:
         rows = (await (await self.client()).table("harness_agents").select("id,name,description")
@@ -217,14 +215,12 @@ class AgentScheduler:
                "enabled": enabled, "next_run_at": _iso(next_run(cadence, now)) if enabled else None,
                "updated_at": _iso(now)}
         saved = (await (await self.client()).table(SCHEDULES).upsert(row, on_conflict="agent_id").execute()).data[0]
-        self.notify()
         logger.info("owner=<%s>, agent_id=<%s>, cadence=<%s>, next=<%s> | agent schedule saved", owner, agent_id,
                     cadence_label(cadence), saved["next_run_at"])
         return {key: saved[key] for key in ("cadence", "task", "enabled", "next_run_at")}
 
     async def clear_schedule(self, owner: str, agent_id: str) -> None:
         await (await self.client()).table(SCHEDULES).delete().eq("agent_id", agent_id).eq("owner_id", owner).execute()
-        self.notify()
 
     # ------------------------------------------------------------------ runs
 
@@ -233,7 +229,7 @@ class AgentScheduler:
                 .select("id,agent_id,session_id,trigger,bot,status,summary,error,started_at,finished_at,seen_at,harness_agents(name)")
                 .eq("owner_id", owner).order("started_at", desc=True).limit(limit).execute()).data
         return [{**{key: value for key, value in row.items() if key != "harness_agents"},
-                 "agent_name": _run_name(row["harness_agents"]["name"] if row["agent_id"] else "Ren", row["bot"])}
+                 "agent_name": _run_name(row["harness_agents"]["name"] if row["agent_id"] else "Oubli", row["bot"])}
                 for row in rows]
 
     async def mark_seen(self, owner: str, run_id: str) -> bool:
@@ -249,24 +245,24 @@ class AgentScheduler:
     async def run(self, owner: str, agent_id: str | None, *, task: str = "", cadence: Cadence | None = None,
                   trigger: Literal["schedule", "manual", "bot"] = "manual", bot: str = "",
                   prompt: str = "") -> dict[str, Any]:
-        """Start one run of the specialist, or of Ren when ``agent_id`` is None, on a new panel session; returns its
+        """Start one run of the specialist, or of Oubli when ``agent_id`` is None, on a new panel session; returns its
         ``agent_runs`` row. A spreadsheet bot (``grid_bots.py``) names itself in ``bot`` and writes its own ``prompt``.
 
-        The selection is what the Agent Panel pins when Chat starts a conversation: the panel destination, Ren or the
+        The selection is what the Agent Panel pins when Chat starts a conversation: the panel destination, Oubli or the
         specialist, the default chat model and browser, the default runtime options.
         """
         from agent.api.core.panel_agent import default_selection
         from agent.api.core.projects import bind_identity, service_project_identity
         from agent.api.endpoints.chat import RuntimeOptions
 
-        agent = await self._agent(owner, agent_id) if agent_id is not None else {"name": "Ren", "description": ""}
+        agent = await self._agent(owner, agent_id) if agent_id is not None else {"name": "Oubli", "description": ""}
         if agent is None:
             raise LookupError("That specialist agent does not exist")
         if agent_id is not None and await self._running(owner, agent_id):
             raise AgentBusy(f"{agent['name']} is already running")
         chosen = default_selection()
         if chosen is None:
-            raise RuntimeError("No chat model provider is configured on the Ren API host.")
+            raise RuntimeError("No chat model provider is configured on the Oubli API host.")
         provider, model_id = chosen
         session_id = f"agent-{uuid.uuid4()}"
         if (identity := service_project_identity(owner)) is not None:
@@ -367,30 +363,6 @@ class AgentScheduler:
         for row in rows:
             self._watch(row["id"], row["owner_id"], row["session_id"])
 
-    async def _next_due_delay(self) -> float:
-        """Seconds until the earliest scheduled agent or grid bot is due (capped at ``MAX_IDLE_SLEEP``)."""
-        client = await self.client()
-        now = datetime.now(UTC)
-        earliest: datetime | None = None
-        for table, enabled_filter in ((SCHEDULES, True), ("grid_bots", False)):
-            try:
-                query = client.table(table).select("next_run_at").not_.is_("next_run_at", "null")
-                if enabled_filter:
-                    query = query.eq("enabled", True)
-                rows = (await query.order("next_run_at").limit(1).execute()).data or []
-            except Exception:
-                logger.debug("table=<%s> | next_run_at query failed", table, exc_info=True)
-                continue
-            if rows and rows[0].get("next_run_at"):
-                due = _parse(rows[0]["next_run_at"])
-                if due is not None:
-                    due = due.astimezone(UTC)
-                    if earliest is None or due < earliest:
-                        earliest = due
-        if earliest is None:
-            return MAX_IDLE_SLEEP
-        return max(0.0, min((earliest - now).total_seconds(), MAX_IDLE_SLEEP))
-
     async def _forever(self) -> None:
         # A process with schedules off (RON_AGENT_SCHEDULES=0) leaves runs to the one that runs them.
         if self._enabled:
@@ -399,26 +371,12 @@ class AgentScheduler:
             except Exception:
                 logger.exception("resuming specialist runs failed")
         while True:
-            self._wake.clear()
             if self._enabled:
                 try:
                     await self.check()
                 except Exception:
                     logger.exception("checking agent schedules failed")
-                try:
-                    delay = await self._next_due_delay()
-                except Exception:
-                    logger.debug("next due delay lookup failed; using tick", exc_info=True)
-                    delay = min(self._tick, MAX_IDLE_SLEEP)
-            else:
-                delay = MAX_IDLE_SLEEP
-            if delay <= 0:
-                await asyncio.sleep(0)
-                continue
-            try:
-                await asyncio.wait_for(self._wake.wait(), timeout=delay)
-            except TimeoutError:
-                pass
+            await asyncio.sleep(self._tick)
 
     def start(self) -> None:
         if self._loop is None or self._loop.done():

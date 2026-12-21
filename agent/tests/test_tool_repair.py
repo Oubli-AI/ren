@@ -485,13 +485,10 @@ def test_a_failed_fixer_is_respawned_on_the_same_session(library):
     same arguments; it restores the fixer's own Strands session, is told why the last one stopped, and finishes."""
     import httpx
 
-    seen_messages: list[str] = []
-
     class DroppingModel(FixerModel):
         dropped = False
 
         async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
-            seen_messages.append(str(messages))
             if not DroppingModel.dropped:
                 DroppingModel.dropped = True
                 raise httpx.ReadError("connection dropped")
@@ -510,7 +507,7 @@ def test_a_failed_fixer_is_respawned_on_the_same_session(library):
         fixer = service._by_key[("alice", "flaky")].fixer
         assert fixer is not None and fixer.session_id == f"tool-fixer-{result['revision']}"
         assert fixer.messages[0]["role"] == "user" and "SOP" in str(fixer.messages[0]["content"])
-        assert "connection dropped" in " ".join(seen_messages)
+        assert "connection dropped" in str(fixer.messages)
 
     asyncio.run(scenario())
 
@@ -1112,20 +1109,17 @@ def test_fixer_carries_the_native_a2a_provider(monkeypatch, tmp_path):
 
 
 def test_every_ron_agent_carries_native_a2a_tools(monkeypatch, tmp_path):
-    """a2a_tools() exposes only external URLs in RON_A2A_AGENTS (loopback panel /a2a URLs are excluded);
-    PANEL_A2A_ENABLED=0 removes the tools everywhere."""
+    """a2a_tools() is the single source: panel server URL (default this API's /a2a) + RON_A2A_AGENTS;
+    PANEL_A2A_ENABLED=0 removes the tools everywhere; children never inherit them (parent-only)."""
     from agent.api.core import a2a_tools as a
 
     monkeypatch.delenv("PANEL_A2A_ENABLED", raising=False)
     monkeypatch.delenv("PANEL_A2A_URL", raising=False)
-    monkeypatch.delenv("RON_A2A_AGENTS", raising=False)
-    assert a.a2a_agent_urls() == [] and a.a2a_tools() == []
-    monkeypatch.setenv(
-        "RON_A2A_AGENTS",
-        f"{a.panel_a2a_url()}, {a.panel_a2a_url()}/agents/{a.RESEARCH_SPECIALIST_ID}, http://peer.local/a2a, not-a-url ,http://peer.local/a2a",
-    )
+    monkeypatch.setenv("RON_A2A_AGENTS", "http://peer.local/a2a, not-a-url ,http://peer.local/a2a")
     urls = a.a2a_agent_urls()
-    assert urls == ["http://peer.local/a2a"]
+    assert urls[0].endswith("/a2a")
+    assert urls[1].endswith(f"/a2a/agents/{a.RESEARCH_SPECIALIST_ID}")
+    assert urls[2:] == ["http://peer.local/a2a"]
     tools = a.a2a_tools()
     assert sorted(t.tool_name for t in tools) == sorted(a.A2A_TOOL_NAMES)
     monkeypatch.setenv("PANEL_A2A_ENABLED", "0")
@@ -1133,7 +1127,7 @@ def test_every_ron_agent_carries_native_a2a_tools(monkeypatch, tmp_path):
 
 
 def test_fixer_runs_mistral_5_flash_whatever_the_session_chose(library, monkeypatch):
-    """The fixer honors the failing session's evidence provider/model_id/effort before env/fallback."""
+    """The fixer runs Inkling 2 Small on NIM at max, whichever provider the failing session used."""
     cfg = tool_repair.RepairConfig.from_env()
     assert cfg.enabled is True
 
@@ -1165,9 +1159,8 @@ def test_fixer_runs_mistral_5_flash_whatever_the_session_chose(library, monkeypa
         await service.wait("alice", "flaky")
 
     asyncio.run(scenario())
-    assert ("nim", "thinkingmachines/inkling-2-small", "max") in seen
-    assert ("nim", "thinkingmachines/inkling-2-small", None) in seen
-    assert not any(provider == "mistral" for provider, _, _ in seen)
+    assert ("mistral", "mistral-5-flash", None) in seen
+    assert not any(provider == "nim" for provider, _, _ in seen)
 
 
 def test_a_fixer_stopped_by_shutdown_continues_on_its_session_after_the_restart(library):
@@ -1175,11 +1168,8 @@ def test_a_fixer_stopped_by_shutdown_continues_on_its_session_after_the_restart(
     fixer that restores the fixer's own session, is told the server restarted, and finishes the repair."""
     gate = asyncio.Event()
 
-    seen_messages: list[str] = []
-
     class StallingModel(FixerModel):
         async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
-            seen_messages.append(str(messages))
             if not gate.is_set():
                 gate.set()
                 await asyncio.Event().wait()  # the process stops while the model is streaming
@@ -1201,13 +1191,12 @@ def test_a_fixer_stopped_by_shutdown_continues_on_its_session_after_the_restart(
 
     async def after():
         assert (await tool_repair.read_manifest("alice", "flaky", revision))["status"] == "investigating"
-        second = _service([])
-        second.build_model = lambda provider, model_id, effort=None, *, hosted_tools=True: StallingModel(_fixer_script())
+        second = _service(_fixer_script())
         assert await second.resume_interrupted("alice") == 1
         assert await second.resume_interrupted("alice") == 0
         result = await second.wait("alice", "flaky")
         assert result["revision"] == revision and result["status"] == "verified"
         fixer = second._by_key[("alice", "flaky")].fixer
-        assert "SOP" in str(fixer.messages[0]["content"]) and "The server restarted" in " ".join(seen_messages)
+        assert "SOP" in str(fixer.messages[0]["content"]) and "The server restarted" in str(fixer.messages)
 
     asyncio.run(after())

@@ -219,8 +219,6 @@ async def _sync(scheduler: AgentScheduler, owner: str, document_id: str, sheets:
     for (sheet, name), cadence in wanted.items():
         await client.table(BOTS).insert({"owner_id": owner, "document_id": document_id, "sheet": sheet, "name": name,
                                          "cadence": cadence.model_dump(), "next_run_at": next_run(cadence, now).isoformat()}).execute()
-    if kept or wanted:
-        scheduler.notify()
 
 
 async def saved(scheduler: AgentScheduler, owner: str, document_id: str, before: str, after: str) -> None:

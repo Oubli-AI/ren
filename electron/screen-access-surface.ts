@@ -4,10 +4,10 @@
  * Recording (a native file drag carrying Oubli's app bundle, `webContents.startDrag`), so Oubli never has to be found in
  * the Add panel. It closes itself once macOS no longer denies Oubli, or from its close button.
  */
-import { app, BrowserWindow, ipcMain, nativeImage, powerMonitor, screen, systemPreferences, type NativeImage } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeImage, screen, session, systemPreferences, type NativeImage } from 'electron'
 import { resolve } from 'node:path'
-import { getOverlaySession } from './overlay-session'
 
+const PARTITION = 'ren-screen-access'
 const WIDTH = 340
 const HEIGHT = 196
 const MARGIN = 24
@@ -67,7 +67,6 @@ export class ScreenAccessSurface {
   private win: BrowserWindow | null = null
   private watch: NodeJS.Timeout | null = null
   private icon: NativeImage | null = null
-  private iconDataUrl: string | null = null
 
   constructor(
     private readonly preload: string,
@@ -76,11 +75,11 @@ export class ScreenAccessSurface {
   ) {
     ipcMain.on('screen-access:drag', (event) => {
       const bundle = appBundle()
-      if (!this.win || this.win.isDestroyed() || event.senderFrame !== this.win.webContents.mainFrame || !bundle || !this.icon) return
+      if (!this.win || event.sender !== this.win.webContents || !bundle || !this.icon) return
       event.sender.startDrag({ file: bundle, icon: this.icon.resize({ width: 64, height: 64 }) })
     })
     ipcMain.on('screen-access:close', (event) => {
-      if (this.win && !this.win.isDestroyed() && event.senderFrame === this.win.webContents.mainFrame) this.close()
+      if (this.win && event.sender === this.win.webContents) this.close()
     })
   }
 
@@ -95,7 +94,9 @@ export class ScreenAccessSurface {
     const renIcon = this.renIcon()
     this.icon ??= renIcon ? nativeImage.createFromPath(renIcon) : await nativeImage.createThumbnailFromPath(bundle, { width: 128, height: 128 })
     const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
-    const surfaceSession = getOverlaySession()
+    const surfaceSession = session.fromPartition(PARTITION)
+    surfaceSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
+    surfaceSession.setPermissionCheckHandler(() => false)
     ScreenAccessSurface.creating = true
     let win: BrowserWindow
     try {
@@ -122,7 +123,6 @@ export class ScreenAccessSurface {
           contextIsolation: true,
           nodeIntegration: false,
           webSecurity: true,
-          spellcheck: false,
         },
       })
     } finally {
@@ -137,17 +137,13 @@ export class ScreenAccessSurface {
       if (this.win === win) this.win = null
       if (this.watch) clearInterval(this.watch)
       this.watch = null
-      this.icon = null
-      this.iconDataUrl = null
     })
     this.win = win
     // Once Privacy & Security lets Oubli record, the helper has done its job (macOS then offers Quit & Reopen).
     this.watch = setInterval(() => {
-      if (powerMonitor.getSystemIdleState(60) === 'locked') return
       if (systemPreferences.getMediaAccessStatus('screen') !== 'denied') this.close()
     }, 1000)
-    this.iconDataUrl ??= this.icon.resize({ width: 128, height: 128 }).toDataURL()
-    await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(HTML.replace('{{icon}}', this.iconDataUrl))}`)
+    await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(HTML.replace('{{icon}}', this.icon.resize({ width: 128, height: 128 }).toDataURL()))}`)
   }
 
   close(): void {

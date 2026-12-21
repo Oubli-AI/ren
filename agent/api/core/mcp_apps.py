@@ -8,14 +8,12 @@ and native ``fastmcp.Client`` for ``ui://`` resource reads and iframe tool calls
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import logging
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, cast
-from weakref import WeakKeyDictionary
 
 from fastmcp import Client as FastMCPClient
 from fastmcp.apps.config import UI_MIME_TYPE
@@ -125,21 +123,10 @@ class McpAppRegistry:
         self._lock = threading.Lock()
         self._bindings: dict[str, McpAppToolBinding] = {}
         self._extra_servers: dict[str, McpAppServerConfig] = {}
-        self._pooled_clients: WeakKeyDictionary[
-            asyncio.AbstractEventLoop, dict[str, tuple[McpAppServerConfig, FastMCPClient[StreamableHttpTransport]]]
-        ] = WeakKeyDictionary()
-        self._client_locks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
-        self._retired_clients: WeakKeyDictionary[
-            asyncio.AbstractEventLoop, list[FastMCPClient[StreamableHttpTransport]]
-        ] = WeakKeyDictionary()
 
     def register_server(self, cfg: McpAppServerConfig) -> None:
         with self._lock:
             self._extra_servers[cfg.server_id] = cfg
-            for loop, entries in list(self._pooled_clients.items()):
-                removed = entries.pop(cfg.server_id, None)
-                if removed is not None:
-                    self._retired_clients.setdefault(loop, []).append(removed[1])
         from agent.api.core.provider_clients import evict_mcp_clients
 
         evict_mcp_clients(lambda key: len(key) >= 3 and key[0] == "mcp_app" and key[1] == id(self) and key[2] == cfg.server_id)
@@ -266,77 +253,6 @@ class McpAppRegistry:
         transport = StreamableHttpTransport(cfg.url, headers=cfg.headers())
         return FastMCPClient(transport, timeout=None)
 
-    def _loop_lock(self, loop: asyncio.AbstractEventLoop) -> asyncio.Lock:
-        with self._lock:
-            lock = self._client_locks.get(loop)
-            if lock is None:
-                lock = asyncio.Lock()
-                self._client_locks[loop] = lock
-            return lock
-
-    async def _drain_retired(self, loop: asyncio.AbstractEventLoop) -> None:
-        with self._lock:
-            retired = self._retired_clients.pop(loop, [])
-        for old in retired:
-            try:
-                await old.__aexit__(None, None, None)
-            except Exception:
-                logger.debug("Retired MCP App client close failed", exc_info=True)
-
-    async def _acquire_fastmcp_client(self, cfg: McpAppServerConfig) -> FastMCPClient[StreamableHttpTransport]:
-        loop = asyncio.get_running_loop()
-        await self._drain_retired(loop)
-        async with self._loop_lock(loop):
-            with self._lock:
-                entries = self._pooled_clients.setdefault(loop, {})
-                existing = entries.get(cfg.server_id)
-            if existing is not None:
-                existing_cfg, existing_client = existing
-                if existing_cfg == cfg and existing_client.is_connected():
-                    return existing_client
-                with self._lock:
-                    if self._pooled_clients.get(loop, {}).get(cfg.server_id) is existing:
-                        entries.pop(cfg.server_id, None)
-                try:
-                    await existing_client.__aexit__(None, None, None)
-                except Exception:
-                    logger.debug("Stale MCP App client close failed", exc_info=True)
-            client = self._fastmcp_client(cfg)
-            await client.__aenter__()
-            with self._lock:
-                self._pooled_clients.setdefault(loop, {})[cfg.server_id] = (cfg, client)
-            return client
-
-    async def _drop_fastmcp_client(
-        self,
-        cfg: McpAppServerConfig,
-        client: FastMCPClient[StreamableHttpTransport],
-    ) -> None:
-        loop = asyncio.get_running_loop()
-        with self._lock:
-            entries = self._pooled_clients.get(loop)
-            if entries is not None:
-                current = entries.get(cfg.server_id)
-                if current is not None and current[1] is client:
-                    entries.pop(cfg.server_id, None)
-        try:
-            await client.__aexit__(None, None, None)
-        except Exception:
-            logger.debug("Errored MCP App client close failed", exc_info=True)
-
-    async def aclose(self) -> None:
-        """Close pooled ``fastmcp.Client`` sessions on the current event loop."""
-        loop = asyncio.get_running_loop()
-        await self._drain_retired(loop)
-        async with self._loop_lock(loop):
-            with self._lock:
-                entries = self._pooled_clients.pop(loop, {})
-            for _, client in entries.values():
-                try:
-                    await client.__aexit__(None, None, None)
-                except Exception:
-                    logger.debug("MCP App client close failed", exc_info=True)
-
     async def read_resource(self, server_id: str, uri: str) -> dict[str, Any]:
         """Read an MCP App ``ui://`` resource via native ``fastmcp.Client.read_resource_mcp``."""
         if not uri.startswith("ui://"):
@@ -344,51 +260,48 @@ class McpAppRegistry:
         cfg = self.get_server(server_id)
         if cfg is None:
             raise McpAppError(f"Unknown MCP App server: {server_id}", status_code=404)
-        client: FastMCPClient[StreamableHttpTransport] | None = None
         try:
-            client = await self._acquire_fastmcp_client(cfg)
-            result = await client.read_resource_mcp(uri)
-            if not result.contents:
-                raise McpAppError(f"Resource not found: {uri}", status_code=404)
-            item = result.contents[0]
-            mime_type = getattr(item, "mimeType", None) or ""
-            if not mime_type.startswith(MCP_APP_MIME_TYPE):
-                raise McpAppError(f"Unsupported MCP App MIME type: {mime_type!r}", status_code=415)
-            text = getattr(item, "text", None)
-            blob = getattr(item, "blob", None)
-            if isinstance(text, str):
-                html = text
-            elif isinstance(blob, str):
-                html = base64.b64decode(blob).decode("utf-8")
-            else:
-                raise McpAppError(f"Resource {uri} returned neither text nor blob HTML", status_code=502)
+            async with self._fastmcp_client(cfg) as client:
+                result = await client.read_resource_mcp(uri)
+                if not result.contents:
+                    raise McpAppError(f"Resource not found: {uri}", status_code=404)
+                item = result.contents[0]
+                mime_type = getattr(item, "mimeType", None) or ""
+                if not mime_type.startswith(MCP_APP_MIME_TYPE):
+                    raise McpAppError(f"Unsupported MCP App MIME type: {mime_type!r}", status_code=415)
+                text = getattr(item, "text", None)
+                blob = getattr(item, "blob", None)
+                if isinstance(text, str):
+                    html = text
+                elif isinstance(blob, str):
+                    html = base64.b64decode(blob).decode("utf-8")
+                else:
+                    raise McpAppError(f"Resource {uri} returned neither text nor blob HTML", status_code=502)
 
-            ui_meta = _extract_resource_ui_meta(item)
-            csp = _as_str_mapping(ui_meta.get("csp")) if ui_meta else None
-            permissions = _as_str_mapping(ui_meta.get("permissions")) if ui_meta else None
-            if csp is None or permissions is None:
-                listing = await client.list_resources_mcp()
-                for listed in listing.resources:
-                    if str(listed.uri) == uri:
-                        listed_ui = _extract_resource_ui_meta(listed)
-                        if listed_ui is not None:
-                            if csp is None:
-                                csp = _as_str_mapping(listed_ui.get("csp"))
-                            if permissions is None:
-                                permissions = _as_str_mapping(listed_ui.get("permissions"))
-                        break
-            return {
-                "uri": uri,
-                "mimeType": mime_type,
-                "html": html,
-                "csp": csp,
-                "permissions": permissions,
-            }
+                ui_meta = _extract_resource_ui_meta(item)
+                csp = _as_str_mapping(ui_meta.get("csp")) if ui_meta else None
+                permissions = _as_str_mapping(ui_meta.get("permissions")) if ui_meta else None
+                if csp is None or permissions is None:
+                    listing = await client.list_resources_mcp()
+                    for listed in listing.resources:
+                        if str(listed.uri) == uri:
+                            listed_ui = _extract_resource_ui_meta(listed)
+                            if listed_ui is not None:
+                                if csp is None:
+                                    csp = _as_str_mapping(listed_ui.get("csp"))
+                                if permissions is None:
+                                    permissions = _as_str_mapping(listed_ui.get("permissions"))
+                            break
+                return {
+                    "uri": uri,
+                    "mimeType": mime_type,
+                    "html": html,
+                    "csp": csp,
+                    "permissions": permissions,
+                }
         except McpAppError:
             raise
         except Exception as exc:
-            if client is not None:
-                await self._drop_fastmcp_client(cfg, client)
             logger.exception("Failed to read MCP App resource %s from %s", uri, server_id)
             raise McpAppError(f"Failed to read MCP App resource {uri}: {exc}", status_code=502) from exc
 
@@ -399,16 +312,13 @@ class McpAppRegistry:
         cfg = self.get_server(server_id)
         if cfg is None:
             raise McpAppError(f"Unknown MCP App server: {server_id}", status_code=404)
-        client: FastMCPClient[StreamableHttpTransport] | None = None
         try:
-            client = await self._acquire_fastmcp_client(cfg)
-            result = await client.call_tool_mcp(name, arguments or {})
-            return result.model_dump(mode="json", by_alias=True, exclude_none=True)
+            async with self._fastmcp_client(cfg) as client:
+                result = await client.call_tool_mcp(name, arguments or {})
+                return result.model_dump(mode="json", by_alias=True, exclude_none=True)
         except McpAppError:
             raise
         except Exception as exc:
-            if client is not None:
-                await self._drop_fastmcp_client(cfg, client)
             logger.exception("Failed to call MCP App tool %s on %s", name, server_id)
             raise McpAppError(f"Failed to call MCP App tool {name}: {exc}", status_code=502) from exc
 
@@ -450,16 +360,12 @@ def mcp_apps_directive() -> str:
     return _registry.directive()
 
 
-async def close_mcp_app_clients() -> None:
-    await _registry.aclose()
-
-
 def describe_tool_app(tool_name: str | None, structured_content: Any = None) -> dict[str, str] | None:
     return _registry.describe_tool_app(tool_name, structured_content)
 
 
 def enrich_snapshot_messages(messages: list[Any]) -> list[Any]:
-    """Attach ``mcpApp`` descriptors to ``toolResult`` blocks using copy-on-write without mutating originals."""
+    """Attach ``mcpApp`` descriptors to ``toolResult`` blocks in a snapshot copy without mutating originals."""
     tool_names: dict[str, str] = {}
     for raw_msg in messages:
         msg = _as_str_mapping(raw_msg)
@@ -479,44 +385,23 @@ def enrich_snapshot_messages(messages: list[Any]) -> list[Any]:
             tname = tu.get("name")
             if isinstance(tid, str) and isinstance(tname, str):
                 tool_names[tid] = tname
-
-    result_messages: list[Any] = []
-    changed_any = False
     for raw_msg in messages:
         if not isinstance(raw_msg, dict):
-            result_messages.append(raw_msg)
             continue
-        msg_dict = cast(dict[str, Any], raw_msg)
-        raw_content = msg_dict.get("content")
+        raw_content = cast(dict[str, Any], raw_msg).get("content")
         if not isinstance(raw_content, list):
-            result_messages.append(raw_msg)
             continue
-        content_list = cast(list[object], raw_content)
-        new_content: list[Any] | None = None
-        for idx, raw_block in enumerate(content_list):
+        for raw_block in cast(list[object], raw_content):
             if not isinstance(raw_block, dict):
-                if new_content is not None:
-                    new_content.append(raw_block)
                 continue
             block_dict = cast(dict[str, Any], raw_block)
             raw_tr = block_dict.get("toolResult")
             if not isinstance(raw_tr, dict):
-                if new_content is not None:
-                    new_content.append(raw_block)
                 continue
             tr = cast(dict[str, Any], raw_tr)
             tid = tr.get("toolUseId")
             tname = tool_names.get(tid) if isinstance(tid, str) else None
             app_desc = describe_tool_app(tname, tr.get("structuredContent"))
             if app_desc is not None:
-                if new_content is None:
-                    new_content = list(content_list[:idx])
-                new_content.append({**block_dict, "toolResult": {**tr, "mcpApp": app_desc}})
-            elif new_content is not None:
-                new_content.append(raw_block)
-        if new_content is not None:
-            changed_any = True
-            result_messages.append({**msg_dict, "content": new_content})
-        else:
-            result_messages.append(raw_msg)
-    return result_messages if changed_any else list(messages)
+                tr["mcpApp"] = app_desc
+    return messages

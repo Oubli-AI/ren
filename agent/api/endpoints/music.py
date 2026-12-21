@@ -13,15 +13,20 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from agent.api.core import live_music, live_tools
 from agent.api.core.projects import ProjectIdentity, project_identity
-from agent.api.core.server_pass import require_loopback_or_pass
 
-router = APIRouter(dependencies=[Depends(require_loopback_or_pass("music"))])
+router = APIRouter()
 Identity = Annotated[ProjectIdentity, Depends(project_identity)]
+
+
+def _require_loopback(request: Request) -> None:
+    host = request.client.host if request.client else ""
+    if host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+        raise HTTPException(403, "music is a loopback-only surface")
 
 
 def _signed_in(identity: ProjectIdentity) -> None:
@@ -77,8 +82,9 @@ def _library_errors(error: Exception) -> HTTPException:
 
 
 @router.post("/music/control")
-async def control(body: ControlBody, identity: Identity) -> dict:
+async def control(request: Request, body: ControlBody, identity: Identity) -> dict:
     """Deck transport: the same ``playback_control`` the agent's ``music_playback_control`` tool calls."""
+    _require_loopback(request)
     session = _session_for(body.agent_id, identity)
     try:
         await session.playback_control(body.action)
@@ -88,12 +94,14 @@ async def control(body: ControlBody, identity: Identity) -> dict:
 
 
 @router.get("/music/take")
-async def take(agent_id: str, identity: Identity) -> dict:
+async def take(request: Request, agent_id: str, identity: Identity) -> dict:
+    _require_loopback(request)
     return _session_for(agent_id, identity).take()
 
 
 @router.post("/music/take/discard")
-async def discard_take(body: SaveBody, identity: Identity) -> dict:
+async def discard_take(request: Request, body: SaveBody, identity: Identity) -> dict:
+    _require_loopback(request)
     session = _session_for(body.agent_id, identity)
     session.recorder.clear()
     take = session.take()
@@ -102,7 +110,8 @@ async def discard_take(body: SaveBody, identity: Identity) -> dict:
 
 
 @router.post("/music/save")
-async def save(body: SaveBody, identity: Identity) -> dict:
+async def save(request: Request, body: SaveBody, identity: Identity) -> dict:
+    _require_loopback(request)
     session = _session_for(body.agent_id, identity)
     try:
         return await live_music.save_take(session, identity.user_id, body.title)
@@ -115,7 +124,8 @@ async def save(body: SaveBody, identity: Identity) -> dict:
 
 
 @router.get("/music/songs")
-async def songs(identity: Identity) -> dict:
+async def songs(request: Request, identity: Identity) -> dict:
+    _require_loopback(request)
     if identity.guest:
         return {"songs": [], "sign_in_required": True}
     try:
@@ -127,7 +137,8 @@ async def songs(identity: Identity) -> dict:
 
 
 @router.delete("/music/songs/{song_id}")
-async def delete_song(song_id: str, identity: Identity) -> dict:
+async def delete_song(request: Request, song_id: str, identity: Identity) -> dict:
+    _require_loopback(request)
     if identity.guest:
         raise HTTPException(401, "Sign in to Oubli to manage saved music.")
     try:
@@ -144,7 +155,8 @@ async def delete_song(song_id: str, identity: Identity) -> dict:
 # ─── Playlists / albums ──────────────────────────────────────────────────────
 
 @router.get("/music/playlists")
-async def playlists(identity: Identity) -> dict:
+async def playlists(request: Request, identity: Identity) -> dict:
+    _require_loopback(request)
     if identity.guest:
         return {"playlists": [], "sign_in_required": True}
     try:
@@ -154,7 +166,8 @@ async def playlists(identity: Identity) -> dict:
 
 
 @router.post("/music/playlists")
-async def create_playlist(body: PlaylistCreateBody, identity: Identity) -> dict:
+async def create_playlist(request: Request, body: PlaylistCreateBody, identity: Identity) -> dict:
+    _require_loopback(request)
     _signed_in(identity)
     try:
         return await live_music.create_playlist(identity.user_id, body.title, kind=body.kind, description=body.description, song_ids=body.song_ids)
@@ -163,7 +176,8 @@ async def create_playlist(body: PlaylistCreateBody, identity: Identity) -> dict:
 
 
 @router.get("/music/playlists/{playlist_id}")
-async def get_playlist(playlist_id: str, identity: Identity) -> dict:
+async def get_playlist(request: Request, playlist_id: str, identity: Identity) -> dict:
+    _require_loopback(request)
     _signed_in(identity)
     try:
         return await live_music.get_playlist(identity.user_id, playlist_id)
@@ -172,7 +186,8 @@ async def get_playlist(playlist_id: str, identity: Identity) -> dict:
 
 
 @router.patch("/music/playlists/{playlist_id}")
-async def update_playlist(playlist_id: str, body: PlaylistUpdateBody, identity: Identity) -> dict:
+async def update_playlist(request: Request, playlist_id: str, body: PlaylistUpdateBody, identity: Identity) -> dict:
+    _require_loopback(request)
     _signed_in(identity)
     try:
         return await live_music.update_playlist(identity.user_id, playlist_id, title=body.title, description=body.description, kind=body.kind)
@@ -181,7 +196,8 @@ async def update_playlist(playlist_id: str, body: PlaylistUpdateBody, identity: 
 
 
 @router.delete("/music/playlists/{playlist_id}")
-async def delete_playlist(playlist_id: str, identity: Identity) -> dict:
+async def delete_playlist(request: Request, playlist_id: str, identity: Identity) -> dict:
+    _require_loopback(request)
     _signed_in(identity)
     try:
         deleted = await live_music.delete_playlist(identity.user_id, playlist_id)
@@ -193,7 +209,8 @@ async def delete_playlist(playlist_id: str, identity: Identity) -> dict:
 
 
 @router.post("/music/playlists/{playlist_id}/songs")
-async def add_playlist_songs(playlist_id: str, body: PlaylistSongsBody, identity: Identity) -> dict:
+async def add_playlist_songs(request: Request, playlist_id: str, body: PlaylistSongsBody, identity: Identity) -> dict:
+    _require_loopback(request)
     _signed_in(identity)
     try:
         return await live_music.add_playlist_songs(identity.user_id, playlist_id, body.song_ids)
@@ -202,7 +219,8 @@ async def add_playlist_songs(playlist_id: str, body: PlaylistSongsBody, identity
 
 
 @router.put("/music/playlists/{playlist_id}/songs")
-async def reorder_playlist(playlist_id: str, body: PlaylistSongsBody, identity: Identity) -> dict:
+async def reorder_playlist(request: Request, playlist_id: str, body: PlaylistSongsBody, identity: Identity) -> dict:
+    _require_loopback(request)
     _signed_in(identity)
     try:
         return await live_music.reorder_playlist(identity.user_id, playlist_id, body.song_ids)
@@ -211,7 +229,8 @@ async def reorder_playlist(playlist_id: str, body: PlaylistSongsBody, identity: 
 
 
 @router.delete("/music/playlists/{playlist_id}/songs/{song_id}")
-async def remove_playlist_song(playlist_id: str, song_id: str, identity: Identity) -> dict:
+async def remove_playlist_song(request: Request, playlist_id: str, song_id: str, identity: Identity) -> dict:
+    _require_loopback(request)
     _signed_in(identity)
     try:
         return await live_music.remove_playlist_song(identity.user_id, playlist_id, song_id)

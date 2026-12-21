@@ -8,8 +8,7 @@
  * returning a split pane to grouped tabs. Immediately detached when `zone === null`,
  * when `mainWindow` loses focus, or when the shell unmounts.
  */
-import { BrowserWindow, WebContentsView } from 'electron'
-import { getOverlaySession } from './overlay-session'
+import { BrowserWindow, WebContentsView, session } from 'electron'
 import {
   SPLIT_PANE_GAP_PX,
   SPLIT_PANE_HEADER_HEIGHT,
@@ -22,6 +21,8 @@ import {
   type SplitRect,
   type SplitState,
 } from '../src/lib/tab-split'
+
+const DROP_SURFACE_PARTITION = 'ron-split-drop-surface'
 
 interface DropHudPayload {
   zone: SplitDropZone
@@ -90,6 +91,7 @@ const DROP_SURFACE_HTML = `<!doctype html>
     display: flex;
     align-items: center;
     justify-content: center;
+    animation: frameEnter 140ms cubic-bezier(0.16, 1, 0.3, 1);
   }
   #header-line {
     position: absolute;
@@ -240,9 +242,9 @@ const DROP_SURFACE_HTML = `<!doctype html>
         box.dataset.regroup = payload.topology === 'regroup' ? 'true' : 'false';
         box.style.setProperty('--header-h', (payload.headerHeightPx || 34) + 'px');
         box.style.setProperty('--radius', (payload.radiusPx || 12) + 'px');
-        if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-          box.animate([{ opacity: 0, transform: 'scale(0.988)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 140, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
-        }
+        box.style.animation = 'none';
+        void box.offsetWidth;
+        box.style.animation = '';
       }
       const diag = document.getElementById('diagram');
       if (diag) diag.innerHTML = buildDiagram(payload.topology, payload.zone);
@@ -287,7 +289,6 @@ export class SplitDropSurface {
   private view: WebContentsView | null = null
   private activeZone: SplitDropZone | null = null
   private ready = false
-  private idleTimer: NodeJS.Timeout | null = null
 
   constructor(private readonly host: SplitDropSurfaceHost) {}
 
@@ -296,12 +297,9 @@ export class SplitDropSurface {
   }
 
   preview(zone: SplitDropZone | null): void {
-    if (this.idleTimer) { clearTimeout(this.idleTimer); this.idleTimer = null }
-    if (zone === this.activeZone) return
     this.activeZone = zone
     if (!zone) {
       this.detach(false)
-      this.idleTimer = setTimeout(() => { this.idleTimer = null; this.detach(true) }, 10_000)
       return
     }
     this.ensure()
@@ -315,8 +313,8 @@ export class SplitDropSurface {
     const win = this.host.window()
     if (!this.view || !win || win.isDestroyed() || !this.activeZone) return
     const content = win.contentView
-    const kids = content.children
-    if (kids[kids.length - 1] !== this.view) content.addChildView(this.view)
+    if (content.children.includes(this.view)) content.removeChildView(this.view)
+    content.addChildView(this.view)
     this.layout()
   }
 
@@ -388,7 +386,9 @@ export class SplitDropSurface {
     if (!win || win.isDestroyed()) return
     if (!this.view || this.view.webContents.isDestroyed()) {
       this.ready = false
-      const dropSession = getOverlaySession()
+      const dropSession = session.fromPartition(DROP_SURFACE_PARTITION)
+      dropSession.setPermissionRequestHandler((_wc, _p, cb) => cb(false))
+      dropSession.setPermissionCheckHandler(() => false)
       const view = new WebContentsView({
         webPreferences: {
           session: dropSession,
@@ -396,14 +396,15 @@ export class SplitDropSurface {
           contextIsolation: true,
           nodeIntegration: false,
           webSecurity: true,
-          backgroundThrottling: true,
-          spellcheck: false,
+          backgroundThrottling: false,
         },
       })
       view.setBackgroundColor('#00000000')
       const wc = view.webContents
       wc.setWindowOpenHandler(() => ({ action: 'deny' }))
-      wc.on('will-navigate', (event) => event.preventDefault())
+      wc.on('will-navigate', (event) => {
+        if (!event.url.startsWith('data:text/html')) event.preventDefault()
+      })
       wc.on('did-finish-load', () => {
         this.ready = true
         this.syncZoom()
@@ -436,7 +437,6 @@ export class SplitDropSurface {
   }
 
   detach(destroy = false): void {
-    if (destroy && this.idleTimer) { clearTimeout(this.idleTimer); this.idleTimer = null }
     this.activeZone = null
     const win = this.host.window()
     if (!this.view) return

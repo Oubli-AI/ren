@@ -8,9 +8,9 @@ import { useSkillLibraryStore } from '@/stores/skillLibraryStore'
 import { acquireScreenCapture } from '@/stores/agentPresenceStore'
 import { useVoiceSettingsStore } from '@/stores/voiceSettingsStore'
 import { micConstraints } from '@/lib/voice-settings'
-import { startPcmMic, type PcmMicSession } from '@/lib/pcm-mic'
+import pcmWorkletUrl from '@/lib/bidi-pcm.worklet.js?url'
 import { loadImage } from '@/lib/bidi-recording'
-import { FRAME_JPEG_QUALITY, captureSummary, classifyMediaError, frameSize, pipRect, type CapturePlan, type MediaOutcome } from '@/lib/teaching-media'
+import { FRAME_JPEG_QUALITY, MIC_SAMPLE_RATE, bytesToBase64, captureSummary, classifyMediaError, drainPcmChunks, frameSize, pipRect, type CapturePlan, type MediaOutcome } from '@/lib/teaching-media'
 import { useLivePlayback } from './useLivePlayback'
 import './teaching-studio.css'
 
@@ -90,7 +90,8 @@ function TeachingWorkspace({ userId, agentId, apiBaseUrl = LIVE_API_BASE_URL, ch
   const playback = useLivePlayback(setSpeaking)
   const [micOn, setMicOn] = useState(false)
   const [micError, setMicError] = useState<string | null>(null)
-  const micSession = useRef<PcmMicSession | null>(null)
+  const micStream = useRef<MediaStream | null>(null)
+  const micContext = useRef<AudioContext | null>(null)
   // Camera is a small circle, bottom-right, on every 1 fps frame the model sees.
   const [cameraOn, setCameraOn] = useState(false)
   const [plan, setPlan] = useState<CapturePlan | null>(null)
@@ -170,9 +171,11 @@ function TeachingWorkspace({ userId, agentId, apiBaseUrl = LIVE_API_BASE_URL, ch
   }, [apiBaseUrl])
 
   const stopMic = useCallback(() => {
-    const wasOn = micSession.current !== null
-    micSession.current?.stop()
-    micSession.current = null
+    const wasOn = micStream.current !== null
+    micStream.current?.getTracks().forEach((track) => track.stop())
+    micStream.current = null
+    void micContext.current?.close()
+    micContext.current = null
     setMicOn(false)
     // Native RealtimeInput(audio_stream_end=True) when the user stops talking on purpose.
     if (wasOn && socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify({ type: 'audio_stream_end' }))
@@ -234,28 +237,38 @@ function TeachingWorkspace({ userId, agentId, apiBaseUrl = LIVE_API_BASE_URL, ch
     } catch (cause) { return classifyMediaError(cause) }
   }
 
-  /** Stream PCM16 16 kHz mono as raw binary WebSocket frames; `granted` stream may come from the start gesture. */
+  /** Stream PCM16 16 kHz mono as `{type:'audio'}` frames; `granted` stream may come from the start gesture. */
   const startMic = async (granted?: MediaStream): Promise<MediaOutcome> => {
-    if (micSession.current) return 'granted'
+    if (micStream.current) return 'granted'
     setMicError(null)
+    let media = granted ?? null
     try {
-      const session = await startPcmMic({
-        deviceId: useVoiceSettingsStore.getState().micDeviceId,
-        grantedStream: granted,
-        getSocket: () => socket.current,
-        shouldContinue: () => mounted.current && sharing.current,
-        canSend: () => audioReady.current,
-        onBackpressure: () => {
-          setMicError('Microphone transport fell behind.')
-          stopMic()
-        },
-      })
-      if (!session) return 'unavailable'
-      micSession.current = session
+      if (!media) media = await navigator.mediaDevices.getUserMedia(micConstraints(useVoiceSettingsStore.getState().micDeviceId))
+      if (!mounted.current || !sharing.current) { media.getTracks().forEach((track) => track.stop()); return 'unavailable' }
+      micStream.current = media
+      const context = new AudioContext({ sampleRate: MIC_SAMPLE_RATE })
+      micContext.current = context
+      await context.audioWorklet.addModule(pcmWorkletUrl)
+      if (micContext.current !== context) return 'unavailable'
+      const node = new AudioWorkletNode(context, 'ron-pcm')
+      let pending: number[] = []
+      node.port.onmessage = (event: MessageEvent<Float32Array>) => {
+        const live = socket.current
+        if (!live || live.readyState !== WebSocket.OPEN || micContext.current !== context || !audioReady.current) return
+        pending.push(...event.data)
+        const { chunks, rest } = drainPcmChunks(pending)
+        pending = rest
+        if (live.bufferedAmount > 1_000_000) return
+        for (const chunk of chunks) live.send(JSON.stringify({ type: 'audio', data: bytesToBase64(chunk) }))
+      }
+      context.createMediaStreamSource(media).connect(node)
+      const silent = context.createGain(); silent.gain.value = 0
+      node.connect(silent).connect(context.destination)
+      await context.resume()
       setMicOn(true)
       return 'granted'
     } catch (cause) {
-      granted?.getTracks().forEach((track) => track.stop())
+      media?.getTracks().forEach((track) => track.stop())
       stopMic()
       const outcome = classifyMediaError(cause)
       if (outcome === 'unavailable' && (cause as { name?: string })?.name === 'OverconstrainedError') useVoiceSettingsStore.getState().setMicDeviceId(undefined)
@@ -359,7 +372,7 @@ function TeachingWorkspace({ userId, agentId, apiBaseUrl = LIVE_API_BASE_URL, ch
     finishAfterStop.current = true
     setCapture('debriefing')
     connection.send(JSON.stringify({ type: 'finish_demo' }))
-    if (!micSession.current && audioSupported) void startMic()
+    if (!micStream.current && audioSupported) void startMic()
   }
 
   const stop = (finish: boolean) => {
@@ -469,7 +482,7 @@ function TeachingWorkspace({ userId, agentId, apiBaseUrl = LIVE_API_BASE_URL, ch
           const audio = 'audio' in data && data.audio === true
           setAudioSupported(audio)
           audioReady.current = audio
-          if (!audio && micSession.current) { stopMic(); setMicError('This observer does not accept voice commentary; microphone released.') }
+          if (!audio && micStream.current) { stopMic(); setMicError('This observer does not accept voice commentary; microphone released.') }
           setCapture('observing'); setSession((current) => current ? { ...current, status: 'observing' } : current)
           const canvas = document.createElement('canvas')
           const context = canvas.getContext('2d')

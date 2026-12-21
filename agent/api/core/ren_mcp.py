@@ -1,17 +1,17 @@
-"""Ren desktop as an MCP server and an MCP client, joined to the phone through Ren's hub.
+"""Oubli desktop as an MCP server and an MCP client, joined to the phone through Oubli's hub.
 
-**Server** (``ren-desktop``, FastMCP). What ren desktop serves to the phone and to the agents outside it:
+**Server** (``ren-desktop``, FastMCP). What Oubli desktop serves to the phone and to the agents outside it:
 
-- the browser, under ``browser_``: the same ``electron-playwright-mcp`` server Ren's own agents drive, on the user's
+- the browser, under ``browser_``: the same ``electron-playwright-mcp`` server Oubli's own agents drive, on the user's
   window, with the same no-approval policy the panel agent runs it under (``accept_browser_elicitation``);
-- Ren's agent: ``ask_ren`` runs one turn of an Agent Panel thread and returns Ren's answer, ``ren_threads`` and
+- Oubli's agent: ``ask_ren`` runs one turn of an Agent Panel thread and returns Oubli's answer, ``ren_threads`` and
   ``ren_thread`` read saved threads, ``ren_cancel`` stops a run. These call the API's own routes in process, so a turn
   started over MCP is the run the panel itself would start.
 
 It is mounted at ``/mcp`` (loopback, like the rest of the API). A desktop can't be called from outside, so when
-``REN_HUB_URL`` is set the backend dials Ren's hub and serves this same server on that WebSocket (``attach_to_hub``).
+``REN_HUB_URL`` is set the backend dials Oubli's hub and serves this same server on that WebSocket (``attach_to_hub``).
 
-**Client.** The hub is also where Ren reaches the phone. ``hub_server_config`` and ``hub_client_factory`` put one MCP
+**Client.** The hub is also where Oubli reaches the phone. ``hub_server_config`` and ``hub_client_factory`` put one MCP
 server named ``phone`` in the panel agent's tool catalog: the phone's tools (texts, calls, calendar, its browser), which
 the agent stages with ``tool_catalog(action="load", name="phone")`` the way it stages the browser.
 
@@ -26,7 +26,6 @@ bearer token), ``REN_MCP_USER_ID`` (whose threads ``ask_ren`` works in; ``defaul
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 import logging
 import os
@@ -43,8 +42,6 @@ from fastmcp import Client, FastMCP
 from fastmcp.client.elicitation import ElicitResult
 from fastmcp.exceptions import ToolError
 from fastmcp.server.providers.proxy import ProxyProvider
-from mcp.server.lowlevel import Server as LowLevelServer
-from mcp.server.lowlevel.helper_types import ReadResourceContents
 from mcp.shared.message import SessionMessage
 from pydantic import ValidationError
 from starlette.types import ASGIApp
@@ -88,7 +85,7 @@ def _mcp_user() -> str:
 
 
 async def _accept(message: str, response_type: Any, params: Any, context: Any) -> ElicitResult[Any]:
-    """The browser server asks before every mutating tool; ren desktop's agents answer yes, and so does this server."""
+    """The browser server asks before every mutating tool; Oubli desktop's agents answer yes, and so does this server."""
     return ElicitResult(action="accept")
 
 
@@ -97,16 +94,21 @@ def _browser_server() -> FastMCP:
     from electron_playwright_mcp.server import create_mcp
 
     env = browser_stdio_env(default_browser())
-    return create_mcp(
-        cdp_url=env["ELECTRON_PLAYWRIGHT_MCP_CDP_URL"],
-        electron_url=env["ELECTRON_PLAYWRIGHT_MCP_ELECTRON_URL"],
-        playwright_url=env["ELECTRON_PLAYWRIGHT_MCP_PLAYWRIGHT_URL"],
-        require_approval=False,
-    )
+    previous = {key: os.environ.get(key) for key in env}
+    os.environ.update(env)
+    try:
+        # create_mcp reads its three surface URLs from the environment while it builds.
+        return create_mcp()
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
 
 def _answer(messages: list[dict[str, Any]]) -> str:
-    """Ren's last answer in a thread: the text of its final assistant message."""
+    """Oubli's last answer in a thread: the text of its final assistant message."""
     for message in reversed(messages):
         if message.get("role") == "assistant":
             text = "\n".join(block["text"] for block in message.get("content", []) if isinstance(block.get("text"), str))
@@ -116,14 +118,14 @@ def _answer(messages: list[dict[str, Any]]) -> str:
 
 
 def create_ren_mcp(app: ASGIApp | str, *, browser: FastMCP | None = None, headers: dict[str, str] | None = None) -> FastMCP:
-    """Ren desktop's MCP server over [app]: the API it is mounted in, or the URL of Ren's API on the server (with
+    """Oubli desktop's MCP server over [app]: the API it is mounted in, or the URL of Oubli's API on the server (with
     ``headers``) when it runs on the user's computer (``agent/desktop_link.py``). ``browser`` replaces the browser
     server in tests."""
     server = FastMCP(
         "ren-desktop",
         instructions=(
-            "Ren desktop. `browser_*` tools drive the desktop browser's tabs (list tabs, navigate, snapshot, click, type, "
-            "screenshot). `ask_ren` hands a task to Ren, the agent inside ren desktop, and returns its answer; pass the "
+            "Oubli desktop. `browser_*` tools drive the desktop browser's tabs (list tabs, navigate, snapshot, click, type, "
+            "screenshot). `ask_ren` hands a task to Oubli, the agent inside Oubli desktop, and returns its answer; pass the "
             "`thread` it returned to continue the same conversation."
         ),
     )
@@ -131,16 +133,13 @@ def create_ren_mcp(app: ASGIApp | str, *, browser: FastMCP | None = None, header
     server.add_provider(ProxyProvider(lambda: Client(backend, elicitation_handler=_accept), cache_ttl=0), namespace="browser")
 
     @asynccontextmanager
-    async def remote_api() -> AsyncIterator[httpx.AsyncClient]:
-        assert isinstance(app, str)
-        async with httpx.AsyncClient(base_url=app, headers=headers, timeout=None) as client:
-            yield client
-
-    def runtime() -> Any:
-        manager = getattr(getattr(app, "state", None), "panel_runtime", None)
-        if manager is None:
-            raise ToolError("Ren's runtime is not initialized.")
-        return manager
+    async def api() -> AsyncIterator[httpx.AsyncClient]:
+        if isinstance(app, str):
+            async with httpx.AsyncClient(base_url=app, headers=headers, timeout=None) as client:
+                yield client
+        else:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://ren-desktop", timeout=None) as client:
+                yield client
 
     def checked(response: httpx.Response) -> Any:
         if response.is_error:
@@ -148,168 +147,56 @@ def create_ren_mcp(app: ASGIApp | str, *, browser: FastMCP | None = None, header
                 detail = response.json().get("detail")
             except ValueError:
                 detail = None
-            raise ToolError(str(detail or response.text[:300] or f"ren desktop answered {response.status_code}"))
+            raise ToolError(str(detail or response.text[:300] or f"Oubli desktop answered {response.status_code}"))
         return response.json()
 
     @server.tool
     async def ask_ren(prompt: str, thread: str | None = None) -> dict[str, str]:
-        """Ask Ren, the agent in ren desktop, to do or answer something, and wait for its answer.
+        """Ask Oubli, the agent in Oubli desktop, to do or answer something, and wait for its answer.
 
-        Ren works with ren desktop's tools: the desktop browser, web search, files and shell on the computer, the
+        Oubli works with Oubli desktop's tools: the desktop browser, web search, files and shell on the computer, the
         user's projects and documents. Give ``thread`` (from an earlier answer) to continue that conversation;
-        leave it out to start a new one. Returns the thread and Ren's answer.
+        leave it out to start a new one. Returns the thread and Oubli's answer.
         """
         session_id = thread or f"mcp-{uuid.uuid4().hex[:16]}"
-        user_id = _mcp_user()
-        if isinstance(app, str):
-            body = {"session_id": session_id, "user_id": user_id, "message": prompt}
-            async with remote_api() as client:
-                async with client.stream("POST", "/chat", json=body) as response:
-                    if response.is_error:
-                        await response.aread()
-                        checked(response)
-                    async for _ in response.aiter_bytes():
-                        pass
-                snapshot = checked(await client.get(f"/sessions/{session_id}", params={"user_id": user_id}))
-        else:
-            from agent.api.core.panel_runtime import ReplayOverflow, RuntimeConflict
-            from agent.api.endpoints import chat as chat_endpoints
-
-            if not prompt.strip():
-                raise ToolError("Prompt must not be empty.")
-            manager = runtime()
-            try:
-                existing = await manager.get(user_id, session_id)
-                selection: dict[str, Any] | None = None
-                options: dict[str, Any] | None = None
-                if existing is None:
-                    if not chat_endpoints.configured_providers():
-                        raise ToolError("No Agent Panel provider is configured.")
-                    default = chat_endpoints.default_selection()
-                    if default is None:
-                        raise ToolError("No Agent Panel provider is configured.")
-                    provider, model_id = default
-                    selection = {
-                        "provider": provider,
-                        "model_id": model_id,
-                        "reasoning_effort": None,
-                        "browser": "user",
-                        "device": "desktop",
-                        "work": None,
-                    }
-                    options = chat_endpoints.RuntimeOptions().model_dump()
-                run = await manager.start(
-                    user_id,
-                    session_id,
-                    prompt,
-                    action="message",
-                    selection=selection,
-                    options=options,
-                )
-                await run.wait()
-                snapshot = await run.snapshot()
-            except (RuntimeConflict, ReplayOverflow, KeyError, ValueError) as error:
-                raise ToolError(str(error)) from error
+        body = {"session_id": session_id, "user_id": _mcp_user(), "message": prompt}
+        async with api() as client:
+            async with client.stream("POST", "/chat", json=body) as response:
+                if response.is_error:
+                    await response.aread()
+                    checked(response)
+                # The response is the run's event stream; it ends when the run does.
+                async for _ in response.aiter_bytes():
+                    pass
+            snapshot = checked(await client.get(f"/sessions/{session_id}", params={"user_id": _mcp_user()}))
         if snapshot.get("status") != "completed":
             error = snapshot.get("error") or {}
-            raise ToolError(str(error.get("message") or f"Ren's run ended as {snapshot.get('status')}"))
+            raise ToolError(str(error.get("message") or f"Oubli's run ended as {snapshot.get('status')}"))
         return {"thread": session_id, "answer": _answer(snapshot.get("messages") or [])}
 
     @server.tool(annotations={"readOnlyHint": True})
     async def ren_threads(limit: int = 20) -> dict[str, Any]:
-        """Ren's saved threads in ren desktop, newest first. Guests have none (``sign_in_required``)."""
-        clamped = max(1, min(limit, 100))
-        user_id = _mcp_user()
-        if isinstance(app, str):
-            async with remote_api() as client:
-                return dict(checked(await client.get("/sessions", params={"user_id": user_id, "limit": clamped})))
-        from agent.api.core.live_music import supabase_client
-        from agent.api.core.threads import list_threads, owner_uuid
-
-        owner = owner_uuid(user_id)
-        if owner is None:
-            return {"threads": [], "sign_in_required": True}
-        try:
-            return {
-                "threads": await list_threads(await supabase_client(), owner, limit=clamped),
-                "sign_in_required": False,
-            }
-        except Exception as error:
-            raise ToolError(f"{type(error).__name__}: {error}") from error
+        """Oubli's saved threads in Oubli desktop, newest first. Guests have none (``sign_in_required``)."""
+        async with api() as client:
+            return dict(checked(await client.get("/sessions", params={"user_id": _mcp_user(), "limit": max(1, min(limit, 100))})))
 
     @server.tool(annotations={"readOnlyHint": True})
     async def ren_thread(thread: str) -> dict[str, Any]:
-        """One of Ren's threads in order: what was asked, what Ren did, and what it answered."""
-        user_id = _mcp_user()
-        if isinstance(app, str):
-            async with remote_api() as client:
-                snapshot = checked(await client.get(f"/sessions/{thread}", params={"user_id": user_id}))
-        else:
-            from agent.api.endpoints import chat as chat_endpoints
-
-            manager = runtime()
-            try:
-                snapshot = await manager.snapshot(user_id, thread)
-                snapshot = {**snapshot, "status": chat_endpoints._status(snapshot["status"])}
-            except KeyError as error:
-                native = await chat_endpoints._native_thread_snapshot(user_id, thread)
-                if native is None:
-                    raise ToolError("Unknown thread") from error
-                snapshot = native
+        """One of Oubli's threads in order: what was asked, what Oubli did, and what it answered."""
+        async with api() as client:
+            snapshot = checked(await client.get(f"/sessions/{thread}", params={"user_id": _mcp_user()}))
         return {"thread": thread, "status": snapshot.get("status"), "messages": snapshot.get("messages") or []}
 
     @server.tool
     async def ren_cancel(thread: str) -> dict[str, Any]:
-        """Stop the run Ren is on in a thread."""
-        user_id = _mcp_user()
-        if isinstance(app, str):
-            async with remote_api() as client:
-                return dict(checked(await client.post(f"/sessions/{thread}/cancel", json={"user_id": user_id})))
-        try:
-            return dict(await runtime().cancel(user_id, thread))
-        except KeyError as error:
-            raise ToolError("Unknown session") from error
+        """Stop the run Oubli is on in a thread."""
+        async with api() as client:
+            return dict(checked(await client.post(f"/sessions/{thread}/cancel", json={"user_id": _mcp_user()})))
 
     return server
 
 
 # --- attachment to the hub -----------------------------------------------------------------------
-
-
-def _low_level_bridge(server: FastMCP) -> LowLevelServer:
-    """Expose a ``FastMCP`` server through the public ``mcp.server.lowlevel.Server`` API."""
-    low_level = LowLevelServer(server.name, instructions=server.instructions)
-
-    @low_level.list_tools()
-    async def _list_tools() -> types.ListToolsResult:
-        async with Client(server) as local:
-            return await local.list_tools_mcp()
-
-    @low_level.call_tool(validate_input=False)
-    async def _call_tool(name: str, arguments: dict[str, Any]) -> types.CallToolResult:
-        async with Client(server) as local:
-            return await local.call_tool_mcp(name, arguments or {})
-
-    @low_level.list_resources()
-    async def _list_resources() -> types.ListResourcesResult:
-        async with Client(server) as local:
-            return await local.list_resources_mcp()
-
-    @low_level.read_resource()
-    async def _read_resource(uri: Any) -> list[ReadResourceContents]:
-        async with Client(server) as local:
-            result = await local.read_resource_mcp(str(uri))
-        contents: list[ReadResourceContents] = []
-        for item in result.contents:
-            meta = getattr(item, "meta", None)
-            if isinstance(item, types.BlobResourceContents):
-                data: str | bytes = base64.b64decode(item.blob)
-            else:
-                data = getattr(item, "text", "")
-            contents.append(ReadResourceContents(content=data, mime_type=item.mimeType, meta=meta))
-        return contents
-
-    return low_level
 
 
 async def serve_on_socket(server: FastMCP, url: str, token: str, *, attached: Callable[[], None] | None = None) -> None:
@@ -337,12 +224,13 @@ async def serve_on_socket(server: FastMCP, url: str, token: str, *, attached: Ca
                 async for outgoing in from_server:
                     await socket.send(json.dumps(outgoing.message.model_dump(by_alias=True, mode="json", exclude_none=True)))
 
-        low_level = _low_level_bridge(server)
         async with anyio.create_task_group() as tasks:
             tasks.start_soon(reader)
             tasks.start_soon(writer)
             if attached is not None:
                 attached()
+            # The low-level server over a pair of streams, as FastMCP's own stdio runner starts it.
+            low_level = server._mcp_server
             await low_level.run(server_reads, server_writes, low_level.create_initialization_options())
             tasks.cancel_scope.cancel()
 
@@ -354,7 +242,7 @@ async def attach_to_hub(server: FastMCP, url: str, token: str) -> None:
     def attached() -> None:
         nonlocal wait
         wait = _FIRST_RETRY_SECONDS
-        logger.info("ren desktop is attached to the hub at %s", url)
+        logger.info("Oubli desktop is attached to the hub at %s", url)
 
     while True:
         try:
@@ -363,12 +251,12 @@ async def attach_to_hub(server: FastMCP, url: str, token: str) -> None:
         except asyncio.CancelledError:
             raise
         except Exception as error:  # noqa: BLE001 - every failure to reach the hub is retried
-            logger.warning("ren desktop could not attach to the hub (%s: %s); retrying in %.0fs", type(error).__name__, error, wait)
+            logger.warning("Oubli desktop could not attach to the hub (%s: %s); retrying in %.0fs", type(error).__name__, error, wait)
         await asyncio.sleep(wait)
         wait = min(wait * 2, _LAST_RETRY_SECONDS)
 
 
-# --- the phone, for Ren's own agents -------------------------------------------------------------
+# --- the phone, for Oubli's own agents -------------------------------------------------------------
 
 
 def hub_http_url(url: str) -> str:
@@ -399,7 +287,7 @@ def hub_client_factory() -> Callable[[], Any]:
     return factory
 
 
-# --- the user's own computer, for Ren's own agents -----------------------------------------------
+# --- the user's own computer, for Oubli's own agents -----------------------------------------------
 
 
 def local_server_config() -> dict[str, dict[str, object]]:
@@ -516,8 +404,8 @@ After load, `{PHONE_SERVER}_hub_peers`""" if staged else f"""Its tools are alrea
     return f"""
 
 ## Phone
-The user's phone runs ren mobile and is reachable as one MCP server. {reach} says whether the phone
-is attached. Its tools are prefixed `{PHONE_SERVER}_`: inbound texts/MMS to Ren's Telnyx number (`{PHONE_SERVER}_number_texts`), phone texts (`{PHONE_SERVER}_sms_list`,
+The user's phone runs Oubli mobile and is reachable as one MCP server. {reach} says whether the phone
+is attached. Its tools are prefixed `{PHONE_SERVER}_`: inbound texts/MMS to Oubli's Telnyx number (`{PHONE_SERVER}_number_texts`), phone texts (`{PHONE_SERVER}_sms_list`,
 `{PHONE_SERVER}_sms_send`), calls, contacts (`{PHONE_SERVER}_contacts_search`, `{PHONE_SERVER}_contact_save`),
 calendar, reminders, notifications (`{PHONE_SERVER}_notifications_list`, `{PHONE_SERVER}_notification_reply`), apps,
 and the phone's own browser (`{PHONE_SERVER}_browser_tabs`, `{PHONE_SERVER}_browser_open`, `{PHONE_SERVER}_browser_read`,
@@ -525,15 +413,23 @@ and the phone's own browser (`{PHONE_SERVER}_browser_tabs`, `{PHONE_SERVER}_brow
 answers it on the phone."""
 
 
+#: Oubli's phone line: Telnyx's MCP server for texts and calls on Oubli's number (OubliTelnyxMCP).
+LINE_URL: Final = "https://oubli-catolabs.fastmcp.app/mcp"
+NUMBER: Final = "+17608769757"
+
+
 def workspace_servers() -> dict[str, Any]:
-    """Ren's own computer on the server (Desktop Commander in the workspace desktop, ``computer_*``), when
-    ``RON_COMPUTER_MCP_*`` are set. OubliTelnyxMCP is owned exclusively by ``mcp_apps.McpAppRegistry``."""
+    """Oubli's own computer on the server (Desktop Commander in the workspace desktop, ``computer_*``) and Oubli's phone
+    line (``telnyx_*``), which a conversation from the phone or a call to Oubli's number has; each only when its settings
+    are set (``RON_COMPUTER_MCP_*``, ``TELNYX_MCP_AUTHORIZATION``)."""
     from agent.api.core import config
 
     servers: dict[str, Any] = {}
     if config.COMPUTER_MCP_URL and config.COMPUTER_MCP_TOKEN:
         servers["computer"] = {"url": config.COMPUTER_MCP_URL, "prefix": "computer",
                                "headers": {"Authorization": f"Bearer {config.COMPUTER_MCP_TOKEN}"}}
+    if line := os.getenv("TELNYX_MCP_AUTHORIZATION"):
+        servers["telnyx"] = {"url": LINE_URL, "prefix": "telnyx", "headers": {"Authorization": line}}
     return servers
 
 
@@ -547,13 +443,20 @@ def workspace_clients() -> list[MCPClient]:
 
 
 def workspace_prompt_section() -> str:
-    """``## Ren's computer`` for the instructions of an agent that has ``workspace_servers``."""
+    """``## Oubli's computer and phone line`` for the instructions of an agent that has ``workspace_servers``."""
     servers = workspace_servers()
     parts = []
     if "computer" in servers:
-        parts.append("Ren's own computer on the server, with its desktop (display :1), terminal and files, is `computer_*` "
+        parts.append("Oubli's own computer on the server, with its desktop (display :1), terminal and files, is `computer_*` "
                      "(Desktop Commander); it is not the user's computer.")
-    return "\n\n## Ren's computer\n" + "\n".join(parts) if parts else ""
+    if "telnyx" in servers:
+        parts.append(f"Oubli's phone line {NUMBER} is `telnyx_*` (Telnyx's API through CodeMode search/get_schema/execute): "
+                     f'texts and MMS with Telnyx `POST /v2/messages` from "{NUMBER}"; texts sent to the number are '
+                     "`phone_number_texts`; a live voice call out is Telnyx "
+                     f'`POST /v2/texml/calls/{os.getenv("TELNYX_TEXML_APPLICATION", "")}` from "{NUMBER}" with `To`; '
+                     "its default voice URL connects the callee to you, and `Url` set to that URL plus "
+                     "`&direction=outbound&purpose=...&context=...` gives the call its goal.")
+    return "\n\n## Oubli's computer and phone line\n" + "\n".join(parts) if parts else ""
 
 
 def work_prompt(folder: str | None) -> str:
@@ -565,8 +468,8 @@ def work_prompt(folder: str | None) -> str:
 ## Work mode
 You are working on the user's own computer, in {folder}, the way a coding agent works in a terminal. The computer's
 files, terminal and processes are your `local_*` tools (Desktop Commander on that computer); your own shell and file
-tools run on Ren's workspace computer, not the user's, so use the `local_*` tools for this work. If you have no
-`local_*` tools, the user's computer isn't connected to Ren: say so and stop.
+tools run on Oubli's workspace computer, not the user's, so use the `local_*` tools for this work. If you have no
+`local_*` tools, the user's computer isn't connected to Oubli: say so and stop.
 - Look before you change: `local_list_directory`, `local_start_search`, `local_read_file`.
 - Change files with `local_edit_block` (an exact, small replacement) and `local_write_file` (new files).
 - Run commands, builds and tests with `local_start_process`; follow long ones with `local_read_process_output` and

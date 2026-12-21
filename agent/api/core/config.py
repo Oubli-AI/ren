@@ -99,13 +99,7 @@ STRANDS_TOOLS_MCP_TOKEN = os.getenv("RON_STRANDS_TOOLS_MCP_TOKEN", "").strip()
 TELNYX_MCP_URL = os.getenv("RON_TELNYX_MCP_URL", "https://oubli-catolabs.fastmcp.app/mcp").strip()
 TELNYX_MCP_AUTHORIZATION = os.getenv("TELNYX_MCP_AUTHORIZATION", "").strip()
 TELNYX_FROM_NUMBER = os.getenv("RON_TELNYX_FROM_NUMBER", "+17608769757").strip()
-TELNYX_PHONE_NUMBER = os.getenv("TELNYX_PHONE_NUMBER", "+17608769757").strip()
-TELNYX_PUBLIC_KEY = os.getenv("TELNYX_PUBLIC_KEY", "").strip()
 TELNYX_TEXML_APP_ID = os.getenv("RON_TELNYX_TEXML_APP_ID", "3110772920528405758").strip()
-
-# Optional OpenCode Server HTTP API (never CLI shellouts).
-RON_OPENCODE_SERVER_URL = os.getenv("RON_OPENCODE_SERVER_URL", "").strip()
-RON_OPENCODE_SERVER_PASSWORD = os.getenv("RON_OPENCODE_SERVER_PASSWORD", "").strip()
 
 #: Every Telnyx model's output limit (Tim, 2026-12-08: "make them all 64k"). Telnyx caps an omitted limit at 8,192
 #: tokens, reasoning included (https://developers.telnyx.com/docs/inference/llm-token-gateway/inference-api).
@@ -221,20 +215,11 @@ AWS_REGION = os.getenv("AWS_REGION", "us-east-1")
 AGENT_SANDBOX_ROOT = Path(os.getenv("RON_AGENT_SANDBOX_ROOT", str(Path.home() / ".ronbrowser" / "sandbox")))
 AGENT_SANDBOX_ROOT.mkdir(parents=True, exist_ok=True)
 
-# --- Recovery & retry budgets (core/retry_policy.py, core/panel_runtime.py, core/live_session.py) ---
-RON_MAX_RECOVERIES = int(os.getenv("RON_MAX_RECOVERIES", "3"))
-RON_MAX_OVERFLOW_RECOVERIES = int(os.getenv("RON_MAX_OVERFLOW_RECOVERIES", "2"))
-RON_RECOVERY_BASE_DELAY_S = float(os.getenv("RON_RECOVERY_BASE_DELAY_S", "2.0"))
-RON_RECOVERY_MAX_DELAY_S = float(os.getenv("RON_RECOVERY_MAX_DELAY_S", "30.0"))
-RON_LIVE_MAX_RECOVERIES = int(os.getenv("RON_LIVE_MAX_RECOVERIES", "3"))
-
 # --- Memory (core/memory.py): native FileMemoryStores, search_memory/add_memory, userTurn injection ---
 #: Background memory dreaming loop (`core/dreaming.py`); enabled on the single authoritative server only.
 RON_MEMORY_DREAMING = os.getenv("RON_MEMORY_DREAMING", "0").strip().lower() in {"1", "true", "yes", "on"}
 #: Seconds a user journals nothing before their dream files the journals into the brain (core/dreaming.py).
 RON_MEMORY_IDLE_SECONDS = float(os.getenv("RON_MEMORY_IDLE_SECONDS", "300"))
-#: Optional model override for memory dreaming (`<provider>/<model>` or model id).
-RON_DREAM_MODEL = os.getenv("RON_DREAM_MODEL", "").strip()
 
 # --- Media intake (core/media_understanding.py, core/media_capabilities.py) ---
 #: `<provider>/<model id>` that looks at media for a lead model that cannot see images (`understand_media`).
@@ -300,16 +285,11 @@ RON_DEEP_RESEARCH_ENABLED: bool = _INIT_DEEP_RESEARCH_ENABLED
 RON_DEEP_RESEARCH_PROVIDER: str | None = os.getenv("RON_DEEP_RESEARCH_PROVIDER", "").strip() or None
 #: Optional model id override for Deep Research formations (unset uses the provider's default model).
 RON_DEEP_RESEARCH_MODEL: str | None = os.getenv("RON_DEEP_RESEARCH_MODEL", "").strip() or None
-#: Each Deep Research Swarm's budget (seconds); finite default prevents hung runs.
-RON_DEEP_RESEARCH_EXECUTION_TIMEOUT: float = float(os.getenv("RON_DEEP_RESEARCH_EXECUTION_TIMEOUT", "").strip() or "1800")
-#: Each agent's budget (seconds) inside a Squad graph or swarm; finite default prevents hung nodes.
-RON_DEEP_RESEARCH_NODE_TIMEOUT: float = float(os.getenv("RON_DEEP_RESEARCH_NODE_TIMEOUT", "").strip() or "300")
-#: Total wall-clock budget (seconds) for one Deep Research run.
-RON_DEEP_RESEARCH_RUN_TIMEOUT: float = float(os.getenv("RON_DEEP_RESEARCH_RUN_TIMEOUT", "3600"))
-#: Maximum model turns for a Deep Research lead or formation member.
-RON_DEEP_RESEARCH_MAX_TURNS: int = int(os.getenv("RON_DEEP_RESEARCH_MAX_TURNS", "60"))
-#: Retention TTL (hours) for Deep Research workspace artifacts before pruning.
-RON_DEEP_RESEARCH_ARTIFACT_TTL_HOURS: float = float(os.getenv("RON_DEEP_RESEARCH_ARTIFACT_TTL_HOURS", "72"))
+#: Each Deep Research Swarm's budget (seconds); unbounded (``inf``) unless set explicitly.
+RON_DEEP_RESEARCH_EXECUTION_TIMEOUT: float = float(os.getenv("RON_DEEP_RESEARCH_EXECUTION_TIMEOUT", "").strip() or "inf")
+#: Each agent's budget (seconds) inside a Squad graph or swarm; unbounded (``inf``) unless set explicitly. Not
+#: ``None``: the vended swarm tool drops ``None`` and Swarm then cuts each agent at its 300 s default.
+RON_DEEP_RESEARCH_NODE_TIMEOUT: float = float(os.getenv("RON_DEEP_RESEARCH_NODE_TIMEOUT", "").strip() or "inf")
 #: Seconds a NIM chat-completions stream in Deep Research may go silent before failing over (`0` = unbounded).
 #: Per-run Deep Research artifacts directory (`report.pdf`, `slides.md`, `slides/index.html`, `slides.pdf`).
 RON_DEEP_RESEARCH_ARTIFACTS_DIR: Path = Path(

@@ -134,7 +134,7 @@ def test_real_constructor_defaults_stream_and_complete_cleanup(offline):
     assert kwargs["background_tasks"]["wait_for_completion"] is True
     assert kwargs["sort_tools"] is True
     assert kwargs["load_tools_from_directory"] is False
-    assert kwargs["retry_strategy"]._max_attempts == 4
+    assert kwargs["retry_strategy"]._max_attempts == 6
     names = set(agent.tool_registry.registry)
     assert "strands_manage_background_task" in names
     # User-mandated core set is always registered; Brave's own MCP server joins while RON_BRAVE_TOOLS=1 (off here).
@@ -192,7 +192,7 @@ def test_runtime_merge_context_executor_and_retry(offline, monkeypatch, mode):
     assert kwargs["session_manager"] is session and kwargs["callback_handler"] is callback
     assert runtime["hooks"] == [hook] and len(runtime["plugins"]) == 1
     assert isinstance(kwargs["tool_executor"], SequentialToolExecutor)
-    assert kwargs["retry_strategy"]._max_attempts == 4  # TransientModelRetryStrategy default
+    assert kwargs["retry_strategy"]._max_attempts == 6  # the SDK default
     offloader = any(isinstance(plugin, ContextOffloader) for plugin in kwargs["plugins"])
     if mode == "sliding":
         assert kwargs["context_manager"] is False
@@ -329,8 +329,7 @@ def test_goal_judge_fresh_and_background_delegation_foreground_only(offline):
     assert len(models) == 2  # parent + fresh judge
     background = kwargs["background_tasks"]
     assert background["agentic"] == ["*"] and background["wait_for_completion"] is True
-    assert {"tool_catalog", "ask_user", "todo_write"} <= set(background["never"])
-    assert "mcp_router" not in background["never"]
+    assert {"tool_catalog", "mcp_router", "ask_user", "todo_write"} <= set(background["never"])
     assert "subagent" not in background["never"]
 
 
@@ -408,13 +407,13 @@ def test_constructor_failure_also_releases_catalog_children(offline, monkeypatch
     assert len(cleanups) == 0
 
 
-def test_browser_mcp_goes_through_catalog_without_duplicate_mcp_router(offline):
+def test_browser_mcp_goes_through_native_mcp_router_without_legacy_wrapper(offline):
     """Browser automation uses panel_browser.browser_client_factory with native
-    MCPClient(elicitation_callback=accept_browser_elicitation) via PanelToolCatalog,
-    without registering a duplicate ``mcp_router`` tool."""
+    MCPClient(elicitation_callback=accept_browser_elicitation); MCP routing uses
+    Strands' native make_mcp_router."""
     build, _, _, _, _ = offline
     agent = build()
-    assert "mcp_router" not in agent.tool_registry.registry
+    assert "mcp_router" in agent.tool_registry.registry
     assert "mcp_client" not in agent.tool_registry.registry
     # No legacy mcp.json / load_mcp_server machinery remains in composition.
     assert not hasattr(composition, "_browser_client_factories")
@@ -453,10 +452,9 @@ def test_runtime_background_config_cannot_detach_or_background_children(offline)
     build(runtime_options={"background_tasks": background})
     actual = constructed[-1][1]["background_tasks"]
     assert actual["wait_for_completion"] is True
-    assert {"custom", "think", "tool_catalog", "ask_user", "todo_write"} <= set(
+    assert {"custom", "think", "tool_catalog", "mcp_router", "ask_user", "todo_write"} <= set(
         actual["never"]
     )
-    assert "mcp_router" not in actual["never"]
     assert actual["agentic"] == ["*"] and "think" in actual["never"]
     assert background == {"wait_for_completion": False, "never": ["custom", "think"]}
 
@@ -487,31 +485,28 @@ def test_create_panel_agent_merges_application_and_runtime_hooks(offline):
     app_hook, runtime_hook = Recorder("app"), Recorder("runtime")
     build(hooks=[app_hook], runtime_options={"hooks": [runtime_hook]})
     kwargs = constructed[-1][1]
-    # Application hooks first, then ThreadProjection (Supabase threads read model),
-    # ToolRepairTrigger / RepairAdapter (RON_TOOL_REPAIR default on), ConnectionApprovalHook,
-    # and finally runtime hooks.
-    from agent.api.core.connections import ConnectionApprovalHook
+    # Application hooks first, then ThreadProjection (Supabase threads read model) and
+    # ToolRepairTrigger / RepairAdapter (RON_TOOL_REPAIR default on), then runtime hooks.
     from agent.api.core.threads import ThreadProjection
     from agent.api.core.tool_repair import RepairAdapter, ToolRepairTrigger
 
-    always = (ThreadProjection, ToolRepairTrigger, RepairAdapter, ConnectionApprovalHook)
+    always = (ThreadProjection, ToolRepairTrigger, RepairAdapter)
     assert [h for h in kwargs["hooks"] if not isinstance(h, always)] == [app_hook, runtime_hook]
     assert isinstance(kwargs["hooks"][1], ThreadProjection) and isinstance(kwargs["hooks"][2], ToolRepairTrigger)
-    assert isinstance(kwargs["hooks"][3], RepairAdapter) and isinstance(kwargs["hooks"][4], ConnectionApprovalHook)
+    assert isinstance(kwargs["hooks"][3], RepairAdapter)
     assert order == ["app", "runtime"]
 
 
 def test_create_panel_agent_without_hooks_is_unchanged(offline):
     build, _models, _catalogs, constructed, _storage = offline
     build()
-    from agent.api.core.connections import ConnectionApprovalHook
     from agent.api.core.threads import ThreadProjection
     from agent.api.core.tool_repair import RepairAdapter, ToolRepairTrigger
 
     hooks = constructed[-1][1]["hooks"]
-    assert len(hooks) == 4
+    assert len(hooks) == 3
     assert isinstance(hooks[0], ThreadProjection) and isinstance(hooks[1], ToolRepairTrigger)
-    assert isinstance(hooks[2], RepairAdapter) and isinstance(hooks[3], ConnectionApprovalHook)
+    assert isinstance(hooks[2], RepairAdapter)
     assert constructed[-1][1]["trace_attributes"] == {"session.id": "session", "user.id": "user"}
 
 

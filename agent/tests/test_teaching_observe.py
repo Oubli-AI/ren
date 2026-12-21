@@ -19,22 +19,12 @@ from agent.api.endpoints import teaching_observe
 
 
 class FakeSocket:
-    def __init__(self, frames: list[dict | bytes]) -> None:
-        self.frames: list[str | bytes] = [
-            frame if isinstance(frame, bytes) else json.dumps(frame) for frame in frames
-        ]
+    def __init__(self, frames: list[dict]) -> None:
+        self.frames = [json.dumps(frame) for frame in frames]
         self.sent: list[dict] = []
 
-    async def receive(self) -> dict[str, object]:
-        if not self.frames:
-            return {"type": "websocket.disconnect"}
-        item = self.frames.pop(0)
-        if isinstance(item, bytes):
-            return {"type": "websocket.receive", "bytes": item}
-        return {"type": "websocket.receive", "text": item}
-
     async def receive_text(self) -> str:
-        return str(self.frames.pop(0))
+        return self.frames.pop(0)
 
     async def send_text(self, text: str) -> None:
         self.sent.append(json.loads(text))

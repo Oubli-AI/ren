@@ -10,16 +10,16 @@
  * - Validated `http:`/`https:` links open as app tabs via `host.openExternalTab`; navigations denied
  * - User-gesture actions (`upload` / `record`) delegate to `mainWindow.webContents` with `userGesture = true`
  */
-import { BrowserWindow, MessageChannelMain, WebContentsView, ipcMain, screen } from 'electron'
-import { join, normalize } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { getOverlaySession } from './overlay-session'
+import { BrowserWindow, WebContentsView, ipcMain, screen, session } from 'electron'
+import { join } from 'node:path'
 import {
   computeDiscoverySurfaceLayout,
   computeWidgetSurfaceBounds,
   widgetAnchorBounds,
   type SurfaceRect,
 } from '../src/lib/context-surface-bounds'
+
+const SURFACE_PARTITION = 'ron-context-surface'
 
 export interface ContextSurfaceLayoutFlags {
   isExpanded: boolean
@@ -52,8 +52,8 @@ export interface ContextSurfaceHost {
   openExternalTab: (url: string) => void
   focusActiveBrowserSurface: () => void
   onOrbClearanceChanged: (clearanceDip: number) => void
-  onAction?: ((action: unknown) => Promise<unknown>) | undefined
-  onSendToIssue?: ((payload: unknown) => Promise<{ message?: string; error?: string }>) | undefined
+  onAction: (action: unknown) => Promise<unknown>
+  onSendToIssue: (payload: unknown) => Promise<{ message?: string; error?: string }>
   onOpenSignIn: () => void
 }
 
@@ -82,18 +82,34 @@ export class ContextSurface {
   private disposed = false
 
   constructor(private readonly host: ContextSurfaceHost) {
-    ipcMain.on('context-surface:focus-panel', (event) => {
-      if (!this.trusted(event.senderFrame)) return
-      this.handingOffToPanel = true
-      const win = this.host.window()
-      if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
-        win.webContents.focus()
+    ipcMain.handle('context-surface:action', async (event, action: unknown) => {
+      if (!this.trusted(event.sender)) return null
+      const actionType =
+        action && typeof action === 'object' ? (action as { type?: unknown }).type : undefined
+      const opensAgentPanel =
+        actionType === 'panel:open' || actionType === 'panel:send' || actionType === 'ask-ron-items'
+      if (opensAgentPanel) this.handingOffToPanel = true
+      try {
+        const res = await this.host.onAction(action)
+        if (opensAgentPanel) {
+          const win = this.host.window()
+          if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
+            win.webContents.focus()
+          }
+        }
+        return res
+      } finally {
+        if (opensAgentPanel) this.handingOffToPanel = false
       }
-      setImmediate(() => { this.handingOffToPanel = false })
+    })
+
+    ipcMain.handle('context-surface:send-to-issue', async (event, payload: unknown) => {
+      if (!this.trusted(event.sender)) return { error: 'Untrusted surface' }
+      return this.host.onSendToIssue(payload)
     })
 
     ipcMain.on('context-surface:gesture', (event, kind: unknown) => {
-      if (!this.trusted(event.senderFrame)) return
+      if (!this.trusted(event.sender)) return
       if (kind !== 'upload' && kind !== 'record') return
       const win = this.host.window()
       if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return
@@ -102,7 +118,7 @@ export class ContextSurface {
     })
 
     ipcMain.on('context-surface:metrics', (event, metrics: unknown) => {
-      if (!this.trusted(event.senderFrame) || !metrics || typeof metrics !== 'object') return
+      if (!this.trusted(event.sender) || !metrics || typeof metrics !== 'object') return
       const m = metrics as { pillWidth?: unknown; noticeHeight?: unknown; orbHovered?: unknown }
       let changed = false
       if (typeof m.pillWidth === 'number' && Number.isFinite(m.pillWidth) && m.pillWidth >= 0) {
@@ -127,7 +143,7 @@ export class ContextSurface {
     })
 
     ipcMain.on('context-surface:drag-start', (event, surface: unknown) => {
-      if (!this.trusted(event.senderFrame)) return
+      if (!this.trusted(event.sender)) return
       this.layout()
       const cursor = screen.getCursorScreenPoint()
       if (surface === 'widget') {
@@ -140,7 +156,7 @@ export class ContextSurface {
     })
 
     ipcMain.on('context-surface:drag-move', (event, surface: unknown) => {
-      if (!this.trusted(event.senderFrame)) return
+      if (!this.trusted(event.sender)) return
       const cursor = screen.getCursorScreenPoint()
       if (surface === 'widget' && this.widgetDrag.active) {
         this.widgetDragOffset = {
@@ -158,7 +174,7 @@ export class ContextSurface {
     })
 
     ipcMain.on('context-surface:drag-end', (event, surface: unknown) => {
-      if (!this.trusted(event.senderFrame)) return
+      if (!this.trusted(event.sender)) return
       if (surface === 'widget') {
         this.widgetDrag.active = false
         this.widgetDragOffset = { ...this.lastClampedWidgetOffset }
@@ -169,41 +185,34 @@ export class ContextSurface {
     })
 
     ipcMain.on('context-surface:open-sign-in', (event) => {
-      if (!this.trusted(event.senderFrame)) return
+      if (!this.trusted(event.sender)) return
       this.host.onOpenSignIn()
+    })
+
+    ipcMain.on('context-surface:ready', (event) => {
+      if (!this.trusted(event.sender) || !this.state) return
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('context-surface:state', this.state)
+      }
     })
   }
 
-  private trusted(frame: Electron.WebFrameMain | null): boolean {
-    if (!frame) return false
+  private trusted(sender: Electron.WebContents): boolean {
     const matchesWidget =
       this.widgetView !== null &&
       !this.widgetView.webContents.isDestroyed() &&
-      frame === this.widgetView.webContents.mainFrame
+      sender === this.widgetView.webContents
     const matchesDiscovery =
       this.discoveryView !== null &&
       !this.discoveryView.webContents.isDestroyed() &&
-      frame === this.discoveryView.webContents.mainFrame
+      sender === this.discoveryView.webContents
     if (!matchesWidget && !matchesDiscovery) return false
-    try {
-      const parsed = new URL(frame.url)
-      const entry = this.host.entry()
-      if (entry.url) {
-        const expected = new URL(entry.url)
-        return parsed.origin === expected.origin && parsed.pathname === expected.pathname
-      }
-      return Boolean(entry.file) && parsed.protocol === 'file:' && normalize(fileURLToPath(parsed)) === normalize(entry.file!)
-    } catch {
-      return false
+    const url = sender.mainFrame.url
+    const entry = this.host.entry()
+    if (entry.url) {
+      return (url.split('?')[0] ?? '').split('#')[0] === (entry.url.split('?')[0] ?? '').split('#')[0]
     }
-  }
-
-  private connectPort(surface: 'widget' | 'discovery', view: WebContentsView): void {
-    const win = this.host.window()
-    if (!win || win.isDestroyed() || win.webContents.isDestroyed() || view.webContents.isDestroyed()) return
-    const { port1, port2 } = new MessageChannelMain()
-    win.webContents.postMessage('context-surface:port', { surface }, [port1])
-    view.webContents.postMessage('context-surface:port', { surface }, [port2])
+    return url.startsWith('file:') && url.includes('context-surface.html')
   }
 
   update(snapshot: ContextSurfaceSnapshot): void {
@@ -233,7 +242,7 @@ export class ContextSurface {
       }
     } else if (wasDiscoveryOpen) {
       this.discoveryDrag.active = false
-      this.detachDiscoveryView(true)
+      this.detachDiscoveryView(false)
       if (snapshot.layout.isExpanded && this.widgetView && !this.widgetView.webContents.isDestroyed()) {
         this.widgetView.webContents.focus()
       } else if (this.handingOffToPanel) {
@@ -252,6 +261,7 @@ export class ContextSurface {
     }
 
     this.prevDiscoveryOpen = snapshot.layout.discoveryOpen
+    this.sendToViews()
     this.layout()
     this.raise()
   }
@@ -270,6 +280,7 @@ export class ContextSurface {
       this.ensureDiscoveryView(false)
     }
     this.syncZoom()
+    this.sendToViews()
     this.layout()
     this.raise()
   }
@@ -278,22 +289,19 @@ export class ContextSurface {
     const win = this.host.window()
     if (!win || win.isDestroyed() || !this.host.isShellMounted() || !this.state) return
     const content = win.contentView
-    const order: WebContentsView[] = []
+    const bringToTop = (view: WebContentsView | null) => {
+      if (!view || view.webContents.isDestroyed()) return
+      if (content.children.includes(view)) content.removeChildView(view)
+      content.addChildView(view)
+    }
+
     const showDiscovery = this.state.layout.discoveryOpen
     if (showDiscovery && this.topSurface === 'widget') {
-      if (this.discoveryView && !this.discoveryView.webContents.isDestroyed()) order.push(this.discoveryView)
-      if (this.widgetView && !this.widgetView.webContents.isDestroyed()) order.push(this.widgetView)
+      bringToTop(this.discoveryView)
+      bringToTop(this.widgetView)
     } else {
-      if (this.widgetView && !this.widgetView.webContents.isDestroyed()) order.push(this.widgetView)
-      if (showDiscovery && this.discoveryView && !this.discoveryView.webContents.isDestroyed()) order.push(this.discoveryView)
-    }
-    const kids = content.children
-    const tailMatches =
-      order.length > 0 &&
-      kids.length >= order.length &&
-      order.every((view, i) => kids[kids.length - order.length + i] === view)
-    if (!tailMatches) {
-      for (const view of order) content.addChildView(view)
+      bringToTop(this.widgetView)
+      if (showDiscovery) bringToTop(this.discoveryView)
     }
     this.layout()
   }
@@ -326,11 +334,7 @@ export class ContextSurface {
     this.host.onOrbClearanceChanged(widgetResult.orbClearance)
 
     if (this.widgetView && !this.widgetView.webContents.isDestroyed()) {
-      const cur = this.widgetView.getBounds()
-      const next = widgetResult.bounds
-      if (cur.x !== next.x || cur.y !== next.y || cur.width !== next.width || cur.height !== next.height) {
-        this.widgetView.setBounds(next)
-      }
+      this.widgetView.setBounds(widgetResult.bounds)
     }
 
     if (
@@ -345,11 +349,7 @@ export class ContextSurface {
         dragOffset: this.discoveryDragOffset,
       })
       this.lastClampedDiscoveryOffset = discoveryResult.clampedDragOffset
-      const cur = this.discoveryView.getBounds()
-      const next = discoveryResult.bounds
-      if (cur.x !== next.x || cur.y !== next.y || cur.width !== next.width || cur.height !== next.height) {
-        this.discoveryView.setBounds(next)
-      }
+      this.discoveryView.setBounds(discoveryResult.bounds)
     }
   }
 
@@ -372,7 +372,9 @@ export class ContextSurface {
   }
 
   private createIsolatedView(surface: 'widget' | 'discovery', focusWhenReady = false): WebContentsView {
-    const surfaceSession = getOverlaySession()
+    const surfaceSession = session.fromPartition(SURFACE_PARTITION)
+    surfaceSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
+    surfaceSession.setPermissionCheckHandler(() => false)
 
     const view = new WebContentsView({
       webPreferences: {
@@ -382,8 +384,7 @@ export class ContextSurface {
         contextIsolation: true,
         nodeIntegration: false,
         webSecurity: true,
-        backgroundThrottling: true,
-        spellcheck: surface === 'widget',
+        backgroundThrottling: false,
       },
     })
     view.setBackgroundColor('#00000000')
@@ -406,15 +407,11 @@ export class ContextSurface {
         return
       }
       const entry = this.host.entry()
-      if (entry.url) {
-        try {
-          const expected = new URL(entry.url)
-          if (parsed.origin === expected.origin && parsed.pathname === expected.pathname) return
-        } catch {}
-      } else if (entry.file && parsed.protocol === 'file:') {
-        try {
-          if (normalize(fileURLToPath(parsed)) === normalize(entry.file)) return
-        } catch {}
+      if (entry.url && (event.url.split('?')[0] ?? '').split('#')[0] === (entry.url.split('?')[0] ?? '').split('#')[0]) {
+        return
+      }
+      if (parsed.protocol === 'file:' && event.url.includes('context-surface.html')) {
+        return
       }
       event.preventDefault()
       if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
@@ -430,7 +427,7 @@ export class ContextSurface {
     })
     wc.on('did-finish-load', () => {
       this.syncZoom()
-      this.connectPort(surface, view)
+      this.sendToView(view)
       if (focusWhenReady && !wc.isDestroyed()) {
         wc.focus()
       }
@@ -479,6 +476,18 @@ export class ContextSurface {
     }
     if (shouldFocus && !created && !this.discoveryView.webContents.isLoading()) {
       this.discoveryView.webContents.focus()
+    }
+  }
+
+  private sendToView(view: WebContentsView | null): void {
+    if (!this.state || !view || view.webContents.isDestroyed() || view.webContents.isLoading()) return
+    view.webContents.send('context-surface:state', this.state)
+  }
+
+  private sendToViews(): void {
+    this.sendToView(this.widgetView)
+    if (this.state?.layout.discoveryOpen) {
+      this.sendToView(this.discoveryView)
     }
   }
 
@@ -534,13 +543,15 @@ export class ContextSurface {
   dispose(): void {
     this.disposed = true
     this.reset()
-    ipcMain.removeAllListeners('context-surface:focus-panel')
+    ipcMain.removeHandler('context-surface:action')
+    ipcMain.removeHandler('context-surface:send-to-issue')
     ipcMain.removeAllListeners('context-surface:gesture')
     ipcMain.removeAllListeners('context-surface:metrics')
     ipcMain.removeAllListeners('context-surface:drag-start')
     ipcMain.removeAllListeners('context-surface:drag-move')
     ipcMain.removeAllListeners('context-surface:drag-end')
     ipcMain.removeAllListeners('context-surface:open-sign-in')
+    ipcMain.removeAllListeners('context-surface:ready')
   }
 }
 

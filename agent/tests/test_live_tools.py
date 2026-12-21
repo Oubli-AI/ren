@@ -64,27 +64,18 @@ def test_live_browser_client_keeps_every_tool():
     assert client._background_thread is None
 
 
-def test_brave_reaches_live_directly_and_mcp_router_stays_single(monkeypatch):
-    """Brave tools join Live directly via ``web_tools()`` (not ``mcp_router``); routed servers share one ``mcp_router``."""
+def test_brave_reaches_live_through_the_mcp_router(monkeypatch):
+    """Brave's server is one ``mcp_router`` tool on Live, whose spec Gemini Live accepts."""
     from strands.bidi.models.google import GoogleGeminiLiveModel
 
     from agent.api.core import config
-    from agent.api.core.web_tools import BRAVE_ANSWERS_TOOL_NAMES, BRAVE_SEARCH_TOOL_NAMES
 
     monkeypatch.setenv("RON_BRAVE_TOOLS", "1")
     monkeypatch.setattr(config, "BRAVE_SEARCH_API_KEY", "search-key")
     monkeypatch.setattr(config, "BRAVE_ANSWERS_API_KEY", "answers-key")
-    tools = build_live_tools(
-        "live-test-user",
-        "panel",
-        extra_routed_servers={"extra_mcp": {"url": "https://example.invalid/mcp"}},
-    )
-    by_name = {value.tool_name: value for value in tools}
-    expected_brave = set(BRAVE_SEARCH_TOOL_NAMES) | set(BRAVE_ANSWERS_TOOL_NAMES)
-    assert expected_brave <= by_name.keys()
+    tools = build_live_tools("live-test-user", "panel")
     routers = [value for value in tools if value.tool_name == "mcp_router"]
     assert len(routers) == 1
-    assert "brave" not in routers[0].tool_spec["description"].lower()
+    assert "brave" in routers[0].tool_spec["description"]
     model = GoogleGeminiLiveModel(model_id="gemini-live-1", client_args={"api_key": "test"})
-    assert model._format_tools_for_live_api([by_name[name].tool_spec for name in sorted(expected_brave)])
     assert model._format_tools_for_live_api([routers[0].tool_spec])

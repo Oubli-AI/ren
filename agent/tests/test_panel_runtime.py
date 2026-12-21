@@ -430,14 +430,15 @@ def test_context_overflow_respawns_seamlessly_on_the_same_session():
         assert "[recovery]" not in injected
         assert "[reference context shortened to fit]" in injected
         assert len(injected) < len(reference) // 2
-        # Neither is conversation text: EphemeralContextPlugin injects both via InvokeModelStage.Input
-        # middleware only, so agent.messages carries no text or `injected` blocks from them.
+        # Neither is conversation text: the SDK keeps them only as this injector's ``injected`` block,
+        # one per message, and the failed attempt's full-size block is gone.
         texts = [block.get("text", "") for message in agents[1].messages for block in message["content"]]
         assert not [text for text in texts if "[recovery]" in text or "page text" in text]
         blocks = [block["injected"] for message in agents[1].messages for block in message["content"]
                   if "injected" in block]
-        assert blocks == []
-        assert "ContextWindowOverflowException" in injected
+        assert [block["source"] for block in blocks] == [REQUEST_CONTEXT_INJECTOR, FAILURE_NOTE_INJECTOR]
+        assert len(blocks[0]["text"]) < len(reference) // 2
+        assert "ContextWindowOverflowException" in blocks[1]["text"]
         await manager.shutdown()
 
     asyncio.run(scenario())
@@ -742,9 +743,7 @@ def test_factory_failure_is_terminal_and_releases_reservation():
 
 
 @pytest.mark.parametrize("failure_call", [1, 2])
-def test_a_provider_outage_is_taken_over_until_the_provider_answers(monkeypatch, failure_call):
-    monkeypatch.setattr("agent.api.core.panel_runtime.backoff_delay", lambda *a, **k: 0.0)
-
+def test_a_provider_outage_is_taken_over_until_the_provider_answers(failure_call):
     async def scenario():
         tool_calls = []
 
@@ -757,11 +756,11 @@ def test_a_provider_outage_is_taken_over_until_the_provider_answers(monkeypatch,
         down = [True]
 
         async def fail_while_down(count):
-            # Down from ``failure_call`` on, for three more calls (within RON_MAX_RECOVERIES=3).
+            # Down from ``failure_call`` on, for three more calls: each failure gets a fresh agent.
             if count >= failure_call + 3:
                 down[0] = False
             if count >= failure_call and down[0]:
-                raise TimeoutError("503 Service Unavailable")
+                raise RuntimeError("503 Service Unavailable")
 
         agents = []
         model = OfflineModel(tools=("work",), on_call=fail_while_down)
@@ -915,11 +914,7 @@ def test_token_stream_never_writes_storage_and_baseline_precedes_model():
 
         class RecordingStorage(InMemoryStorage):
             async def write(self, key, data):
-                if key.endswith(".ndjson"):
-                    parsed = [json.loads(line) for line in data.decode("utf-8").splitlines() if line.strip()]
-                else:
-                    parsed = json.loads(data)
-                writes.append((key, parsed))
+                writes.append((key, json.loads(data)))
                 await super().write(key, data)
 
         storage = RecordingStorage()
@@ -941,17 +936,14 @@ def test_token_stream_never_writes_storage_and_baseline_precedes_model():
         await asyncio.wait_for(entered.wait(), 3)
         assert len([e for e in session._history if e["type"] == "text_delta"]) == 400
         assert session._retained_bytes == sum(session._event_sizes)
-        # Running journal persists asynchronously as NDJSON event segment + version 2 metadata.
+        # Running journal persists asynchronously without blocking model invocation or writing during token deltas.
         await session._flush_persist()
-        assert len(writes) == 2
-        assert "/events/seg-" in writes[0][0] and writes[0][0].endswith(".ndjson")
-        assert writes[1][0] == session.key and writes[1][1]["version"] == 2 and writes[1][1]["status"] == "running"
+        assert len(writes) == 1 and writes[-1][1]["status"] == "running"
         release.set()
         await session.wait()
-        # Native SnapshotSessionManager saves snapshot_latest once on AfterInvocationEvent, followed by the event segment and final journal.
-        assert any("snapshot_latest" in key for key, _ in writes)
-        assert "/events/seg-" in writes[-2][0] and writes[-2][0].endswith(".ndjson")
-        assert writes[-1][0] == session.key and writes[-1][1]["version"] == 2 and writes[-1][1]["status"] == "completed"
+        # Native SnapshotSessionManager saves snapshot_latest once on AfterInvocationEvent, followed by the final journal.
+        assert "snapshot_latest" in writes[-2][0]
+        assert writes[-1][1]["status"] == "completed"
         await manager.shutdown()
 
     asyncio.run(scenario())
@@ -1254,7 +1246,7 @@ def test_per_tool_completion_arrives_before_sibling_and_has_no_callback_duplicat
 
 
 async def _fail(count):
-    raise TimeoutError("503 Service Unavailable")
+    raise RuntimeError("503 Service Unavailable")
 
 
 def _respawn_factory(models, agents, tools=()):
@@ -1303,15 +1295,13 @@ def test_model_timeout_respawns_on_the_same_session():
     asyncio.run(scenario())
 
 
-def test_any_provider_failure_respawns_on_the_same_session(monkeypatch):
-    monkeypatch.setattr("agent.api.core.panel_runtime.backoff_delay", lambda *a, **k: 0.0)
-
+def test_any_provider_failure_respawns_on_the_same_session():
     async def scenario():
         agents = []
 
         async def fail_once(count):
             if count == 1:
-                raise TimeoutError("503 Service Unavailable")
+                raise RuntimeError("503 Service Unavailable")
 
         model = OfflineModel(on_call=fail_once)
         manager = manager_for(factory_for(model, constructed=agents))
@@ -1320,13 +1310,12 @@ def test_any_provider_failure_respawns_on_the_same_session(monkeypatch):
         assert session.status == "completed" and len(agents) == 2
         assert not [e for e in events if e["type"] == "error"]
         assert "[recovery]" not in _injected_text(model)
-        # The fresh agent's first call is told why the last one stopped, once (ephemeral middleware only).
-        assert describe(TimeoutError("503 Service Unavailable")) in _injected_text(model)
+        # The fresh agent's first call is told why the last one stopped, once.
+        assert describe(RuntimeError("503 Service Unavailable")) in _injected_text(model)
         assert json.dumps(model.calls).count("Why it stopped") == 1
-        assert "Why it stopped" not in json.dumps(agents[1].messages)
         stored = [block["injected"]["source"] for message in agents[1].messages for block in message["content"]
                   if "injected" in block]
-        assert stored == []
+        assert stored == [FAILURE_NOTE_INJECTOR]
         await manager.shutdown()
 
     asyncio.run(scenario())
@@ -1349,31 +1338,17 @@ def test_timeouts_are_recognised_through_the_cause_chain():
     assert not strategy.is_retryable(ValueError("bad request"))
 
 
-def test_takeovers_continue_until_the_run_finishes(monkeypatch):
-    monkeypatch.setattr("agent.api.core.panel_runtime.backoff_delay", lambda *a, **k: 0.0)
-
+def test_takeovers_continue_until_the_run_finishes():
     async def scenario():
-        # Three consecutive transient failures recover within RON_MAX_RECOVERIES=3 and succeed.
         agents = []
-        models = [*(OfflineModel(on_call=_fail) for _ in range(3)), OfflineModel()]
+        models = [*(OfflineModel(on_call=_fail) for _ in range(4)), OfflineModel()]
         manager = manager_for(_respawn_factory(models, agents))
-        session = await manager.start("u", "s-ok", "keep going", selection={"model_id": "offline"})
+        session = await manager.start("u", "s", "keep going", selection={"model_id": "offline"})
         events = await finished(session)
-        assert events[-1]["status"] == "completed" and len(agents) == 4
+        assert events[-1]["status"] == "completed" and len(agents) == 5
         assert not [e for e in events if e["type"] == "error"]
-        assert session.recoveries == 0  # reset once the recovered model call completes
-
-        # A fourth consecutive transient failure hits the RON_MAX_RECOVERIES=3 cap and fails cleanly.
-        capped_agents = []
-        capped_models = [*(OfflineModel(on_call=_fail) for _ in range(4)), OfflineModel()]
-        capped_manager = manager_for(_respawn_factory(capped_models, capped_agents))
-        capped = await capped_manager.start("u", "s-cap", "keep going", selection={"model_id": "offline"})
-        capped_events = await finished(capped)
-        assert capped_events[-1]["status"] == "failed" and capped.status == "failed"
-        assert len(capped_agents) == 4 and capped.recoveries == 3
-        assert [e for e in capped_events if e["type"] == "error"]
+        assert session.recoveries == 4
         await manager.shutdown()
-        await capped_manager.shutdown()
 
     asyncio.run(scenario())
 

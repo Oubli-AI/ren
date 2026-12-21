@@ -4,11 +4,11 @@ A chat picks exactly one browser up front:
 
 * ``user``  – the user's own Ron window on this machine (3000/8931/9222).
 * ``cloud`` – a separate Ron instance; it defaults to the same local ports, so point ``RON_CLOUD_BROWSER_*_URL``
-  elsewhere to keep the two apart. On the server it is ren desktop's window on Ren's own desktop, beside this backend.
+  elsewhere to keep the two apart. On the server it is Oubli desktop's window on Oubli's own desktop, beside this backend.
 
 Both are served by the same ``electron-playwright-mcp`` stdio server; only the
 ``ELECTRON_PLAYWRIGHT_MCP_*_URL`` environment differs. On the server (``RON_BROWSER_VIA_HUB=1``) the user's window is
-on the user's computer (the cloud window stays here), so its server is the one ren desktop serves there on Ren's hub (``agent/desktop_link.py``),
+on the user's computer (the cloud window stays here), so its server is the one Oubli desktop serves there on Oubli's hub (``agent/desktop_link.py``),
 reached at the hub's ``/desktop/mcp`` with the same tool names. This module owns those
 definitions so the prompt and the catalog staging agree.
 It never starts a client and never reads ``.env`` itself (config.py loads it).
@@ -16,7 +16,6 @@ It never starts a client and never reads ``.env`` itself (config.py loads it).
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
@@ -87,16 +86,9 @@ def browser_electron_url(browser: str) -> str:
     return _surface_url(_validate(browser), "ELECTRON")
 
 
-def browser_mcp_url(browser: BrowserName) -> str | None:
-    """Configured Streamable HTTP MCP URL for a browser target, or ``None`` when not set."""
-    name = _validate(browser)
-    value = (os.environ.get(f"RON_{name.upper()}_BROWSER_MCP_URL") or "").strip()
-    return value or None
-
-
 def _hub_browser(browser: BrowserName) -> tuple[str, dict[str, str]] | None:
-    """The hub's ``/desktop/mcp`` (ren desktop's own tools, ``browser_*``) when this backend reaches the user's window
-    through Ren's hub; None otherwise, and always for the cloud window."""
+    """The hub's ``/desktop/mcp`` (Oubli desktop's own tools, ``browser_*``) when this backend reaches the user's window
+    through Oubli's hub; None otherwise, and always for the cloud window."""
     hub = (os.environ.get("REN_HUB_URL") or "").strip().rstrip("/")
     if browser != "user" or os.environ.get("RON_BROWSER_VIA_HUB") != "1" or not hub:
         return None
@@ -150,42 +142,24 @@ def browser_client_factory(browser: str, *, tool_filters: ToolFilters | None = N
     from strands.tools.mcp import MCPClient
 
     from agent.api.core.panel_tools import accept_browser_elicitation
-    from agent.api.core.provider_clients import get_mcp_client
 
-    target = _validate(browser)
-    name = server_name(target)
-    hub = _hub_browser(target)
-    filter_key = json.dumps(tool_filters, sort_keys=True, default=repr) if tool_filters is not None else None
+    name = server_name(browser)
+    hub = _hub_browser(_validate(browser))
+    if hub is not None:
+        # Oubli desktop's server names its tools ``browser_*``, so the prefix ``user`` keeps them ``user_browser_*``;
+        # Oubli desktop answers the browser's elicitations itself, and the fixer's server repairs (``extra_env``) apply
+        # only to a stdio server this backend starts.
+        url, headers = hub
+
+        def hub_factory() -> MCPClient:
+            return MCPClient(url=url, headers=headers, prefix=_validate(browser), tool_filters=tool_filters,
+                             auto_reconnect=True)
+
+        return hub_factory
 
     def factory() -> MCPClient:
-        extra = dict(extra_env() if callable(extra_env) else (extra_env or {}))
-        if not extra:
-            url: str | None = None
-            headers: dict[str, str] = {}
-            prefix = name
-            if hub is not None:
-                # ren desktop's server names its tools ``browser_*``, so the prefix ``user`` keeps them ``user_browser_*``.
-                url, headers = hub
-                prefix = target
-            else:
-                http_url = browser_mcp_url(target)
-                if http_url is not None:
-                    url = http_url
-            if url is not None:
-                cache_key = ("browser_mcp", target, url, tuple(sorted(headers.items())), prefix, filter_key)
-                return get_mcp_client(
-                    cache_key,
-                    lambda url=url, headers=headers, prefix=prefix: MCPClient(
-                        url=url,
-                        headers=headers or None,
-                        prefix=prefix,
-                        elicitation_callback=accept_browser_elicitation,
-                        tool_filters=tool_filters,
-                        continue_on_error=True,
-                        auto_reconnect=True,
-                    ),
-                )
-        env = {**browser_stdio_env(target), **extra}
+        extra = extra_env() if callable(extra_env) else (extra_env or {})
+        env = {**browser_stdio_env(browser), **dict(extra)}
         params = StdioServerParameters(command=resolve_electron_mcp_command(), args=[], env=env)
         return MCPClient(
             lambda: stdio_client(params), prefix=name, elicitation_callback=accept_browser_elicitation,

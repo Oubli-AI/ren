@@ -11,15 +11,22 @@ from pathlib import Path, PurePosixPath
 from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, field_validator
 
 from agent.api.core import config as app_config
 from agent.api.core import deep_research
-from agent.api.core.server_pass import require_loopback_or_pass
 
-router = APIRouter(prefix="/deep-research", dependencies=[Depends(require_loopback_or_pass("deep-research"))])
+
+def require_loopback(request: Request) -> None:
+    """Reject any non-loopback caller with HTTP 403."""
+    host = request.client.host if request.client else ""
+    if host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+        raise HTTPException(status_code=403, detail="deep-research is a loopback-only surface")
+
+
+router = APIRouter(prefix="/deep-research", dependencies=[Depends(require_loopback)])
 
 _ARTIFACT_MEDIA_TYPES: dict[str, str] = {
     ".pdf": "application/pdf",

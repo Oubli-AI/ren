@@ -66,14 +66,6 @@ def context_text(context: dict[str, Any] | None) -> str:
     )
 
 
-MAX_PCM_CHUNK_BYTES = 65536
-_WEBM_HEADER = b"\x1a\x45\xdf\xa3"
-
-
-def _valid_pcm_chunk(raw: bytes) -> bool:
-    return 0 < len(raw) <= MAX_PCM_CHUNK_BYTES and len(raw) % 2 == 0
-
-
 class LiveSocketInput:
     """Renderer socket: text, audio and screen frames go to the model; control frames stay here."""
 
@@ -87,7 +79,6 @@ class LiveSocketInput:
         self._frame: ImageBlock | None = None  # newest screen/camera frame
         self._sharing_started = False
         self._binary_warning_sent = False
-        self.stop_requested = False
 
     async def start(self, agent: Any) -> None:
         self._agent = agent
@@ -104,21 +95,7 @@ class LiveSocketInput:
                 raise WebSocketDisconnect(message.get("code", 1000), message.get("reason", ""))
             if message.get("text") is not None:
                 return json.loads(message["text"])
-            raw = message.get("bytes")
-            if raw is None:
-                continue
-            if raw.startswith(_WEBM_HEADER):
-                # An older renderer sends WebM chunks. They are not images; keep voice alive.
-                if not self._binary_warning_sent:
-                    self._binary_warning_sent = True
-                    await self._websocket.send_text(json.dumps({
-                        "type": "warning", "code": "unsupported_video",
-                        "message": "Binary video is not supported. Reload the app to share JPEG frames; voice can continue.",
-                    }))
-                continue
-            if _valid_pcm_chunk(raw):
-                return AudioDelta(format="pcm", source={"bytes": raw})
-            # Any unrecognized binary payload from an older client warns once instead of terminating the socket.
+            # An older renderer sends WebM chunks. They are not images; keep voice alive.
             if not self._binary_warning_sent:
                 self._binary_warning_sent = True
                 await self._websocket.send_text(json.dumps({
@@ -129,8 +106,6 @@ class LiveSocketInput:
     async def __call__(self) -> BidiAgentInput:
         while True:
             frame = await self._next_frame()
-            if isinstance(frame, AudioDelta):
-                return frame
             if not isinstance(frame, dict):
                 continue
             kind = frame.get("type")
@@ -146,7 +121,6 @@ class LiveSocketInput:
                 self._frame, self._sharing_started = None, False
                 continue
             if kind == "stop":
-                self.stop_requested = True
                 if self._agent is not None:
                     self._agent.cancel()
                 await self._websocket.send_text(json.dumps({"type": "stopped", "pending_tools": []}))
@@ -194,7 +168,6 @@ class TeachingObserveInput:
         self.stop_requested = False
         self.debriefing = False
         self.counts = {"frames": 0, "audio": 0}
-        self._binary_warning_sent = False
 
     async def start(self, agent: Any) -> None:
         await self._websocket.send_text(json.dumps({"type": "ready", "audio": True}))
@@ -204,33 +177,7 @@ class TeachingObserveInput:
 
     async def __call__(self) -> BidiAgentInput:
         while True:
-            message = await self._websocket.receive()
-            if message["type"] == "websocket.disconnect":
-                raise WebSocketDisconnect(message.get("code", 1000), message.get("reason", ""))
-            raw = message.get("bytes")
-            if raw is not None:
-                if raw.startswith(_WEBM_HEADER):
-                    if not self._binary_warning_sent:
-                        self._binary_warning_sent = True
-                        await self._websocket.send_text(json.dumps({
-                            "type": "warning", "code": "unsupported_video",
-                            "message": "Binary video is not supported. Reload the app to share JPEG frames; voice can continue.",
-                        }))
-                    continue
-                if _valid_pcm_chunk(raw):
-                    self.counts["audio"] += 1
-                    return AudioDelta(format="pcm", source={"bytes": raw})
-                if not self._binary_warning_sent:
-                    self._binary_warning_sent = True
-                    await self._websocket.send_text(json.dumps({
-                        "type": "warning", "code": "unsupported_video",
-                        "message": "Binary video is not supported. Reload the app to share JPEG frames; voice can continue.",
-                    }))
-                continue
-            text = message.get("text")
-            if text is None:
-                continue
-            frame = json.loads(text)
+            frame = json.loads(await self._websocket.receive_text())
             if not isinstance(frame, dict):
                 continue
             kind = frame.get("type")

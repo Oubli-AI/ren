@@ -92,8 +92,7 @@ class _ChatCompletions(BaseHTTPRequestHandler):
                                     "reasoning_effort": body.get("reasoning_effort"),
                                     "roles": [message["role"] for message in body["messages"]]})
         if body["model"] in self.hang:
-            self.release.wait(0.05)
-            self.close_connection = True
+            self.release.wait(30)
             return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -134,8 +133,7 @@ def _side_models(provider, model_id, effort):
     return lambda _name: build_agent.build_side_model(provider, model_id, effort)
 
 
-def test_a_silent_model_fails_the_turn_with_its_own_error_and_no_other_model_is_called(providers, nim_server, monkeypatch):
-    monkeypatch.setenv("NIM_MAX_RETRIES", "0")
+def test_a_silent_model_fails_the_turn_with_its_own_error_and_no_other_model_is_called(providers, nim_server):
     agent = build_agent.create_build_agent(
         user_id="default", session_id="no-fallback", browser="user",
         model=panel_agent.build_model("nim", "openai/gpt-oss-20b", None),

@@ -39,14 +39,20 @@ from agent.api.core.memory import (
 from agent.api.core.migrate_brain import FOLDS
 from agent.api.core.panel_storage import get_user_session_storage
 from agent.api.core.projects import ProjectIdentity, project_identity
-from agent.api.core.server_pass import require_loopback_or_pass
 
-router = APIRouter(dependencies=[Depends(require_loopback_or_pass("memory"))])
+router = APIRouter()
 Identity = Annotated[ProjectIdentity, Depends(project_identity)]
 MAX_ENTRY_CHARS = 20_000
 
 
+def _require_loopback(request: Request) -> None:
+    host = request.client.host if request.client else ""
+    if host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+        raise HTTPException(403, "memory is a loopback-only surface")
+
+
 def _owner(request: Request, identity: ProjectIdentity) -> str:
+    _require_loopback(request)
     if identity.guest:
         raise HTTPException(401, "Sign in to view and edit memory")
     return identity.user_id
@@ -119,17 +125,13 @@ async def memory_entries(request: Request, identity: Identity, store: str) -> di
     user_id = _owner(request, identity)
     name = _store_name(store)
     view = _view(user_id, name)
-    keys = [key for key in sorted(await view.list("")) if key.endswith(".md") and not key.startswith(".")]
-    sem = asyncio.Semaphore(16)
-
-    async def _read_entry(key: str) -> dict[str, str] | None:
-        async with sem:
-            data = await view.read(key)
-        if data is None:
-            return None
-        return {"store": name, "key": key, "content": data.decode("utf-8", errors="replace")}
-
-    entries = [entry for entry in await asyncio.gather(*(_read_entry(key) for key in keys)) if entry is not None]
+    entries = []
+    for key in sorted(await view.list("")):
+        if not key.endswith(".md") or key.startswith("."):
+            continue
+        data = await view.read(key)
+        if data is not None:
+            entries.append({"store": name, "key": key, "content": data.decode("utf-8", errors="replace")})
     return {"store": name, "entries": entries}
 
 
@@ -202,7 +204,7 @@ async def memory_changes(request: Request, identity: Identity) -> dict[str, Any]
 @router.post("/memory/dreams")
 async def memory_dream(request: Request, identity: Identity) -> dict[str, Any]:
     """Dream now, without waiting for the user to be idle: a version for the user to review."""
-    return {"version": await dream(_owner(request, identity), manual=True)}
+    return {"version": await dream(_owner(request, identity))}
 
 
 @router.delete("/memory/dreams")
