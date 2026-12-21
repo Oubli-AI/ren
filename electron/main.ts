@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, desktopCapturer, globalShortcut, ipcMain, Menu, NativeImage, nativeImage, nativeTheme, powerSaveBlocker, screen, session, shell, systemPreferences, WebContentsView } from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs'
+import { appendFileSync, closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { extname, join, normalize, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -1731,6 +1731,32 @@ function renToken(repo: string): string | null {
   return token ? token : null
 }
 
+/** Oubli's pass for the server's Oubli, as the phone app gives its pages: the browser itself sends it on the pages'
+ *  calls (`credentials: 'include'`), WebSockets and frames (https://www.electronjs.org/docs/latest/api/cookies). */
+async function setServerPass(): Promise<void> {
+  if (!renServerToken) return
+  await session.defaultSession.cookies.set({
+    url: REN_SERVER, name: 'ren_token', value: renServerToken, secure: true, httpOnly: true, sameSite: 'no_restriction',
+  })
+}
+
+/** Without the pass every call to the server is refused, so when the cookie is removed while Oubli.app runs, it is set
+ *  again and the cause Electron gives (`changed`: explicit, expired, evicted) goes to `server-pass.log`. */
+function keepServerPass(): void {
+  const host = new URL(REN_SERVER).hostname
+  session.defaultSession.cookies.on('changed', (_event, cookie, cause, removed) => {
+    if (!removed || cookie.name !== 'ren_token' || cookie.domain?.replace(/^\./, '') !== host) return
+    // An overwrite also reports its old cookie as removed, so only a cookie that is really gone is set again.
+    void session.defaultSession.cookies.get({ url: REN_SERVER, name: 'ren_token' }).then(async (left) => {
+      if (left.length > 0) return
+      const logsDir = app.getPath('logs')
+      mkdirSync(logsDir, { recursive: true })
+      appendFileSync(join(logsDir, 'server-pass.log'), `${new Date().toISOString()} removed (${cause}), set again\n`)
+      await setServerPass()
+    })
+  })
+}
+
 function startDesktopLink(repo: string): void {
   if (appQuitting || desktopLink) return
   const logsDir = app.getPath('logs')
@@ -1845,13 +1871,8 @@ app.whenReady().then(async () => {
     const repo = builtFrom()
     if (repo) {
       renServerToken = renToken(repo)
-      // Oubli's pass for the server's Oubli, as the phone app gives its pages: the browser itself sends it on the pages'
-      // calls (`credentials: 'include'`), WebSockets and frames (https://www.electronjs.org/docs/latest/api/cookies).
-      if (renServerToken) {
-        await session.defaultSession.cookies.set({
-          url: REN_SERVER, name: 'ren_token', value: renServerToken, secure: true, httpOnly: true, sameSite: 'no_restriction',
-        })
-      }
+      await setServerPass()
+      keepServerPass()
       startDesktopLink(repo)
     }
   }
