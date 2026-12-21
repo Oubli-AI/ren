@@ -316,7 +316,7 @@ export function OpeningSequence({ onDone }: { onDone: () => void }) {
 
         <form
           onSubmit={submit}
-          className="oubli-opening-rise mt-[clamp(32px,6vh,64px)] flex w-full max-w-[520px] items-center gap-3 border-b border-[rgb(var(--ink)/0.22)] pb-3 transition-colors duration-300 focus-within:border-[rgb(var(--ember))]"
+          className="oubli-opening-rise mt-[clamp(32px,6vh,64px)] flex w-full max-w-[520px] items-center gap-3 border-b border-[rgb(var(--ink)/0.22)] pb-3 transition-colors duration-300 focus-within:border-[rgb(var(--ink))]"
           data-in={arrived}
           style={settle(9)}
         >
@@ -328,7 +328,7 @@ export function OpeningSequence({ onDone }: { onDone: () => void }) {
             aria-label="What’s on your mind?"
             autoComplete="off"
             spellCheck={false}
-            className="min-w-0 flex-1 border-0 bg-transparent p-0 font-sans text-[17px] text-ink outline-none ring-0 placeholder:text-ink-muted focus:outline-none focus:ring-0 focus-visible:ring-0 focus-visible:ring-offset-0 dark:text-ink-inverse dark:placeholder:text-ink-inverse-muted"
+            className="min-w-0 flex-1 caret-[rgb(var(--oubli-ember))] border-0 bg-transparent p-0 font-sans text-[17px] text-ink outline-none ring-0 placeholder:text-ink-muted focus:outline-none focus:ring-0 focus-visible:ring-0 focus-visible:ring-offset-0 dark:text-ink-inverse dark:placeholder:text-ink-inverse-muted"
           />
           <button
             type="submit"
