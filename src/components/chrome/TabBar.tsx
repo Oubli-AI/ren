@@ -254,7 +254,7 @@ export function TabFavicon({ tab, active }: { tab: Tab; active: boolean }) {
       <Icon
         className={cn(
           'h-3.5 w-3.5 flex-shrink-0',
-          active ? 'text-volt' : 'text-ink-muted dark:text-ink-inverse-muted',
+          active ? 'text-ink dark:text-ink-inverse' : 'text-ink-muted dark:text-ink-inverse-muted',
         )}
         strokeWidth={2}
       />
@@ -329,7 +329,7 @@ function SplitSlotGlyph({
       title="Displayed in split view"
       className={cn(
         'flex flex-shrink-0 items-center justify-center transition-colors duration-150',
-        active ? 'text-volt' : 'text-ink-muted dark:text-ink-inverse-muted',
+        active ? 'text-ink dark:text-ink-inverse' : 'text-ink-muted dark:text-ink-inverse-muted',
       )}
     >
       <svg viewBox="0 0 14 11" className="h-[11px] w-[14px]" fill="none">

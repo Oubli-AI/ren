@@ -135,7 +135,7 @@ function ChatMessage({ message }: { message: ChatMessage }) {
         'flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold',
         isUser 
           ? 'bg-primary text-primary-foreground' 
-          : 'bg-accent text-white'
+          : 'bg-blurple-600 dark:bg-blurple-400 text-white dark:text-ink'
       )}>
         {isUser ? 'U' : <BrainIcon className="w-4 h-4" />}
       </div>
@@ -391,7 +391,7 @@ export function SonarBrain({ sonarReasoning, searchQuery }: SonarBrainProps) {
                   href={source.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="block p-3 rounded-lg border hover:bg-accent hover:text-accent-foreground transition-colors"
+                  className="block p-3 rounded-lg border hover:bg-blurple-600 dark:hover:bg-blurple-400 hover:text-accent-foreground transition-colors"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex-1 min-w-0">

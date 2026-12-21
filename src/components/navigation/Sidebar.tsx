@@ -246,11 +246,11 @@ export function Sidebar() {
               <div className={cn(
                 'ron-field rounded-xl border transition-[border-color,box-shadow,background-color] duration-200 ease-smooth',
                 isFocused
-                  ? 'border-ember-500/80 bg-surface-0 dark:border-ember-400/80 dark:bg-surface-850/95 dark:ring-ember-400/20'
+                  ? 'border-blurple-600 bg-surface-0 dark:border-blurple-400 dark:bg-surface-850/95'
                   : 'border-surface-200 bg-surface-0 hover:border-surface-300 dark:border-white/[0.08] dark:bg-surface-850/75 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] dark:backdrop-blur-md dark:hover:border-white/[0.14]',
               )}>
                 <label className="flex h-10 items-center gap-2 px-3">
-                  <Search className={cn('h-4 w-4 flex-shrink-0 transition-colors duration-150', isFocused ? 'text-volt' : 'text-ink-muted dark:text-ink-inverse-muted')} strokeWidth={1.75} aria-hidden />
+                  <Search className={cn('h-4 w-4 flex-shrink-0 transition-colors duration-150', isFocused ? 'text-ink dark:text-ink-inverse' : 'text-ink-muted dark:text-ink-inverse-muted')} strokeWidth={1.75} aria-hidden />
                   <span className="sr-only">Search or ask anything</span>
                   <input
                     ref={inputRef}
@@ -323,7 +323,7 @@ export function Sidebar() {
                     >
                       {/* Active: luminous electric-orange meridian spark bar */}
                       {isActive && <span aria-hidden className="absolute left-0 top-1/2 h-4 w-[2.5px] -translate-y-1/2 rounded-full bg-ember-500" />}
-                      <Icon className={cn('h-4 w-4 flex-shrink-0 transition-colors duration-150', isActive ? 'text-volt' : 'opacity-75')} strokeWidth={isActive ? 2 : 1.75} />
+                      <Icon className={cn('h-4 w-4 flex-shrink-0 transition-colors duration-150', isActive ? 'text-ink dark:text-ink-inverse' : 'opacity-75')} strokeWidth={isActive ? 2 : 1.75} />
                       {label}
                     </button>
                   </li>

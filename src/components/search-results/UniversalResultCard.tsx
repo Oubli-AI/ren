@@ -113,14 +113,14 @@ export const PremiumResultCard = memo(function PremiumResultCard({
         'group relative rounded-2xl overflow-hidden transition-all duration-300',
         'bg-surface-900/60 backdrop-blur-sm border',
         isSelected 
-          ? 'border-accent-light/50 shadow-lg shadow-accent-indigo/10' 
+          ? 'border-blurple-600/50 dark:border-blurple-400/50 shadow-lg shadow-blurple-600/10' 
           : 'border-surface-700/40 hover:border-surface-600/60',
         className
       )}
     >
       {/* Selection indicator glow */}
       {isSelected && (
-        <div className="absolute inset-0 bg-accent-indigo/5 pointer-events-none" />
+        <div className="absolute inset-0 bg-blurple-600/5 dark:bg-blurple-400/5 pointer-events-none" />
       )}
       
       {/* Selection checkbox */}
@@ -134,8 +134,8 @@ export const PremiumResultCard = memo(function PremiumResultCard({
         className={cn(
           'absolute top-3 right-3 z-10 w-6 h-6 rounded-lg flex items-center justify-center transition-all duration-200',
           isSelected
-            ? 'bg-accent-indigo text-white'
-            : 'bg-surface-800/80 border border-surface-600/50 text-transparent hover:border-accent-light/50',
+            ? 'bg-blurple-600 dark:bg-blurple-400 text-white dark:text-ink'
+            : 'bg-surface-800/80 border border-surface-600/50 text-transparent hover:border-blurple-600/50 dark:hover:border-blurple-400/50',
           'opacity-0 group-hover:opacity-100',
           isSelected && 'opacity-100'
         )}
@@ -157,7 +157,7 @@ export const PremiumResultCard = memo(function PremiumResultCard({
             </div>
             
             <div className="flex-1 min-w-0 pr-8">
-              <h3 className="text-sm font-light text-ink-inverse line-clamp-2 group-hover:text-accent-light transition-colors">
+              <h3 className="text-sm font-light text-ink-inverse line-clamp-2 group-hover:text-blurple-700 dark:group-hover:text-blurple-300 transition-colors">
                 {displayTitle}
               </h3>
               <p className="text-xs text-ink-inverse-muted mt-1 truncate">
@@ -211,7 +211,7 @@ export const PremiumResultCard = memo(function PremiumResultCard({
               e.stopPropagation()
               setIsExpanded(!isExpanded)
             }}
-            className="w-full px-4 py-2 text-xs text-accent-light hover:text-accent-muted transition-colors flex items-center justify-center gap-1 border-t border-surface-700/30"
+            className="w-full px-4 py-2 text-xs text-blurple-700 dark:text-blurple-300 hover:text-blurple-700 dark:hover:text-blurple-300 transition-colors flex items-center justify-center gap-1 border-t border-surface-700/30"
           >
             {isExpanded ? (
               <>
@@ -238,7 +238,7 @@ export const PremiumResultCard = memo(function PremiumResultCard({
               e.stopPropagation()
               onChatClick?.(result)
             }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent-indigo text-white text-xs font-light"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blurple-600 dark:bg-blurple-400 text-white dark:text-ink text-xs font-light"
           >
             <MessageCircle className="w-3 h-3" />
             <span>Chat</span>

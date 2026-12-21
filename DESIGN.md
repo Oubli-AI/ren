@@ -33,7 +33,7 @@ Screenshot:  The opening: a ledger of everyday tasks in Clash Display, the orang
 
 ## Palette — Obsidian Smoke & Electric Orange
 
-All electric accent tokens (`ember`, `volt`, `blurple`, `indigo`, `violet`, `purple`) map to **Electric Orange** so every existing utility across the codebase inherits the identity cleanly.
+`ember` and `volt` are **Electric Orange**, kept for the one mark a view carries. `blurple` is the ink accent (rule 2), and the pages are written in it. The older `accent`, `royal`, `indigo`, `violet` and `purple` names still resolve to orange in `tailwind.config.ts`; no page uses them for a working control, so write `blurple-*` with its `dark:` pair instead.
 
 | Role | Light ("Alabaster & Ember") | Dark ("Smoked Obsidian") | Hex / Value |
 |---|---|---|---|

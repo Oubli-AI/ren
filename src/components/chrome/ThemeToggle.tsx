@@ -81,7 +81,7 @@ export function ThemeToggle() {
                     'data-[focus]:ring-2 data-[focus]:ring-inset data-[focus]:ring-blurple-600/60 dark:data-[focus]:ring-blurple-400/60',
                   )}
                 >
-                  <Icon className={cn('h-3.5 w-3.5 flex-shrink-0', active && 'text-volt')} strokeWidth={1.75} />
+                  <Icon className={cn('h-3.5 w-3.5 flex-shrink-0', active && 'text-ink dark:text-ink-inverse')} strokeWidth={1.75} />
                   <span className="truncate">{option.label}</span>
                 </button>
               </MenuItem>

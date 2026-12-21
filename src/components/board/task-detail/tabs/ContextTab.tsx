@@ -104,7 +104,7 @@ function ContextSection({
     <div className="rounded-3xl border border-surface-200/60 dark:border-surface-700/60 bg-surface-0/70 dark:bg-surface-900/40 p-5">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl glass-subtle flex items-center justify-center text-accent dark:text-accent-light">
+          <div className="w-10 h-10 rounded-xl glass-subtle flex items-center justify-center text-blurple-700 dark:text-blurple-300">
             {section.icon}
           </div>
           <div>
@@ -117,7 +117,7 @@ function ContextSection({
           className={cn(
             'inline-flex items-center gap-2 px-3 py-2 rounded-full text-[11px] font-semibold uppercase tracking-wider border',
             isAdding
-              ? 'border-accent/50 text-accent dark:text-accent-light'
+              ? 'border-blurple-600/50 text-blurple-700 dark:border-blurple-400/50 dark:text-blurple-300'
               : 'border-surface-200 dark:border-surface-700 text-ink-muted dark:text-ink-inverse-muted'
           )}
         >
@@ -159,7 +159,7 @@ function ContextSection({
                 </button>
                 <button
                   onClick={handleAdd}
-                  className="px-3 py-2 rounded-full text-[11px] font-semibold uppercase tracking-wider bg-accent/10 text-accent dark:text-accent-light"
+                  className="px-3 py-2 rounded-full text-[11px] font-semibold uppercase tracking-wider bg-blurple-600/10 text-blurple-700 dark:bg-blurple-400/15 dark:text-blurple-300"
                 >
                   Save
                 </button>
@@ -180,7 +180,7 @@ function ContextSection({
                 {item.url && (
                   <a
                     href={item.url}
-                    className="text-body-xs text-accent dark:text-accent-light"
+                    className="text-body-xs text-blurple-700 dark:text-blurple-300"
                     target="_blank"
                     rel="noreferrer"
                   >

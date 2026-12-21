@@ -132,7 +132,7 @@ export function SitePreviewModal({
             {isLoading && !hasError && (
               <div className="absolute inset-0 flex items-center justify-center bg-slate-900">
                 <div className="flex flex-col items-center gap-3">
-                  <div className="w-8 h-8 border-2 border-purple-400 border-t-transparent rounded-full animate-spin" />
+                  <div className="w-8 h-8 border-2 border-blurple-400 border-t-transparent rounded-full animate-spin" />
                   <p className="text-sm text-white/50">Loading preview...</p>
                 </div>
               </div>
@@ -159,12 +159,11 @@ export function SitePreviewModal({
                     className="
                       flex items-center gap-2
                       px-5 py-2.5
-                      bg-purple-600
-                      hover:from-purple-500 hover:to-purple-600
-                      text-white font-medium
+                      bg-blurple-400
+                      hover:opacity-90
+                      text-ink font-medium
                       rounded-xl
-                      shadow-lg shadow-purple-500/20
-                      transition-all duration-200
+                      transition-opacity duration-200
                     "
                   >
                     <ArrowTopRightOnSquareIcon className="w-4 h-4" />
