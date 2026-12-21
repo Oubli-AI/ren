@@ -213,7 +213,8 @@ class GeminiLiveInteractionsModel(BidiModel, AudioCapable):
         if kind == "interaction.requires_reconnection":
             raise ConnectionTimeoutError(kind, interaction_id=self._interaction_id)
         if kind == "error":
-            raise RuntimeError(f"code=<{event.error.code}> | {event.error.message}")
+            error = event.error
+            raise RuntimeError(f"code=<{error and error.code}> | {error and error.message}")
         if kind == "output.audio.append" and event.data:
             events = turn.open()
             if turn.audio_id is None:
@@ -241,7 +242,7 @@ class GeminiLiveInteractionsModel(BidiModel, AudioCapable):
             tool_use = ToolUse(toolUseId=event.call_id, name=event.name, input=event.arguments or {})
             return [*turn.open(), BidiToolUseBlocksEvent([tool_use])]
         if kind == "output.interrupted":
-            return [*turn.stop_audio(), BidiBargeInEvent()]
+            return [BidiBargeInEvent(), *turn.stop_audio()]
         if kind in ("interaction.completed", "interaction.cancelled", "interaction.canceled") or (
             kind == "interaction.status_update" and event.status in ("failed", "cancelled", "completed")
         ):

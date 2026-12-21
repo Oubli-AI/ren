@@ -213,3 +213,14 @@ async def test_rate_limit_is_a_strands_throttle() -> None:
     interactions.error = RateLimitError("quota", response=response, body=None)
     with pytest.raises(ModelThrottledException):
         await built.start()
+
+
+@pytest.mark.asyncio
+async def test_barge_in_comes_before_the_audio_stop_as_in_strands_google_provider() -> None:
+    audio = base64.b64encode(b"\x01\x02").decode()
+    built, interactions = model()
+    interactions.events = [Event(event_type="output.audio.append", data=audio), Event(event_type="output.interrupted")]
+    await built.start()
+    seen = [dict(event)["type"] async for event in built.receive()]
+    assert seen[-2:] == ["bidi_barge_in", "bidi_audio_stop"]
+    await built.stop()

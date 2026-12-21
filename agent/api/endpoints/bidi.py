@@ -261,7 +261,8 @@ async def bidi(
         end_reason = f"the Live session failed: {type(error).__name__}"
         try:
             await _send(websocket, {"type": "error", "code": "live_failed", "message": str(error)})
-            await websocket.close(code=1011)
+            # The phone reads only the close frame; its reason holds at most 123 bytes (RFC 6455, section 5.5).
+            await websocket.close(code=1011, reason=str(error).encode()[:123].decode(errors="ignore"))
         except Exception:
             pass
     finally:
