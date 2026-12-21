@@ -1,6 +1,6 @@
 """Vibe's studio (``core/studio.py``) for the Vibe pages: the user's library, what to make or change in it, files the
-user brings, the models, the voices, Genie 4 worlds, a typed reply read aloud in Ren's voice, and Lyria RealTime on
-ren's own music session."""
+user brings, the models, the voices, Genie 4 worlds, a typed reply read aloud in Oubli's voice, and Lyria RealTime on
+Oubli's own music session."""
 
 from __future__ import annotations
 
@@ -140,8 +140,8 @@ async def vibe_voices(user_id: str, provider: studio.Provider) -> list[studio.Vo
 
 @router.websocket("/music")
 async def vibe_music(websocket: WebSocket, user_id: str) -> None:
-    """Lyria RealTime for Vibe, on ren's own session: the page sends `{"prompts": [...]}`, `{"config": {...}}`,
-    `{"action": "play" | "pause" | "stop" | "reset_context"}` or `{"save": <title>}` and gets ren's `music_*` frames,
+    """Lyria RealTime for Vibe, on Oubli's own session: the page sends `{"prompts": [...]}`, `{"config": {...}}`,
+    `{"action": "play" | "pause" | "stop" | "reset_context"}` or `{"save": <title>}` and gets Oubli's `music_*` frames,
     the audio as `music_audio_delta` (48 kHz stereo PCM16), and `{"type": "vibe_saved", "item": ...}` for a kept take."""
     await websocket.accept()
     session = LiveMusicSession(websocket.send_json)

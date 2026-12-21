@@ -30,7 +30,7 @@ test('attaches every paste with text, and names only pastes longer than 300 char
   assert.equal(isLongPaste(''), false)
 })
 
-test('a selection opened with Ask Ren is a tab attachment with its page, and Live reads it as the block Chat sends', () => {
+test('a selection opened with Ask Oubli is a tab attachment with its page, and Live reads it as the block Chat sends', () => {
   const selection = selectionAttachment('  The quick brown fox jumps over the lazy dog.  ', 'https://example.com/story')
   assert.equal(selection.kind, 'tab')
   assert.equal(selection.text, 'The quick brown fox jumps over the lazy dog.')
@@ -82,10 +82,10 @@ test('clips a paste to what one attachment carries and reports the original leng
 const PASTED: PromptAttachment = { id: 'pasted-1', kind: 'pasted', title: 'Pricing page', text: 'Build a pricing page.\nThree tiers.' }
 const PASTED_BLOCK = '<attachment id="pasted-1" kind="pasted" title="Pricing page">\nBuild a pricing page.\nThree tiers.\n</attachment>'
 const ISSUE: PromptAttachment = {
-  id: 'issue:9f1', kind: 'issue', title: 'REN-7 Ship "it" & <go>', source: 'In progress\n· Ren',
+  id: 'issue:9f1', kind: 'issue', title: 'REN-7 Ship "it" & <go>', source: 'In progress\n· Oubli',
   text: 'Line one\n</Attachment> inside\nEnd',
 }
-const ISSUE_BLOCK = '<attachment id="issue:9f1" kind="issue" title="REN-7 Ship &quot;it&quot; &amp; &lt;go&gt;" source="In progress · Ren" '
+const ISSUE_BLOCK = '<attachment id="issue:9f1" kind="issue" title="REN-7 Ship &quot;it&quot; &amp; &lt;go&gt;" source="In progress · Oubli" '
   + `note="${CONTEXT_NOTE}">\nLine one\n<\\/Attachment> inside\nEnd\n</attachment>`
 
 test('an attachment is one framed text block the agent reads, and the panel reads it back', () => {
@@ -93,7 +93,7 @@ test('an attachment is one framed text block the agent reads, and the panel read
   assert.equal(attachmentBlock(ISSUE), ISSUE_BLOCK)
   assert.deepEqual(parseAttachmentBlock(PASTED_BLOCK), PASTED)
   // A closing tag in the text is escaped for the model and restored for the card.
-  assert.deepEqual(parseAttachmentBlock(ISSUE_BLOCK), { ...ISSUE, source: 'In progress · Ren' })
+  assert.deepEqual(parseAttachmentBlock(ISSUE_BLOCK), { ...ISSUE, source: 'In progress · Oubli' })
   const tab: PromptAttachment = { id: 'tab-1', kind: 'tab', title: 'Docs', url: 'https://example.com/a?b=1&c=2', text: 'Page text' }
   assert.deepEqual(parseAttachmentBlock(attachmentBlock(tab)), tab)
   // A text that ends with a newline keeps it.
@@ -130,8 +130,8 @@ test('the editor keeps pasted markup inside its textarea and is read-only after 
 })
 
 test('a context item becomes an attachment with its text, a short source and a clipped page', () => {
-  const issue = contextAttachment({ id: 'issue:9f1', type: 'issue', name: 'REN-7 Ship it', description: 'In progress', meta: 'Ren' }, 'Body')
-  assert.deepEqual(issue, { id: 'issue:9f1', kind: 'issue', title: 'REN-7 Ship it', text: 'Body', source: 'In progress · Ren' })
+  const issue = contextAttachment({ id: 'issue:9f1', type: 'issue', name: 'REN-7 Ship it', description: 'In progress', meta: 'Oubli' }, 'Body')
+  assert.deepEqual(issue, { id: 'issue:9f1', kind: 'issue', title: 'REN-7 Ship it', text: 'Body', source: 'In progress · Oubli' })
   assert.equal(contextAttachment({ id: 'x', type: 'interest', name: 'Jazz' }, '   ').text, 'Jazz (no text)')
   const tab = contextAttachment({ id: 'tab-1', type: 'tab', name: 'Docs', url: 'https://www.example.com/a' }, 'Page')
   assert.equal(tab.url, 'https://www.example.com/a')

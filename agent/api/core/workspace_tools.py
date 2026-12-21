@@ -1,13 +1,13 @@
-"""Ren's workspace tools: the user's documents and projects, from Ren's own Agent Panel chat.
+"""Oubli's workspace tools: the user's documents and projects, from Oubli's own Agent Panel chat.
 
-Ren on ``destination="panel"`` (no specialist or project agent picked) carries these beside the panel composition
+Oubli on ``destination="panel"`` (no specialist or project agent picked) carries these beside the panel composition
 (``chat._create_runtime_agent``), and ``workspace_prompt()`` is appended to its text prompt only: the Live agent's
 prompt (``chat.live_system_prompt``) and tools do not change.
 
-Access is the caller's own, as for the project agent (``project_agent.py``): a Ren turn that carries the user's
+Access is the caller's own, as for the project agent (``project_agent.py``): a Oubli turn that carries the user's
 Supabase bearer token (or the guest workspace capability) is verified by ``/chat`` with ``projects.project_identity``
 and bound here per (user, session). Each tool reads the newest binding when it runs, so Supabase RLS (or the guest
-SQLite workspace) decides what Ren may read and change, exactly as in the Projects and Documents UI; no service-role
+SQLite workspace) decides what Oubli may read and change, exactly as in the Projects and Documents UI; no service-role
 key is used. The app also sends its sign-in whenever it loads or follows a session, so a run the runtime restarted on
 its own after a server restart gets it back as soon as the app reattaches.
 
@@ -27,7 +27,7 @@ from agent.api.core.grid import GRID_MARKDOWN
 from agent.api.core.media_understanding import EMBED_TABS_MARKDOWN, html_to_markdown, markdown_to_html
 from agent.api.core.projects import NO_SIGN_IN, ProjectIdentity, ProjectService, bound_identity
 
-#: The project types Ren Projects knows: ``PROJECT_TYPE_SCHEMES`` in src/types/projects.ts, seeded as
+#: The project types Oubli Projects knows: ``PROJECT_TYPE_SCHEMES`` in src/types/projects.ts, seeded as
 #: ``project_type_schemes`` by 004_project_type_schemes.sql. ``projects.type`` has no check constraint and every project
 #: view looks the type up in that table, so only these are accepted.
 PROJECT_TYPES = {
@@ -46,7 +46,7 @@ PERSONAL = "personal"
 LIST_LIMIT = 500
 
 def document_url(page: dict[str, Any]) -> str:
-    """Where a page opens in Ren (the renderer's ``documentSource``): its project's Docs, or the Documents library."""
+    """Where a page opens in Oubli (the renderer's ``documentSource``): its project's Docs, or the Documents library."""
     if page.get("project_id"):
         return f"ron://project/{page['project_id']}/docs/{page['id']}"
     return f"ron://documents/{page['id']}"
@@ -63,11 +63,11 @@ def _project_summary(project: dict[str, Any]) -> dict[str, Any]:
 
 
 def workspace_prompt() -> str:
-    """Ren's text prompt addendum for the workspace tools."""
+    """Oubli's text prompt addendum for the workspace tools."""
     types = "; ".join(f"{key} ({description})" for key, description in PROJECT_TYPES.items())
     return (
         "\n\n## Documents and projects\n"
-        "You work with the user's Ren Projects and Documents with their own access: list_projects, create_project, "
+        "You work with the user's Oubli Projects and Documents with their own access: list_projects, create_project, "
         "create_issue, list_documents, read_document, create_document, update_document, add_document_to_project and "
         "link_document_to_issue. Pages read and write as Markdown. A page without a project is one of the user's "
         "personal pages (My documents in the Documents library). Change projects, issues and pages only when the user "
@@ -91,7 +91,7 @@ def workspace_prompt() -> str:
 
 
 def workspace_tools(user_id: str, session_id: str) -> list[AgentTool]:
-    """Ren's document and project tools, bound to the identity ``/chat`` verified for this conversation."""
+    """Oubli's document and project tools, bound to the identity ``/chat`` verified for this conversation."""
 
     def identity() -> ProjectIdentity:
         current = bound_identity(user_id, session_id)
@@ -122,7 +122,7 @@ def workspace_tools(user_id: str, session_id: str) -> list[AgentTool]:
 
     @tool
     async def list_projects() -> list[dict[str, Any]]:
-        """List the projects you can open in Ren Projects: id, key, name, type, lifecycle, summary and issue types.
+        """List the projects you can open in Oubli Projects: id, key, name, type, lifecycle, summary and issue types.
 
         `issue_types` are the project's issue types with their hierarchy levels (1 is the top); a child issue's type is
         exactly one level below its parent's.
@@ -132,7 +132,7 @@ def workspace_tools(user_id: str, session_id: str) -> list[AgentTool]:
 
     @tool
     async def create_project(name: str, key: str, type: str = "software-development", summary: str = "") -> dict[str, Any]:
-        """Create a project in Ren Projects, owned by the user. Returns its issue types with their hierarchy levels.
+        """Create a project in Oubli Projects, owned by the user. Returns its issue types with their hierarchy levels.
 
         Args:
             name: The project's name.

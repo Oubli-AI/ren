@@ -232,7 +232,7 @@ test('scheduled runs: cadence labels, notifications, plain summaries and headlin
   assert.equal(agoLabel('2026-11-10T12:00:00Z', now), '3 d ago')
 })
 
-test('phoneTurn names the apps, what Ren did, the calls and texts, and the graph', () => {
+test('phoneTurn names the apps, what Oubli did, the calls and texts, and the graph', () => {
   const turn = phoneTurn({
     since: Date.UTC(2026, 10, 15, 8, 0), until: Date.UTC(2026, 10, 15, 9, 30),
     apps: [{ name: 'Strava', minutes: 42 }],

@@ -4,7 +4,7 @@
  * that adds a row or changes one. A column's type (`gridColumns`) decides how a cell shows, what a tap on it starts
  * (a call, a text, an email, its link, its place on a map, as AppSheet's external actions do:
  * https://support.google.com/appsheet/answer/10107706) and which input the form gives it. A row also has the sheet's
- * buttons (`GridAction`), Ask Ren, which opens Ren with the row attached, and Make an issue; the same buttons work on
+ * buttons (`GridAction`), Ask Oubli, which opens Oubli with the row attached, and Make an issue; the same buttons work on
  * every row picked at once.
  */
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
@@ -257,9 +257,9 @@ export function GridRows({ value, view, editable, leave, onShow, onWrite, onShee
     const [from, to] = columns.flatMap((column, c) => (isDay(column.type) ? [cellDay(results?.[r]?.[c])] : []))
     return from ? [from, to && to > from ? to : from] : null
   }
-  /** A row as Ren and an issue read it: a line per cell. */
+  /** A row as Oubli and an issue read it: a line per cell. */
   const lines = (r: number) => columns.flatMap((column, c) => (text(r, c) ? [`${column.name}: ${text(r, c)}`] : [])).join('\n')
-  /** A row as a card in Ren's composer, as Ask Ren on a selection attaches one (`sendToAgentPanel`). */
+  /** A row as a card in Oubli's composer, as Ask Oubli on a selection attaches one (`sendToAgentPanel`). */
   const attached = (r: number): PromptAttachment => (
     { id: crypto.randomUUID(), kind: 'document', title: title(r), text: lines(r), source: `${sheet?.name ?? ''} in ${value.grid.title}` }
   )
@@ -474,7 +474,7 @@ export function GridRows({ value, view, editable, leave, onShow, onWrite, onShee
       ? <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">{stats.length > 0 && <Stats stats={stats} />}{body(view)}</div>
       : <div className="min-h-0 flex-1 overflow-y-auto px-4 py-10 text-center text-[13px] text-muted-foreground">
         {count > 0 ? 'No rows match.' : !open ? (columns.length > 0 ? 'This sheet has no rows yet.' : 'This sheet is empty.') : <>
-          <p className="font-display text-2xl font-bold tracking-tight text-ink dark:text-ink-inverse">Start with a ready sheet</p>
+          <p className="font-display text-2xl font-medium tracking-tight text-ink dark:text-ink-inverse">Start with a ready sheet</p>
           <p className="mt-1.5">Or bring in a file, add a row, or ask Oubli to build it.</p>
         </>}
         {count === 0 && open && (
@@ -617,7 +617,7 @@ function Row({ columns, title, picture, text, value, changes, tone, order, row, 
   order: readonly number[]
   row: number
   editable: boolean
-  /** What one tap does with the row: the sheet's buttons, Ask Ren and Make an issue. */
+  /** What one tap does with the row: the sheet's buttons, Ask Oubli and Make an issue. */
   buttons: ReactNode
   /** The rows of other sheets that name this one. */
   linked: ReactNode

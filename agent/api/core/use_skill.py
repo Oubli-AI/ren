@@ -1,4 +1,4 @@
-"""The ``use_skill`` agent tool every Ren agent carries.
+"""The ``use_skill`` agent tool every Oubli agent carries.
 
 A copy of the harness's own ``subagent`` tool (``strands_harness/tools/subagent.py``, ``build_default_subagent``,
 harness 0.6.0) with the minimal edits for skills, marked ``# use_skill:``:
@@ -37,7 +37,7 @@ from agent.api.core.clock import ensure_pacific_clock
 if TYPE_CHECKING:
     from strands import Agent
 
-#: Ren's own skill library (the Skills CLI installs it; ``skills-lock.json`` records each source).
+#: Oubli's own skill library (the Skills CLI installs it; ``skills-lock.json`` records each source).
 LIBRARY_DIRS: tuple[Path, ...] = (
     Path(__file__).resolve().parents[2] / "skills" / "deep-research" / ".agents" / "skills",
     Path(__file__).resolve().parents[2] / "skills",
@@ -57,7 +57,7 @@ PARENT_CONFIG_KEYS: tuple[str, ...] = (
 
 
 def library_skills() -> list[Skill]:
-    """Every skill in Ren's library folders (folders holding ``SKILL.md`` folders)."""
+    """Every skill in Oubli's library folders (folders holding ``SKILL.md`` folders)."""
     return [skill for path in LIBRARY_DIRS if path.is_dir() for skill in Skill.from_directory(path)]
 
 

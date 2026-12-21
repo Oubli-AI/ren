@@ -1,4 +1,4 @@
-"""Ren desktop as an MCP server and client: real FastMCP servers, clients and sockets, offline."""
+"""Oubli desktop as an MCP server and client: real FastMCP servers, clients and sockets, offline."""
 
 import asyncio
 import socket
@@ -29,7 +29,7 @@ def test_the_server_lists_rens_agent_and_the_browser_under_its_prefix():
             names = {tool.name for tool in await client.list_tools()}
         assert AGENT_TOOLS <= names
         browser = names - AGENT_TOOLS
-        # The same electron-playwright-mcp tools Ren's own agents drive, e.g. the official screenshot tool.
+        # The same electron-playwright-mcp tools Oubli's own agents drive, e.g. the official screenshot tool.
         assert "browser_playwright_browser_take_screenshot" in browser
         assert browser and all(name.startswith("browser_") for name in browser)
     asyncio.run(scenario())
@@ -70,7 +70,7 @@ def test_a_mutating_browser_tool_runs_without_the_caller_approving():
             return "clicked" if isinstance(answer, AcceptedElicitation) else "rejected"
 
         server = ren_mcp.create_ren_mcp(app, browser=browser)
-        # The caller has no elicitation handler: ren desktop applies its own no-approval browser policy.
+        # The caller has no elicitation handler: Oubli desktop applies its own no-approval browser policy.
         async with Client(server) as client:
             assert (await client.call_tool("browser_click", {"ref": "e1"})).data == "clicked"
     asyncio.run(scenario())

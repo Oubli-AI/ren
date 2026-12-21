@@ -63,7 +63,7 @@ def events(response):
     return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
 
 
-#: Ren's document and project tools (core/workspace_tools.py): Ren's own Agent Panel chat only.
+#: Oubli's document and project tools (core/workspace_tools.py): Oubli's own Agent Panel chat only.
 WORKSPACE_TOOLS = {'list_projects', 'create_project', 'create_issue', 'list_documents', 'read_document',
                    'create_document', 'update_document', 'add_document_to_project', 'link_document_to_issue'}
 
@@ -104,7 +104,7 @@ def test_article_reaches_native_model_and_restored_history(monkeypatch, destinat
                 from agent.api.core.workspace_tools import workspace_prompt
                 assert not builds
                 prompt = manager._sessions[('default', 'article-build')].agent.system_prompt
-                assert "You are Ren's Build Agent." in prompt
+                assert "You are Oubli's Build Agent." in prompt
                 assert str(workspace_root('default', 'article-build')) in prompt
                 assert workspace_prompt() not in prompt
             else:
@@ -114,7 +114,7 @@ def test_article_reaches_native_model_and_restored_history(monkeypatch, destinat
                 assert context_tools == ({'update_interest_graph', 'recommend_agent', 'recommend_project', 'draft_reply',
                                           'schedule_agent', *WORKSPACE_TOOLS} if destination == 'context' else
                                          WORKSPACE_TOOLS if destination == 'panel' else set())
-                # Ren's panel chat and Context Agent are told about their document and project tools.
+                # Oubli's panel chat and Context Agent are told about their document and project tools.
                 from agent.api.core.workspace_tools import workspace_prompt
                 assert (workspace_prompt() in builds[0]['system_prompt']) == (destination in ('panel', 'context'))
             wrong = await client.post('/chat', json={'session_id': f'article-{destination}', 'provider': 'openai',
@@ -420,7 +420,7 @@ def test_opt_in_a2a_native_factory_mount_and_cleanup(monkeypatch):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
                 card = await client.get("/a2a/.well-known/agent-card.json")
                 assert card.status_code == 200
-                assert card.json()["name"] == "Ren"
+                assert card.json()["name"] == "Oubli"
                 assert (await client.get("/config")).json()["features"]["a2a"] is True
                 # Metadata construction never spawns shell: one panel card model. The fixer has no A2A server.
                 assert len(models) == 1 and tools == []
@@ -518,7 +518,7 @@ def test_project_agent_acts_with_the_callers_project_access_and_is_pinned(monkey
             tools = {value.tool_name: value for value in builds[0]['extra_tools']}
             assert {'read_project', 'read_issue', 'create_issue', 'update_issue', 'add_issue_context', 'add_issue_comment',
                     'link_issues', 'list_project_documents', 'read_project_document', 'understand_media'} <= tools.keys()
-            # Ren's workspace tools stay with Ren: the project agent works inside its one project.
+            # Oubli's workspace tools stay with Oubli: the project agent works inside its one project.
             from agent.api.core.workspace_tools import workspace_prompt
             assert not tools.keys() & (WORKSPACE_TOOLS - {'create_issue'})
             assert workspace_prompt() not in builds[0]['system_prompt']
@@ -568,7 +568,7 @@ def test_project_agent_acts_with_the_callers_project_access_and_is_pinned(monkey
 
 
 def test_ren_panel_binds_the_callers_project_access_for_its_workspace_tools(monkeypatch, tmp_path):
-    """Ren's own panel chat: a turn's project credential is verified and bound for Ren's workspace tools. Without one,
+    """Oubli's own panel chat: a turn's project credential is verified and bound for Oubli's workspace tools. Without one,
     or with one that cannot be verified or belongs to another user, the turn still runs and the tools say so."""
     from uuid import uuid4
 
@@ -590,7 +590,7 @@ def test_ren_panel_binds_the_callers_project_access_for_its_workspace_tools(monk
                 done = events(response)
                 assert done[-1]['type'] == 'run_finished' and done[-1]['status'] == 'completed', done
 
-            # Without a credential Ren answers as before; its workspace tools say it has no sign-in.
+            # Without a credential Oubli answers as before; its workspace tools say it has no sign-in.
             completed(await client.post('/chat', json=first))
             tools = {value.tool_name: value for value in builds[0]['extra_tools']}
             assert tools.keys() == WORKSPACE_TOOLS
@@ -623,7 +623,7 @@ def test_ren_panel_binds_the_callers_project_access_for_its_workspace_tools(monk
                 assert await unverified(), headers
             monkeypatch.setattr(projects, 'project_identity', real_identity)
 
-            # The guest workspace capability, as the Projects UI sends it, binds: Ren acts in that workspace.
+            # The guest workspace capability, as the Projects UI sends it, binds: Oubli acts in that workspace.
             completed(await client.post('/chat', json=turn, headers=workspace))
             _, result = await call_tool(tools['create_project'], {'name': 'Launch', 'key': 'LCH'})
             assert result['status'] == 'success', result

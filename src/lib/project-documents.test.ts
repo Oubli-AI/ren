@@ -214,7 +214,7 @@ test('library search matches every word of a title and keeps each match under it
   assert.equal(searchDocuments(docs, 'nothing like it').matches.size, 0)
 })
 
-test('Create project with Ren names the page and the workspace tools for each step', () => {
+test('Create project with Oubli names the page and the workspace tools for each step', () => {
   const prompt = createProjectFromDocumentPrompt({ id: 'n1', title: '  Garden plan ' })
   assert.match(prompt, /^Create a project from my page "Garden plan" \(document id n1\)\./)
   for (const tool of ['read_document', 'create_project', 'create_issue', 'add_document_to_project']) assert.ok(prompt.includes(tool), tool)

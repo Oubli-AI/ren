@@ -218,7 +218,7 @@ def test_issue_chat_streams_its_own_harness_agent_with_the_callers_access(monkey
             from strands_harness import HARNESS_CONTRACT
 
             assert model.prompts[0].startswith(HARNESS_CONTRACT)
-            assert f"Your issue ID is {issue['id']}." in model.prompts[0] and "issue's Ren tab" in model.prompts[0]
+            assert f"Your issue ID is {issue['id']}." in model.prompts[0] and "issue's Oubli tab" in model.prompts[0]
 
             # Pinned selection, exposed by the snapshot; the verified guest identity is bound to the conversation.
             snapshot = (await client.get(f"/sessions/issue-chat?user_id={user}")).json()
@@ -286,7 +286,7 @@ def test_tools_wait_for_a_verified_credential(harness_calls):
     )
     assert issue_chat_service("restart-user", session_id).identity is UNVERIFIED
     result = asyncio.run(agent.invoke_async("Read it"))
-    assert "Ren has no sign-in for this chat" in str(result)
+    assert "Oubli has no sign-in for this chat" in str(result)
     # The /chat bind swaps the identity in place: the same agent's tools now act as the caller.
     identity = ProjectIdentity("restart-user", "jwt", "https://offline.invalid", "anon")
     issue_agents.bind_issue_chat_identity("restart-user", session_id, identity)

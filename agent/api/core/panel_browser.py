@@ -4,11 +4,11 @@ A chat picks exactly one browser up front:
 
 * ``user``  – the user's own Ron window on this machine (3000/8931/9222).
 * ``cloud`` – a separate Ron instance; it defaults to the same local ports, so point ``RON_CLOUD_BROWSER_*_URL``
-  elsewhere to keep the two apart. On the server it is ren desktop's window on Ren's own desktop, beside this backend.
+  elsewhere to keep the two apart. On the server it is Oubli desktop's window on Oubli's own desktop, beside this backend.
 
 Both are served by the same ``electron-playwright-mcp`` stdio server; only the
 ``ELECTRON_PLAYWRIGHT_MCP_*_URL`` environment differs. On the server (``RON_BROWSER_VIA_HUB=1``) the user's window is
-on the user's computer (the cloud window stays here), so its server is the one ren desktop serves there on Ren's hub (``agent/desktop_link.py``),
+on the user's computer (the cloud window stays here), so its server is the one Oubli desktop serves there on Oubli's hub (``agent/desktop_link.py``),
 reached at the hub's ``/desktop/mcp`` with the same tool names. This module owns those
 definitions so the prompt and the catalog staging agree.
 It never starts a client and never reads ``.env`` itself (config.py loads it).
@@ -87,8 +87,8 @@ def browser_electron_url(browser: str) -> str:
 
 
 def _hub_browser(browser: BrowserName) -> tuple[str, dict[str, str]] | None:
-    """The hub's ``/desktop/mcp`` (ren desktop's own tools, ``browser_*``) when this backend reaches the user's window
-    through Ren's hub; None otherwise, and always for the cloud window."""
+    """The hub's ``/desktop/mcp`` (Oubli desktop's own tools, ``browser_*``) when this backend reaches the user's window
+    through Oubli's hub; None otherwise, and always for the cloud window."""
     hub = (os.environ.get("REN_HUB_URL") or "").strip().rstrip("/")
     if browser != "user" or os.environ.get("RON_BROWSER_VIA_HUB") != "1" or not hub:
         return None
@@ -146,8 +146,8 @@ def browser_client_factory(browser: str, *, tool_filters: ToolFilters | None = N
     name = server_name(browser)
     hub = _hub_browser(_validate(browser))
     if hub is not None:
-        # ren desktop's server names its tools ``browser_*``, so the prefix ``user`` keeps them ``user_browser_*``;
-        # ren desktop answers the browser's elicitations itself, and the fixer's server repairs (``extra_env``) apply
+        # Oubli desktop's server names its tools ``browser_*``, so the prefix ``user`` keeps them ``user_browser_*``;
+        # Oubli desktop answers the browser's elicitations itself, and the fixer's server repairs (``extra_env``) apply
         # only to a stdio server this backend starts.
         url, headers = hub
 

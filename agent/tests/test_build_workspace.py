@@ -45,7 +45,7 @@ def write(root: Path, files: dict[str, str | bytes]) -> None:
 
 
 def git(cwd: Path, *args: str) -> None:
-    subprocess.run(["git", "-c", "user.name=Ren Test", "-c", "user.email=ren@example.com", "-c", "commit.gpgsign=false",
+    subprocess.run(["git", "-c", "user.name=Oubli Test", "-c", "user.email=ren@example.com", "-c", "commit.gpgsign=false",
                     "-c", "core.hooksPath=/dev/null", *args], cwd=cwd, check=True, capture_output=True)
 
 
@@ -316,7 +316,7 @@ def test_git_history_and_working_tree_changes(client: TestClient, build_root: Pa
     newest, oldest = summary["commits"]
     assert (newest["message"], newest["body"]) == ("fix: greeting", "")
     assert (oldest["message"], oldest["body"]) == ("feat: first page", "Adds the landing page.")
-    assert (oldest["author"], oldest["email"]) == ("Ren Test", "ren@example.com")
+    assert (oldest["author"], oldest["email"]) == ("Oubli Test", "ren@example.com")
     assert len(oldest["hash"]) == 40 and oldest["hash"].startswith(oldest["short"])
     assert datetime.fromisoformat(oldest["date"]).tzinfo is not None
 

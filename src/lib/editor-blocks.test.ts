@@ -165,7 +165,7 @@ test('table of contents depth is relative to the shallowest heading and skips em
   assert.deepEqual(tocRows([]), [])
 })
 
-test('callout variants, deep links and the issue line Ren reads', () => {
+test('callout variants, deep links and the issue line Oubli reads', () => {
   assert.equal(calloutVariant('warning'), 'warning')
   assert.equal(calloutVariant('<script>'), 'info')
   assert.equal(pageHref('p1', 'd1'), 'ron://project/p1/docs/d1')

@@ -13,7 +13,7 @@ const catalog: TeachingReferenceCatalog = {
   ],
   mcp_servers: [{ id: 'user_browser', label: 'user_browser', description: 'The user’s browser.', group: 'MCP servers' }],
   skills: [{ id: 'weekly-brief', label: 'weekly-brief', description: 'Write a weekly brief.', group: 'Learned skills' }],
-  agents: [{ id: 'ron', label: 'Ren', description: 'Ren over A2A.', group: 'Agents', a2a_url: 'http://127.0.0.1:8765/a2a' }],
+  agents: [{ id: 'ron', label: 'Oubli', description: 'Oubli over A2A.', group: 'Agents', a2a_url: 'http://127.0.0.1:8765/a2a' }],
 }
 
 const items = referenceItems({

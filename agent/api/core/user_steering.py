@@ -26,7 +26,7 @@ from strands.interventions import Guide, InterventionHandler, Proceed
 
 ROOT = ""
 SUBAGENT = "subagent"
-FIXER_NAME = "Ren Tool Fixer"
+FIXER_NAME = "Oubli Tool Fixer"
 """The per-user tool fixer (``tool_repair.build_fixer``), by its agent name: messages to it are addressed to this."""
 
 

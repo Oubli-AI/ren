@@ -7,7 +7,7 @@ description: Builds slide decks and presentations for research talks. Used for m
   Beamer.
 allowed-tools: compile_slidev_deck search_saved_context
 license: MIT license
-compatibility: Ren Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)
+compatibility: Oubli Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)
 metadata:
   version: '1.12'
   last-reviewed: '2026-10-01'
@@ -33,7 +33,7 @@ metadata:
 
 # Scientific Slides
 
-> **Ren Deep Research Execution Note**: Compose concise, high-impact Slidev Markdown (`routerMode: hash` in YAML frontmatter) and call `compile_slidev_deck(slides_markdown=..., title=...)` directly to produce `slides.md`, `slides/index.html`, and `slides.pdf`.
+> **Oubli Deep Research Execution Note**: Compose concise, high-impact Slidev Markdown (`routerMode: hash` in YAML frontmatter) and call `compile_slidev_deck(slides_markdown=..., title=...)` directly to produce `slides.md`, `slides/index.html`, and `slides.pdf`.
 
 ## Overview
 

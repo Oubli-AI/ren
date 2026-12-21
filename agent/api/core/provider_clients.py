@@ -208,7 +208,7 @@ async def get_supabase_service_client(
     resolved_url = (url if url is not None else os.getenv("SUPABASE_URL", "")).strip()
     resolved_key = (key if key is not None else os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")).strip()
     if not resolved_url or not resolved_key:
-        raise RuntimeError("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required on the Ren API host.")
+        raise RuntimeError("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required on the Oubli API host.")
 
     if httpx_client is not None:
         return await acreate_client(resolved_url, resolved_key, AsyncClientOptions(httpx_client=httpx_client))

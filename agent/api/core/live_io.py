@@ -24,7 +24,7 @@ from agent.api.core import config
 
 
 def local_origin(websocket: WebSocket) -> bool:
-    """Only the local renderer, or a page origin the deployment allows (``CORS_ORIGINS``: ren mobile's bundled pages,
+    """Only the local renderer, or a page origin the deployment allows (``CORS_ORIGINS``: Oubli mobile's bundled pages,
     behind the server's token), may open a Live socket: these agents run host tools."""
     origin = websocket.headers.get("origin")
     return (origin in (None, "", "null", "file://", *config.CORS_ORIGINS)
@@ -155,7 +155,7 @@ class LessonStopped(Exception):
 
 
 class TeachingObserveInput:
-    """Teach Ren studio frames as documented ``BidiAgent`` inputs, for Gemini Live 1 Duplex.
+    """Teach Oubli studio frames as documented ``BidiAgent`` inputs, for Gemini Live 1 Duplex.
 
     The studio sends ``frame``, ``audio``, ``finish_demo`` and ``stop``. Duplex takes continuous 1 FPS screen frames
     and no typed turns once connected (https://aistudio.google.com/docs/live-api/duplex), so every frame goes on as an

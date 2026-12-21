@@ -8,7 +8,7 @@ assert.ok(specialist)
 const project = projectChoices([{ id: 'p1', name: 'Calendar QA', key: 'CALQA' }])[0]
 assert.ok(project)
 
-test('agent targets: Ren sends no id; specialists and projects send theirs', () => {
+test('agent targets: Oubli sends no id; specialists and projects send theirs', () => {
   assert.deepEqual(agentTarget(RON_AGENT), { kind: 'ron', id: '' })
   assert.deepEqual(agentTarget(specialist), { kind: 'specialist', id: 'a1' })
   assert.deepEqual(agentTarget(project), { kind: 'project', id: 'p1' })

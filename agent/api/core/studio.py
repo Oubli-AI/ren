@@ -1,7 +1,7 @@
 """Vibe's studio: pictures, clips, songs, sounds, speech and voices made with Gemini and ElevenLabs, kept in the user's library.
 
 Gemini, on the Gemini API key (`GEMINI_API_KEY`) with google-genai as its docs show it:
-- Lyria RealTime is ren's own `LiveMusicSession` (`live_music.py`), which the phone's Vibe page drives over `/vibe/music`
+- Lyria RealTime is Oubli's own `LiveMusicSession` (`live_music.py`), which the phone's Vibe page drives over `/vibe/music`
   (`endpoints/vibe.py`); a take is kept from its recorder.
 - Lyria songs are the Interactions API call below; the lyrics come back with the song.
 - Voice design is `voices.create` with a description (https://ai.google.dev/gemini-api/docs/voice-design), and speech
@@ -60,7 +60,7 @@ LIBRARY = config.SESSION_STORAGE_DIR / "vibe"
 TTS_MODEL = "gemini-3.8-flash-tts"
 ELEVENLABS_TTS_MODEL = "eleven_v3"
 ELEVENLABS_VOICE_MODEL = "eleven_ttv_v3"
-#: What ElevenLabs returns, as ren's batch music keeps it.
+#: What ElevenLabs returns, as Oubli's batch music keeps it.
 ELEVENLABS_FORMAT = "mp3_44100_128"
 USER = re.compile(r"[A-Za-z0-9_-]{1,64}")
 #: Google's models for what Vibe makes, first the one Vibe starts on.

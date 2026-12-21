@@ -824,7 +824,7 @@ def _repair_tools(run: RepairRun) -> list[AgentTool]:
         Args:
             status: ``verified`` (all demonstrations passed in a sandbox and pytest is green),
                 ``failed``, ``not_reproducible`` (the recorded exception did not reproduce),
-                ``needs_maintainer`` (only for a system-prompt defect or a Ren wrapper defect no
+                ``needs_maintainer`` (only for a system-prompt defect or a Oubli wrapper defect no
                 adapter can sit in front of) or ``unverified`` (no isolated sandbox was available).
             fix_type: SYSTEM_PROMPT_FIX | TOOL_DESCRIPTION_FIX | OTHERS | WRAPPER_FIX.
             summary: One paragraph the user will read.
@@ -1004,7 +1004,7 @@ def build_fixer(run: RepairRun, *, model_id: str, effort: str | None = None,
     from agent.api.core.use_skill import with_use_skill
 
     skills = agent_skills(run.user_id, "tool-fixer")
-    # Like every Ren agent: the harness's own subagent and the use_skill agent tool (core/use_skill.py), whose
+    # Like every Oubli agent: the harness's own subagent and the use_skill agent tool (core/use_skill.py), whose
     # children are rebuilt from these same create_harness arguments, so they run in the same sandbox.
     harness: dict[str, Any] = {
         "model": model, "tools": tools,
@@ -1028,17 +1028,17 @@ def build_fixer(run: RepairRun, *, model_id: str, effort: str | None = None,
         memory=brain_memory(run.user_id, "tool-fixer"), session=False,
         callback_handler=None, load_tools_from_directory=False,
         name=FIXER_NAME,
-        description="Reproduces a failed Ren tool, repairs it in its workspace and submits a revision for the user's approval.",
+        description="Reproduces a failed Oubli tool, repairs it in its workspace and submits a revision for the user's approval.",
     )
 
 
-FIXER_PROMPT = """You are Ren's tool fixer. Your input is a native Agent SOP ("Repairing a Broken Tool") with
+FIXER_PROMPT = """You are Oubli's tool fixer. Your input is a native Agent SOP ("Repairing a Broken Tool") with
 its parameters in <user-input>; run it in order and call submit_repair exactly once. The user decides
-in Ren's panel whether a verified revision is applied; the user applies it.
+in Oubli's panel whether a verified revision is applied; the user applies it.
 
 Your shell, read, write and edit tools run inside an isolated workspace (a Docker container when available, or
 the local workspace otherwise). Read-only mounts in Docker: /sources/tools (vendored tool library),
-/sources/core (Ren's core code), /sources/vended_tools (Strands vended tools), /sources/mcp (browser MCP
+/sources/core (Oubli's core code), /sources/vended_tools (Strands vended tools), /sources/mcp (browser MCP
 server package). /workspace is the only writable area. Install what you need with pip inside the sandbox.
 A demonstration against a live server is a dry run. Count a demonstration as passed when you ran it; a belief
 that code works isn't one."""
@@ -1052,7 +1052,7 @@ def sop_parameters(run: RepairRun, request: dict[str, Any], failing_use: dict[st
     source_path = run.manifest.get("source_path")
     paths = fixer_paths(run)
     ws, lib = paths["workspace"], paths["tools"]
-    core, mcp, installed = paths.get("core", "(Ren core)"), paths.get("mcp", "(MCP package)"), paths.get("vended_tools", "(vended_tools)")
+    core, mcp, installed = paths.get("core", "(Oubli core)"), paths.get("mcp", "(MCP package)"), paths.get("vended_tools", "(vended_tools)")
     if kind == "library":
         location = f"Source: {lib}/{source_path} (sha256 {run.manifest['base_sha256']}). A copy is at {ws}/files/{source_path}; edit the copy only."
     elif kind == "mcp":
@@ -1060,7 +1060,7 @@ def sop_parameters(run: RepairRun, request: dict[str, Any], failing_use: dict[st
                     f"(a) repair_kind=server — the server package is copied at {ws}/server/{MCP_SERVER_PACKAGE}/ "
                     f"(original at {mcp}); edit the copy. (b) repair_kind=adapter — write {ws}/adapter/<tool>.py with "
                     "transform_input(input) and/or transform_result(result, input) to fix the call boundary. "
-                    f"Audit Ren's wrapper in {core} (panel_browser.py, panel_tools.py). You have no browser: "
+                    f"Audit Oubli's wrapper in {core} (panel_browser.py, panel_tools.py). You have no browser: "
                     "unit-test the adapter/server logic directly with pytest; live-browser demonstrations are dry runs.")
     elif kind == "core":
         location = (f"Target kind: core host tool (installed file {source_path} under {installed}). Installed code is not "

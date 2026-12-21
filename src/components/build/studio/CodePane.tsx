@@ -1,7 +1,7 @@
 /**
  * The workspace's files (AI Elements FileTree) and an editor (CodeMirror). Saves are version-checked: a save sends
- * the sha256 the file was opened at, so an edit never silently overwrites a change Ren made meanwhile (the API
- * answers 409 and the pane offers Reload or Overwrite). An open file that Ren edits reloads itself while it has no
+ * the sha256 the file was opened at, so an edit never silently overwrites a change Oubli made meanwhile (the API
+ * answers 409 and the pane offers Reload or Overwrite). An open file that Oubli edits reloads itself while it has no
  * unsaved changes.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -72,7 +72,7 @@ export function CodePane({ request, userId, sessionId, workspace, onChanged, ope
   /** Open a file's current version. `focus` puts the keyboard in the editor (a file just created here). */
   const load = useCallback(async (path: string, focus = false) => {
     const attempt = ++loads.current
-    // A reload while the editor has focus (Ren's edit, "Load Ren’s version") keeps the keyboard there.
+    // A reload while the editor has focus (Oubli's edit, "Load Oubli’s version") keeps the keyboard there.
     const refocus = focus || Boolean(editorRef.current?.contains(document.activeElement))
     setLoading(true)
     setError('')
@@ -158,7 +158,7 @@ export function CodePane({ request, userId, sessionId, workspace, onChanged, ope
   }, [onChanged, request, saving, sessionId, userId])
 
   /**
-   * Overwrite Ren's version with the editor's: against the sha the 409 reported (empty when Ren deleted the file,
+   * Overwrite Oubli's version with the editor's: against the sha the 409 reported (empty when Oubli deleted the file,
    * which makes the save a create), or the file's current sha when the change was noticed by a refresh.
    */
   const keepMine = async () => {

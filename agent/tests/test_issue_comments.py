@@ -50,7 +50,7 @@ def test_people_comment_on_an_issue_then_edit_and_delete_their_comments(tmp_path
             assert [row['id'] for row in (await http.get(base, params={'offset': 1, 'limit': 1})).json()] == [second['id']]
 
             # A person cannot post an agent's comment or choose the author, and blank or oversized bodies are 422s.
-            assert (await http.post(base, json={'body': 'Forged', 'author_kind': 'agent', 'agent_name': 'Ren'})).status_code == 422
+            assert (await http.post(base, json={'body': 'Forged', 'author_kind': 'agent', 'agent_name': 'Oubli'})).status_code == 422
             assert (await http.post(base, json={'body': 'Forged', 'author_id': str(uuid4())})).status_code == 422
             for body in ('', '   \n\t', 'x' * (COMMENT_MAX + 1)):
                 assert (await http.post(base, json={'body': body})).status_code == 422
@@ -109,7 +109,7 @@ def test_agents_comment_under_their_name_and_their_comments_are_deleted_never_ed
                 await call()
             assert error.value.status_code == status
         # The store keeps the agent rule itself: an agent's comment carries its name, a person's none.
-        for body in ({'author_kind': 'agent'}, {'author_kind': 'user', 'agent_name': 'Ren'}, {'author_kind': 'bot', 'agent_name': 'Ren'}):
+        for body in ({'author_kind': 'agent'}, {'author_kind': 'user', 'agent_name': 'Oubli'}, {'author_kind': 'bot', 'agent_name': 'Oubli'}):
             with pytest.raises(HTTPException) as error:
                 await projects.request('POST', 'issue_comments', body={'issue_id': issue['id'], 'body': 'Rule', **body})
             assert error.value.status_code == 422

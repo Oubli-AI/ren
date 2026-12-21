@@ -3,7 +3,7 @@ name: research-blueprint-design
 description: "Translate decomposed sub-questions into a concrete multi-branch investigation blueprint and source quality rubric via use_skill subagents."
 allowed-tools: use_skill
 license: Proprietary
-compatibility: "Ren Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
+compatibility: "Oubli Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
 metadata:
   role: orchestrator
   stage: planning

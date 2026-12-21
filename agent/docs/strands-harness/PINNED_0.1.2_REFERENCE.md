@@ -1,14 +1,14 @@
 # Strands Harness (`strands-harness==0.1.2`) & Pinned Strands SDK (`563f57d7`) Source-Verified Reference
 
-> **Ground truth for Ren (`RonBrowserRebuild`)** — Verified line-by-line against installed `./venv/lib/python3.14/site-packages/strands_harness/` (`strands-harness==0.1.2`) and editable `./agent/api/core/harness-sdk/strands-py/src/strands/` (commit `563f57d7a387931760a2c3106014cd7c0db4c9bc` = Python SDK `v1.57.2` + `deploy/strands-bidi.patch`).
+> **Ground truth for Oubli (`RonBrowserRebuild`)** — Verified line-by-line against installed `./venv/lib/python3.14/site-packages/strands_harness/` (`strands-harness==0.1.2`) and editable `./agent/api/core/harness-sdk/strands-py/src/strands/` (commit `563f57d7a387931760a2c3106014cd7c0db4c9bc` = Python SDK `v1.57.2` + `deploy/strands-bidi.patch`).
 
 ---
 
 ## 1. Package Versions & Critical Differences vs Upstream Docs (`upstream/*.md`)
 
-Upstream `strandsagents.com/docs/user-guide/harness/` (saved in `./upstream/`) reflects `strands-harness` `v0.3.4` + newer `strands-agents`. **Ren pins `strands-harness==0.1.2` and `strands` SHA `563f57d7`.** Never import post-`0.1.2` module paths shown in `upstream/*.md`:
+Upstream `strandsagents.com/docs/user-guide/harness/` (saved in `./upstream/`) reflects `strands-harness` `v0.3.4` + newer `strands-agents`. **Oubli pins `strands-harness==0.1.2` and `strands` SHA `563f57d7`.** Never import post-`0.1.2` module paths shown in `upstream/*.md`:
 
-| Area | Installed in Ren (`strands-harness==0.1.2` + `strands@563f57d7`) | Upstream Docs (`v0.3.4` / `v1.58+`) |
+| Area | Installed in Oubli (`strands-harness==0.1.2` + `strands@563f57d7`) | Upstream Docs (`v0.3.4` / `v1.58+`) |
 |---|---|---|
 | `make_subagent` & axis policies (`Preset`, `Choice`, `Fixed`, `Inherit`, `Open`, `Option`, `AgentSpec`) | **`from strands_harness.tools import make_subagent, Preset, Choice, Fixed, Inherit, Open, Option, AgentSpec`** (`strands_harness/tools/subagent.py`) | Moved in later SDK to `strands.vended_tools.subagent` & `strands.multiagent.spec` (**DOES NOT EXIST** in `563f57d7`!) |
 | `builtin_plugins` default | **`("todos", "environment")`** (`strands_harness/defaults.py:7` — BOTH enabled by default!) | Changed to `["environment"]` (`todos` became opt-in later) |
@@ -114,7 +114,7 @@ def create_harness(
 1. **`model` & `effort` & `caching`** (`models.py`):
    - Default `model=None` resolves `STRANDS_MODEL` env var or `"bedrock/global.anthropic.claude-opus-4-6-v1"`.
    - Accepts `"provider/model_id"` (`anthropic`, `bedrock`, `bedrock-converse`, `bedrock-mantle`, `google`, `gemini`, `mistral`, `ollama`, `openai`, `openai-responses`, `sagemaker`, `vertexai`, `writer`), bare Bedrock IDs, or a pre-built `strands.models.Model` (including `ModelRouter`).
-   - **Pre-built `Model` instance gotcha**: if `model` is a `Model` instance, `effort` other than `"auto"` logs a warning and is ignored; `caching` explicitly passed as `"auto"`/`True` logs a warning (`models.py:436`). **Always pass `caching=False` when passing Ren's `build_model(...)` or `ModelRouter(...)`.**
+   - **Pre-built `Model` instance gotcha**: if `model` is a `Model` instance, `effort` other than `"auto"` logs a warning and is ignored; `caching` explicitly passed as `"auto"`/`True` logs a warning (`models.py:436`). **Always pass `caching=False` when passing Oubli's `build_model(...)` or `ModelRouter(...)`.**
 2. **`instructions` vs `system_prompt`** (`prompt.py`, `agent.py:446-455`):
    - If `system_prompt` is NOT in `agent_kwargs`, `create_harness` sets `system_prompt = build_system_prompt(instructions)`, which joins `HARNESS_CONTRACT` + `instructions` with `\n\n`.
    - If `system_prompt` IS passed in `agent_kwargs`, it overrides `build_system_prompt(instructions)` completely (`instructions` is ignored with a warning).
@@ -128,7 +128,7 @@ def create_harness(
    - **Sandbox tool stripping (`_drop_sandbox_tools`, `agent.py:52-69, 551`)**: `Agent(sandbox=...)` auto-registers `LocalSandbox`'s own `bash` tool; `create_harness` removes `agent.sandbox.get_tools()` from `agent.tool_registry.registry` right before returning `agent` so only harness's configured tools remain.
 4. **`builtin_plugins`** (`options.py:123-135`, `agent.py:468-473`):
    - Default `None` in `0.1.2`: enables **`["todos", "environment"]`**.
-   - **Multi-tenant rule**: NEVER leave `builtin_plugins=None` on Ren's API server because `EnvironmentContext` runs `uname -s && pwd` on the host and injects the repo's `AGENTS.md` into the model prompt! Pass `builtin_plugins=["todos"]` (or `[]`).
+   - **Multi-tenant rule**: NEVER leave `builtin_plugins=None` on Oubli's API server because `EnvironmentContext` runs `uname -s && pwd` on the host and injects the repo's `AGENTS.md` into the model prompt! Pass `builtin_plugins=["todos"]` (or `[]`).
 5. **`skills`** (`options.py:163-184`, `agent.py:474-480`):
    - `skills=True` (default): checks if `Path.cwd() / ".agent" / "skills"` is a directory; if it exists and contains skills, attaches `AgentSkills(skills=[...])`.
    - `skills=False` or `None` or `[]`: disables `AgentSkills`.
@@ -137,7 +137,7 @@ def create_harness(
 6. **`session`** (`options.py:138-160`, `agent.py:482-490`):
    - `session=True` (default): sets `session_dir = ./.agent/sessions` (used for `ContextOffloader` storage), no `SnapshotSessionManager` unless `"id"` is given.
    - `session="my-id"` or `{"id": "my-id", "dir": "..."}`: creates `SnapshotSessionManager(session_id=..., storage=FileStorage(session_dir), save_latest_on="trigger")` unless `session_manager` was passed directly in `agent_kwargs`.
-   - `session=False`: disables local `.agent/sessions` directory. Pass `session=False` + `session_manager=...` in `agent_kwargs` when using Ren's user/issue `SnapshotSessionManager`.
+   - `session=False`: disables local `.agent/sessions` directory. Pass `session=False` + `session_manager=...` in `agent_kwargs` when using Oubli's user/issue `SnapshotSessionManager`.
 7. **`context_manager`** (`options.py:187-206`, `agent.py:492-511`):
    - `"auto"` (default) or `True`: attaches `ContextManager(mode="auto")` + `ContextOffloader(storage=FileStorage(offload_dir))` (unless consumer already passed `conversation_manager` or a `ContextOffloader` in `plugins`).
    - `"agentic"`: attaches `ContextManager(mode="agentic")` + `ContextOffloader`.
@@ -352,12 +352,12 @@ skill_tool = skill_harness_agent.as_tool(
 - Streams `ToolStreamEvent(tool_use, event)` (when `delegate=False`), propagates child `interrupts` cleanly (`__agent_tool_snapshot` stored in `interrupt_state.context` when `preserve_context=False`), forwards `cancel_signal`, and returns `str(result)`.
 - Note on `delegate=True`: invokes `_AgentDelegation` (`_agent_delegation.py`), which forces single-tool-call-per-turn, ends the parent's turn immediately (`event.end_turn`), is incompatible with `model.stateful=True` or `structured_output_model`, and **cannot** run in `background_tasks` (`_executor.py:381`). Use `delegate=False` (default) for Deep Research subagents so parallel fan-out and background execution work!
 
-#### Mechanism C: Existing Ren Repo Conventions (Read-Only Cross-Reference)
+#### Mechanism C: Existing Oubli Repo Conventions (Read-Only Cross-Reference)
 - `agent/api/core/live_tools.py:92-104`: Attaches native `AgentSkills(skills=[LYRIA_SKILL_DIR])` directly to `Agent` / `BidiAgent` for progressive disclosure of `lyria-realtime-prompting/SKILL.md`.
 - `agent/api/core/panel_tools.py:1043-1090` (`create_skill_tool`): Wraps an `AgentSkills` plugin + `tool_assignments` dict into `@tool(name="run_skill", context=True)` spawning an isolated child `Agent(..., plugins=[AgentSkills(skills=[skill])])`.
 - `agent/api/core/teaching.py:1032-1126` (`create_learned_skill_tools`): Exposes `@tool async def use_skill(skill_name: str, request: str)` for user-taught Agent SOP skills and `PANEL_SKILLS_DIR` skills.
 - `agent/api/core/harness_agents.py`: Persists user-created `define_harness_agent_config` configs in Supabase `harness_agents` and mounts each via native `A2AServer(agent_factory=...)` at `/a2a/agents/<id>`.
-- `agent/api/core/issue_agents.py:315-391`: Canonical `create_harness(...)` setup in Ren (`caching=False`, `session=False`, `builtin_tools=[]`, `builtin_plugins=["todos"]`, explicit `skills=...`, explicit `memory=MemoryManager(...)`, `ContextOffloader` on user storage).
+- `agent/api/core/issue_agents.py:315-391`: Canonical `create_harness(...)` setup in Oubli (`caching=False`, `session=False`, `builtin_tools=[]`, `builtin_plugins=["todos"]`, explicit `skills=...`, explicit `memory=MemoryManager(...)`, `ContextOffloader` on user storage).
 
 ### 4.4 Canonical Pattern: Configuring `create_harness` Nodes in `Graph` & Nested `Swarm`/`Graph` Formations Under 100% Skill Guidance
 
@@ -437,15 +437,15 @@ BackgroundTaskStatus = Literal[
 4. **Automatic Continuation & `wait_for_completion` Semantics (`_background_tasks.py:312-345`)**:
    - **Mid-turn (`BeforeModelCallEvent`)**: While the agent is doing other work in the same turn, any background tasks that settle are automatically injected before the next model call as synthetic `strands_manage_background_task(mode="get", task_id=...)` toolUse/toolResult pairs via `agent._continuation.add_input(...)`. The agent can ALSO call `strands_manage_background_task(mode="list"|"get"|"cancel")` explicitly at any step.
    - **End-of-turn (`AfterInvocationEvent`)**:
-     - When `wait_for_completion=True` (SDK default, and **required by Ren's `PanelRuntimeManager`** — `panel_runtime.py:43`): `_after_invocation` awaits `_await_next_settlement` until all tracked background tasks settle (or hit `input_required`), queues their results into `agent._continuation`, and re-enters the model loop so the turn finishes with the synthesized answer.
+     - When `wait_for_completion=True` (SDK default, and **required by Oubli's `PanelRuntimeManager`** — `panel_runtime.py:43`): `_after_invocation` awaits `_await_next_settlement` until all tracked background tasks settle (or hit `input_required`), queues their results into `agent._continuation`, and re-enters the model loop so the turn finishes with the synthesized answer.
      - When `wait_for_completion=False`: `invoke_async` / `stream_async` returns while tasks continue in `InProcessTaskManager`. **Important SDK constraints**:
        1. `Agent.load_snapshot` raises `RuntimeError("Cannot load a snapshot while background tasks are still tracked")` (`agent.py:1098-1099`) if another turn tries to reload a snapshot on that `Agent` while an in-process task is still in-flight!
        2. If the process restarts, restored non-terminal tasks in `agent.state["strands.background_tasks"]` are marked `"failed"` (`Task did not finish before snapshot restore`).
        3. **`BidiAgent` (Gemini Live voice agent) does NOT support `Agent` `Plugin`s or `_BackgroundTasks`** (`BidiAgent` has no `_middleware_registry`, `_background_tasks`, or `BeforeModelCallEvent` continuation).
 
-### 5.2 How ANY of Ren's Agents Invokes Deep Research Asynchronously & Checks Status
+### 5.2 How ANY of Oubli's Agents Invokes Deep Research Asynchronously & Checks Status
 
-Ren has five agent surfaces:
+Oubli has five agent surfaces:
 1. **Agent Panel Chat (`Agent` in `PanelRuntimeManager`)** — `background_tasks.wait_for_completion=True` per turn; session restored across turns via `SnapshotSessionManager`.
 2. **Gemini Live Voice (`BidiAgent` in `endpoints/bidi.py` + `live_tools.py`)** — native `BidiAgent` (supports `@tool` / `AgentTool`, does NOT support `_BackgroundTasks` plugin).
 3. **Issue Agents (`create_harness` in `issue_agents.py`)** — runs both via `IssueAgentRuntime` (A2A) and `PanelRuntimeManager` (`create_issue_chat_agent`), with `background_tasks={"agentic": ["*"], "wait_for_completion": True}`.

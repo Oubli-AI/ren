@@ -240,8 +240,8 @@ def test_thread_markdown_keeps_the_conversation_and_names_tools() -> None:
         {"role": "user", "content": [{"toolResult": {"toolUseId": "1", "content": [{"text": "raw"}]}}]},
         {"role": "assistant", "content": [{"text": "The Niche Zero is quiet."}]},
     ])
-    assert markdown == ("**User:** Find espresso grinders\n\n**Ren:** _Used tool `brave_web_search`._\n\n"
-                        "**Ren:** The Niche Zero is quiet.")
+    assert markdown == ("**User:** Find espresso grinders\n\n**Oubli:** _Used tool `brave_web_search`._\n\n"
+                        "**Oubli:** The Niche Zero is quiet.")
 
 
 @pytest.fixture

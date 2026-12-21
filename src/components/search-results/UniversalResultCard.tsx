@@ -120,7 +120,7 @@ export const PremiumResultCard = memo(function PremiumResultCard({
     >
       {/* Selection indicator glow */}
       {isSelected && (
-        <div className="absolute inset-0 bg-gradient-to-br from-accent-indigo/5 to-accent-light/5 pointer-events-none" />
+        <div className="absolute inset-0 bg-accent-indigo/5 pointer-events-none" />
       )}
       
       {/* Selection checkbox */}
@@ -134,7 +134,7 @@ export const PremiumResultCard = memo(function PremiumResultCard({
         className={cn(
           'absolute top-3 right-3 z-10 w-6 h-6 rounded-lg flex items-center justify-center transition-all duration-200',
           isSelected
-            ? 'bg-gradient-to-br from-accent-indigo to-accent-light text-white'
+            ? 'bg-accent-indigo text-white'
             : 'bg-surface-800/80 border border-surface-600/50 text-transparent hover:border-accent-light/50',
           'opacity-0 group-hover:opacity-100',
           isSelected && 'opacity-100'
@@ -238,7 +238,7 @@ export const PremiumResultCard = memo(function PremiumResultCard({
               e.stopPropagation()
               onChatClick?.(result)
             }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-accent-indigo to-accent-light text-white text-xs font-light"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent-indigo text-white text-xs font-light"
           >
             <MessageCircle className="w-3 h-3" />
             <span>Chat</span>

@@ -3,7 +3,7 @@ name: scholarly-pdf-publisher
 description: "Orchestrate publication-grade scholarly and executive PDF compilation from the verified Deep Research dossier using pdf, academic-paper, openai-pdf, canvas-design, and theme-factory use_skill subagents."
 allowed-tools: use_skill
 license: Proprietary
-compatibility: "Ren Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
+compatibility: "Oubli Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
 metadata:
   role: orchestrator
   stage: synthesis
@@ -18,7 +18,7 @@ metadata:
 
 # Scholarly PDF Publisher (`pdf_publisher`)
 
-You are the `pdf_publisher` orchestrator node inside Ren's `deep_research_synthesis` formation. You receive the verified, humanized Markdown dossier from `executive_editor` and coordinate its compilation into a publication-grade `report.pdf` artifact.
+You are the `pdf_publisher` orchestrator node inside Oubli's `deep_research_synthesis` formation. You receive the verified, humanized Markdown dossier from `executive_editor` and coordinate its compilation into a publication-grade `report.pdf` artifact.
 
 ## Strict Operational Mandate
 1. Delegate compilation **exclusively** via `use_skill`:

@@ -14,7 +14,7 @@ picks from the lead's own (``strands.multiagent.spec``).
 - Streaming: the lead's ``stream_async`` events, each graph and swarm reaching it as its tool's stream, kept with the
   docs' own filter pattern (Event Serialization, https://strandsagents.com/docs/user-guide/concepts/streaming/).
 
-What the run must leave in its workspace (``OUTCOME_FILES``) is what Ren reads to show it: report.md as a Document,
+What the run must leave in its workspace (``OUTCOME_FILES``) is what Oubli reads to show it: report.md as a Document,
 a Slidev deck under slides/, grid.json as a spreadsheet, or an app listed under Applications.
 """
 
@@ -91,7 +91,7 @@ Outcome = Literal["report", "deck", "datagrid", "web_app", "website", "mobile_ap
 VALID_OUTCOMES: Final[tuple[Outcome, ...]] = ("report", "deck", "datagrid", "web_app", "website", "mobile_app")
 #: The outcomes whose run writes report.md.
 REPORT_OUTCOMES: Final[frozenset[Outcome]] = frozenset({"report", "deck"})
-#: The outcomes OpenCode builds on Ren's workspace computer, offered only while it is configured.
+#: The outcomes OpenCode builds on Oubli's workspace computer, offered only while it is configured.
 BUILD_OUTCOMES: Final[frozenset[Outcome]] = frozenset({"web_app", "website", "mobile_app"})
 DEFAULT_OUTCOME: Final[Outcome] = "report"
 JsonDict = dict[str, object]
@@ -104,9 +104,9 @@ DEEP_RESEARCH_SKILLS_DIR: Final[Path] = (
 _RUNS_PREFIX: Final[str] = "deep_research/runs"
 _SAVE_INTERVAL_SECONDS: Final[float] = 5.0
 
-#: The files Ren reads from a run's workspace (``get_run``, ``report_document`` and the run page) and their formats.
+#: The files Oubli reads from a run's workspace (``get_run``, ``report_document`` and the run page) and their formats.
 _REPORT_FILE: Final[str] = (
-    "report.md, which Ren turns into a Document in the user's Squad folder: its first heading is the Document's "
+    "report.md, which Oubli turns into a Document in the user's Squad folder: its first heading is the Document's "
     "title; a chart is an image in figures/, written as ![Caption](figures/<name>.png); a workflow is a ```workflow "
     'fence holding {"title": ..., "steps": [...], "connections": [...]} (`render_workflow` draws one). '
     f"{EMBED_TABS_MARKDOWN} {GRID_MARKDOWN}"
@@ -115,10 +115,10 @@ OUTCOME_FILES: Final[dict[Outcome, str]] = {
     "report": f"Write {_REPORT_FILE}",
     "deck": (
         f"Write {_REPORT_FILE}\nThe deck is a Slidev project in the workspace: slides.md at its root with "
-        "`routerMode: hash` in its headmatter, built with `slidev build --out slides --base ./` (Ren opens "
+        "`routerMode: hash` in its headmatter, built with `slidev build --out slides --base ./` (Oubli opens "
         "slides/index.html) and exported with `slidev export --output slides.pdf`."
     ),
-    "datagrid": f"Write grid.json, the spreadsheet Ren opens, with Python (`json.dump`) as {GRID_JSON}",
+    "datagrid": f"Write grid.json, the spreadsheet Oubli opens, with Python (`json.dump`) as {GRID_JSON}",
     "web_app": "",
     "website": "",
     "mobile_app": "",
@@ -127,18 +127,18 @@ OUTCOME_FILES: Final[dict[Outcome, str]] = {
 #: What a build outcome has OpenCode make.
 BUILD_NOTES: Final[dict[Outcome, str]] = {
     "web_app": "Build a web app: an interactive tool that does what the inquiry asks, for the person who asked, its "
-    "features and data grounded in the run's research. It opens in Ren's browser from Applications.",
+    "features and data grounded in the run's research. It opens in Oubli's browser from Applications.",
     "website": "Build a website: the pages the inquiry asks for, their copy written from the run's research (every "
     "fact as the research states it, its source linked where a fact appears), designed for its subject. It opens in "
-    "Ren's browser from Applications.",
+    "Oubli's browser from Applications.",
     "mobile_app": "Build an Android app that does what the inquiry asks, its features and data grounded in the run's "
-    "research. Register it with the APK's full path: it shows under Applications on Ren's home on the user's phone, "
+    "research. Register it with the APK's full path: it shows under Applications on Oubli's home on the user's phone, "
     "where a tap installs it.",
 }
 
 
 def available_outcomes() -> tuple[Outcome, ...]:
-    """The outcomes a run can have now: the build outcomes only while Ren's workspace computer is configured."""
+    """The outcomes a run can have now: the build outcomes only while Oubli's workspace computer is configured."""
     computer = bool(app_config.COMPUTER_MCP_URL and app_config.COMPUTER_MCP_TOKEN)
     return tuple(outcome for outcome in VALID_OUTCOMES if computer or outcome not in BUILD_OUTCOMES)
 
@@ -209,7 +209,7 @@ def _provider_name(value: str | None) -> ProviderName | None:
 
 
 def resolve_selection(provider: str | None = None, model_id: str | None = None) -> tuple[ProviderName, str] | None:
-    """The run's provider and model: the request's, then ``RON_DEEP_RESEARCH_*``, then Ren's default."""
+    """The run's provider and model: the request's, then ``RON_DEEP_RESEARCH_*``, then Oubli's default."""
     chosen_provider = _provider_name(provider or app_config.RON_DEEP_RESEARCH_PROVIDER)
     chosen_model = model_id or app_config.RON_DEEP_RESEARCH_MODEL
     if chosen_provider is not None:
@@ -568,9 +568,9 @@ async def start_run(
             the workspace computer, a mobile app for a guest (its APK is served from the account's Applications).
     """
     if outcome not in available_outcomes():
-        raise ValueError("Ren's workspace computer isn't configured, so Squad can't build apps or websites.")
+        raise ValueError("Oubli's workspace computer isn't configured, so Squad can't build apps or websites.")
     if outcome == "mobile_app" and owner_uuid(user_id) is None:
-        raise ValueError("Sign in to Ren to have Squad build a mobile app: it installs from your account's Applications.")
+        raise ValueError("Sign in to Oubli to have Squad build a mobile app: it installs from your account's Applications.")
     selection = resolve_selection(provider, model_id)
     if selection is None:
         raise ValueError("No model provider is configured for Squad.")
@@ -716,7 +716,7 @@ def _inline_image(workspace: Path, match: re.Match[str]) -> str:
 
 
 async def report_document(*, user_id: str, session_id: str) -> JsonDict | None:
-    """report.md as the page editor stores it (``markdown_to_html``, as Ren's workspace tools save a page): its
+    """report.md as the page editor stores it (``markdown_to_html``, as Oubli's workspace tools save a page): its
     first heading as the title, its workflows as workflow blocks, its ```embeds fences left for the editor's Embed
     tabs, its figures inline. A spreadsheet's run gives grid.json as the editor's grid block."""
     run = await _load(user_id, session_id)

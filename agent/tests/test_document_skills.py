@@ -157,7 +157,7 @@ async def test_publish_lists_the_skill_with_teaching_and_republish_keeps_its_id_
         capabilities = json.loads((directory / "capabilities.json").read_text())
         assert set(capabilities["tools"]) == {"http_request", "current_time"}
         assert capabilities["mcp_servers"] == ["user_browser"] and capabilities["mcp_connections"]["user_browser"]["command"]
-        assert capabilities["specialists"] == {"Ren": document_skills_a2a_url()}
+        assert capabilities["specialists"] == {"Oubli": document_skills_a2a_url()}
         assert capabilities["project_agents"]["Writing (WR)"]["project_id"] == project["id"]
         reference = (directory / f"references/voice-guide-{voice['id'].replace('-', '')[:8]}.md").read_text()
         assert reference.startswith("# Voice guide") and "**No jargon.**" in reference
@@ -199,7 +199,7 @@ async def test_unknown_references_are_one_422_and_nothing_is_published(app: Fast
         detail = response.json()["detail"]
         for expected in ("tool “no_such_tool” is not in the tool catalog", "mcp “nowhere” is not a configured MCP server",
                          "skill “ghost-skill” is not one of this agent's skills", "agent “Researcher” needs a signed-in account",
-                         "agent “Gremlin” is not an agent Ren knows", "document “Voice guide” is not a page you can open"):
+                         "agent “Gremlin” is not an agent Oubli knows", "document “Voice guide” is not a page you can open"):
             assert expected in detail, detail
         assert (await http.get("/teaching/skills", params=GUEST)).json() == {"skills": []}
 

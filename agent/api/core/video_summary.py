@@ -46,7 +46,7 @@ _YOUTUBE_HOSTS = frozenset({
 })
 _CHAPTER_LINE_RE = re.compile(r"^\s*(?:[-•*]\s*)?((?:\d{1,2}:)?\d{1,2}:\d{2})\s+[-–—:]?\s*(.+)$")
 
-VIDEO_WRITEUP_SYSTEM_PROMPT = """You write concise, authoritative editorial writeups of YouTube videos for the Ren reader.
+VIDEO_WRITEUP_SYSTEM_PROMPT = """You write concise, authoritative editorial writeups of YouTube videos for the Oubli reader.
 Write clean GitHub-Flavored Markdown only — no preamble, no conversational filler, no H1 title (the reader already renders the video headline and embedded player above your writeup).
 
 Structure the writeup with these exact H2 sections:

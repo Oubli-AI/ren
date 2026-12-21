@@ -12,4 +12,4 @@
 ## 2. Tables, Callouts & Citations
 - Render comparative GFM tables with subtle header shading, crisp horizontal rules, tabular numerals (`font-variant-numeric: tabular-nums`), and zero horizontal clipping.
 - Preserve every inline `[Title](https://...)` hyperlink as an active clickable PDF link and ensure a clean `## Sources` / bibliography section appears at the end of the document.
-- Stamp PDF document metadata (`Title`, `Author="Ren Deep Research"`, `Subject`) and verify `page_count >= 1` via `pypdf.PdfReader`.
+- Stamp PDF document metadata (`Title`, `Author="Oubli Deep Research"`, `Subject`) and verify `page_count >= 1` via `pypdf.PdfReader`.

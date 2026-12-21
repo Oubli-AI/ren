@@ -220,7 +220,7 @@ test('the reply request names the comment and asks for one reply with add_commen
   assert.ok(message.length < 20000)
 })
 
-test('a finished reply run says whether Ren replied, or why it did not', () => {
+test('a finished reply run says whether Oubli replied, or why it did not', () => {
   const run = (status: string, activity: Array<{ id: string; name: string; status: string }>, extra: { error?: string | null; output?: string } = {}) =>
     ({ id: 'r1', status, output: extra.output ?? '', error: extra.error ?? null, activity })
   const replied = replyOutcome(run('completed', [

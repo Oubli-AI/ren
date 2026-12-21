@@ -332,7 +332,7 @@ export function AIElementsShowcase() {
       <div ref={scrollRef} className="flex-1 overflow-y-auto">
         {isEmpty ? (
           <div className="h-full flex flex-col items-center justify-center px-8">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-600 flex items-center justify-center mb-8">
+            <div className="w-16 h-16 rounded-2xl bg-violet-600 flex items-center justify-center mb-8">
               <span className="text-2xl font-light text-white">R</span>
             </div>
             <h2 className="text-2xl font-light text-ink dark:text-ink-inverse mb-2">AI Elements Demo</h2>
@@ -341,7 +341,7 @@ export function AIElementsShowcase() {
             </p>
             <button
               onClick={runDemo}
-              className="px-6 py-3 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 text-white font-medium hover:opacity-90"
+              className="px-6 py-3 rounded-xl bg-violet-600 text-white font-medium hover:opacity-90"
             >
               Start Demo
             </button>
@@ -353,7 +353,7 @@ export function AIElementsShowcase() {
             <AnimatePresence>
               {showUser && (
                 <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="flex justify-end">
-                  <div className="max-w-[80%] px-4 py-3 rounded-2xl rounded-br-md bg-gradient-to-br from-violet-600 to-indigo-600 text-white">
+                  <div className="max-w-[80%] px-4 py-3 rounded-2xl rounded-br-md bg-violet-600 text-white">
                     Where can I get the best slice of pizza in NYC?
                   </div>
                 </motion.div>

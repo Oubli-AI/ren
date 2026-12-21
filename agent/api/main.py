@@ -110,7 +110,7 @@ async def lifespan(app: FastAPI):
                             *hosted_web_clients(),
                             *deep_research_tools(user_id="default"),
                         ],
-                        name="Ren", description="Ren browser agent with core tools",
+                        name="Oubli", description="Oubli browser agent with core tools",
                         system_prompt=chat.AGENT_SYSTEM_PROMPT + MEMORY_PROTOCOL,
                         memory=lambda: agent_memory("default", "ren-a2a"),
                     )
@@ -124,7 +124,7 @@ async def lifespan(app: FastAPI):
         # Opt-in (RON_NGROK=1); only allow-listed webhook paths are reachable.
         app.state.public_url = await public_tunnel.start()
         async with skills_mcp_app.lifespan(app), ren_mcp_app.lifespan(app), memory_mcp_app.lifespan(app), connections_mcp_app.lifespan(app):
-            # Joined to Ren's hub (REN_HUB_URL), ren desktop serves its MCP server there too, so the phone and the
+            # Joined to Oubli's hub (REN_HUB_URL), Oubli desktop serves its MCP server there too, so the phone and the
             # agents outside this machine can reach it.
             hub = ren_mcp.hub_url() if os.getenv("REN_HUB_ATTACH", "1") != "0" else None
             link = asyncio.create_task(ren_mcp.attach_to_hub(ren_mcp_server, hub, os.getenv("REN_HUB_TOKEN", ""))) if hub else None
@@ -170,7 +170,7 @@ async def lifespan(app: FastAPI):
                 await close_all_clients()
 
 
-# Ren checks its pass itself on every route and WebSocket (core/server_pass.py).
+# Oubli checks its pass itself on every route and WebSocket (core/server_pass.py).
 app = FastAPI(title="Ron Browser API", version="4.0.0", lifespan=lifespan, dependencies=[Depends(require_pass)])
 
 # The electron-vite renderer port drifts (5173 -> 5174 -> ...) whenever a stale
@@ -198,7 +198,7 @@ app.include_router(memory.router, tags=["memory"])
 app.include_router(teaching.router, tags=["teaching"])
 app.include_router(teaching_observe.router, tags=["teaching"])
 app.include_router(tool_repairs.router, tags=["tool-repairs"])
-# Long pages the browser tools read, kept on Ren's hub for the agents; loopback-only.
+# Long pages the browser tools read, kept on Oubli's hub for the agents; loopback-only.
 app.include_router(page_endpoints.router, tags=["pages"])
 app.include_router(music.router, tags=["music"])
 app.include_router(context_endpoints.router, tags=["context"])
@@ -210,11 +210,11 @@ app.include_router(deep_research_endpoints.router, tags=["deep-research"])
 # MCP Apps host proxy (ui:// resource reads + iframe tool calls); loopback-only.
 app.include_router(mcp_apps_endpoints.router, tags=["mcp-apps"])
 app.mount("/skills/mcp", skills_mcp_app)
-# Ren desktop as an MCP server: its browser and its agent (core/ren_mcp.py); loopback-only like the rest of the API.
+# Oubli desktop as an MCP server: its browser and its agent (core/ren_mcp.py); loopback-only like the rest of the API.
 ren_mcp_server = ren_mcp.create_ren_mcp(app)
 ren_mcp_app = ren_mcp_server.http_app(path="/")
 app.mount("/mcp", ren_mcp_app)
-# The second brain for agents outside this process: OpenCode and ren mobile's ElevenLabs agents (core/memory_mcp.py).
+# The second brain for agents outside this process: OpenCode and Oubli mobile's ElevenLabs agents (core/memory_mcp.py).
 from agent.api.core import memory_mcp  # noqa: E402
 memory_mcp_app = memory_mcp.server.http_app(path="/")
 app.mount("/memory/mcp", memory_mcp_app)

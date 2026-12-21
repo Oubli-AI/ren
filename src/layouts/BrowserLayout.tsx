@@ -115,7 +115,7 @@ function BrowserLayoutContent({ children }: BrowserLayoutProps) {
       })
 
       const askRonCleanup = window.electron.browser.onAskRon(({ selectionText, sourceUrl, x, y, mode }) => {
-        // Voice is a Gemini Live 1 Duplex conversation about this page; Text is the panel's Ask Ren.
+        // Voice is a Gemini Live 1 Duplex conversation about this page; Text is the panel's Ask Oubli.
         if (mode === 'voice') {
           startDuplex('ask', { page_url: sourceUrl, ...(selectionText ? { selected_text: selectionText } : {}) })
           return
@@ -160,7 +160,7 @@ function BrowserLayoutContent({ children }: BrowserLayoutProps) {
     }
     openPanel()
     window.setTimeout(() => {
-      const composer = document.querySelector<HTMLTextAreaElement>('section textarea[aria-label="Message Oubli"], section textarea[aria-label="Message Ren"], section textarea[aria-label="Steer the active run"]')
+      const composer = document.querySelector<HTMLTextAreaElement>('section textarea[aria-label="Message Oubli"], section textarea[aria-label="Steer the active run"]')
       composer?.focus()
     }, 320)
   }

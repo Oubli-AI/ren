@@ -50,7 +50,7 @@ def service_project_identity(user_id: str) -> ProjectIdentity | None:
 #: sends its access token on ``/chat`` and whenever it loads, follows or steers a session, which binds it here again.
 _BOUND: dict[tuple[str, str], ProjectIdentity] = {}
 #: What a project tool says when this chat has never carried the user's sign-in (nothing bound, nothing saved).
-NO_SIGN_IN = "Ren has no sign-in for this chat, so it can't reach your projects and documents."
+NO_SIGN_IN = "Oubli has no sign-in for this chat, so it can't reach your projects and documents."
 
 
 def bind_identity(user_id: str, session_id: str, identity: ProjectIdentity) -> None:
@@ -333,7 +333,7 @@ class ProjectService:
         """For now only the signed-in user and Ron can be assigned."""
         allowed = {self.identity.user_id, RON_ASSIGNEE_ID}
         if set(map(str, values.get("assignees") or [])) - allowed:
-            raise HTTPException(422, "Issues can only be assigned to you or Ren")
+            raise HTTPException(422, "Issues can only be assigned to you or Oubli")
 
     async def create_issue(self, values: dict):
         self.check_assignees(values)
@@ -492,7 +492,7 @@ class ProjectService:
         return people
 
     async def invite_member(self, project_id: str, email: str) -> dict:
-        """Add an existing Ren account (by email) to a project you own; inviting a member again is a no-op."""
+        """Add an existing Oubli account (by email) to a project you own; inviting a member again is a no-op."""
         people = await self.request("POST", "rpc/invite_project_member", body={"p_project": str(UUID(project_id)),
                                                                                "p_email": email.strip()})
         if not people:

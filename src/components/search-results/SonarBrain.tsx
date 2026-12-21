@@ -135,7 +135,7 @@ function ChatMessage({ message }: { message: ChatMessage }) {
         'flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold',
         isUser 
           ? 'bg-primary text-primary-foreground' 
-          : 'bg-gradient-to-br from-accent to-accent-light text-white'
+          : 'bg-accent text-white'
       )}>
         {isUser ? 'U' : <BrainIcon className="w-4 h-4" />}
       </div>

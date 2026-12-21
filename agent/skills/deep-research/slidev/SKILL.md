@@ -6,7 +6,7 @@ description: Create and present web-based slidedecks for developers using Slidev
   teaching materials, or developer decks.
 allowed-tools: compile_slidev_deck search_saved_context
 license: MIT
-compatibility: skills.sh / Ren Deep Research (Strands SDK 1.57.2 / strands-harness
+compatibility: skills.sh / Oubli Deep Research (Strands SDK 1.57.2 / strands-harness
   0.1.2)
 metadata:
   role: leaf
@@ -26,7 +26,7 @@ metadata:
 
 # Slidev - Presentation Slides for Developers
 
-> **Ren Deep Research Execution Note**: Always include `routerMode: hash` in Slide 1 YAML frontmatter and call `compile_slidev_deck(slides_markdown=..., title=...)` directly to build `slides.md`, static SPA `slides/index.html`, and `slides.pdf`.
+> **Oubli Deep Research Execution Note**: Always include `routerMode: hash` in Slide 1 YAML frontmatter and call `compile_slidev_deck(slides_markdown=..., title=...)` directly to build `slides.md`, static SPA `slides/index.html`, and `slides.pdf`.
 
 Web-based slides maker built on Vite, Vue, and Markdown.
 

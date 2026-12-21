@@ -1,6 +1,6 @@
 /**
- * Live preview of what Ren built (AI Elements WebPreview): the workspace's static `index.html` served by the API
- * (`/build/preview/<workspace>/`, CSP-sandboxed) and every local dev server Ren started (URLs found in its commands
+ * Live preview of what Oubli built (AI Elements WebPreview): the workspace's static `index.html` served by the API
+ * (`/build/preview/<workspace>/`, CSP-sandboxed) and every local dev server Oubli started (URLs found in its commands
  * and replies). The static preview reloads whenever a file it can load changes; dev servers reload themselves.
  * Tablet and phone render at their real viewport width, scaled down when the pane is narrower.
  */

@@ -93,7 +93,7 @@ def test_sign_in_proxy_and_approval(world: tuple[str, list[tuple[str, str]]]) ->
 
         page = http.post(f"{base}/connections/netlify/start", params={"user_id": "u1"}).json()["url"]
         assert parse_qs(urlparse(page).query)["redirect_uri"] == ["https://ren.example/connections/callback"]
-        # The phone's browser: the provider signs the user in and sends it to Ren's callback.
+        # The phone's browser: the provider signs the user in and sends it to Oubli's callback.
         returned = parse_qs(urlparse(http.get(page).headers["location"]).query)
         done = http.get(f"{base}/connections/callback", params={"code": returned["code"][0], "state": returned["state"][0]})
         assert done.status_code == 200

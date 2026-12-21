@@ -3,7 +3,7 @@ name: quantitative-fact-lookup
 description: "Retrieve exact statistics, benchmarks, financial figures, technical limits, and unit-checked baselines from authoritative sources."
 allowed-tools: brave_web_search exa_search exa_get_contents bright_data http_request extract_article_content
 license: Proprietary
-compatibility: "Ren Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
+compatibility: "Oubli Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
 metadata:
   role: leaf
   stage: investigation

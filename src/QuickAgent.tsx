@@ -1,7 +1,7 @@
 /**
  * The prompt window Option+Space opens over any app (`electron/main.ts` `toggleQuickAgent`, loaded at `#quick`):
  * the browser's prompt bar, with the composer's own context picker and attachment cards (`useComposerAttachments`,
- * `ContextPicker`, `ComposerAttachmentTray`), an agent picker (Ren, the user's specialists, each project's agent) and
+ * `ContextPicker`, `ComposerAttachmentTray`), an agent picker (Oubli, the user's specialists, each project's agent) and
  * the panel's model picker, on the ElevenLabs agents by default. Sending hands the prompt to the main window's Agent
  * Panel (`window.electron.quickAgent.send`, `QuickAgentRequest`), which starts a new chat with that agent on that model
  * and answers there. Enter sends, Shift+Enter is a new line, Escape hides the window.
@@ -13,7 +13,7 @@ import { useTheme } from '@/hooks/useTheme'
 import { useAuthStore } from '@/stores/authStore'
 import { useProjectsStore } from '@/stores/projectsStore'
 import { articleDraftKey } from '@/stores/articleDraftStore'
-import { RenMark } from '@/components/brand'
+import { OubliMark } from '@/components/brand'
 import { ContextPicker } from '@/components/agent-panel/ContextPicker'
 import { ComposerAttachmentTray } from '@/components/agent-panel/PromptAttachments'
 import { useComposerAttachments } from '@/components/agent-panel/useComposerAttachments'
@@ -34,15 +34,15 @@ const agentKey = (agent: AgentChoice) => `${agent.kind}:${agent.id}`
 const AGENT_GROUP: Record<AgentChoice['kind'], string> = { ron: 'Oubli', specialist: 'Specialist', project: 'Project agent' }
 const hide = () => window.electron?.quickAgent?.hide()
 
-/** The agent's mark: Ren's tile, or the agent's initial on an ink square (as the panel's header draws it). */
+/** The agent's mark: Oubli's tile, or the agent's initial on an ink square (as the panel's header draws it). */
 function AgentMark({ agent, className }: { agent: AgentChoice; className?: string }) {
-  if (agent.kind === 'ron') return <RenMark className={cn('h-[18px] w-[18px] rounded-[5px]', className)} />
-  return <span aria-hidden className={cn('flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] bg-ink font-display text-[10.5px] font-extrabold text-surface-0 dark:bg-ink-inverse dark:text-ink', className)}>
+  if (agent.kind === 'ron') return <OubliMark className={cn('h-[18px] w-[18px] rounded-[5px]', className)} />
+  return <span aria-hidden className={cn('flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] bg-ink font-display text-[10.5px] font-medium text-surface-0 dark:bg-ink-inverse dark:text-ink', className)}>
     {agent.name.charAt(0).toUpperCase()}
   </span>
 }
 
-/** Who the prompt is for: Ren, one of the user's specialists, or a project's agent. */
+/** Who the prompt is for: Oubli, one of the user's specialists, or a project's agent. */
 function AgentPicker({ value, agents, onChange }: { value: AgentChoice; agents: AgentChoice[]; onChange: (agent: AgentChoice) => void }) {
   const [open, setOpen] = useState(false)
   return <Popover open={open} onOpenChange={setOpen}>
@@ -156,17 +156,17 @@ function QuickPrompt() {
       >
         {/* Spray halo: one soft volt bloom behind the card. */}
         <div aria-hidden className="pointer-events-none absolute -inset-x-6 -top-6 h-28 rounded-[50%] opacity-60 blur-2xl"
-          style={{ background: 'radial-gradient(closest-side, rgb(var(--ren-volt) / 0.22), transparent)' }} />
+          style={{ background: 'radial-gradient(closest-side, rgb(var(--oubli-ember) / 0.22), transparent)' }} />
         <div ref={cardRef} className={cn(
           'ron-field relative overflow-hidden rounded-[22px] border shadow-float transition-[border-color,box-shadow] duration-150 ease-out',
           'bg-surface-0 dark:bg-surface-900',
           focused
-            ? 'border-blurple-500/60 ring-[3px] ring-blurple-500/10 dark:border-blurple-400/60 dark:ring-blurple-400/15'
+            ? 'border-blurple-500/60 ring-blurple-500/10 dark:border-blurple-400/60 dark:ring-blurple-400/15'
             : 'border-surface-200 dark:border-surface-800',
         )}>
           <ComposerAttachmentTray attachments={attachments} className="px-5 pt-4" />
           <label className="flex items-start gap-3.5 px-5 pb-3 pt-[18px]">
-            <RenMark className="mt-[3px] h-7 w-7 rounded-[8px]" />
+            <OubliMark className="mt-[3px] h-7 w-7 rounded-[8px]" />
             <span className="sr-only">Ask {agent.name}</span>
             <textarea
               ref={inputRef}
@@ -179,7 +179,7 @@ function QuickPrompt() {
               onBlur={() => setFocused(false)}
               placeholder={agent.kind === 'ron' ? 'Ask Oubli anything…' : `Ask ${agent.name}…`}
               spellCheck={false}
-              className="max-h-[168px] min-h-[34px] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-[3px] font-display text-[21px] font-semibold leading-[28px] tracking-[-0.015em] text-ink outline-none placeholder:font-medium placeholder:text-ink-muted focus-visible:ring-0 focus-visible:ring-offset-0 dark:text-ink-inverse dark:placeholder:text-ink-inverse-muted"
+              className="max-h-[168px] min-h-[34px] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-[3px] font-display text-[21px] font-medium leading-[28px] tracking-[-0.015em] text-ink outline-none placeholder:font-medium placeholder:text-ink-muted focus-visible:ring-0 focus-visible:ring-offset-0 dark:text-ink-inverse dark:placeholder:text-ink-inverse-muted"
             />
           </label>
           <div className="flex items-center gap-1.5 border-t border-surface-200/70 px-3 py-2.5 dark:border-surface-800/80">

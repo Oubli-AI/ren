@@ -32,8 +32,8 @@ ISSUE_SUMMARY = "id,number,type,title,status,priority,parent_id,labels,estimate,
 
 def project_agent_prompt(project_id: str) -> str:
     return (
-        "\nYou are the project agent for one project in Ren Projects (project id " + project_id + "), talking with the "
-        "user in Ren's Agent Panel. Discuss the project with them: its goals, scope, plan, risks, progress and what to do "
+        "\nYou are the project agent for one project in Oubli Projects (project id " + project_id + "), talking with the "
+        "user in Oubli's Agent Panel. Discuss the project with them: its goals, scope, plan, risks, progress and what to do "
         "next. Start each conversation with read_project to see the project, its issue types and every issue, and read "
         "issues and pages before you talk about them. Issue keys are <PROJECT KEY>-<number>.\n"
         "You can create issues (create_issue) and edit existing ones (update_issue). Issue types come from the project's "

@@ -2,7 +2,7 @@
 
 Each is the provider's official hosted MCP server, reached with the user's own sign-in:
 
-* Vercel, https://mcp.vercel.com (vercel.com/docs/agent-resources/vercel-mcp): OAuth only. Ren identifies itself with a
+* Vercel, https://mcp.vercel.com (vercel.com/docs/agent-resources/vercel-mcp): OAuth only. Oubli identifies itself with a
   Client ID Metadata Document, ``/connections/client.json`` (vercel.com/changelog/vercel-mcp-now-supports-client-id-metadata-documents).
 * Netlify, https://mcp.netlify.com/mcp (netlify.com/auth.md): OAuth 2.1 with dynamic client registration, or a personal
   access token as the bearer.
@@ -24,9 +24,9 @@ app opens it, and the provider returns to ``/connections/callback``. A token typ
 Tokens stay in ``RON_CONNECTIONS_DIR`` on this server, one file per user and provider; no agent ever sees one.
 
 ``server`` is the user's connected accounts as one MCP server (``/connections/mcp``, the user in ``X-Ren-User``), each
-provider's tools under its name (``vercel_``, ``github_``, ...), so ren's agents (``connection_tools``), ren mobile's
+provider's tools under its name (``vercel_``, ``github_``, ...), so Oubli's agents (``connection_tools``), Oubli mobile's
 Strands agents and OpenCode reach them the same way. A tool its server doesn't mark read-only (``readOnlyHint``) first
-asks the user on the phone (``request_approval`` through Ren's hub, its name and arguments shown); without the phone it
+asks the user on the phone (``request_approval`` through Oubli's hub, its name and arguments shown); without the phone it
 doesn't run.
 """
 
@@ -68,7 +68,7 @@ class Provider:
     name: str
     label: str
     url: str
-    #: Whether the provider's server signs in with OAuth for a client like Ren (else a token only).
+    #: Whether the provider's server signs in with OAuth for a client like Oubli (else a token only).
     oauth: bool
     #: The phone's approval kind (``request_approval``'s ``action_type``) for a tool that changes something.
     approval: Approval
@@ -149,7 +149,7 @@ def client_metadata_url() -> str:
 
 def client_metadata() -> OAuthClientMetadata:
     return OAuthClientMetadata(
-        client_name="Ren",
+        client_name="Oubli",
         client_uri=AnyHttpUrl("https://oubliai.com"),
         redirect_uris=[AnyUrl(callback_url())],
         grant_types=["authorization_code", "refresh_token"],
@@ -187,7 +187,7 @@ server: FastMCP[None] = FastMCP(
     instructions=(
         "The user's own Vercel, Netlify, GitHub, GitLab, Supabase and Bitbucket accounts, each provider's tools under "
         "its name (vercel_, netlify_, github_, gitlab_, supabase_, bitbucket_), only the ones the user connected in "
-        "Ren. Use them to push code, open pull requests, run database changes and deploy. A tool that changes "
+        "Oubli. Use them to push code, open pull requests, run database changes and deploy. A tool that changes "
         "something asks the user on their phone first."
     ),
 )
@@ -231,20 +231,20 @@ server.add_middleware(AskFirst())
 
 
 async def approved(action: Approval, details: str) -> bool:
-    """The user's answer on the phone (``request_approval`` through Ren's hub); no when the phone can't be asked."""
+    """The user's answer on the phone (``request_approval`` through Oubli's hub); no when the phone can't be asked."""
     url = ren_mcp.hub_url()
     if url is None:
-        raise ToolError("Ren can't ask the user: this server isn't joined to Ren's hub, so changes don't run.")
+        raise ToolError("Oubli can't ask the user: this server isn't joined to Oubli's hub, so changes don't run.")
     transport = StreamableHttpTransport(ren_mcp.hub_http_url(url), auth=ren_mcp.hub_token())
     async with Client(transport, timeout=None) as client:
         result = await client.call_tool("request_approval", {"action_type": action, "details": details}, raise_on_error=False)
     text = next((block.text for block in result.content if isinstance(block, mt.TextContent)), "")
     if result.is_error:
-        raise ToolError(f"Ren couldn't ask the user on the phone: {text or "the phone isn't connected"}")
+        raise ToolError(f"Oubli couldn't ask the user on the phone: {text or "the phone isn't connected"}")
     return bool(json.loads(text).get("approved"))
 
 
-# --- for ren's own agents -----------------------------------------------------------------------
+# --- for Oubli's own agents -----------------------------------------------------------------------
 
 def _evict_user_connection_clients(user_id: str) -> None:
     from agent.api.core.provider_clients import evict_mcp_clients
@@ -347,17 +347,17 @@ async def callback(state: str, code: str | None = None, error: str | None = None
     """Where the provider returns the user's browser after sign-in."""
     waiting = _waiting.pop(state, None)
     if waiting is None or waiting.done():
-        return HTMLResponse("<p>This sign-in has expired. Start it again in Ren.</p>", status_code=400)
+        return HTMLResponse("<p>This sign-in has expired. Start it again in Oubli.</p>", status_code=400)
     if code is None:
         waiting.set_exception(RuntimeError(error or "The provider didn't sign you in."))
-        return HTMLResponse(f"<p>Not signed in: {error or 'no code'}. You can go back to Ren.</p>", status_code=400)
+        return HTMLResponse(f"<p>Not signed in: {error or 'no code'}. You can go back to Oubli.</p>", status_code=400)
     waiting.set_result((code, state))
-    return HTMLResponse("<p>Signed in. You can go back to Ren.</p>")
+    return HTMLResponse("<p>Signed in. You can go back to Oubli.</p>")
 
 
 @router.get("/client.json")
 async def client_document() -> dict[str, object]:
-    """Ren's Client ID Metadata Document, for servers that identify clients by URL (Vercel)."""
+    """Oubli's Client ID Metadata Document, for servers that identify clients by URL (Vercel)."""
     return {"client_id": client_metadata_url(), **client_metadata().model_dump(mode="json", exclude_none=True)}
 
 

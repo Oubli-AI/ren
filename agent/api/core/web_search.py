@@ -1,4 +1,4 @@
-"""Ren's search engine without Brave: the Search page's and Discover's sections, and the Search page's answer.
+"""Oubli's search engine without Brave: the Search page's and Discover's sections, and the Search page's answer.
 
 While ``config.brave_tools_enabled()`` is off (the default; ``RON_BRAVE_TOOLS=1`` turns Brave back on), sections come
 from here instead of ``BraveClient``, in the same ``FeedSection`` / ``DiscoverItem`` shapes:

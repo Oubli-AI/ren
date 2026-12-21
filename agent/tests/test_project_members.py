@@ -1,5 +1,5 @@
 """Project people (023_project_members.sql) through the real Projects router and the real guest SQLite workspace
-(X-Ron-Workspace). A guest workspace is one person, the owner of all its projects; inviting needs Ren accounts, so a
+(X-Ron-Workspace). A guest workspace is one person, the owner of all its projects; inviting needs Oubli accounts, so a
 guest is asked to sign in. No Supabase account or connection."""
 import asyncio
 from uuid import uuid4
@@ -42,7 +42,7 @@ def test_a_guest_workspace_lists_its_owner_and_asks_to_sign_in_before_inviting(t
             assert (missing.status_code, missing.json()['detail']) == (404, 'Project not found or not accessible')
             assert (await http.get('/projects/not-a-project/members')).status_code == 422
 
-            # Inviting needs a Ren account on both sides; the address is checked first.
+            # Inviting needs a Oubli account on both sides; the address is checked first.
             for email in ('friend@example.com', '  Friend@Example.com  '):
                 refused = await http.post(f"/projects/{project['id']}/members", json={'email': email})
                 assert (refused.status_code, refused.json()['detail']) == (403, SIGN_IN_TO_INVITE)

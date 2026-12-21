@@ -11,7 +11,7 @@ Composition configuration (read at construction):
   panel model; the summary is written back into this thread's session).
   ``agentic`` is the native context-manager tools. ``sliding`` trims with
   ``SlidingWindowConversationManager`` and still offloads oversized tool results.
-* AgentSkills carries Ren's skill library, PANEL_SKILLS_DIR(S) and the agent's taught
+* AgentSkills carries Oubli's skill library, PANEL_SKILLS_DIR(S) and the agent's taught
   skills; use_skill (core/use_skill.py) runs any of them as its own harness agent.
   PANEL_SKILL_TOOLS is a JSON object mapping configured skill names to explicit
   tool-name arrays (including [] for no tools) for run_skill.
@@ -1006,8 +1006,8 @@ def create_panel_agent(
         workspace_clients,
     )
 
-    # The phone (ren mobile) and the user's own computer (Desktop Commander there) are two more servers the agent can
-    # stage, when this backend is joined to Ren's hub. A chat started on the phone ([phone]) has the phone's tools from
+    # The phone (Oubli mobile) and the user's own computer (Desktop Commander there) are two more servers the agent can
+    # stage, when this backend is joined to Oubli's hub. A chat started on the phone ([phone]) has the phone's tools from
     # its first message instead.
     phone_server = {} if is_document or phone else hub_server_config()
     local_server = {} if is_document else local_server_config()
@@ -1157,7 +1157,7 @@ def create_panel_agent(
             # Vibe's studio (songs, sounds, speech, voices), kept in the user's Vibe library.
             from agent.api.core.studio import VibeTools
             catalog.add_tools(VibeTools(user_id).tools)
-            # Ren Library: publish built apps, static sites, or media to the user's library.
+            # Oubli Library: publish built apps, static sites, or media to the user's library.
             from agent.api.endpoints.library import library_tools
             catalog.add_tools(library_tools(user_id))
             plugins: list[Any] = []
@@ -1249,7 +1249,7 @@ def create_panel_agent(
             kwargs["background_tasks"] = background
         # Built by strands_harness create_harness (harness/configure docs): shell, read, write, edit,
         # programmatic_tool_caller and subagent come directly from the harness (never EnvironmentContext,
-        # which reads Ren's own repo cwd/AGENTS.md; Todos passes via plugins=[Todos()] as the harness
+        # which reads Oubli's own repo cwd/AGENTS.md; Todos passes via plugins=[Todos()] as the harness
         # deprecates builtin_plugins=["todos"]). Document agents keep built-ins off.
         harness: dict[str, Any] = {
             "builtin_tools": {"*": False} if is_document else {

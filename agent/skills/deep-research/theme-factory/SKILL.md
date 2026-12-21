@@ -6,7 +6,7 @@ description: Toolkit for styling artifacts with a theme. These artifacts can be 
   theme on-the-fly.
 allowed-tools: search_saved_context
 license: Complete terms in LICENSE.txt
-compatibility: skills.sh / Ren Deep Research (Strands SDK 1.57.2 / strands-harness
+compatibility: skills.sh / Oubli Deep Research (Strands SDK 1.57.2 / strands-harness
   0.1.2)
 metadata:
   role: leaf

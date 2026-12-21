@@ -1,4 +1,4 @@
-"""Native MCP Apps host bridge for Ren.
+"""Native MCP Apps host bridge for Oubli.
 
 Connects to configured MCP App servers (such as OubliTelnyxMCP, and optional
 ``strands-tools`` when ``RON_STRANDS_TOOLS_MCP_URL`` is set) using native
@@ -329,19 +329,19 @@ class McpAppRegistry:
         number = app_config.TELNYX_FROM_NUMBER
         texml_app = app_config.TELNYX_TEXML_APP_ID
         return (
-            "\n\n## Ren's Telnyx line (OubliTelnyxMCP — `telnyx_*`)\n"
-            f"Ren's phone number is `{number}` (TeXML app `{texml_app}`). "
+            "\n\n## Oubli's Telnyx line (OubliTelnyxMCP — `telnyx_*`)\n"
+            f"Oubli's phone number is `{number}` (TeXML app `{texml_app}`). "
             "Use the connected `telnyx_*` tools (CodeMode `telnyx_search`/`telnyx_get_schema`/`telnyx_execute` and its "
-            "interactive FastMCP Apps) for SMS, MMS, and voice calls on Ren's line:\n"
+            "interactive FastMCP Apps) for SMS, MMS, and voice calls on Oubli's line:\n"
             f"- **Send SMS or MMS**: call Telnyx `POST /v2/messages` via `telnyx_execute` (or the messaging app) with "
             f"`from: \"{number}\"`, `to: \"+1...\"`, `text`, and `media_urls` (for MMS).\n"
             "- **Read inbound SMS/MMS**: use `phone_number_texts` from the hub (after loading `phone`), which stores "
-            "every incoming text and MMS media URL delivered to Ren's number.\n"
-            f"- **Place an outgoing voice call (Ren speaks live via Gemini Live)**: call Telnyx "
+            "every incoming text and MMS media URL delivered to Oubli's number.\n"
+            f"- **Place an outgoing voice call (Oubli speaks live via Gemini Live)**: call Telnyx "
             f"`POST /v2/texml/calls/{texml_app}` via `telnyx_execute` with `From: \"{number}\"`, `To: \"+1...\"`, "
-            "and pass `Url` pointing to Ren's `/gemini/answer` endpoint with `direction=outbound`, `purpose=...`, "
+            "and pass `Url` pointing to Oubli's `/gemini/answer` endpoint with `direction=outbound`, `purpose=...`, "
             "and `context=...` (or omit `Url` to use the TeXML app's configured Gemini Live voice URL). "
-            "Incoming calls to Ren's number are already answered live by Ren on `/gemini/answer`."
+            "Incoming calls to Oubli's number are already answered live by Oubli on `/gemini/answer`."
         )
 
 
