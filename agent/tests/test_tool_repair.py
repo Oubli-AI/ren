@@ -480,29 +480,34 @@ def test_without_docker_the_fixer_runs_locally_with_real_paths_and_failed_withou
     asyncio.run(scenario())
 
 
-def test_an_error_from_the_fixers_model_is_stored_by_name(library):
-    """The fixer runs in this process with ``stream_async``: an error its model raises (here a provider's
-    400) reaches the manifest by type and text instead of a fixed sentence."""
+def test_a_failed_fixer_is_respawned_on_the_same_session(library):
+    """A fixer whose model call fails (here a dropped connection) is replaced by a fresh instance built from the
+    same arguments; it restores the fixer's own Strands session, is told why the last one stopped, and finishes."""
+    import httpx
 
-    class BadRequestError(Exception):
-        pass
+    class DroppingModel(FixerModel):
+        dropped = False
 
-    class RefusingModel(ScriptedModel):
         async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
-            raise BadRequestError("Error code: 400 - external_connector_error: connector_github could not list its tools")
-            yield
+            if not DroppingModel.dropped:
+                DroppingModel.dropped = True
+                raise httpx.ReadError("connection dropped")
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                yield event
 
+    model = DroppingModel(_fixer_script())
     service = _service([])
-    service.build_model = lambda provider, model_id, effort=None, *, hosted_tools=True: RefusingModel([])
+    service.build_model = lambda provider, model_id, effort=None, *, hosted_tools=True: model
 
     async def scenario():
         agent = _fail_twice(library, service=service)
         await agent.invoke_async("go")
         result = await service.wait("alice", "flaky")
-        assert result["status"] == "failed"
-        assert result["summary"].startswith("BadRequestError: Error code: 400 - external_connector_error")
-        stored = await tool_repair.read_manifest("alice", "flaky", result["revision"])
-        assert stored is not None and stored["summary"] == result["summary"]
+        assert DroppingModel.dropped and result["status"] == "verified"
+        fixer = service._by_key[("alice", "flaky")].fixer
+        assert fixer is not None and fixer.session_id == f"tool-fixer-{result['revision']}"
+        assert fixer.messages[0]["role"] == "user" and "SOP" in str(fixer.messages[0]["content"])
+        assert "connection dropped" in str(fixer.messages)
 
     asyncio.run(scenario())
 

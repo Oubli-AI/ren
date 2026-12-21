@@ -51,6 +51,7 @@ from pathlib import Path
 from typing import Any, override
 
 from strands import Agent, tool
+from strands.session import SnapshotSessionManager
 from strands.hooks import AfterToolCallEvent, BeforeToolCallEvent, HookProvider, HookRegistry
 from strands.types.tools import AgentTool
 from strands.vended_plugins.context_injector import ContextInjector, InjectionContext
@@ -59,6 +60,7 @@ from strands_harness import create_harness
 from agent.api.core import config
 from agent.api.core.clock import ensure_pacific_clock
 from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
+from agent.api.core.failure_note import FailureNote
 from agent.api.core.native_sop import native_sop_prompt
 from agent.api.core.panel_storage import _user_scope, get_user_session_storage
 from agent.api.core.user_steering import FIXER_NAME
@@ -981,9 +983,11 @@ def build_fixer(run: RepairRun, *, model_id: str, effort: str | None = None,
                 sandbox_factory: Callable[[RepairRun], tuple[Any, str]] | None = None,
                 a2a_agents: Sequence[str] | None = None,
                 sandbox: tuple[Any, str] | None = None,
-                steering: Any = None) -> Agent:
+                steering: Any = None, failure_note: Any = None) -> Agent:
     """One ``create_harness`` call. ``steering`` is the originating session's ``UserSteering`` intervention, so the
-    user can message the fixer from the panel like any other running agent."""
+    user can message the fixer from the panel like any other running agent. Its conversation lives in its own
+    ``SnapshotSessionManager`` session (``tool-fixer-<revision>``), so a fresh instance built with the same arguments
+    restores it on construction; ``failure_note`` tells that instance why the last one stopped."""
     from agent.api.core import panel_agent
 
     builder = build_model or panel_agent.build_model
@@ -1008,7 +1012,7 @@ def build_fixer(run: RepairRun, *, model_id: str, effort: str | None = None,
     # children are rebuilt from these same create_harness arguments, so they run in the same sandbox.
     harness: dict[str, Any] = {
         "model": model, "tools": tools,
-        "plugins": ensure_pacific_clock(),
+        "plugins": ensure_pacific_clock([failure_note] if failure_note is not None else None),
         "builtin_tools": {
             "*": False,
             "shell": True,
@@ -1025,7 +1029,8 @@ def build_fixer(run: RepairRun, *, model_id: str, effort: str | None = None,
     harness["tools"] = with_use_skill(create_harness, {**harness, "memory": False, "session": False}, skills)
     return create_harness(
         **harness, instructions=FIXER_PROMPT + MEMORY_PROTOCOL,
-        memory=brain_memory(run.user_id, "tool-fixer"), session=False,
+        memory=brain_memory(run.user_id, "tool-fixer"),
+        session=SnapshotSessionManager(session_id=f"tool-fixer-{run.revision}", storage=get_user_session_storage(run.user_id)),
         callback_handler=None, load_tools_from_directory=False,
         name=FIXER_NAME,
         description="Reproduces a failed Oubli tool, repairs it in its workspace and submits a revision for the user's approval.",
@@ -1350,21 +1355,48 @@ class RepairService:
             failing_use = {"toolUseId": evidence.tool_use.get("toolUseId"), "input": evidence.tool_use.get("input", {})}
             context = select_context_examples(evidence.messages, run.tool_name, exclude_tool_use_id=evidence.failing_tool_use_id)
             task_text = await asyncio.to_thread(sop_task, run, request, failing_use, context, diagnosis, sop_prompt=self.sop_prompt)
-            fixer = await asyncio.to_thread(
-                build_fixer, run, provider=fixer_provider, model_id=fixer_model_id, effort=fixer_effort,
-                build_model=self.build_model, sandbox_factory=self.sandbox_factory,
-                a2a_agents=self.config.a2a_agents,
-                steering=self._steering(evidence.user_id, evidence.session_id) if self._steering is not None else None)
+            note = FailureNote()
+            steering = self._steering(evidence.user_id, evidence.session_id) if self._steering is not None else None
+            sandbox: tuple[Any, str] | None = None
+
+            def new_fixer() -> Agent:
+                # Every instance: the same create_harness arguments, the same sandbox and the same Strands session.
+                return build_fixer(run, provider=fixer_provider, model_id=fixer_model_id, effort=fixer_effort,
+                                   build_model=self.build_model, sandbox_factory=self.sandbox_factory,
+                                   a2a_agents=self.config.a2a_agents, sandbox=sandbox, steering=steering, failure_note=note)
+
+            fixer = await asyncio.to_thread(new_fixer)
+            sandbox = (fixer.sandbox, run.sandbox)
             investigation.fixer = fixer
             logger.warning("tool_name=<%s>, revision=<%s>, provider=<%s>, model=<%s> | fixer started",
                            run.tool_name, run.revision, fixer_provider, fixer_model_id)
 
             async def drive() -> None:
-                # The documented streaming call (Strands "Async iterators"): an error from the fixer's
-                # model is raised here and stored by name below. The final AgentResult is not forwarded.
-                async for event in fixer.stream_async(task_text):
-                    if "result" not in event:
-                        await self._notify(investigation, {"event": event})
+                # The documented streaming call (Strands "Async iterators"). Strands' retry strategy retries
+                # throttling and timeouts; any other failure, a context overflow the conversation manager could
+                # not reduce included, gets a fresh fixer on the same session, which the SnapshotSessionManager
+                # restores on construction, and [] continues it, told why the last one stopped, every time,
+                # until the fixer submits, ends or is cancelled (as the Squad lead, deep_research._execute).
+                nonlocal fixer
+                prompt: str | list[Any] = task_text
+                recoveries = 0
+                while True:
+                    try:
+                        async for event in fixer.stream_async(prompt):
+                            if "result" not in event:
+                                await self._notify(investigation, {"event": event})
+                        return
+                    except Exception as error:
+                        if run.submitted:
+                            return  # the fixer's work is in; a failure after submit_repair changes nothing
+                        recoveries += 1
+                        logger.warning("tool_name=<%s>, revision=<%s>, recovery=<%d>, error=<%s> | respawning the fixer on the same session",
+                                       run.tool_name, run.revision, recoveries, error)
+                        fixer.cancel(cancel_background_tasks=True)
+                        await asyncio.to_thread(fixer.cleanup)
+                        fixer = await asyncio.to_thread(new_fixer)
+                        investigation.fixer, prompt = fixer, []
+                        note.arm(error, fixer)
 
             if self.config.timeout_s is not None:
                 await asyncio.wait_for(drive(), timeout=self.config.timeout_s)
