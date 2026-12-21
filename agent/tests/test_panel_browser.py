@@ -131,7 +131,7 @@ def test_the_server_reaches_the_users_window_through_the_hub(clean_env, monkeypa
         "user_browser": {"url": "http://hub:8300/desktop/mcp", "headers": {"Authorization": "Bearer t"}, "prefix": "user"},
     }
     client = panel_browser.browser_client_factory("user")()
-    # ren desktop serves its browser as ``browser_*``: the prefix keeps the panel's ``user_browser_*`` names.
+    # Oubli desktop serves its browser as ``browser_*``: the prefix keeps the panel's ``user_browser_*`` names.
     assert client._prefix == "user"
 
 

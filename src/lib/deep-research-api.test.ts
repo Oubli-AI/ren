@@ -224,7 +224,7 @@ test('the build outcomes come from the backend, and a run carries the app it lis
   assert.equal(opened.grid_json, '{"title": "Tides", "sheets": []}')
   assert.equal(emptyDeepResearchSnapshot('dr-102').grid_json, '')
 
-  // A meta without the app keeps the one the run had; an app of a kind Ren doesn't list is none.
+  // A meta without the app keeps the one the run had; an app of a kind Oubli doesn't list is none.
   assert.deepEqual((await cancelDeepResearchRun('dr-101', 'user-7', options, opened)).application, application)
   assert.equal((await saveReportDocument('dr-101', 'doc-9', 'user-7', options, opened)).application, null)
 })

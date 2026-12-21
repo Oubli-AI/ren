@@ -46,7 +46,7 @@ test('a conversation sends the user’s words as they are, or asks for the essen
   assert.match(chatMessage('   '), /^Read the attached article/)
 })
 
-test('Start a project asks Ren for the project and its backlog with its workspace tools', () => {
+test('Start a project asks Oubli for the project and its backlog with its workspace tools', () => {
   const message = projectMessage('Track the impact on our loan book', ARTICLE)
   assert.match(message, /^Start a project from the attached article "Fed holds rates steady"/)
   assert.match(message, /What the project should achieve: Track the impact on our loan book/)

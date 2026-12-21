@@ -445,7 +445,7 @@ def owner_uuid(user_id: str) -> str:
     try:
         return str(uuid.UUID(user_id))
     except (TypeError, ValueError):
-        raise SignInRequired("Sign in to Ren to save music (guest sessions cannot store takes).") from None
+        raise SignInRequired("Sign in to Oubli to save music (guest sessions cannot store takes).") from None
 
 
 async def supabase_client() -> Any:
@@ -454,7 +454,7 @@ async def supabase_client() -> Any:
 
     url, key = os.getenv("SUPABASE_URL", ""), os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
     if not url or not key:
-        raise RuntimeError("Saving music needs SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY on the Ren API host.")
+        raise RuntimeError("Saving music needs SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY on the Oubli API host.")
     return await get_supabase_service_client(url=url, key=key)
 
 

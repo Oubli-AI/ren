@@ -1,11 +1,11 @@
-"""ren desktop on Ren's hub while Ren itself runs on the server: ``python -m agent.desktop_link``.
+"""Oubli desktop on Oubli's hub while Oubli itself runs on the server: ``python -m agent.desktop_link``.
 
-Ren.app starts it from the checkout it was built from (``electron/main.ts``). It serves ren desktop's MCP server
-(``core/ren_mcp.py``: the desktop browser's tabs, and ``ask_ren`` and the thread tools, which call Ren's API on the
+Oubli.app starts it from the checkout it was built from (``electron/main.ts``). It serves Oubli desktop's MCP server
+(``core/ren_mcp.py``: the desktop browser's tabs, and ``ask_ren`` and the thread tools, which call Oubli's API on the
 server) on the hub's ``/attach/desktop`` socket, the way the phone attaches. It runs no agent, shell or file tool; the
-server's Ren reaches the browser at the hub's ``/desktop/mcp``.
+server's Oubli reaches the browser at the hub's ``/desktop/mcp``.
 
-Environment (the checkout's ``.env``): ``REN_HUB_URL``, ``REN_HUB_TOKEN`` and ``VITE_API_BASE_URL``, Ren's API on the
+Environment (the checkout's ``.env``): ``REN_HUB_URL``, ``REN_HUB_TOKEN`` and ``VITE_API_BASE_URL``, Oubli's API on the
 server, which takes the hub's token as ``X-Ren-Token``.
 """
 

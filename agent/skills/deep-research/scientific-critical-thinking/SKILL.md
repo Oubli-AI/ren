@@ -7,7 +7,7 @@ description: Evaluates scientific claims and evidence quality. Applies to experi
   peer-review.
 allowed-tools: brave_web_search exa_search exa_get_contents bright_data extract_article_content search_saved_context
 license: MIT license
-compatibility: skills.sh / Ren Deep Research (Strands SDK 1.57.2 / strands-harness
+compatibility: skills.sh / Oubli Deep Research (Strands SDK 1.57.2 / strands-harness
   0.1.2)
 metadata:
   role: leaf

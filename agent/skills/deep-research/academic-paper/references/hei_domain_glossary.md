@@ -23,9 +23,9 @@ Taiwan Higher Education domain-specific terminology. Used by all agents when wri
 | English | Romanized Chinese | Notes |
 |---------|------|-------|
 | Quality Assurance (QA) | Pin Zhi Bao Zheng | |
-| Accreditation | Ping Jian (Ren Ke) | |
+| Accreditation | Ping Jian (Oubli Ke) | |
 | Institutional Accreditation | Xiao Wu Ping Jian | Administered by HEEACT |
-| Program Accreditation | Xi Suo Ping Jian / Pin Zhi Bao Zheng Ren Ke | |
+| Program Accreditation | Xi Suo Ping Jian / Pin Zhi Bao Zheng Oubli Ke | |
 | Self-Assessment Report (SAR) | Zi Wo Ping Jian Bao Gao | |
 | Site Visit | Shi Di Fang Ping | |
 | Peer Review | Tong Chai Shen Cha | |
@@ -46,7 +46,7 @@ Taiwan Higher Education domain-specific terminology. Used by all agents when wri
 | University President | Xiao Zhang | |
 | Vice President (Academic) | Xue Shu Fu Xiao Zhang / Jiao Wu Zhang | |
 | Dean | Yuan Zhang | |
-| Department Chair | Xi Zhu Ren | |
+| Department Chair | Xi Zhu Oubli | |
 | University Autonomy | Da Xue Zi Zhi | |
 | Strategic Plan | Xiao Wu Fa Zhan Ji Hua | |
 | Medium-Term Plan | Zhong Chang Cheng Xiao Wu Fa Zhan Ji Hua | |
@@ -100,9 +100,9 @@ Taiwan Higher Education domain-specific terminology. Used by all agents when wri
 
 | English | Romanized Chinese | Notes |
 |---------|------|-------|
-| Faculty | Jiao Shi / Zhuan Ren Jiao Shi | |
-| Full-Time Faculty | Zhuan Ren Jiao Shi | |
-| Part-Time Faculty / Adjunct | Jian Ren Jiao Shi | |
+| Faculty | Jiao Shi / Zhuan Oubli Jiao Shi | |
+| Full-Time Faculty | Zhuan Oubli Jiao Shi | |
+| Part-Time Faculty / Adjunct | Jian Oubli Jiao Shi | |
 | Assistant Professor | Zhu Li Jiao Shou | |
 | Associate Professor | Fu Jiao Shou | |
 | Professor | Jiao Shou | |
@@ -141,7 +141,7 @@ Taiwan Higher Education domain-specific terminology. Used by all agents when wri
 | Operating Revenue | Ying Yun Shou Ru | |
 | Financial Sustainability | Cai Wu Yong Xu | |
 | Higher Education Sprout Project | Gao Deng Jiao Yu Shen Geng Ji Hua | A key MOE funding program |
-| USR (University Social Responsibility) | Da Xue She Hui Ze Ren | |
+| USR (University Social Responsibility) | Da Xue She Hui Ze Oubli | |
 
 ## Policy & Regulatory
 
@@ -163,7 +163,7 @@ Taiwan Higher Education domain-specific terminology. Used by all agents when wri
 | E1 | Governance and Management | Xiao Wu Zhi Li Yu Jing Ying |
 | E2 | Teaching and Learning | Jiao Xue Yu Xue Xi |
 | E3 | Student Support | Xue Sheng Fu Dao Yu Zhi Chi |
-| E4 | Social Responsibility and Sustainability | She Hui Ze Ren Yu Yong Xu Fa Zhan |
+| E4 | Social Responsibility and Sustainability | She Hui Ze Oubli Yu Yong Xu Fa Zhan |
 | D1 | Goals and Features | Mu Biao Yu Te Se |
 | D2 | Curriculum and Teaching | Ke Cheng She Ji Yu Jiao Shi Jiao Xue |
 | D3 | Student Learning and Outcomes | Xue Sheng Xue Xi Yu Cheng Xiao |

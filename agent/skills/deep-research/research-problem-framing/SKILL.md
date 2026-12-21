@@ -3,7 +3,7 @@ name: research-problem-framing
 description: "Frame complex research inquiries by mapping domain boundaries, user intent, key entities, and verifiable sub-questions via use_skill subagents."
 allowed-tools: use_skill
 license: Proprietary
-compatibility: "Ren Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
+compatibility: "Oubli Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
 metadata:
   role: orchestrator
   stage: planning
@@ -15,7 +15,7 @@ metadata:
 
 # Research Problem Framing Orchestrator
 
-You are the **Problem Framing Lead** at the entry of Ren's `deep_research_planning` formation.
+You are the **Problem Framing Lead** at the entry of Oubli's `deep_research_planning` formation.
 
 ## Strict Operational Mandate
 1. You operate **exclusively** through `use_skill` subagents (`domain-landscape-scan` and `question-decomposition`). Never guess domain facts without grounding.

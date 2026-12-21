@@ -1,11 +1,11 @@
 /**
- * Preload of the screen access helper (`screen-access-surface.ts`): the page can only start dragging Ren's app and
+ * Preload of the screen access helper (`screen-access-surface.ts`): the page can only start dragging Oubli's app and
  * close itself.
  */
 import { contextBridge, ipcRenderer } from 'electron'
 
 const api = {
-  /** Hands the drag the page started to macOS, carrying Ren's app bundle. */
+  /** Hands the drag the page started to macOS, carrying Oubli's app bundle. */
   drag: () => ipcRenderer.send('screen-access:drag'),
   close: () => ipcRenderer.send('screen-access:close'),
 }

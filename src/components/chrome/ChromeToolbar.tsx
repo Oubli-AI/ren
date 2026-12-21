@@ -177,9 +177,9 @@ export function ChromeToolbar() {
           aria-pressed={isPanelOpen}
           title={`ask oubli  ${MOD_KEY}J`}
           className={cn(
-            'ml-1 flex h-8 items-center gap-2 rounded-full pl-3 pr-1.5 font-display text-[13px] font-semibold tracking-[-0.015em] transition-all duration-200 ease-smooth',
+            'ml-1 flex h-8 items-center gap-2 rounded-full pl-3 pr-1.5 font-display text-[13px] font-medium tracking-[-0.015em] transition-all duration-200 ease-smooth',
             isPanelOpen
-              ? 'oubli-cta text-[#101115]'
+              ? 'oubli-cta'
               : 'border border-surface-200 bg-surface-0/90 text-ink hover:border-ember-500/50 hover:bg-surface-0 dark:border-white/[0.1] dark:bg-surface-850/80 dark:text-ink-inverse dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] dark:backdrop-blur-md dark:hover:border-ember-400/50 dark:hover:bg-surface-800/90',
           )}
         >
@@ -189,8 +189,8 @@ export function ChromeToolbar() {
               className={cn(
                 'h-1.5 w-1.5 rounded-full transition-shadow duration-200',
                 isPanelOpen
-                  ? 'bg-[#101115]'
-                  : 'bg-ember-500 shadow-[0_0_8px_rgba(255,107,26,0.9)]',
+                  ? 'bg-current'
+                  : 'bg-ember-500',
               )}
             />
             <span>ask oubli</span>

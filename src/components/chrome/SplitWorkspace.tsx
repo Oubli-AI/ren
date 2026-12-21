@@ -375,7 +375,7 @@ function SplitPaneCell({
           className={cn(
             'group/header relative flex h-full w-full cursor-grab select-none items-center gap-2 rounded-[8px] px-2 backdrop-blur-md transition-[background-color,box-shadow,color] duration-150 active:cursor-grabbing',
             isActive
-              ? 'bg-surface-0/[0.92] text-ink shadow-[inset_0_0_0_1px_rgb(var(--ren-volt)/0.48)] dark:bg-surface-900/[0.92] dark:text-ink-inverse dark:shadow-[inset_0_0_0_1px_rgb(var(--ren-volt)/0.48)]'
+              ? 'bg-surface-0/[0.92] text-ink shadow-[inset_0_0_0_1px_rgb(var(--oubli-ember)/0.48)] dark:bg-surface-900/[0.92] dark:text-ink-inverse dark:shadow-[inset_0_0_0_1px_rgb(var(--oubli-ember)/0.48)]'
               : 'bg-surface-0/[0.82] text-ink-secondary shadow-[inset_0_0_0_1px_rgb(11_12_23/0.08)] group-hover/pane:bg-surface-0/[0.90] group-hover/pane:text-ink dark:bg-surface-900/[0.84] dark:text-ink-inverse-secondary dark:shadow-[inset_0_0_0_1px_rgb(245_245_245/0.11)] dark:group-hover/pane:bg-surface-900/[0.92] dark:group-hover/pane:text-ink-inverse',
           )}
         >
@@ -458,7 +458,7 @@ function SplitPaneCell({
         className={cn(
           'relative flex min-h-0 flex-1 flex-col overflow-hidden transition-shadow duration-150 ease-out',
           isActive
-            ? 'shadow-[0_0_0_1.5px_rgb(var(--ren-volt)/0.78),0_10px_28px_-14px_rgb(11_12_23/0.22)] dark:shadow-[0_0_0_1.5px_rgb(var(--ren-volt)/0.78),0_12px_32px_-14px_rgb(0_0_0/0.65)]'
+            ? 'shadow-[0_0_0_1.5px_rgb(var(--oubli-ember)/0.78),0_10px_28px_-14px_rgb(11_12_23/0.22)] dark:shadow-[0_0_0_1.5px_rgb(var(--oubli-ember)/0.78),0_12px_32px_-14px_rgb(0_0_0/0.65)]'
             : 'shadow-[0_0_0_1px_rgb(11_12_23/0.11),0_4px_16px_-10px_rgb(11_12_23/0.12)] group-hover/pane:shadow-[0_0_0_1px_rgb(11_12_23/0.18)] dark:shadow-[0_0_0_1px_rgb(245_245_245/0.13),0_6px_20px_-10px_rgb(0_0_0/0.45)] dark:group-hover/pane:shadow-[0_0_0_1px_rgb(245_245_245/0.22)]',
         )}
         style={{

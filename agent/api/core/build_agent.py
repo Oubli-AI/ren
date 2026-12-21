@@ -1,4 +1,4 @@
-"""Ren's Build Agent: one strands_harness ``create_harness`` agent per build session (contract: docs/build-agent.md).
+"""Oubli's Build Agent: one strands_harness ``create_harness`` agent per build session (contract: docs/build-agent.md).
 
 **Model.** The session's chosen model at the chosen reasoning level (``panel_agent.build_model``), with no
 fallback: a failed call reaches the runtime's respawn, as on every other destination.
@@ -168,9 +168,9 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
         instructions=instructions,
         mcp_servers=None,
         memory=brain_memory(user_id, destination),
-        name="Ren Vibe Agent" if vibe else "Ren Build Agent",
-        description="Ren's Vibe Agent: builds games and makes pictures, clips and music in the session's private workspace"
-        if vibe else "Ren's Build Agent: builds software in the session's private workspace",
+        name="Oubli Vibe Agent" if vibe else "Oubli Build Agent",
+        description="Oubli's Vibe Agent: builds games and makes pictures, clips and music in the session's private workspace"
+        if vibe else "Oubli's Build Agent: builds software in the session's private workspace",
         storage=storage,
         tool_executor=SequentialToolExecutor() if options.get("tool_execution") == "sequential" else ConcurrentToolExecutor(),
         checkpointing=bool(options.get("checkpointing", False)),

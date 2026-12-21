@@ -1,5 +1,5 @@
 /**
- * Ren in the open spreadsheet: one line to ask in, with a photo or a file for Ren to read. The ask goes to Ren's own
+ * Oubli in the open spreadsheet: one line to ask in, with a photo or a file for Oubli to read. The ask goes to Oubli's own
  * chat (`destination: "panel"`) with the spreadsheet as it is now. A spreadsheet in the answer takes the open one's
  * place at once, the sheets it left alone as they were (`changedWorkbook`), and Undo puts the old one back; words in
  * the answer show under the line.
@@ -17,11 +17,11 @@ import type { PromptAttachment } from '@/lib/prompt-attachments'
 import { ronSegments, ronSessionId } from '@/lib/ron-run'
 
 const SUGGESTIONS = ['Track my job applications', 'Clean up this sheet', 'What stands out here?', 'Add a chart of this']
-/** A picture goes to Ren no longer than this on a side: a phone's photo is over the 5 MB the server takes. */
+/** A picture goes to Oubli no longer than this on a side: a phone's photo is over the 5 MB the server takes. */
 const PICTURE_SIDE = 2000
 const ROUND = 'size-8 shrink-0 rounded-full'
 
-/** A picture as Ren takes one: a JPEG's data URL. */
+/** A picture as Oubli takes one: a JPEG's data URL. */
 async function picture(file: File): Promise<string> {
   const image = await createImageBitmap(file)
   const scale = Math.min(1, PICTURE_SIDE / Math.max(image.width, image.height))
@@ -40,7 +40,7 @@ export function GridRen({ read, onGrid }: {
   onGrid: (value: GridValue, active: number) => void
 }) {
   const ren = useRonRun('panel')
-  // One conversation while the spreadsheet is open, so Ren knows what it was asked before.
+  // One conversation while the spreadsheet is open, so Oubli knows what it was asked before.
   const session = useRef(ronSessionId('grid', nanoid(12)))
   const picker = useRef<HTMLInputElement>(null)
   const [ask, setAsk] = useState('')

@@ -1,22 +1,33 @@
 # DESIGN.md — Oubli
 
-Art direction and design system for the **Oubli** desktop browser (rebranded from Ren). Every visual decision derives from the brief's two reference plates — architectural electric-orange / obsidian split minimalism and luminous smoked-glass window framing.
+Art direction and design system for **Oubli**, on desktop and on the phone. One idea drives every decision: Oubli
+is French for forgetting, so the design shows work being handed over and leaving your mind.
 
 ## Concept Card
 
 ```
-Idea:        A threshold between luminous electric orange intent and velvety smoked obsidian glass,
-             where busywork dissolves into smoke and only the active focus ignites.
-Metaphor:    Obsidian Smoke & Incandescent Meridian — a darkroom stage bisected by electric orange
-             energy and sculptural dark-matter fluid, with floating smoked-glass panes.
-Signature:   Full-viewport real-time WebGL2 sculptural dark-matter smoke plume hovering over a 50/50
-             electric orange & smoked obsidian meridian split in the Opening Sequence, echoed in
-             the Auth split poster and ambient smoked-glass Home horizon.
-Emotion:     Architectural, razor-sharp, editorial calm with a sudden electric pulse.
-Motion verb: Part like smoke, lock with a spark (expo-out settle + crisp 160ms mechanical lock).
-Screenshot:  The Opening Sequence's 50/50 electric-orange / obsidian meridian split with sculptural
-             3D dark-matter smoke, ultra-tracked O U B L I masthead, and hairline axis trigger.
+Idea:        Hand it over and forget it. The page is calm because the work is somewhere safe.
+Metaphor:    An editor's page: ink on paper, one orange proof mark.
+Signature:   The meridian, a single 1px electric orange line. It passes over what is on your mind
+             in the opening, underlines the sign-in poster, and travels along every composer while
+             Oubli works. Nothing else on a view is orange except the I of the wordmark.
+Emotion:     Quiet, exact, expensive. Type does the work; nothing glows.
+Motion verb: Forget. What you hand over lifts off, blurs and is gone (`.oubli-forget`); what
+             arrives settles (`.oubli-settle`). Transform and opacity only.
+Screenshot:  The opening: a ledger of everyday tasks in Clash Display, the orange meridian passing
+             over it, each line dissolving as Oubli takes it, then O U B L I and "Forget the busywork."
 ```
+
+## Rules
+
+1. **One orange mark per view.** A hairline, the wordmark's I, a caret, an active edge. Never a button fill, never
+   a gradient, never a glow or bloom.
+2. **Ink does the work.** The main action is flat ink on paper (bone on obsidian): `.oubli-cta`, `.btn-primary`.
+3. **Hairlines, not boxes.** 1px rules and flat sheets (`.oubli-smoke-glass`, `.card`, `.input`). No specular rims, no
+   drop shadows on resting surfaces.
+4. **Type carries the hierarchy.** Clash Display at 400/500, large and tight; never bold. Fragment Mono only for small
+   indices and labels; Panchang only for the wordmark.
+5. **Motion is cheap.** CSS transforms and opacity, one easing (`cubic-bezier(0.19, 1, 0.22, 1)`). No canvas, no WebGL.
 
 ## Palette — Obsidian Smoke & Electric Orange
 
@@ -25,7 +36,7 @@ All electric accent tokens (`ember`, `volt`, `blurple`, `indigo`, `violet`, `pur
 | Role | Light ("Alabaster & Ember") | Dark ("Smoked Obsidian") | Hex / Value |
 |---|---|---|---|
 | Electric Orange 400 (Dark primary) | — | Primary, focus, active | `#FF832B` |
-| Electric Orange 500 (Signature field) | Glow, split poster, gradients | Meridian, glow CTA | `#FF6B1A` |
+| Electric Orange 500 (Signature) | The meridian, the mark's I | The meridian, the mark's I | `#FF6B1A` |
 | Electric Orange 600 (Light primary) | Primary, links, active | — | `#F05206` |
 | Electric Orange 700 (Light hover/ink) | Hover, AA text on paper | — | `#C93E04` |
 | Ground (`surface-0` / `surface-900`) | `#FAF9F7` warm alabaster | `#101115` smoked obsidian | — |
@@ -35,30 +46,42 @@ All electric accent tokens (`ember`, `volt`, `blurple`, `indigo`, `violet`, `pur
 | Hairline (`border`) | `#DCD8D0` / `ink 9%` | `#232630` / `bone 8%` | — |
 | Success / Warning / Danger | `#1EB96B` / `#F5B71B` / `#F03E47` | `#26D07C` / `#F7C948` / `#F5555D` | — |
 
-## Smoked Glassmorphism
+## Surfaces
 
-- **Dark & Glass Floating Surfaces**: Deep smoked obsidian veil (`rgb(16 18 24 / 0.72)`), `backdrop-filter: blur(28px) saturate(140%)`, 1px top specular sheen (`inset 0 1px 0 rgb(255 255 255 / 0.08)`), dark drop shadow, and subtle warm ember edge bloom (`rgb(255 107 26 / 0.35)`) only on focus or primary CTA hover.
-- **Native Glass Theme (`html.glass`)**: Replaces Ren's ice-blue glass with **Smoked Obsidian Glass** — neutral dark smoked charcoal over macOS vibrancy in Dark, soft warm frosted alabaster in Light, with electric orange hairlines on active/focused controls.
-- **Accessibility**: `prefers-reduced-transparency: reduce` turns glass opaque; `prefers-contrast: more` boosts contrast & hairlines; `prefers-reduced-motion: reduce` disables WebGL animation and motion transitions while keeping the complete composition visible.
+- **Sheets**: flat paper (`#FAF9F7`) or obsidian (`#16181E`) with one hairline. Blur stays only where a layer floats
+  over page content (menus, the native Glass theme).
+- **Native Glass theme (`html.glass`)**: the shell sits over macOS vibrancy; fields stay dark islands.
+- **Accessibility**: `prefers-reduced-motion: reduce` shows every composition complete and still;
+  `prefers-contrast: more` strengthens hairlines.
 
 ## Typography — Editorial Contrast (ITF + Google Self-Hosted)
 
-Zero Inter, zero Bricolage Grotesque, zero JetBrains Mono. All `.woff2` files are self-hosted in `src/assets/fonts/`.
+All `.woff2` files are self-hosted in `src/assets/fonts/`.
 
 | Role | Family | Weights | Use |
 |---|---|---|---|
 | **Masthead / Wordmark** (`font-masthead`) | **Panchang** | 200, 300, 700, 800 | Thin architectural uppercase `O U B L I` logotype (`default` 300 tracked +240 in chrome/sidebar/tabs/auth, `hairline` 200 tracked +360 in Home & editorial heroes, with the final `I` ignited in Electric Orange) |
-| **Display** (`font-display`) | **Clash Display** | 400, 500, 600, 700 | Editorial page headlines, hero titles, card headlines, modal titles (`-0.025em` to `-0.035em` tracking, `0.94`–`1.06` leading) |
+| **Display** (`font-display`) | **Clash Display** | 400, 500, 600, 700 | Headlines, hero titles, card and dialog titles at 400/500 (`-0.02em` to `-0.04em` tracking, `0.94`–`1.12` leading); never bold |
 | **UI & Body** (`font-sans`) | **Switzer** | 300–800 + Italic | Crisp Swiss neo-grotesk for navigation, tabs, body prose, and italicized editorial pull quotes |
 | **Technical Mono** (`font-mono`) | **Fragment Mono** | 400 + Italic | Shortcuts (`⌘K`, `⌘J`), step counters (`01 / 06`), URL hints, coordinates, timestamps, code |
 
-## Shape, Depth & Motion
+## Shape & Motion
 
-- **Radius**: Crisp architectural geometry — `8px` controls (`rounded-lg`), `12px` cards (`rounded-xl`), `18px–22px` smoked glass monoliths, full pills for docks and focus capsules.
-- **Motion**: Single easing family `cubic-bezier(0.19, 1, 0.22, 1)` (`ease-out-expo`). Primary buttons respond with subtle lift + electric orange glow bloom; nav links draw a crisp orange active edge; opening sequence runs live WebGL smoke at 60fps with cursor parallax and pauses off-screen / under reduced motion.
-- **Genericness Check**: Replaced generic blurred blob gradients with a true sculptural dark-matter WebGL smoke shader over an exact 50/50 editorial meridian split; replaced SaaS purple-blue glass with high-contrast smoked obsidian glass and calibrated electric orange glow only where action lives.
+- **Radius**: full pills for buttons and capsules, `12px` cards, `16–22px` composers. Exported documents use `4px`.
+- **Motion**: one easing, `cubic-bezier(0.19, 1, 0.22, 1)`. Buttons change opacity, links draw an orange underline
+  (`.link-underline`), the composer's sent words lift off, the meridian travels while Oubli works.
+
+## Signature pieces
+
+- **The opening, "The Forgetting"** (`src/components/brand/OpeningSequence.tsx`): a ledger of nine everyday tasks rises
+  in; the meridian passes down it and each task dissolves, leaving one orange word for what Oubli did; the line folds
+  into the I of the wordmark; the tagline and one input line arrive. Type a first ask or press Enter. Plain DOM and CSS.
+- **The mark** (`OubliMark`): the first and last letters, a bone Panchang O and an orange I bar, on a flat obsidian tile.
+- **The meridian** (`.oubli-meridian`): `data-state="working"` travels, `"still"` rests. On every composer.
+- **Lift-off** (`PanelComposer`): the words you send lift off the box as it empties.
+- **The sign-in poster** (`AuthPageLayout`): the tagline under the meridian with the dictionary entry for *oubli*.
 
 ## Internal vs. Visible Boundaries
 
 - **User-visible**: Everything people read says **Oubli** / **oubli** (wordmark, toolbar, sidebar, Home, Discover, Onboarding, Sign-In, Agent Panel, notifications, Electron menus, window titles, favicon, Dock icon).
-- **Internal plumbing (unchanged)**: `ron://` protocol URLs, `ron-*` storage keys, `RON_*` env vars, API routes, and exported component names (`RenWordmark`, `RenMark`, `RenIcon` retained alongside `OubliWordmark`, `OubliMark`, `OubliIcon` aliases) remain untouched so zero state or functionality breaks.
+- **Internal plumbing (unchanged)**: `ron://` protocol URLs, `ron-*` storage keys, `RON_*` env vars, the `X-Ren-*` request headers, the Mac bundle id and API routes stay as they are, because they are saved or wired into other processes. Nothing people read says Ren.

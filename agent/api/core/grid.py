@@ -66,7 +66,7 @@ _EVERY: Final[tuple[str, ...]] = ("hours", "day", "weekdays", "week")
 
 
 class GridBot(TypedDict):
-    """A sheet's bot (AppSheet's bot): on ``on``, or on ``schedule`` (a scheduled agent's cadence), Ren does ``ask``
+    """A sheet's bot (AppSheet's bot): on ``on``, or on ``schedule`` (a scheduled agent's cadence), Oubli does ``ask``
     with the rows, those of ``slice`` when it names one (``grid_bots.py``)."""
 
     name: str
@@ -87,7 +87,7 @@ class GridField(TypedDict, total=False):
 
 class GridAction(TypedDict):
     """A button on a row (``GridAction`` in ``src/lib/grid.ts``, which runs it): one tap sets cells by their header,
-    copies the row to the sheet ``to`` (``move`` takes it out of this one), opens ``link`` and hands Ren the row with
+    copies the row to the sheet ``to`` (``move`` takes it out of this one), opens ``link`` and hands Oubli the row with
     ``ask``."""
 
     name: str

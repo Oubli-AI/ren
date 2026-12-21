@@ -1,12 +1,12 @@
-"""Ren's pass on the server: what the phone, ren desktop and Telnyx show on every call to Ren.
+"""Oubli's pass on the server: what the phone, Oubli desktop and Telnyx show on every call to Oubli.
 
-Ren checks it itself, on every route and WebSocket, as FastAPI's global dependency
+Oubli checks it itself, on every route and WebSocket, as FastAPI's global dependency
 (https://fastapi.tiangolo.com/tutorial/dependencies/global-dependencies/; a WebSocket is refused with
 ``WebSocketException``, https://fastapi.tiangolo.com/advanced/websockets/#using-depends-and-others). The pass comes as
-``X-Ren-Token`` (the phone app's own calls, ren desktop's main process), ``X-Call-Token`` (Telnyx, whose TeXML puts it
+``X-Ren-Token`` (the phone app's own calls, Oubli desktop's main process), ``X-Call-Token`` (Telnyx, whose TeXML puts it
 in the URL, which the server's proxy moves into this header so no log keeps it) or the cookie ``ren_token``, which
 both apps set natively for their pages, so a page's calls (``credentials: "include"``), WebSockets and iframes carry
-it. Calls from inside the server (on loopback, without the proxy's ``X-Forwarded-Proto``) and ren desktop's own
+it. Calls from inside the server (on loopback, without the proxy's ``X-Forwarded-Proto``) and Oubli desktop's own
 backend (no ``REN_HUB_TOKEN``) need none.
 """
 
@@ -20,7 +20,7 @@ from starlette.requests import HTTPConnection
 from agent.api.core.ren_mcp import hub_token
 
 LOOPBACK = ("127.0.0.1", "::1", "localhost", "testclient")
-#: The providers' OAuth return and Ren's Client ID Metadata Document: public by design, they carry no pass.
+#: The providers' OAuth return and Oubli's Client ID Metadata Document: public by design, they carry no pass.
 PUBLIC = ("/connections/callback", "/connections/client.json")
 
 
@@ -37,5 +37,5 @@ async def require_pass(conn: HTTPConnection) -> None:
     if pass_ok(conn):
         return
     if conn.scope["type"] == "websocket":
-        raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION, reason="Ren's pass is missing or wrong")
-    raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Ren's pass is missing or wrong")
+        raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION, reason="Oubli's pass is missing or wrong")
+    raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Oubli's pass is missing or wrong")

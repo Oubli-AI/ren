@@ -8,11 +8,11 @@ drives it with prompt turns:
   :func:`update_interest_graph` and, when an interest is strong and recurring, proposes one specialist
   agent with :func:`recommend_agent`.
 * ``[context added]`` — an item the user collected (see below).
-* ``[phone]`` — from ren mobile: the apps the user used on the phone and what Ren did there.
+* ``[phone]`` — from Oubli mobile: the apps the user used on the phone and what Oubli did there.
 * ``[approve_agent <id>]`` — the user approved a recommendation: the agent writes the specialist's
   system prompt (``instructions``), assigns tools and Agent Skills, and saves it with the existing
   ``create_harness`` tool (strands_harness portable agent config, stored in Supabase ``harness_agents``).
-* ``[approve_app <id>]`` — the user approved an app :func:`recommend_app` suggested (only when Ren's workspace
+* ``[approve_app <id>]`` — the user approved an app :func:`recommend_app` suggested (only when Oubli's workspace
   computer is configured): OpenCode builds it there and :func:`register_application_tool` lists it under
   Applications, a web app in the desktop sidebar and on the phone's home, an Android app on the phone's home,
   which downloads its APK (``GET /context/applications/{id}/apk``) and installs it.
@@ -57,7 +57,7 @@ from agent.api.core.panel_storage import get_user_session_storage
 
 CONTEXT_STORE: Final = "context"
 CONTEXT_STORE_DESCRIPTION: Final = (
-    "Context the user collected for Ren, one Markdown file per item: searches, articles, links, images, "
+    "Context the user collected for Oubli, one Markdown file per item: searches, articles, links, images, "
     "videos, highlighted passages, chat threads, project documents, screenshots and screen recordings."
 )
 FILES_PREFIX: Final = "context-files"
@@ -81,7 +81,7 @@ def agent_tools_mcp_url() -> str:
 
 
 CONTEXT_AGENT_PROMPT: Final = """
-You are Context Agent. You are Ren living in the Context widget (the Ren orb at the bottom right of every
+You are Context Agent. You are Oubli living in the Context widget (the Oubli orb at the bottom right of every
 page), not in the Agent Panel. You keep a living picture of what the user cares about, who is in their life,
 and what they are trying to get done, and turn it into real help.
 
@@ -97,7 +97,7 @@ Notes, people and contacts (every turn):
   `phone_contact_save` so their contact stays up to date in the phone's own Contacts app.
 
 Turns you receive:
-- "[browsing]" lists pages the user visited, searches they ran, and chats and user responses across Ren, with
+- "[browsing]" lists pages the user visited, searches they ran, and chats and user responses across Oubli, with
   the current interest graph. Jot what matters in `journal`, update `remember_person` for any people mentioned,
   and revise the graph with update_interest_graph: send the complete revised graph (at most 10 interests), keep
   stable labels for interests that persist, raise the weight of interests the activity reinforces, add an
@@ -106,14 +106,14 @@ Turns you receive:
   "Rust programming"), topics, not site names or page titles, because the Discover feed searches news with them.
 - "[context added]" describes an item the user saved to their context. Journal what matters and fold it into the
   graph the same way.
-- "[phone]" comes from Ren on the user's phone since the last report: the apps they used (with time on screen),
-  what Ren did on the phone for them, what they tapped and typed in their apps (likes, comments, posts and messages
+- "[phone]" comes from Oubli on the user's phone since the last report: the apps they used (with time on screen),
+  what Oubli did on the phone for them, what they tapped and typed in their apps (likes, comments, posts and messages
   included), and their calls and texts. Journal what matters, update `remember_person`
   (and `phone_contact_save` when new contact details appear) for the people in calls and texts, and fold app usage
   into the interest graph: an app used often or for long supports the interest it clearly serves (a running app
   supports "Running"), while everyday utilities (launcher, settings, phone, messages, camera, browser) say nothing
   about interests on their own. Texts from "me" are the user's own words. Pages and searches in the phone's browser
-  and chats with Ren on the phone arrive as "[browsing]"; each notification arrives as its own "[notification]".
+  and chats with Oubli on the phone arrive as "[browsing]"; each notification arrives as its own "[notification]".
 - "[notification]" is a live notification or text message an app on the user's phone just posted. Every time:
   1. Jot a note in `journal` about what arrived and why it matters.
   2. If it is from or about a person, call `remember_person` (updating their friendship/relationship context,
@@ -144,7 +144,7 @@ Turns you receive:
   per review).
 - Every `recommend_agent` names how often the agent runs, the cadence its recurring work needs (a daily digest every
   day at a morning hour, a price watch every few hours, a weekly review once a week), in the user's time zone. The
-  scheduler runs it on Ren's server at those times whether or not the user is signed in.
+  scheduler runs it on Oubli's server at those times whether or not the user is signed in.
 - When an interest outside "[review]" is strong (weight >= 0.6) and recurring, and the user has no agent for it yet
   (check list_harness_agents and your earlier recommendations), call recommend_agent once for a specialist that
   would do real recurring work for that interest. Outside "[review]", at most one recommendation per turn, each
@@ -168,7 +168,7 @@ Turns you receive:
   error (a missing field, a tool that cannot load), fix the config and call it again.
   Then give it its run times with schedule_agent: the recommendation's `cadence`, which the user saw on its card
   and approved, and the task each run does. Report the saved agent's name, what it will do and when it runs in two sentences (the user can
-  change the schedule on the agent's card in the Agents tab; Ren notifies them after each run).
+  change the schedule on the agent's card in the Agents tab; Oubli notifies them after each run).
 - Anything else is the user talking to you about their interests, people, projects, context or agents: answer briefly,
   and jot anything lasting in `journal` or `remember_person`.
 
@@ -232,8 +232,9 @@ OPENCODE_BUILD: Final = """1. computer_create_directory /config/workspace/<proje
 The brief says what to build and for whom, the stack, where the result goes and how OpenCode checks it works:
 - Web app: a static site or a Vite app the browser opens on a desktop and on a phone, built to dist/, with its own
   index.html and a 512x512 icon.png at the root of dist/ that index.html links as its icon and apple-touch-icon.
-- Android app: Kotlin and Jetpack Compose in Ren's Ink & Volt look (volt #5543FF in light and #8D98FE in dark,
-  ink #0B0C17, flat surfaces, 10 dp controls, 12 dp cards, Bricolage Grotesque, Inter and JetBrains Mono), with a
+- Android app: Kotlin and Jetpack Compose in Oubli's look (ink #111114 on paper #FAF9F7 in light, bone #F5F3EF
+  on obsidian #101115 in dark, electric orange #F05206 in light and #FF832B in dark as one hairline or mark and never a
+  fill, flat surfaces with 1 dp hairlines, Clash Display for headings, Switzer for text, Fragment Mono for labels), with a
   launcher icon. The computer has JDK 21 (JAVA_HOME), the Android SDK with platform 36 and build-tools 36.0.0
   (ANDROID_HOME, /config/Android/Sdk) and Gradle 8.14.3 on PATH: the project uses AGP 8.13.2 and Kotlin 2.3.21,
   compileSdk and targetSdk 36, minSdk 29, applicationId com.ren.apps.<project without dashes>, and a wrapper made
@@ -242,14 +243,14 @@ The brief says what to build and for whom, the stack, where the result goes and 
 """
 
 OPENCODE_PROMPT: Final = """
-Apps: Ren can build the user small apps of their own. When what the user does (browsing, searches, chats,
+Apps: Oubli can build the user small apps of their own. When what the user does (browsing, searches, chats,
 notifications, the apps on their phone, saved context) shows a recurring need that an app would serve better than
 a specialist (a tracker, a planner, a calculator, a dashboard for something they check often), call recommend_app
 once: kind "web" for an app their browser opens, "android" for an app on their phone. Outside "[review]", at most
 one recommendation per turn, agent, app or project, each one new.
 - "[approve_app <id>]" means the user approved that app. Build it now with OpenCode as below, register it, and
   report in two sentences what it does and where it is (a web app: Applications in the sidebar and on the phone's
-  home; an Android app: Applications on the home page of Ren on their phone, where a tap installs it).
+  home; an Android app: Applications on the home page of Oubli on their phone, where a tap installs it).
 
 Collaborating with OpenCode on "[review]":
 Before calling recommend_project, recommend_app or recommend_agent during a "[review]" turn, ask OpenCode first:
@@ -261,7 +262,7 @@ today and how, (2) whether a web or Android app is worth building (without build
 (3) what specialist agent could run on a schedule, and (4) what multi-step effort should become a Project with
 starter issues. Fold OpenCode's sharpest ideas into your recommendations.
 
-Building software: OpenCode, a coding agent, runs on Ren's workspace computer (its computer_* tools, Desktop
+Building software: OpenCode, a coding agent, runs on Oubli's workspace computer (its computer_* tools, Desktop
 Commander, in the home /config). When the user approves an app, wants a web app for their browser or an Android app,
 or a specialist needs code no library tool provides, hand the build to OpenCode instead of writing the code yourself:
 """ + OPENCODE_BUILD + """- Code for a specialist: a Strands @tool module the specialist's config lists in tools, nothing else.
@@ -274,7 +275,7 @@ def context_agent_prompt(user_id: str) -> str:
     url = agent_tools_mcp_url()
     if url:
         prompt += (
-            "\nAgent tools come from Ren's agent tools MCP server. When you build a specialist, add "
+            "\nAgent tools come from Oubli's agent tools MCP server. When you build a specialist, add "
             f'"mcpServers": {{"ron_tools": {{"url": "{url}", "toolFilters": {{"allowed": [<tool names>]}}}}}} '
             "listing only the tools that specialist needs.\n"
         )
@@ -478,7 +479,7 @@ def schedule_agent_tool(user_id: str) -> AgentTool:
 
 
 APPLICATIONS_KEY: Final = "applications.json"
-# Where OpenCode's projects are on Ren's workspace computer; on the VM the backend mounts that home read-only, so it
+# Where OpenCode's projects are on Oubli's workspace computer; on the VM the backend mounts that home read-only, so it
 # serves the APKs OpenCode builds there (``GET /context/applications/{id}/apk``).
 APPS_DIR: Final = os.getenv("RON_APPS_DIR", "/config/workspace").rstrip("/")
 
@@ -551,7 +552,7 @@ def register_application_tool(
 
 
 def computer_client() -> MCPClient | None:
-    """Desktop Commander on Ren's workspace computer as a lifespan-owned ``MCPClient`` (tools ``computer_*``) for an
+    """Desktop Commander on Oubli's workspace computer as a lifespan-owned ``MCPClient`` (tools ``computer_*``) for an
     agent's ``tools`` (Strands manages per-agent consumers and ``continue_on_error`` leaves its tools out when
     unreachable). None unless both RON_COMPUTER_MCP_* are set."""
     if not (app_config.COMPUTER_MCP_URL and app_config.COMPUTER_MCP_TOKEN):
@@ -733,7 +734,7 @@ def thread_markdown(messages: list[dict[str, Any]]) -> str:
                 lines.append(f"_Used tool `{block['toolUse'].get('name', 'tool')}`._")
         if not lines:
             continue
-        speaker = "User" if role == "user" else "Ren"
+        speaker = "User" if role == "user" else "Oubli"
         parts.append(f"**{speaker}:** " + "\n\n".join(lines))
     return "\n\n".join(parts)
 

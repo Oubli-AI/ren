@@ -3,7 +3,7 @@ name: citation-weaving
 description: "Bind every factual assertion, metric, and timeline event to verified inline Markdown links and compile a deduplicated Sources bibliography."
 allowed-tools: extract_article_content brave_web_search exa_search exa_get_contents bright_data
 license: Proprietary
-compatibility: "Ren Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
+compatibility: "Oubli Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
 metadata:
   role: leaf
   stage: synthesis

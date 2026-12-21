@@ -23,7 +23,7 @@ import type { ComposerAttachmentsState } from './useComposerAttachments'
  * text (read-only once sent). Ported from the v0-clone-blurple composer (`pasted-prompt-attachment.tsx`) on the
  * same AI Elements parts (Attachment hover card, Artifact, WebPreview).
  *
- * The hover card renders in place (Ren's `HoverCardContent` has no portal) and keeps to the panel's section, so
+ * The hover card renders in place (Oubli's `HoverCardContent` has no portal) and keeps to the panel's section, so
  * it never counts as browser chrome over the page (`BrowserLayout` skips overlays inside `section[aria-label]`).
  * Its buttons use `title`, not Radix tooltips, for the same reason: those portal to the body.
  */
@@ -47,7 +47,7 @@ function AttachmentTile({ attachment, favicon, dot, size = 'md' }: { attachment:
   const box = size === 'lg' ? 'size-9 rounded-[11px]' : 'size-8 rounded-[10px]'
   if (attachment.kind === 'pasted') {
     return <span aria-hidden className={cn(box, 'relative flex shrink-0 items-center justify-center overflow-hidden text-[#101115]',
-      'bg-[linear-gradient(140deg,#FF9933_0%,#FF6B1A_52%,#C93E04_100%)] shadow-[inset_0_1px_0_rgb(255_255_255/0.35),0_8px_18px_-8px_rgb(255_107_26/0.75)]')}>
+      'bg-[linear-gradient(140deg,#FF9933_0%,#FF6B1A_52%,#C93E04_100%)]')}>
       <span className="absolute inset-0 bg-[radial-gradient(circle_at_30%_20%,rgb(255_255_255/0.35),transparent_55%)]" />
       <TextQuoteIcon className="relative size-4" strokeWidth={2.25} />
     </span>
@@ -139,7 +139,7 @@ export function AttachmentEditor({ attachment, editable, onTextChange, onClose, 
       <div className="flex min-w-0 items-center gap-2.5">
         <AttachmentTile attachment={attachment} favicon={favicon} dot={dot} size="lg" />
         <div className="min-w-0">
-          <ArtifactTitle className="truncate font-display text-[14px] font-bold leading-tight tracking-[-0.015em] text-ink dark:text-ink-inverse">{title}</ArtifactTitle>
+          <ArtifactTitle className="truncate font-display text-[14px] font-medium leading-tight tracking-[-0.015em] text-ink dark:text-ink-inverse">{title}</ArtifactTitle>
           <ArtifactDescription className="mt-0.5 truncate text-[11px] tabular-nums tracking-[0.01em] text-ink-muted dark:text-ink-inverse-muted">
             {NUMBER.format(stats.characters)} chars · {NUMBER.format(stats.lines)} lines · {NUMBER.format(stats.words)} words
             {clippedFrom ? ` · clipped from ${NUMBER.format(clippedFrom)}` : ''}
@@ -196,7 +196,7 @@ function AttachmentEditorLoading({ attachment, favicon, dot }: { attachment: Pro
     <div className="flex items-center gap-2.5 border-b border-black/[0.06] px-3 py-2.5 dark:border-white/[0.07]">
       <AttachmentTile attachment={attachment} favicon={favicon} dot={dot} size="lg" />
       <div className="min-w-0">
-        <p className="truncate font-display text-[14px] font-bold tracking-[-0.015em] text-ink dark:text-ink-inverse">{attachment.title}</p>
+        <p className="truncate font-display text-[14px] font-medium tracking-[-0.015em] text-ink dark:text-ink-inverse">{attachment.title}</p>
         <p className="mt-0.5 text-[11px] text-ink-muted dark:text-ink-inverse-muted">Reading…</p>
       </div>
     </div>
@@ -329,7 +329,7 @@ export function PromptAttachmentCard({ attachment, editable, onRemove, onTextCha
   </AttachmentHoverCard>
 }
 
-/** The composer's attachments: pastes first, then what was opened in Ren, then the picked context items (all editable, removable). */
+/** The composer's attachments: pastes first, then what was opened in Oubli, then the picked context items (all editable, removable). */
 export function ComposerAttachmentTray({ attachments, className }: { attachments: ComposerAttachmentsState; className?: string | undefined }) {
   const { pasted, contexts, given, previews, edits, naming, notice } = attachments
   if (!pasted.length && !contexts.length && !given.length && !notice) return null

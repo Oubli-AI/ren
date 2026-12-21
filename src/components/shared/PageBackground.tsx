@@ -23,7 +23,7 @@ export const PageBackground = memo(function PageBackground() {
       />
       {/* Whisper-thin hairline top edge reflection */}
       <div
-        className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-ember-500/25 to-transparent dark:via-ember-400/20"
+        className="absolute inset-x-0 top-0 h-px bg-ember-500/25 dark:via-ember-400/20"
       />
       {/* Subtle darkroom film grain */}
       <div

@@ -27,7 +27,7 @@ Layout, under the user's storage scope (``panel/users/<sha256(user_id)>/``):
   can be undone (:func:`undo_dream`).
 * ``memory/brain/dreaming/``: the dreaming agent's own folder, what the user's reviews of its dreams taught it.
 
-ren's API is the one dreamer (:func:`run_dreams`): a dream runs once a user has journaled nothing for
+Oubli's API is the one dreamer (:func:`run_dreams`): a dream runs once a user has journaled nothing for
 ``RON_MEMORY_IDLE_SECONDS`` and no earlier dream waits for review. Any process that journals marks the user under
 ``panel/dreams-pending/``. The brain lives on the one shared storage (the bucket in production) and is searched with
 Strands' native ``FileMemoryStore`` and its storage's search strategy.
@@ -136,7 +136,7 @@ Use the `journal` for passing notes. Memory work can stay in the background unle
 
 MEMORY_PROTOCOL: Final = f"\n\n## Memory\n{MEMORY_PROTOCOL_BODY}"
 
-DREAM_PROMPT: Final = f"""You keep the long-term memory of Ren, a personal browser with several AI agents. \
+DREAM_PROMPT: Final = f"""You keep the long-term memory of Oubli, a personal browser with several AI agents. \
 While the user is away you add one agent's journal to the memory wiki. Your add_memory calls are what count: the \
 user reviews every change before it is used, and nobody reads your reply.
 
@@ -178,7 +178,7 @@ agent's step-by-step progress and guesses don't belong in memory. Where a source
 then the picture descriptions in the transcript. Passwords, keys and card numbers stay out; the user keeps those \
 elsewhere. If the journal holds nothing worth keeping, call nothing."""
 
-CHECKUP_PROMPT: Final = """You keep the long-term memory of Ren, a personal browser with several AI agents. This \
+CHECKUP_PROMPT: Final = """You keep the long-term memory of Oubli, a personal browser with several AI agents. This \
 is the checkup after adding material: look over the whole wiki and propose fixes with add_memory. The user reviews \
 every change, so proposing loses nothing.
 
@@ -917,7 +917,7 @@ async def dream_due() -> None:
 
 
 async def run_dreams() -> None:
-    """ren's API is the one dreamer: every ``RON_MEMORY_IDLE_SECONDS`` it dreams for each user who is due, whichever
+    """Oubli's API is the one dreamer: every ``RON_MEMORY_IDLE_SECONDS`` it dreams for each user who is due, whichever
     process journaled, signed in or not."""
     while True:
         try:

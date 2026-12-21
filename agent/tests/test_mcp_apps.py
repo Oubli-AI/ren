@@ -1,4 +1,4 @@
-"""Tests for native MCP Apps host bridge in Ren."""
+"""Tests for native MCP Apps host bridge in Oubli."""
 
 from __future__ import annotations
 

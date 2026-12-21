@@ -2,7 +2,7 @@ import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import { BookOpen, Calendar, Columns3, Compass, FileText, Globe, Hammer, House, Library, Microscope, Music2, Plus, Search, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { RenMark, RenWordmark } from '@/components/brand'
+import { OubliMark, OubliWordmark } from '@/components/brand'
 import {
   getGroupedSlotTabId,
   hitTestSplitDropZone,
@@ -146,7 +146,7 @@ export function useTabSync() {
   }, [setTabs, setSplit])
 }
 
-/** Open a brand-new tab on the Ren Home (search) page, never inheriting another tab's section. */
+/** Open a brand-new tab on the Oubli Home (search) page, never inheriting another tab's section. */
 export async function openNewHomeTab(): Promise<string> {
   useSearchStore.getState().clearSearch()
   useNavigationStore.getState().setActiveTab('home')
@@ -213,7 +213,7 @@ export function useTabActions() {
   return { create, select, close, splitTab, unsplitTab }
 }
 
-/** The icon of one of Ren's own pages (`ron://<page>`), matching the sidebar's destinations; null when unknown. */
+/** The icon of one of Oubli's own pages (`ron://<page>`), matching the sidebar's destinations; null when unknown. */
 const INTERNAL_PAGE_ICONS: Record<string, LucideIcon> = {
   home: House,
   discover: Compass,
@@ -249,7 +249,7 @@ export function TabFavicon({ tab, active }: { tab: Tab; active: boolean }) {
   }
   if (tab.url?.startsWith('ron://')) {
     const Icon = internalPageIcon(tab.url)
-    if (!Icon) return <RenMark className="h-4 w-4" />
+    if (!Icon) return <OubliMark className="h-4 w-4" />
     return (
       <Icon
         className={cn(
@@ -572,7 +572,7 @@ export function TabBar() {
   return (
     <div className="flex h-9 items-center gap-1.5 px-3 pb-1.5" role="tablist" aria-label="Open tabs">
       {/* Brand anchor while the sidebar (which carries the wordmark) is closed. */}
-      <RenWordmark className="mr-2.5 text-[21px] text-ink dark:text-ink-inverse" />
+      <OubliWordmark className="mr-2.5 text-[21px] text-ink dark:text-ink-inverse" />
       <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-none">
         <AnimatePresence mode="popLayout" initial={false}>
           {groupedTabs.map((tab) => {
@@ -639,7 +639,7 @@ export function TabBar() {
                     aria-hidden
                     className={cn(
                       'pointer-events-none absolute inset-x-3 -bottom-px h-[2px] rounded-full',
-                      isActive ? 'bg-ember-500 shadow-[0_0_10px_rgba(255,107,26,0.85)]' : 'bg-ember-500/35',
+                      isActive ? 'bg-ember-500' : 'bg-ember-500/35',
                     )}
                   />
                 )}

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { destinationForUrl, internalTitleForUrl, urlForDestination, type RenDestination } from './internal-routes.ts'
 
-test('every Ren destination has a distinct ron:// URL and round-trips to itself', () => {
+test('every Oubli destination has a distinct ron:// URL and round-trips to itself', () => {
   const destinations: RenDestination[] = ['home', 'discover', 'research', 'execute', 'documents', 'calendar', 'vibe', 'build', 'library']
   const urls = destinations.map(urlForDestination)
   assert.equal(new Set(urls).size, destinations.length)

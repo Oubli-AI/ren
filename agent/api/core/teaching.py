@@ -485,12 +485,12 @@ class TeachingService:
                 memory_manager=brain_memory(session["user_id"], "teaching-reviewer"),
                 tools=[catalog], callback_handler=None, system_prompt="""Turn the actual teaching brief and timestamped journal into a process document for human approval.
 The user taught an OUTCOME and their judgement of a good result, not a click script: the
-process you write is what Ren will do with its own tools to produce that outcome faster and
+process you write is what Oubli will do with its own tools to produce that outcome faster and
 more automatically (http_request and web search instead of browsing, the browser only where a
 source has no API, shell/editor, environment for secrets, render_ui to present an interactive
 result the user can rate, add_memory/search_memory so their feedback shapes the next run).
 Journal entries of kind debrief, debrief_user_speech and debrief_assistant_speech were recorded
-after the demonstration, when the user corrected Ren's understanding, answered its questions
+after the demonstration, when the user corrected Oubli's understanding, answered its questions
 and agreed an implementation plan: they are authoritative over earlier observations, and the
 agreed plan is the default implementation unless the catalog proves it impossible.
 Preserve every observed decision, source, input, verification criterion and prerequisite.
@@ -726,7 +726,7 @@ after the debrief in `questions`.""" + MEMORY_PROTOCOL)
                     if set(configured_assignments.get(name, skill.allowed_tools or available_tools)).issubset(available_tools)}
         taught = await self.list_skills(session["user_id"], session["agent_id"])
         prompt = """Compile the approved process into a reliable reusable agent skill that produces
-the taught OUTCOME with Ren's own tools, faster and more automatically than the user did it
+the taught OUTCOME with Oubli's own tools, faster and more automatically than the user did it
 by hand: http_request and web search over APIs instead of browsing, the browser only where a
 source has no API, shell/editor, environment for secrets, render_ui for the interactive result
 (embedded players or previews, size options, thumbs up/down, ranking, a feedback box, actions
@@ -1031,7 +1031,7 @@ def taught_skills(user_id: str, agent_id: str) -> list[Skill]:
 
 
 def agent_skills(user_id: str, agent_id: str) -> list[Skill]:
-    """Every skill an agent uses: Ren's library, the configured skill folders and this agent's taught skills."""
+    """Every skill an agent uses: Oubli's library, the configured skill folders and this agent's taught skills."""
     from agent.api.core.use_skill import library_skills
     return [*library_skills(), *_configured_skills().values(), *taught_skills(user_id, agent_id)]
 
@@ -1041,7 +1041,7 @@ def create_learned_skill_tools(user_id: str, agent_id: str, model_factory: Calla
                                tool_supplier: Callable[[], Sequence[Any]] | None = None,
                                *, demonstrate: bool = False) -> list[Any]:
     """``list_learned_skills``. Each agent carries the ``use_skill`` agent tool itself (core/use_skill.py);
-    ``demonstrate`` adds Teach Ren's own check of a just-published skill."""
+    ``demonstrate`` adds Teach Oubli's own check of a just-published skill."""
     service = get_teaching_service()
     service.register_tools(user_id, agent_id, additional_tools)
 
@@ -1169,7 +1169,7 @@ def create_learned_skill_tools(user_id: str, agent_id: str, model_factory: Calla
     return [list_learned_skills, use_skill] if demonstrate else [list_learned_skills]
 
 
-mcp = FastMCP("Ren taught skills and agent SOPs")
+mcp = FastMCP("Oubli taught skills and agent SOPs")
 
 
 @mcp.tool

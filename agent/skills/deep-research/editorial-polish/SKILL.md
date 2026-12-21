@@ -3,7 +3,7 @@ name: editorial-polish
 description: "Audit report clarity, executive-summary sharpness, GFM table validity, epistemic calibration, and user-context alignment."
 allowed-tools: search_saved_context
 license: Proprietary
-compatibility: "Ren Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
+compatibility: "Oubli Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
 metadata:
   role: leaf
   stage: synthesis

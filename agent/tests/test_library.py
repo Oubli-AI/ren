@@ -1,4 +1,4 @@
-"""Offline tests for Ren Library (`/library/*`) and `publish_to_library` Strands `@tool`."""
+"""Offline tests for Oubli Library (`/library/*`) and `publish_to_library` Strands `@tool`."""
 
 from __future__ import annotations
 

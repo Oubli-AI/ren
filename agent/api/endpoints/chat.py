@@ -78,7 +78,7 @@ ELECTRON_MCP_ENV = {
 PROJECT_TOOLS_DIR = REPO_ROOT / "agent" / "tools" / "strands_tools"
 
 def _system_prompt_base(*, live: bool = False) -> str:
-    task_section = """You are Ren, the agent inside the Ren browser.
+    task_section = """You are Oubli, the agent inside the Oubli browser.
 
 ## Task completion and continuity
 Carry out the requested work through implementation and verification. Continue
@@ -125,12 +125,12 @@ AGENT_SYSTEM_PROMPT_BASE = _system_prompt_base(live=False)
 #: Browser-target specific paragraph appended to the automation section.
 _BROWSER_TARGET_NOTES = {
     "user": (
-        "This is your own Ren window on the user's computer, reached through their SSH tunnel. "
+        "This is your own Oubli window on the user's computer, reached through their SSH tunnel. "
         "It shares the user's tabs, cookies and logins. Stay in this browser unless the user asks "
         "for another, because their tabs and logins live here."
     ),
     "cloud": (
-        "This is the Ren instance running on the server next to you. It has its own cookies and logins "
+        "This is the Oubli instance running on the server next to you. It has its own cookies and logins "
         "(nothing is copied from the user's machine) and keeps running while the user is offline. "
         "Stay in this browser unless the user asks for another."
     ),
@@ -144,7 +144,7 @@ def browser_prompt_section(browser: str, *, live: bool = False) -> str:
     owner_label = "user's" if browser == "user" else "cloud"
     if live:
         load_block = (
-            f"Drive the {owner_label} Ren window (not a hidden browser). The `{server}` browser tools are already "
+            f"Drive the {owner_label} Oubli window (not a hidden browser). The `{server}` browser tools are already "
             "pre-loaded in your registry:"
         )
         screenshot_bullet = ""
@@ -152,7 +152,7 @@ def browser_prompt_section(browser: str, *, live: bool = False) -> str:
         compact_note = "Use scoped snapshots; full HTML or accessibility trees flood the context."
         recover_check = "inspect a snapshot\nbefore repeating any click, to see whether it took effect."
     else:
-        load_block = f"""Drive the {owner_label} Ren window (not a hidden browser). If {server}_ tools are already
+        load_block = f"""Drive the {owner_label} Oubli window (not a hidden browser). If {server}_ tools are already
 in your registry, use them immediately. Otherwise load the browser server once:
 
 tool_catalog(action="load", name="{server}")
@@ -268,7 +268,7 @@ def system_prompt_for(browser: str | None = None, *, phone: bool = False) -> str
     return _compose(default_browser() if browser is None else browser, phone=phone)
 
 
-DOCUMENT_AGENT_SYSTEM_PROMPT = """You are Document Agent. You are Ren working inside one page of Ren Documents, writing polished, publication-ready Markdown directly for that page.
+DOCUMENT_AGENT_SYSTEM_PROMPT = """You are Document Agent. You are Oubli working inside one page of Oubli Documents, writing polished, publication-ready Markdown directly for that page.
 
 ## Authoring Rules
 1. Everything you write goes straight into the page, so write the document itself: start with its first heading or paragraph, and leave out preambles ("Here is the draft..."), research narration and follow-up questions.
@@ -276,7 +276,7 @@ DOCUMENT_AGENT_SYSTEM_PROMPT = """You are Document Agent. You are Ren working in
 3. Rich formatting & media:
    - Structure documents stylishly with clear `#` / `##` / `###` hierarchy, engaging prose, `>` blockquotes/pull-quotes, Markdown tables where structured comparisons help, and bullet or task lists (`- [ ]`).
    - **Images**: Embed verified `https://` images with standard Markdown `![Descriptive caption](https://...)`. Reuse real image URLs from attached context or fetch real image URLs via your available web/image search tools. Use image URLs you found in the attachments or a search, because a guessed URL shows a broken image.
-   - **Embedded YouTube Videos**: When a video is requested or adds value, find a real YouTube video URL (from attached context or a `site:youtube.com` search with your available web search tools) and place the `https://www.youtube.com/watch?v=VIDEO_ID` URL **alone on its own line** surrounded by blank lines. Ren's document editor automatically turns a standalone YouTube URL line into a playable 16:9 embedded YouTube player. Use a video URL you found, since a made-up ID embeds a broken player.
+   - **Embedded YouTube Videos**: When a video is requested or adds value, find a real YouTube video URL (from attached context or a `site:youtube.com` search with your available web search tools) and place the `https://www.youtube.com/watch?v=VIDEO_ID` URL **alone on its own line** surrounded by blank lines. Oubli's document editor automatically turns a standalone YouTube URL line into a playable 16:9 embedded YouTube player. Use a video URL you found, since a made-up ID embeds a broken player.
    - **Workflows**: When a process, timeline, pipeline, or decision flow clarifies the subject, call `render_workflow` at the exact point in the document where the diagram belongs (write the Markdown before it, call `render_workflow`, then continue writing the Markdown after it).
 4. Cite external sources inline as clean Markdown links (`[Source Name](https://...)`). When revising after user feedback, output the complete revised draft."""
 
@@ -312,7 +312,7 @@ class AgentTarget(BaseModel):
     def validate_id(self):
         if self.kind == "ron":
             if self.id:
-                raise ValueError("Ren takes no agent id")
+                raise ValueError("Oubli takes no agent id")
         else:
             self.id = str(UUID(self.id))
         return self
@@ -473,7 +473,7 @@ async def _create_runtime_agent(*, user_id, session_id, selection, options, runt
         agent_tools = await asyncio.to_thread(project_agent_tools, user_id, session_id, target["id"],
                                               provider=selection["provider"], model_id=selection["model_id"])
     elif destination in ("panel", "context"):
-        # Ren's own chat and Context Agent work with the user's documents and projects, with the access /chat bound for
+        # Oubli's own chat and Context Agent work with the user's documents and projects, with the access /chat bound for
         # this session (_bind_sign_in). The addendum is not part of system_prompt_for, which the Live agent
         # shares (live_system_prompt), so Live's prompt and tools stay as they are.
         from agent.api.core.workspace_tools import workspace_prompt, workspace_tools
@@ -694,12 +694,12 @@ def _require_provider_key(provider: ProviderName) -> None:
 
 
 async def _authorize_agent(target: dict[str, Any], request: ChatRequest, http_request: Request) -> None:
-    """Specialists are their owner's; a project agent, and Ren in the Agent Panel, act with the caller's own access.
+    """Specialists are their owner's; a project agent, and Oubli in the Agent Panel, act with the caller's own access.
 
     Project turns carry the user's Supabase bearer token (or the guest workspace capability), verified like every
     Projects route and bound to this session for the agent's tools; RLS then decides what it may read and change.
-    Ren's panel turns may carry the same credential for its workspace tools (``_bind_sign_in``), but Ren
-    works without one, so for Ren the check never fails the turn.
+    Oubli's panel turns may carry the same credential for its workspace tools (``_bind_sign_in``), but Oubli
+    works without one, so for Oubli the check never fails the turn.
     """
     if target.get("kind") == "specialist":
         from agent.api.core.harness_agents import RESEARCH_SPECIALIST_ID, SignInRequired, harness_table, owner_uuid
@@ -894,7 +894,7 @@ async def get_thread(session_id: Identifier, request: Request, user_id: Identifi
 
     owner = owner_uuid(user_id)
     if owner is None:
-        raise HTTPException(401, "Sign in to Ren to read saved threads.")
+        raise HTTPException(401, "Sign in to Oubli to read saved threads.")
     try:
         thread = await read_thread(await supabase_client(), owner, session_id)
     except Exception as error:

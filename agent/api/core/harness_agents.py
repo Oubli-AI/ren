@@ -54,7 +54,7 @@ RESEARCH_SPECIALIST_DESCRIPTION = (
     "Read-only SDK, codebase, and official-docs investigator citing exact file:line sources and official doc URLs."
 )
 RESEARCH_SPECIALIST_INSTRUCTIONS = (
-    "You are Ren's read-only SDK & Codebase Research Specialist. Before making any technical claim about an API, "
+    "You are Oubli's read-only SDK & Codebase Research Specialist. Before making any technical claim about an API, "
     "signature, parameter, type, default, or runtime behavior, verify it directly and cite BOTH the exact "
     "`file:line` in the installed SDK/repository source (`read` or read-only `shell`) AND the official documentation "
     "URL (`web_fetch` or web search). Never guess from memory and never modify files."
@@ -139,7 +139,7 @@ def owner_uuid(user_id: str) -> str:
     try:
         return str(UUID(user_id))
     except (TypeError, ValueError):
-        raise SignInRequired("Sign in to Ren to save and recall specialist agents (guest sessions cannot store them).") from None
+        raise SignInRequired("Sign in to Oubli to save and recall specialist agents (guest sessions cannot store them).") from None
 
 
 async def harness_table(httpx_client: httpx.AsyncClient | None = None) -> Any:
@@ -148,7 +148,7 @@ async def harness_table(httpx_client: httpx.AsyncClient | None = None) -> Any:
 
     url, key = os.getenv("SUPABASE_URL", ""), os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
     if not url or not key:
-        raise RuntimeError("Stored agents need SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY on the Ren API host.")
+        raise RuntimeError("Stored agents need SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY on the Oubli API host.")
     client = await get_supabase_service_client(url=url, key=key, httpx_client=httpx_client)
     return client.table(TABLE)
 
@@ -350,11 +350,11 @@ def create_harness_tools(user_id: str, *, table: Any = None, host: HarnessA2AHos
 
         The config is the harness's own agent definition (camelCase JSON; omitted keys take the harness
         defaults): name, description (its A2A agent card), instructions, model ("<provider>/<model>":
-        Ren's providers xai/, mistral/, gemini/, openai/, anthropic/, or a harness
-        string such as bedrock/... or google/...; omitted = Ren's default provider),
+        Oubli's providers xai/, mistral/, gemini/, openai/, anthropic/, or a harness
+        string such as bedrock/... or google/...; omitted = Oubli's default provider),
         effort, tools (library tools as {"module": "./<path from tool_catalog describe>",
         "export": "<tool name>"}), skills (Agent Skill paths from list_learned_skills), mcpServers
-        (user_browser / cloud_browser for Ren's browser, or {"url": "https://..."} servers),
+        (user_browser / cloud_browser for Oubli's browser, or {"url": "https://..."} servers),
         builtinTools, builtinPlugins and memory. The specialist is saved to the user's account and
         served over A2A at the returned a2a_url: delegate with call_specialist(agent_id=<id>, message=...)
         now or in any later session (list_harness_agents recalls it).

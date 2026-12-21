@@ -19,7 +19,7 @@ export function BrowserGlowBorder() {
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: prefersReducedMotion ? 0 : 0.2, ease: 'easeOut' }}
-          className="pointer-events-none fixed inset-0 z-[120] border-2 border-ember-500 shadow-[inset_0_0_28px_rgba(255,107,26,0.22)]"
+          className="pointer-events-none fixed inset-0 z-[120] border-2 border-ember-500"
         />
       )}
     </AnimatePresence>

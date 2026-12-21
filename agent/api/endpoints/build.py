@@ -35,7 +35,7 @@ SessionId = Annotated[str, Query(min_length=1, max_length=128, pattern=_IDENTIFI
 WorkspacePath = Annotated[str, Query(min_length=1, max_length=4096)]
 
 #: The preview is the user's own project: scripts run, but in a sandbox with an opaque origin (no cookies, storage or
-#: same-origin access to Ren); ``*`` lets that opaque origin fetch the project's own files.
+#: same-origin access to Oubli); ``*`` lets that opaque origin fetch the project's own files.
 PREVIEW_HEADERS = {
     "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads",
     "X-Content-Type-Options": "nosniff",

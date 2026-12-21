@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="512" height="512">
+  <rect width="48" height="48" rx="11" fill="#101115"/>
+  <g transform="translate(0 0) scale(1)"><g transform="translate(20.2 24) scale(0.0232)"><path d="M394 268Q267 352 0 352Q-267 352 -394 268Q-521 184 -521 0Q-521 -184 -394 -268Q-267 -352 0 -352Q267 -352 394 -268Q521 -184 521 0Q521 184 394 268ZM-355.5 226Q-249 298 0 298Q249 298 355 226Q461 154 461 0Q461 -154 355 -226Q249 -298 0 -298Q-249 -298 -355.5 -226Q-462 -154 -462 0Q-462 154 -355.5 226Z" fill="#F5F3EF" stroke="#F5F3EF" stroke-width="26" stroke-linejoin="round"/></g><rect x="37.2" y="15.85" width="2.6" height="16.3" fill="#FF6B1A"/></g>
+</svg>

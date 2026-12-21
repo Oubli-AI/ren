@@ -49,8 +49,8 @@ def test_ensure_pacific_clock_adds_once_and_dedupes() -> None:
 def test_with_pacific_clock_stamps_and_replaces_without_duplicating() -> None:
     t1 = datetime(2026, 7, 4, 19, 0, 0, tzinfo=UTC)
     t2 = datetime(2026, 7, 4, 20, 15, 0, tzinfo=UTC)
-    stamped = with_pacific_clock("You are Ren.", now=t1)
-    assert stamped.startswith("You are Ren.\n\n## Current Date & Time (Pacific)\n")
+    stamped = with_pacific_clock("You are Oubli.", now=t1)
+    assert stamped.startswith("You are Oubli.\n\n## Current Date & Time (Pacific)\n")
     assert "12:00:00 PDT" in stamped
 
     refreshed = with_pacific_clock(stamped, now=t2)
@@ -60,7 +60,7 @@ def test_with_pacific_clock_stamps_and_replaces_without_duplicating() -> None:
 
 
 def test_bidi_pacific_clock_hook_refreshes_on_connection_restart() -> None:
-    fake_agent = SimpleNamespace(system_prompt="You are Ren.\n\n## Current Date & Time (Pacific)\nCurrent date and time: old")
+    fake_agent = SimpleNamespace(system_prompt="You are Oubli.\n\n## Current Date & Time (Pacific)\nCurrent date and time: old")
     registry = HookRegistry()
     BidiPacificClockHook().register_hooks(registry)
     callbacks = list(registry.get_callbacks_for(BidiBeforeConnectionRestartEvent(agent=fake_agent, reason="scheduled")))

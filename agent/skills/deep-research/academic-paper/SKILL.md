@@ -14,7 +14,7 @@ description: '12-agent academic paper writing pipeline. 11 modes (full/plan/outl
   de '
 allowed-tools: compile_scholarly_pdf search_saved_context extract_article_content
 license: MIT
-compatibility: Ren Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)
+compatibility: Oubli Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)
 metadata:
   version: 3.3.1
   last_updated: '2026-08-15'
@@ -39,7 +39,7 @@ metadata:
 
 # Academic Paper — Academic Paper Writing Agent Team
 
-> **Ren Deep Research Execution Note**: When operating as a Deep Research PDF publication specialist, call `compile_scholarly_pdf(markdown_content=..., title=...)` directly to render the scholarly `report.pdf` artifact. Do not invoke Pandoc or external LaTeX binaries.
+> **Oubli Deep Research Execution Note**: When operating as a Deep Research PDF publication specialist, call `compile_scholarly_pdf(markdown_content=..., title=...)` directly to render the scholarly `report.pdf` artifact. Do not invoke Pandoc or external LaTeX binaries.
 
 A general-purpose academic paper writing tool — 12-agent pipeline covering all disciplines, with higher education domain as the default reference.
 

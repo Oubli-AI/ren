@@ -4,7 +4,7 @@ description: Remove AI writing patterns from prose. Use when drafting, editing, 
   reviewing text to eliminate predictable AI tells.
 allowed-tools: search_saved_context
 license: MIT
-compatibility: skills.sh / Ren Deep Research (Strands SDK 1.57.2 / strands-harness
+compatibility: skills.sh / Oubli Deep Research (Strands SDK 1.57.2 / strands-harness
   0.1.2)
 metadata:
   role: leaf

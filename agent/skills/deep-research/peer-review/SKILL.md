@@ -7,7 +7,7 @@ description: Prepares evidence-bounded, constructive peer-review drafts and stru
   critique; or revision-response planning.
 allowed-tools: extract_article_content brave_web_search exa_search exa_get_contents bright_data search_saved_context
 license: MIT
-compatibility: skills.sh / Ren Deep Research (Strands SDK 1.57.2 / strands-harness
+compatibility: skills.sh / Oubli Deep Research (Strands SDK 1.57.2 / strands-harness
   0.1.2)
 metadata:
   role: leaf

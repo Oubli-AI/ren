@@ -1,4 +1,4 @@
-"""Ren's pass on the server (core/server_pass.py): every route and WebSocket from outside the server needs it."""
+"""Oubli's pass on the server (core/server_pass.py): every route and WebSocket from outside the server needs it."""
 
 from fastapi import APIRouter, Depends, FastAPI, WebSocket
 from fastapi.testclient import TestClient

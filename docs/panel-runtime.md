@@ -554,8 +554,8 @@ Settings are query parameters and every one is validated: `model` (`gemini-live-
 at thinking level high through the model's `params`; Duplex takes no typed turns and gets every shared frame), `voice`
 (prebuilt Gemini voices), `agent_scope` (`panel|search|build|issue:<uuid>`), `browser`
 (`user|cloud`), `conversation_id`/`session_id`, `user_id`, and `purpose` (`panel|ask|play`: on Duplex, `ask` and `play`
-add `DUPLEX_OPENINGS`' line so Ren speaks first about the page or the game). `GET /bidi/settings` advertises them
-(its `models` lists only Gemini Live 1, the panel's model; Duplex opens from Ask Ren's Voice, Play Ren and Teach Ren).
+add `DUPLEX_OPENINGS`' line so Oubli speaks first about the page or the game). `GET /bidi/settings` advertises them
+(its `models` lists only Gemini Live 1, the panel's model; Duplex opens from Ask Oubli's Voice, Play Oubli and Teach Oubli).
 
 - **Origin.** The socket is refused (1008, before accept) unless the `Origin` is loopback,
   Electron's `null`/`file://`, or absent.

@@ -152,7 +152,7 @@ async def download_public(url: str) -> tuple[bytes, str]:
 async def download_attachment(identity: Any, path: str) -> tuple[bytes, str]:
     """An ``issue-attachments`` object, read as the caller (Storage RLS: members of the issue's project)."""
     if identity is None or getattr(identity, "guest", False):
-        raise PermissionError("Issue files need a signed-in Ren account.")
+        raise PermissionError("Issue files need a signed-in Oubli account.")
     if not _PATH.fullmatch(path):
         raise ValueError("Not an issue attachment path (<project_id>/<issue_id>/<file>)")
     from agent.api.core.provider_clients import shared_http_client
@@ -178,7 +178,7 @@ def is_youtube(url: str) -> bool:
 def _binary(name: str) -> str:
     path = shutil.which(name)
     if not path:
-        raise RuntimeError(f"{name} is not installed on the Ren API host; it is needed to read this media.")
+        raise RuntimeError(f"{name} is not installed on the Oubli API host; it is needed to read this media.")
     return path
 
 
@@ -365,7 +365,7 @@ async def describe_media(media: Media, question: str = "") -> str:
     if not capability.image:
         raise RuntimeError(f"RON_MEDIA_MODEL={MEDIA_MODEL} does not accept images ({capability.source}).")
     agent = Agent(model=build_media_model(), system_prompt=DESCRIBER_PROMPT, tools=[], callback_handler=None,
-                  plugins=[pacific_clock()], load_tools_from_directory=False, name="Ren media reader")
+                  plugins=[pacific_clock()], load_tools_from_directory=False, name="Oubli media reader")
     labels = "; ".join(f"image {number}: {label}" for number, (label, _, _) in enumerate(media.images, 1))
     prompt = [{"text": f"Media from {media.source} ({media.media_type}). {' '.join(media.notes)} Images in order: {labels}."},
               *media.image_blocks(), {"text": question or DEFAULT_QUESTION}]

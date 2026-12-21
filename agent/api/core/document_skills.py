@@ -325,7 +325,7 @@ def parse_skill_page(title: str, html: str) -> SkillPage:
     # An unedited template slot (no heading text, nothing written under it) is not a step.
     steps = [step for step in steps if step.title or step.instructions]
     if not steps:
-        raise SkillDocumentError("Add at least one step under Steps: a ### heading per step with what Ren does, or a numbered list.")
+        raise SkillDocumentError("Add at least one step under Steps: a ### heading per step with what Oubli does, or a numbered list.")
     for index, step in enumerate(steps, 1):
         if len(step.instructions) > 12000:
             raise SkillDocumentError(f"Step {index} is {len(step.instructions)} characters; a step holds at most 12000.")
@@ -410,7 +410,7 @@ def _mcp_description(name: str) -> str:
     from agent.api.core.panel_browser import BROWSERS, server_name
 
     if name == server_name("user"):
-        return "The user's browser (this Ren window) through electron-playwright-mcp."
+        return "The user's browser (this Oubli window) through electron-playwright-mcp."
     if name == server_name("cloud"):
         return "The headless cloud browser through electron-playwright-mcp."
     if name in {server_name(browser) for browser in BROWSERS}:
@@ -433,7 +433,7 @@ async def reference_catalog(service: TeachingService, user_id: str, agent_id: st
         "mcp_servers": [{"id": name, "label": name, "description": _mcp_description(name), "group": "MCP servers"}
                         for name in sorted(mcp_servers())],
         "skills": skills,
-        "agents": [{"id": "ron", "label": "Ren", "description": "Ren's own agent over A2A.", "group": "Agents",
+        "agents": [{"id": "ron", "label": "Oubli", "description": "Oubli's own agent over A2A.", "group": "Agents",
                     "a2a_url": panel_a2a_url()}] if a2a_enabled() else [],
     }
 
@@ -546,8 +546,8 @@ async def _existing_name(service: TeachingService, user_id: str, agent_id: str, 
 async def _resolve_agent(ref: Reference, projects: ProjectService, user_id: str, a2a_on: bool, a2a_url: str) -> dict[str, Any]:
     if ref.id == "ron":
         if not a2a_on:
-            raise SkillDocumentError("needs Ren's A2A server, which is turned off (PANEL_A2A_ENABLED=0)")
-        return {"kind": "ron", "name": "Ren", "url": a2a_url}
+            raise SkillDocumentError("needs Oubli's A2A server, which is turned off (PANEL_A2A_ENABLED=0)")
+        return {"kind": "ron", "name": "Oubli", "url": a2a_url}
     kind, _, target = ref.id.partition("/")
     if kind == "specialist":
         from agent.api.core.harness_agents import SignInRequired, agent_url, harness_table, owner_uuid
@@ -570,7 +570,7 @@ async def _resolve_agent(ref: Reference, projects: ProjectService, user_id: str,
         project = rows[0]
         return {"kind": "project", "name": f"{project['name']} ({project['key']})", "project_id": project["id"],
                 "tools": await _project_tool_names(user_id, project["id"])}
-    raise SkillDocumentError("is not an agent Ren knows")
+    raise SkillDocumentError("is not an agent Oubli knows")
 
 
 def _assignments(refs: list[Reference], resolved: dict[str, Any]) -> tuple[list[str], list[str]]:
@@ -724,7 +724,7 @@ async def publish_document_skill(service: TeachingService, identity: ProjectIden
                                  document_id: str) -> dict[str, Any]:
     """Publish (or republish) a page as this agent's skill. Raises ``SkillDocumentError`` (422) on bad content."""
     if agent_id.startswith("issue:"):
-        raise SkillDocumentError("Issue agents learn skills from their own issue (Teach Ren in the issue's Ren tab).")
+        raise SkillDocumentError("Issue agents learn skills from their own issue (Teach Oubli in the issue's Oubli tab).")
     scope = _scope(user_id, agent_id)
     document = await _document(identity, document_id)
     document_id = str(UUID(document["id"]))

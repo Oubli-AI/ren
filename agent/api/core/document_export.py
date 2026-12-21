@@ -23,44 +23,43 @@ MEDIA_TYPES: Final[dict[ExportFormat, str]] = {
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 }
 
-#: ren's Ink & Volt (ren's ``tailwind.config.ts`` and ``src/index.css``): Bricolage Grotesque for display, Inter for
-#: text, JetBrains Mono for labels; ink #0B0C17, volt #5543FF, flat surfaces, 12 px cards. Without the network the page
-#: falls back to the system's fonts.
-_FONTS: Final[str] = (
-    "https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,400..800"
-    "&family=Inter:wght@400..700&family=JetBrains+Mono:wght@400..600&display=swap"
+#: Oubli's look (``DESIGN.md``, ``tailwind.config.ts``): Clash Display for headings, Switzer for text, Fragment Mono for
+#: labels, Panchang for the wordmark; ink #111114 on paper, one electric orange hairline, flat surfaces. Without the
+#: network the page falls back to the system's fonts.
+_FONTS: Final[tuple[str, ...]] = (
+    "https://api.fontshare.com/v2/css?f[]=clash-display@400,500&f[]=switzer@400,500,600&f[]=panchang@300&display=swap",
+    "https://fonts.googleapis.com/css2?family=Fragment+Mono&display=swap",
 )
 
 _STYLE: Final[str] = """
-:root { --ink: #0B0C17; --ink-2: #3A3B4A; --muted: #6B6C7E; --volt: #5543FF; --rule: #E3E3EC; --surface: #F5F5F9; }
-body { font-family: Inter, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: var(--ink); line-height: 1.65;
-       max-width: 46rem; margin: 2.5rem auto; padding: 0 1.25rem; font-size: 15px; }
-h1, h2, h3, h4 { font-family: "Bricolage Grotesque", Inter, sans-serif; line-height: 1.15; letter-spacing: -0.015em;
-                 page-break-after: avoid; }
-h1 { font-size: 2.1em; font-weight: 700; } h2 { font-size: 1.5em; font-weight: 650; margin-top: 2em; }
-h3 { font-size: 1.18em; font-weight: 600; margin-top: 1.6em; }
-h2::before { content: ""; display: block; width: 2.25rem; height: 3px; background: var(--volt); margin-bottom: 0.6em;
-             border-radius: 2px; }
-.ren-cover { padding: 0 0 1.6rem; margin-bottom: 2rem; border-bottom: 1px solid var(--rule); }
-.ren-mark { font-family: "Bricolage Grotesque", Inter, sans-serif; font-weight: 800; font-size: 1.35rem;
-            letter-spacing: -0.04em; }
-.ren-mark span { color: var(--volt); }
-.ren-cover h1 { font-size: 2.9em; font-weight: 750; letter-spacing: -0.03em; margin: 1.6rem 0 0.8rem; }
-.ren-date { font-family: "JetBrains Mono", Menlo, monospace; font-size: 0.78em; letter-spacing: 0.08em;
-            text-transform: uppercase; color: var(--muted); }
+:root { --ink: #111114; --ink-2: #4C4A47; --muted: #76736E; --ember: #F05206; --rule: #DCD8D0; --surface: #F4F2EE; }
+body { font-family: Switzer, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: var(--ink); line-height: 1.65;
+       max-width: 46rem; margin: 2.5rem auto; padding: 0 1.25rem; font-size: 15px;
+       font-feature-settings: "calt" 0, "case" 0; }
+h1, h2, h3, h4 { font-family: "Clash Display", Switzer, sans-serif; font-weight: 500; line-height: 1.1;
+                 letter-spacing: -0.025em; page-break-after: avoid; }
+h1 { font-size: 2.1em; } h2 { font-size: 1.5em; margin-top: 2.2em; }
+h3 { font-size: 1.18em; margin-top: 1.6em; }
+.oubli-cover { padding: 0 0 1.8rem; margin-bottom: 2.2rem; border-bottom: 1px solid var(--ember); }
+.oubli-mark { font-family: Panchang, "Clash Display", sans-serif; font-weight: 300; font-size: 0.8rem;
+              letter-spacing: 0.34em; text-transform: uppercase; }
+.oubli-mark span { color: var(--ember); }
+.oubli-cover h1 { font-size: 3.1em; font-weight: 400; letter-spacing: -0.04em; line-height: 0.98; margin: 2.2rem 0 1rem; }
+.oubli-date { font-family: "Fragment Mono", Menlo, monospace; font-size: 0.72em; letter-spacing: 0.16em;
+              text-transform: uppercase; color: var(--muted); }
 p, li { color: var(--ink); } li { margin: 0.25em 0; }
-img { max-width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--rule); }
-table { border-collapse: separate; border-spacing: 0; width: 100%; margin: 1.2em 0; font-size: 0.9em;
-        border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; }
-th, td { padding: 0.55em 0.75em; text-align: left; vertical-align: top; border-bottom: 1px solid var(--rule); }
-tr:last-child td { border-bottom: none; }
-th { background: var(--surface); font-weight: 600; font-size: 0.92em; }
-caption { caption-side: top; text-align: left; padding: 0 0.94em 0.5em; font-family: "JetBrains Mono", Menlo, monospace;
-          font-size: 0.8em; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
-blockquote { border-left: 3px solid var(--volt); margin: 1.2em 0; padding: 0.3em 1.1em; color: var(--ink-2); }
-pre { background: var(--surface); padding: 0.9em 1.1em; border-radius: 12px; overflow-x: auto; font-size: 0.86em; }
-code { font-family: "JetBrains Mono", Menlo, Consolas, monospace; }
-a { color: var(--volt); text-decoration: none; }
+img { max-width: 100%; height: auto; border-radius: 4px; border: 1px solid var(--rule); }
+table { border-collapse: collapse; width: 100%; margin: 1.2em 0; font-size: 0.9em; border-top: 1px solid var(--ink); }
+th, td { padding: 0.6em 0.75em 0.6em 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--rule); }
+th { font-family: "Fragment Mono", Menlo, monospace; font-weight: 400; font-size: 0.78em; letter-spacing: 0.12em;
+     text-transform: uppercase; color: var(--muted); }
+caption { caption-side: top; text-align: left; padding: 0 0 0.6em; font-family: "Fragment Mono", Menlo, monospace;
+          font-size: 0.78em; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+blockquote { border-left: 1px solid var(--ember); margin: 1.4em 0; padding: 0.2em 1.2em; color: var(--ink-2);
+             font-family: "Clash Display", Switzer, sans-serif; font-size: 1.12em; line-height: 1.4; }
+pre { background: var(--surface); padding: 0.9em 1.1em; border-radius: 4px; overflow-x: auto; font-size: 0.86em; }
+code { font-family: "Fragment Mono", Menlo, Consolas, monospace; }
+a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--ember); text-underline-offset: 0.2em; }
 hr { border: none; border-top: 1px solid var(--rule); margin: 2em 0; }
 img, table, pre, blockquote, workflow-block { page-break-inside: avoid; }
 grid-block { display: block; } grid-block table { page-break-inside: auto; } grid-block tr { page-break-inside: avoid; }
@@ -71,7 +70,7 @@ grid-block { display: block; } grid-block table { page-break-inside: auto; } gri
 #: The PDF's footer on every page: the title and the page number, as Chromium's print templates fill them.
 _FOOTER: Final[str] = (
     '<div style="width:100%;padding:0 16mm;display:flex;justify-content:space-between;'
-    'font-family:\'JetBrains Mono\',Menlo,monospace;font-size:7.5pt;letter-spacing:0.06em;color:#6B6C7E">'
+    'font-family:\'Fragment Mono\',Menlo,monospace;font-size:7pt;letter-spacing:0.12em;text-transform:uppercase;color:#76736E">'
     '<span class="title"></span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>'
 )
 
@@ -89,15 +88,16 @@ def filename(title: str, extension: str) -> str:
 
 
 def standalone_html(title: str, content: str) -> str:
-    """The page as a complete HTML document: a ren cover with its title and date, then the page, in Ink & Volt."""
+    """The page as a complete HTML document: an Oubli cover with its title and date, then the page, in Oubli's look."""
     heading = html.escape(title)
     today = date.today().strftime("%B %-d, %Y")
+    fonts = "".join(f'<link rel="stylesheet" href="{html.escape(url)}">' for url in _FONTS)
     return (
         "<!doctype html>\n<html><head><meta charset=\"utf-8\">"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-        f"<title>{heading}</title><link rel=\"stylesheet\" href=\"{html.escape(_FONTS)}\"><style>{_STYLE}</style></head>"
-        f"<body><header class=\"ren-cover\"><div class=\"ren-mark\">ren<span>.</span></div><h1>{heading}</h1>"
-        f"<div class=\"ren-date\">{today}</div></header>\n{content}\n</body></html>\n"
+        f"<title>{heading}</title>{fonts}<style>{_STYLE}</style></head>"
+        f"<body><header class=\"oubli-cover\"><div class=\"oubli-mark\">Oubl<span>i</span></div><h1>{heading}</h1>"
+        f"<div class=\"oubli-date\">{today}</div></header>\n{content}\n</body></html>\n"
     )
 
 

@@ -114,7 +114,7 @@ function sendInterestAction(action: InterestAction): void {
   mainWindow?.webContents.send('interests:action', action)
 }
 
-/** An item the user chose to add to their Ren context from a page's context menu. */
+/** An item the user chose to add to their Oubli context from a page's context menu. */
 type ContextAddPayload = { kind: 'selection' | 'link' | 'image' | 'video' | 'screenshot'; title: string; url: string; text?: string }
 
 function sendContextAdd(payload: ContextAddPayload): void {
@@ -203,11 +203,11 @@ function updateWebContentsViewBounds(): void {
  * Global chrome shortcuts. They must work while a website (a WebContentsView)
  * has keyboard focus, where the renderer never sees the keydown, so they are
  * read from `before-input-event` on the shell and on every tab view:
- *   ⌘/Ctrl+J  Ask Ren (with the page selection when there is one)
+ *   ⌘/Ctrl+J  Ask Oubli (with the page selection when there is one)
  *   ⌘/Ctrl+K  Search (opens the sidebar and focuses its search field)
  *   ⌘/Ctrl+\  Toggle the sidebar
  *   ⌘/Ctrl+L  Focus the address bar
- *   ⌘/Ctrl+T  New tab on Ren Home (the search page)
+ *   ⌘/Ctrl+T  New tab on Oubli Home (the search page)
  */
 type ChromeShortcut = 'ask-ron' | 'search' | 'toggle-sidebar' | 'focus-url' | 'new-tab'
 
@@ -327,7 +327,7 @@ function attachPageContextMenu(tab: TabRecord): void {
       })
     }
     template.push({ type: 'separator' })
-    // "Add to Ren context": the shell renderer saves the item (POST /context/items) and tells the Context Agent.
+    // "Add to Oubli context": the shell renderer saves the item (POST /context/items) and tells the Context Agent.
     const pageUrl = tab.url || view.webContents.getURL()
     const pageTitle = tab.title || view.webContents.getTitle()
     const contextItems: Electron.MenuItemConstructorOptions[] = []
@@ -898,7 +898,7 @@ class TabsManager {
    *  automation supplier so MCP navigation always targets tab content, never
    *  the app shell. The view stays detached until a real URL loads; the
    *  did-navigate handler in ensureView attaches it under the chrome. */
-  /** The tab's web page as it is; none for one of Ren's own pages. */
+  /** The tab's web page as it is; none for one of Oubli's own pages. */
   view(id: string): WebContentsView | undefined {
     const tab = this.tabs.get(id)
     return tab?.isExternal ? tab.view : undefined
@@ -1016,7 +1016,7 @@ const repairSurface = new RepairSurface({
   preload: join(__dirname, 'repair-surface-preload.js'),
 })
 
-// Floats beside System Settings while macOS keeps Ren from recording the screen (electron/screen-access-surface.ts).
+// Floats beside System Settings while macOS keeps Oubli from recording the screen (electron/screen-access-surface.ts).
 const screenAccessSurface = new ScreenAccessSurface(join(__dirname, 'screen-access-preload.js'), () => renAppIconFile())
 
 const contextSurface = new ContextSurface({
@@ -1554,7 +1554,7 @@ ipcMain.handle('quick-agent:send', async (event, request: unknown) => {
 })
 
 /**
- * Screen share picker: the shell renderer draws it (`ScreenSharePicker.tsx`, Ink & Volt) from the screens and
+ * Screen share picker: the shell renderer draws it (`ScreenSharePicker.tsx`) from the screens and
  * windows `desktopCapturer` lists, with their thumbnails. The active page view sits above the shell, so it is
  * hidden while the picker is open and the shell shows a still of the page behind its scrim instead.
  */
@@ -1580,7 +1580,7 @@ ipcMain.on('screen-share:chosen', (event, requestId: unknown, sourceId: unknown)
 async function pickScreenShareSource(win: BrowserWindow): Promise<Electron.DesktopCapturerSource | null> {
   if (process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') === 'denied') {
     // macOS lists no screen or window to an app it hasn't let record the screen; the switch is in this pane, and
-    // the helper beside it holds Ren's icon to drag into the list.
+    // the helper beside it holds Oubli's icon to drag into the list.
     await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture')
     await screenAccessSurface.show()
     return null
@@ -1651,12 +1651,12 @@ function openMainWindow(): Promise<void> {
   return openingMainWindow
 }
 
-// --- Ren.app (electron-builder.config.js) ----------------------------------------------------------------------
-// Ren.app keeps the profile `npm run electron:dev` uses (cookies, tabs, sign-in) and is one app with it.
+// --- Oubli.app (electron-builder.config.js) ----------------------------------------------------------------------
+// Oubli.app keeps the profile `npm run electron:dev` uses (cookies, tabs, sign-in) and is one app with it.
 app.setPath('userData', join(app.getPath('appData'), 'ronbrowser-rebuilt'))
 
-// Ren.app serves its built pages on the origin `npm run electron:dev` loads them from (Vite's localhost:5173), so the
-// pages keep their localStorage and ren's backend, which answers only localhost origins, answers them. Every check of
+// Oubli.app serves its built pages on the origin `npm run electron:dev` loads them from (Vite's localhost:5173), so the
+// pages keep their localStorage and Oubli's backend, which answers only localhost origins, answers them. Every check of
 // ELECTRON_RENDERER_URL then treats them as it does in development.
 const RENDERER_PORT = 5173
 const RENDERER_TYPES: Record<string, string> = {
@@ -1703,12 +1703,12 @@ function serveRenderer(): Promise<string> {
   })
 }
 
-// Ren runs on the server (VITE_API_BASE_URL). Ren.app starts only ren desktop's link to Ren's hub from the checkout it
+// Oubli runs on the server (VITE_API_BASE_URL). Oubli.app starts only Oubli desktop's link to Oubli's hub from the checkout it
 // was built from (`renRepo`, electron-builder's extraMetadata): `agent/desktop_link.py` serves this window's browser
-// tabs to the server's Ren over FastMCP, the way the phone attaches, and runs no agent, shell or file tool. The link
-// stops with Ren.app and starts again on unexpected exit (e.g. launching at login before Wi-Fi/DNS is ready).
+// tabs to the server's Oubli over FastMCP, the way the phone attaches, and runs no agent, shell or file tool. The link
+// stops with Oubli.app and starts again on unexpected exit (e.g. launching at login before Wi-Fi/DNS is ready).
 const LINK_RESTART_DELAY_MS = 2000
-/** Ren's API: the server's origin in a built app, the address the renderer was built with. */
+/** Oubli's API: the server's origin in a built app, the address the renderer was built with. */
 const REN_SERVER = normalizeApiBaseUrl(import.meta.env.VITE_API_BASE_URL)
 let renServerToken: string | null = null
 let desktopLink: ChildProcess | null = null
@@ -1721,7 +1721,7 @@ function builtFrom(): string | null {
     ? meta.renRepo : null
 }
 
-/** The hub's token from the checkout's `.env`: Ren's pass on the server. */
+/** The hub's token from the checkout's `.env`: Oubli's pass on the server. */
 function renToken(repo: string): string | null {
   const env = join(repo, '.env')
   const match = existsSync(env) ? /^REN_HUB_TOKEN=(.*)$/m.exec(readFileSync(env, 'utf8')) : null
@@ -1762,9 +1762,9 @@ app.on('will-quit', () => {
   oauthServer = null
 })
 
-// Ren as the system's web browser. A link another app opens arrives as `open-url` (macOS, for the schemes Ren.app's
+// Oubli as the system's web browser. A link another app opens arrives as `open-url` (macOS, for the schemes Oubli.app's
 // Info.plist declares), `open-file` (an HTML file) or a second instance's arguments (Windows, Linux), and opens in a
-// new tab. Electron's docs: listen for `open-url` and `open-file` before `ready`, or the link that launched Ren is lost.
+// new tab. Electron's docs: listen for `open-url` and `open-file` before `ready`, or the link that launched Oubli is lost.
 const WEB_SCHEMES = ['http', 'https'] as const
 const pendingLinks: string[] = []
 
@@ -1810,13 +1810,13 @@ ipcMain.handle('default-browser:set', (event) => {
   return WEB_SCHEMES.map((scheme) => app.setAsDefaultProtocolClient(scheme)).every(Boolean)
 })
 
-/** Ren's app icon: dev and `npm run start` run the stock Electron bundle, whose icon is Electron's. */
+/** Oubli's app icon: dev and `npm run start` run the stock Electron bundle, whose icon is Electron's. */
 function renAppIconFile(): string | undefined {
-  return [join(app.getAppPath(), 'public', 'ren-app-icon.png'), join(__dirname, '../renderer/ren-app-icon.png')]
+  return [join(app.getAppPath(), 'public', 'oubli-app-icon.png'), join(__dirname, '../renderer/oubli-app-icon.png')]
     .find((candidate) => existsSync(candidate))
 }
 
-/** The Ren mark in the macOS Dock. */
+/** The Oubli mark in the macOS Dock. */
 function setDockIcon() {
   if (process.platform !== 'darwin' || !app.dock) return
   const file = renAppIconFile()
@@ -1843,7 +1843,7 @@ app.whenReady().then(async () => {
     const repo = builtFrom()
     if (repo) {
       renServerToken = renToken(repo)
-      // Ren's pass for the server's Ren, as the phone app gives its pages: the browser itself sends it on the pages'
+      // Oubli's pass for the server's Oubli, as the phone app gives its pages: the browser itself sends it on the pages'
       // calls (`credentials: 'include'`), WebSockets and frames (https://www.electronjs.org/docs/latest/api/cookies).
       if (renServerToken) {
         await session.defaultSession.cookies.set({

@@ -196,7 +196,7 @@ async def list_members(project_id: UUID, identity: Identity):
 
 @router.post("/{project_id}/members")
 async def invite_member(project_id: UUID, body: MemberInvite, identity: Identity):
-    """Invite an existing Ren account by email (owner only; guests sign in first)."""
+    """Invite an existing Oubli account by email (owner only; guests sign in first)."""
     return await ProjectService(identity).invite_member(str(project_id), body.email)
 
 
@@ -447,7 +447,7 @@ async def update_document(document_id: UUID, body: DocumentUpdate, identity: Ide
 async def save_document(document_id: UUID, body: DocumentUpdate, identity: Identity, request: Request,
                         background: BackgroundTasks):
     """A person's save: ``update_document``, then, after the response, the spreadsheet bots it meets
-    (core/grid_bots.py) against the page as the saved version held it. Ren's own saves (workspace_tools.py) start
+    (core/grid_bots.py) against the page as the saved version held it. Oubli's own saves (workspace_tools.py) start
     none, so no run starts itself again; guests have no runs."""
     scheduler = getattr(request.app.state, "agent_scheduler", None)
     before = None

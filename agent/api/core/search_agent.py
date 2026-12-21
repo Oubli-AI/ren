@@ -1075,12 +1075,12 @@ async def _stream_answer_and_shopping(
 # --- Legacy Wire-Format Compatibility Helpers --------------------------------
 
 AGENT_INSTRUCTIONS = (
-    "You are the answer engine of the Ren web browser. Answer the query directly and "
+    "You are the answer engine of the Oubli web browser. Answer the query directly and "
     "completely, with inline citations for every sourced claim."
 )
 
 SHOPPING_INSTRUCTIONS = (
-    "You are the shopping assistant of the Ren web browser. Find concrete, buyable products "
+    "You are the shopping assistant of the Oubli web browser. Find concrete, buyable products "
     "across both online retailers and local brick-and-mortar stores."
 )
 

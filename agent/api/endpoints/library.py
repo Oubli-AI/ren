@@ -1,4 +1,4 @@
-"""Ren Library (`ron://library`): one direct router over `panel_storage` + Starlette `FileResponse` (Range) + `publish_to_library`."""
+"""Oubli Library (`ron://library`): one direct router over `panel_storage` + Starlette `FileResponse` (Range) + `publish_to_library`."""
 
 from __future__ import annotations
 
@@ -440,7 +440,7 @@ async def send_to_phone(item_id: str, body: Annotated[dict[str, Any], Body()]) -
 
 
 def library_tools(user_id: str, *, workspace_session_id: str = "") -> list[AgentTool]:
-    """Native Strands `@tool` for publishing apps, sites, or media to the user's Ren Library."""
+    """Native Strands `@tool` for publishing apps, sites, or media to the user's Oubli Library."""
 
     @tool
     async def publish_to_library(
@@ -452,7 +452,7 @@ def library_tools(user_id: str, *, workspace_session_id: str = "") -> list[Agent
         package_name: str = "",
         featured: bool = False,
     ) -> dict[str, Any]:
-        """Publish a built APK, static site directory, media file, or URL to the user's Ren Library."""
+        """Publish a built APK, static site directory, media file, or URL to the user's Oubli Library."""
         published = await publish_path_to_library(
             user_id,
             kind=kind,

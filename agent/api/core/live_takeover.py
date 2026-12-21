@@ -32,7 +32,7 @@ TAKEOVER_PROMPT = (
     "with a short summary of what was completed and anything the user still needs to do. Leave "
     "new research and tasks from memory or earlier threads for later, since the user isn't here to steer. "
     "This run is unattended and nobody can answer ask_user, so make the reasonable choice and say so in "
-    "your summary. When a tool fails, report the failure in your summary (Ren's fixer investigates "
+    "your summary. When a tool fails, report the failure in your summary (Oubli's fixer investigates "
     "failures on its own and the user decides later in the panel)."
 )
 

@@ -19,7 +19,7 @@ const issue = (id: string, extra: Partial<Issue> = {}): Issue => ({
 })
 const link = (sourceId: string, targetId: string): IssueLink => ({ id: `${sourceId}-${targetId}`, sourceId, targetId, type: 'blocks', createdAt: 0 })
 
-test('a project summary counts open, done, in-flight, blocked, overdue and due-soon work like the rest of Ren', () => {
+test('a project summary counts open, done, in-flight, blocked, overdue and due-soon work like the rest of Oubli', () => {
   const projects = [project('p1', 'REN', { updatedAt: now - 5 * DAY }), project('p2', 'OPS')]
   const issues = [
     issue('a', { status: 'in-progress', dueDate: iso(-1), updatedAt: now - DAY }),   // overdue, in flight

@@ -6,7 +6,7 @@ import type { Story } from '@/lib/articles'
 import type { StickerHue } from '@/lib/story-animations'
 
 /**
- * Topic accents. Ren is ink and volt, so every topic hue resolves to a shade of volt (no rainbow,
+ * Topic accents. Oubli is ink and volt, so every topic hue resolves to a shade of volt (no rainbow,
  * no orange): a small swatch beside the kicker keeps slots distinguishable, and the same shade
  * paints the typographic poster a story shows when it has no image.
  */
@@ -46,11 +46,11 @@ export interface StoryCardProps {
   /** Defaults to `featured ? 'featured' : 'compact'`. */
   size?: StoryCardSize
   onRead: () => void
-  /** Save the story to the user's Ren context (Context widget). */
+  /** Save the story to the user's Oubli context (Context widget). */
   onAddContext?: () => void
   /** Set while an add to context is in flight (e.g. "Adding to your context…"): the Context button waits. */
   addContextBusy?: string | null
-  /** Optional quick "Ask Ren" popover trigger rendered alongside + Context. */
+  /** Optional quick "Ask Oubli" popover trigger rendered alongside + Context. */
   askRen?: ReactNode
   /** Deterministic resting tilt in degrees; the caller derives it via `cardTilt(story.url)`. Kept as data; cards rest level. */
   tilt: number
@@ -130,7 +130,7 @@ export function StoryCard({ story, featured, size = featured ? 'featured' : 'com
             />
           ) : (
             <div className={cn('flex h-full items-end p-3', HUE_POSTER[hue])}>
-              <span className={cn('font-display font-extrabold leading-[0.8] tracking-[-0.05em]', featured ? 'text-[5.5rem]' : 'text-5xl')}>
+              <span className={cn('font-display font-medium leading-[0.8] tracking-[-0.05em]', featured ? 'text-[5.5rem]' : 'text-5xl')}>
                 {story.topic.charAt(0)}
               </span>
             </div>
@@ -149,7 +149,7 @@ export function StoryCard({ story, featured, size = featured ? 'featured' : 'com
           </p>
           <h3
             className={cn(
-              'font-display font-bold tracking-[-0.02em] text-ink decoration-blurple-600 decoration-2 underline-offset-[0.18em] group-hover:underline dark:text-ink-inverse dark:decoration-blurple-400',
+              'font-display font-medium tracking-[-0.02em] text-ink decoration-blurple-600 decoration-2 underline-offset-[0.18em] group-hover:underline dark:text-ink-inverse dark:decoration-blurple-400',
               featured ? 'mt-3 line-clamp-3 text-[1.625rem] leading-[1.06] lg:text-[1.875rem]' : 'mt-1.5 line-clamp-2 text-[16px] leading-[1.18]',
               companion && 'xl:text-[17px]',
             )}

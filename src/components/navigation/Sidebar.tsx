@@ -50,7 +50,7 @@ const LARGE_PASTE_THRESHOLD_CHARS = 2000
 function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
     <p className="flex items-center gap-2 px-2.5 pb-2 pt-5 font-mono text-[10px] font-normal uppercase leading-none tracking-[0.16em] text-ink-muted dark:text-ink-inverse-muted">
-      <span aria-hidden className="inline-block h-px w-2.5 bg-ember-500/70" />
+      <span aria-hidden className="inline-block h-px w-2.5 bg-ink/25 dark:bg-white/25" />
       <span>{children}</span>
     </p>
   )
@@ -193,7 +193,7 @@ export function Sidebar() {
       >
         {/* Top row: traffic lights + window drag area, with the Oubli mark + thin wordmark */}
         <div className="flex h-11 flex-shrink-0 items-center gap-2.5 pl-[82px] pr-3 drag-region">
-          <OubliMark className="h-5 w-5 shadow-[0_2px_10px_-2px_rgba(255,107,26,0.45)]" />
+          <OubliMark className="h-5 w-5" />
           <OubliWordmark className="text-[22px] text-ink dark:text-ink-inverse" />
         </div>
 
@@ -246,7 +246,7 @@ export function Sidebar() {
               <div className={cn(
                 'ron-field rounded-xl border transition-[border-color,box-shadow,background-color] duration-200 ease-smooth',
                 isFocused
-                  ? 'border-ember-500/80 bg-surface-0 ring-[3px] ring-ember-500/15 dark:border-ember-400/80 dark:bg-surface-850/95 dark:shadow-[0_8px_28px_-10px_rgba(255,107,26,0.3)] dark:ring-ember-400/20'
+                  ? 'border-ember-500/80 bg-surface-0 dark:border-ember-400/80 dark:bg-surface-850/95 dark:ring-ember-400/20'
                   : 'border-surface-200 bg-surface-0 hover:border-surface-300 dark:border-white/[0.08] dark:bg-surface-850/75 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] dark:backdrop-blur-md dark:hover:border-white/[0.14]',
               )}>
                 <label className="flex h-10 items-center gap-2 px-3">
@@ -287,7 +287,7 @@ export function Sidebar() {
                     className={cn(
                       'flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-lg transition-all duration-150 ease-smooth',
                       canSubmit
-                        ? 'oubli-cta text-[#101115]'
+                        ? 'oubli-cta'
                         : 'bg-surface-100 text-ink-muted opacity-60 dark:bg-white/[0.06] dark:text-ink-inverse-muted',
                     )}
                   >
@@ -322,7 +322,7 @@ export function Sidebar() {
                       )}
                     >
                       {/* Active: luminous electric-orange meridian spark bar */}
-                      {isActive && <span aria-hidden className="absolute left-0 top-1/2 h-4 w-[2.5px] -translate-y-1/2 rounded-full bg-ember-500 shadow-[0_0_10px_rgba(255,107,26,0.9)]" />}
+                      {isActive && <span aria-hidden className="absolute left-0 top-1/2 h-4 w-[2.5px] -translate-y-1/2 rounded-full bg-ember-500" />}
                       <Icon className={cn('h-4 w-4 flex-shrink-0 transition-colors duration-150', isActive ? 'text-volt' : 'opacity-75')} strokeWidth={isActive ? 2 : 1.75} />
                       {label}
                     </button>

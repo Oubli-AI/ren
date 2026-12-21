@@ -3,7 +3,7 @@ name: domain-landscape-scan
 description: "Scan the domain landscape and user saved context to establish baseline terminology, canonical entities, recent developments, and scope anchors."
 allowed-tools: brave_web_search exa_search search_saved_context
 license: Proprietary
-compatibility: "Ren Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
+compatibility: "Oubli Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
 metadata:
   role: leaf
   stage: planning

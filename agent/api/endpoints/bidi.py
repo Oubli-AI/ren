@@ -1,12 +1,12 @@
 """Panel Live: the documented ``strands.bidi.BidiAgent`` on ``GeminiLiveInteractionsModel`` (``core/live_interactions``),
-Google's Live Interactions API as a Strands custom provider. The panel, the phone's voice and Ren's number speak with
-Gemini Live 1; Gemini Live 1 Duplex is Ask Ren's voice and Play Ren (owner 2026-12-18), and Teach Ren's. The tool set is ``core.live_tools``: the
+Google's Live Interactions API as a Strands custom provider. The panel, the phone's voice and Oubli's number speak with
+Gemini Live 1; Gemini Live 1 Duplex is Ask Oubli's voice and Play Oubli (owner 2026-12-18), and Teach Oubli's. The tool set is ``core.live_tools``: the
 text agent's tools minus those ``BidiAgent`` cannot run or Gemini Live cannot declare. The browser is
 the Electron MCP server (``electron-playwright-mcp``) for the selected target, a native ``MCPClient``
 passed in ``tools``.
 
 The phone talks to the same agent: ``device=phone`` gives it the phone's tools from the start (``ren_mcp.phone_clients``)
-and ``work`` its work-mode folder, as ``POST /chat`` does. A call to Ren's number is that agent too: Telnyx streams the
+and ``work`` its work-mode folder, as ``POST /chat`` does. A call to Oubli's number is that agent too: Telnyx streams the
 call to ``/call/stream`` (``/call/answer`` is the TeXML that connects it), and ``PUT /call/answering`` chooses whether
 this agent or ElevenLabs' voice agent answers.
 """
@@ -56,16 +56,16 @@ VOICES = ("Puck", "Charon", "Kore", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr")
 
 @router.get("/bidi/settings")
 async def live_settings() -> dict:
-    # The panel's picker: the panel speaks with Gemini Live 1; Duplex is opened by Ask Ren's voice and Play Ren.
+    # The panel's picker: the panel speaks with Gemini Live 1; Duplex is opened by Ask Oubli's voice and Play Oubli.
     return {"models": [DEFAULT_MODEL], "voices": list(VOICES), "efforts": []}
 
 
-#: What Ren does when Duplex opens. Duplex takes no typed turn to start on, so Google's way is to tell it in the system
+#: What Oubli does when Duplex opens. Duplex takes no typed turn to start on, so Google's way is to tell it in the system
 #: instruction to speak first (https://aistudio.google.com/docs/live-api/duplex, "Greet-first pattern without text turns").
 DUPLEX_OPENINGS = {
-    "ask": "The user asked you about this page by voice (Ask Ren). Speak first: greet them in a few words and ask what "
+    "ask": "The user asked you about this page by voice (Ask Oubli). Speak first: greet them in a few words and ask what "
            "they want to know about it. You see the page as they browse.",
-    "play": "The user opened Play Ren to play a game against you. Speak first: greet them and ask which game. For a "
+    "play": "The user opened Play Oubli to play a game against you. Speak first: greet them and ask which game. For a "
             "board or puzzle game in a browser tab, watch the board on their screen and make your own moves with your "
             "browser tools; for a voice game such as trivia, 20 questions or riddles, play it out loud. Play to win, "
             "keep score and keep it fun.",
@@ -89,7 +89,7 @@ def end_conversation(tool_context: ToolContext[BidiAgent]) -> str:
 
 
 def phone_tools(work: str | None) -> tuple[list[Any], str]:
-    """The phone's tools and instructions for a conversation started on the phone or a call to Ren's number."""
+    """The phone's tools and instructions for a conversation started on the phone or a call to Oubli's number."""
     # Desktop Commander's input schemas reach Gemini Live only through Strands' MCP router (live_tools).
     servers = workspace_servers()
     return ([*phone_clients(), *([make_mcp_router(servers=servers)] if servers else []), end_conversation],
@@ -118,7 +118,7 @@ async def _handshake(websocket: WebSocket) -> tuple[str, list[dict[str, Any]], d
 
 async def _issue_scope(agent_scope: str, user_id: str, auth: dict[str, Any]) -> tuple[list[Any], str]:
     """An issue's Live agent: the issue's own tools and instructions (``issue_agents.issue_tools`` and
-    ``issue_agent_prompt``, as its Ren tab has them), acting with the caller's verified project access from the
+    ``issue_agent_prompt``, as its Oubli tab has them), acting with the caller's verified project access from the
     renderer's auth frame, checked as ``chat._authorize_issue`` checks it."""
     if not agent_scope.startswith("issue:"):
         return [], ""
@@ -305,14 +305,14 @@ async def _maybe_take_over(websocket: WebSocket, agent: Any, thread_id: str, use
         logger.exception("session=<%s> | live takeover could not start", thread_id)
 
 
-# A call to Ren's number reaches Ren as Telnyx's media stream: G.711 at 8 kHz both ways, each frame base64 in JSON
+# A call to Oubli's number reaches Oubli as Telnyx's media stream: G.711 at 8 kHz both ways, each frame base64 in JSON
 # (https://developers.telnyx.com/docs/voice/programmable-voice/media-streaming.md). Gemini Live takes the caller's audio
 # at 16 kHz PCM (https://aistudio.google.com/docs/live-api/live-interactions, `input_stream` "audio/pcm;rate=16000") and
-# talks PCM at 24 kHz, so the caller's voice is brought up to 16 kHz and Ren's down to the call's rate.
+# talks PCM at 24 kHz, so the caller's voice is brought up to 16 kHz and Oubli's down to the call's rate.
 CALL_RATE = 8000
 LIVE_INPUT_RATE = 16000
 CALL_CODECS = {"PCMU": (audioop.ulaw2lin, audioop.lin2ulaw), "PCMA": (audioop.alaw2lin, audioop.lin2alaw)}
-#: Ren's number. ElevenLabs' voice agent answers it on its SIP connection (`TELNYX_ELEVENLABS_CONNECTION`), Ren through
+#: Oubli's number. ElevenLabs' voice agent answers it on its SIP connection (`TELNYX_ELEVENLABS_CONNECTION`), Oubli through
 #: the TeXML application whose voice URL is `/call/answer` (`TELNYX_TEXML_APPLICATION`); Telnyx routes a number to one
 #: connection or application (https://developers.telnyx.com/api-reference/phone-numbers/update-a-phone-number).
 NUMBER = "+17608769757"
@@ -365,7 +365,7 @@ class CallAudio:
 
 
 class Call:
-    """Ren's voice to the caller as Telnyx media frames; a barge-in clears what Telnyx hasn't played yet."""
+    """Oubli's voice to the caller as Telnyx media frames; a barge-in clears what Telnyx hasn't played yet."""
 
     def __init__(self, websocket: WebSocket, encoding: Literal["PCMU", "PCMA"]) -> None:
         self.websocket = websocket
@@ -387,7 +387,7 @@ class Call:
 
 
 class Answering(BaseModel):
-    """Who answers Ren's number, chosen in the phone's Settings › Agents: ElevenLabs' voice agent, or Ren."""
+    """Who answers Oubli's number, chosen in the phone's Settings › Agents: ElevenLabs' voice agent, or Oubli."""
 
     provider: str
     user_id: str
@@ -427,13 +427,13 @@ async def answer(request: Request) -> Response:
 
 @router.websocket("/call/stream")
 async def call(websocket: WebSocket) -> None:
-    """An inbound or outbound call on Ren's number: the Live agent, with the phone's tools, for the number's owner."""
+    """An inbound or outbound call on Oubli's number: the Live agent, with the phone's tools, for the number's owner."""
     await websocket.accept()
     params = websocket.query_params
     direction = (params.get("direction") or "inbound").strip().lower()
     choice = _answering(params.get("user_id") or "default")
     if choice.provider == "elevenlabs" and direction != "outbound":
-        await websocket.close(reason="ElevenLabs answers Ren's number")
+        await websocket.close(reason="ElevenLabs answers Oubli's number")
         return
     start = None
     while start is None:
@@ -444,7 +444,7 @@ async def call(websocket: WebSocket) -> None:
                   if (value := (params.get(name) or "").strip())]
         lines.append("Greet the person as soon as the call connects and carry out the goal clearly and naturally.")
     else:
-        lines = [f"## Phone call\n{start.caller} is calling Ren's number ({start.called}). You are answering it by voice."]
+        lines = [f"## Phone call\n{start.caller} is calling Oubli's number ({start.called}). You are answering it by voice."]
     tools, prompt = phone_tools(None)
     context = "\n".join(lines) + prompt + "\n\n" + await index_block(choice.user_id)
     encoding = start.media_format.encoding

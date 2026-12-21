@@ -1,6 +1,6 @@
 """Prompt attachments: a paste, or an item picked in the panel's context menu, sent with a message.
 
-The panel turns every paste into an attachment card at once (what Ask Ren opens too), and every item picked
+The panel turns every paste into an attachment card at once (what Ask Oubli opens too), and every item picked
 in the context menu (or with ``@``) into a card whose text is read when the message is sent
 (``src/lib/prompt-attachments.ts``). ``POST /chat`` receives them as ``ChatRequest.prompt_attachments``;
 each becomes one native text content block of the user message, after the typed text:
@@ -15,7 +15,7 @@ exactly what the renderer's ``attachmentBlock`` writes: the panel shows the mess
 one arrives, and the two are matched by their text.
 
 ``paste_title`` names a pasted prompt for its card: a short summary from a low-latency Mistral model
-(``RON_ATTACHMENT_TITLE_MODEL``, GLM 5.3 Flash by default) built like every Ren model (``panel_agent.build_model``)
+(``RON_ATTACHMENT_TITLE_MODEL``, GLM 5.3 Flash by default) built like every Oubli model (``panel_agent.build_model``)
 and streamed through the native Strands ``Model.stream``. Ported from the v0-clone-blurple orchestrator
 (``orchestrator/attachments.py`` ``paste_title``/``_clean_title``, ``orchestrator/config.py`` ``PASTE_TITLE_*``).
 """

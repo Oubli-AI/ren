@@ -1,9 +1,9 @@
 """Spreadsheet bots, after AppSheet's (https://support.google.com/appsheet/answer/11998993): a sheet's ``bots``
-(``GridBot`` in ``grid.py``) start Ren with the sheet's rows when rows are added or changed, or on a schedule.
+(``GridBot`` in ``grid.py``) start Oubli with the sheet's rows when rows are added or changed, or on a schedule.
 
 A person's save of a page (``PATCH /projects/documents/{id}``) hands ``saved`` the page's grid blocks before and after
 it: each grid as written (``data-grid``) and, once the editor's spreadsheet has calculated it, what each cell shows (the
-block's tables). Ren's own saves (``workspace_tools.py``) start no bots, so a bot's run never starts itself again.
+block's tables). Oubli's own saves (``workspace_tools.py``) start no bots, so a bot's run never starts itself again.
 ``saved`` compares each sheet before and after the save. A row whose cells, as written, match no row before it is new:
 changed when a row that is gone had the same first cell (the row's name, as its card shows it), added otherwise. A bot
 whose event and slice those rows meet starts one run with them. The open spreadsheet hands the page its changes when it
@@ -14,7 +14,7 @@ user who saved the page last. ``start_due`` (on the scheduler's loop) claims eac
 schedule, reads its page with the service-role key once that user can still open it, and starts the bot with its
 sheet's rows; a bot the page no longer holds is let go.
 
-A run is the scheduler's (``AgentScheduler.run``): a panel session with Ren and an ``agent_runs`` row the Context
+A run is the scheduler's (``AgentScheduler.run``): a panel session with Oubli and an ``agent_runs`` row the Context
 widget notifies about.
 """
 

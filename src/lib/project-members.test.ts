@@ -85,13 +85,13 @@ test('an address that is not an email is refused before any request', async () =
 
 test('the API’s reasons reach the invite form, and an unconfirmed removal is an error', async () => {
   const { request } = recordingRequest([
-    { status: 404, body: { detail: 'No Ren account uses nobody@example.com' } },
+    { status: 404, body: { detail: 'No Oubli account uses nobody@example.com' } },
     { status: 403, body: { detail: 'Only the project owner can invite people' } },
     { status: 200, body: { deleted: false } },
   ])
   const missing = await inviteMember(request, 'p1', 'nobody@example.com').catch((error) => error)
   assert.equal(missing.status, 404)
-  assert.equal(missing.message, 'No Ren account uses nobody@example.com')
+  assert.equal(missing.message, 'No Oubli account uses nobody@example.com')
   const forbidden = await inviteMember(request, 'p1', 'bo@example.com').catch((error) => error)
   assert.equal(forbidden.status, 403)
   await assert.rejects(removeMember(request, 'p1', 'u2'), /not confirmed/)

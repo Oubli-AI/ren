@@ -7,7 +7,7 @@ import type { ScreenShareRequest, ScreenShareSource } from '@/pages/types/electr
 type Kind = ScreenShareSource['kind']
 
 /**
- * What to share with Ren: the screens and windows Electron's `desktopCapturer` lists, as thumbnails. The main
+ * What to share with Oubli: the screens and windows Electron's `desktopCapturer` lists, as thumbnails. The main
  * process asks (`screenShare.onChoose`) whenever a page of the shell calls `getDisplayMedia` (a live session, a
  * lesson, a screen recording) and hides the page view while this is open; `backdrop` is a still of that page.
  */
@@ -52,7 +52,7 @@ export function ScreenSharePicker() {
         >
           <header className="flex items-start gap-3 px-5 pb-3 pt-5">
             <div className="min-w-0 flex-1">
-              <DialogPrimitive.Title className="font-display text-[1.125rem] font-bold leading-tight tracking-[-0.015em] text-ink dark:text-ink-inverse">
+              <DialogPrimitive.Title className="font-display text-[1.125rem] font-medium leading-tight tracking-[-0.015em] text-ink dark:text-ink-inverse">
                 Share with Oubli
               </DialogPrimitive.Title>
               <DialogPrimitive.Description className="mt-1 text-body-sm text-ink-muted dark:text-ink-inverse-muted">

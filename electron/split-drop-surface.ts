@@ -2,7 +2,7 @@
  * Transient native drop-zone indicator (`WebContentsView`) shown above external tab
  * `WebContentsView`s ONLY during an active pointer drag (`previewSplitDrop(zone)`).
  *
- * Renders an architectural Ren Ink & Volt window frame silhouette at the exact DIP
+ * Renders an architectural Oubli window frame silhouette at the exact DIP
  * rectangle of the target pane (plus a floating HUD pill with a live mini-topology
  * schematic), or a tailored dock capsule over the active tab strip / sidebar when
  * returning a split pane to grouped tabs. Immediately detached when `zone === null`,
@@ -70,7 +70,7 @@ const DROP_SURFACE_HTML = `<!doctype html>
     pointer-events: none;
     user-select: none;
     -webkit-font-smoothing: antialiased;
-    font-family: -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "Switzer", system-ui, sans-serif;
   }
   @keyframes frameEnter {
     from { opacity: 0; transform: scale(0.988); }
@@ -167,7 +167,7 @@ const DROP_SURFACE_HTML = `<!doctype html>
     white-space: nowrap;
   }
   #tag {
-    font-family: ui-monospace, "JetBrains Mono", Menlo, monospace;
+    font-family: "Fragment Mono", ui-monospace, Menlo, monospace;
     font-size: 10px;
     font-weight: 600;
     letter-spacing: 0.06em;

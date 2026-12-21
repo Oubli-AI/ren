@@ -109,7 +109,7 @@ export function SearchBar() {
 
           {/* Subtle underline indicator */}
           <motion.div
-            className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-transparent via-accent dark:via-accent-light to-transparent"
+            className="absolute bottom-0 left-0 right-0 h-0.5 bg-accent dark:bg-accent-light"
             initial={{ scaleX: 0, opacity: 0 }}
             animate={{
               scaleX: isFocused ? 1 : 0,

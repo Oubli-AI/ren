@@ -8,7 +8,7 @@ description: Performs bounded, local exploratory analysis of explicitly supporte
 allowed-tools: brave_web_search exa_search exa_get_contents bright_data http_request extract_article_content
   search_saved_context
 license: MIT
-compatibility: skills.sh / Ren Deep Research (Strands SDK 1.57.2 / strands-harness
+compatibility: skills.sh / Oubli Deep Research (Strands SDK 1.57.2 / strands-harness
   0.1.2)
 metadata:
   role: leaf

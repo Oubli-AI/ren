@@ -3,7 +3,7 @@
 Items are Markdown files in the user's native ``context`` memory store (``core/context_agent.py``);
 binary captures (screenshots, screen recordings, uploaded images/videos/files) sit beside them on the
 same user storage. ``/context/profile`` keeps a signed-in account's interview and interest graph on that
-storage too, so the account brings them to every device it signs in on (desktop and ren mobile). Like ``/chat`` and ``/sessions`` the caller names ``user_id`` and the routes are
+storage too, so the account brings them to every device it signs in on (desktop and Oubli mobile). Like ``/chat`` and ``/sessions`` the caller names ``user_id`` and the routes are
 loopback-only: never add ``/context`` to the ngrok allowlist.
 """
 
@@ -444,7 +444,7 @@ async def pin_application(body: ApplicationPin) -> dict[str, Any]:
 
 @router.get("/applications/{application_id}/apk")
 async def application_apk(application_id: str, user_id: Identifier = "default") -> FileResponse:
-    """An Android app's APK, for ren mobile to install. Served where the workspace computer's home is mounted (the VM)."""
+    """An Android app's APK, for Oubli mobile to install. Served where the workspace computer's home is mounted (the VM)."""
     _owner(user_id)
     application = next((item for item in await context_agent.read_applications(user_id) if item.id == application_id), None)
     if application is None or application.kind != "android":

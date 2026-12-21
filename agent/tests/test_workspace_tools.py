@@ -1,6 +1,6 @@
-"""Agent tools over Ren Projects, called as the real native tools against the real guest SQLite workspace
+"""Agent tools over Oubli Projects, called as the real native tools against the real guest SQLite workspace
 (X-Ron-Workspace): the issue agent's comments (issue_tools), the project agent's comments (project_agent_tools) and
-Ren's workspace tools (core/workspace_tools.py), ending with a project created from a personal document.
+Oubli's workspace tools (core/workspace_tools.py), ending with a project created from a personal document.
 No Supabase account, token, model or network."""
 import asyncio
 import json
@@ -292,7 +292,7 @@ def test_workspace_prompt_teaches_the_document_to_project_flow_with_the_types_th
 
 
 def test_the_live_agent_keeps_its_prompt_without_the_workspace_tools():
-    """Ren's workspace addendum is added by the text agent's factory, never by the composition Live shares."""
+    """Oubli's workspace addendum is added by the text agent's factory, never by the composition Live shares."""
     from agent.api.endpoints import chat
 
     for browser in ('user', 'cloud'):

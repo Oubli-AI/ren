@@ -8,7 +8,7 @@ description: Use this skill whenever the user wants to do anything with PDF file
   or asks to produce one, use this skill.
 allowed-tools: compile_scholarly_pdf search_saved_context
 license: Complete terms in LICENSE.txt
-compatibility: skills.sh / Ren Deep Research (Strands SDK 1.57.2 / strands-harness
+compatibility: skills.sh / Oubli Deep Research (Strands SDK 1.57.2 / strands-harness
   0.1.2)
 metadata:
   role: leaf
@@ -28,7 +28,7 @@ metadata:
 
 # PDF Processing Guide
 
-> **Ren Deep Research Execution Note**: To compile the verified Markdown dossier into `report.pdf` and `report.md`, call the `compile_scholarly_pdf(markdown_content=..., title=...)` tool directly. Do not invoke shell commands or uninstalled libraries (`reportlab`, `pandoc`, `pdftoppm`).
+> **Oubli Deep Research Execution Note**: To compile the verified Markdown dossier into `report.pdf` and `report.md`, call the `compile_scholarly_pdf(markdown_content=..., title=...)` tool directly. Do not invoke shell commands or uninstalled libraries (`reportlab`, `pandoc`, `pdftoppm`).
 
 ## Overview
 

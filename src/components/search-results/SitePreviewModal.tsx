@@ -159,7 +159,7 @@ export function SitePreviewModal({
                     className="
                       flex items-center gap-2
                       px-5 py-2.5
-                      bg-gradient-to-r from-purple-600 to-purple-700
+                      bg-purple-600
                       hover:from-purple-500 hover:to-purple-600
                       text-white font-medium
                       rounded-xl

@@ -1,4 +1,4 @@
-"""Web search and reading tools for every Ren agent, Brave's own MCP server among them (``config.brave_tools_enabled``).
+"""Web search and reading tools for every Oubli agent, Brave's own MCP server among them (``config.brave_tools_enabled``).
 
 Exa uses Strands Harness's native ``exa_web_search`` tool plus Exa's hosted MCP server (``https://mcp.exa.ai/mcp``),
 and Bright Data uses its hosted MCP server (``https://mcp.brightdata.com/mcp``), each via Strands' native
@@ -120,7 +120,7 @@ def _firecrawl_oauth() -> Any:
         key_sanitization_strategy=FileTreeV1KeySanitizationStrategy(folder),
         collection_sanitization_strategy=FileTreeV1CollectionSanitizationStrategy(folder),
     )
-    return OAuth(app_config.FIRECRAWL_MCP_URL, client_name="Ren", token_storage=store)
+    return OAuth(app_config.FIRECRAWL_MCP_URL, client_name="Oubli", token_storage=store)
 
 
 def firecrawl_sign_in() -> None:

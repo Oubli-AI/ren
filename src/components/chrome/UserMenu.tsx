@@ -16,7 +16,7 @@ import { cn } from '@/utils/cn'
 export function UserMenu() {
   const { user, isAuthenticated, logout } = useAuthStore()
   const { toggleTheme, theme } = useUserPreferencesStore()
-  // Whether Ren opens the system's web links. Read again when the window regains focus, since macOS asks the user to
+  // Whether Oubli opens the system's web links. Read again when the window regains focus, since macOS asks the user to
   // confirm a new default browser in a dialog of its own.
   const [defaultBrowser, setDefaultBrowser] = useState(false)
   const refreshDefaultBrowser = useCallback(() => {
@@ -70,7 +70,7 @@ export function UserMenu() {
           '[&[data-open]_svg]:rotate-180',
         )}
       >
-        <span className="relative flex h-6 w-6 items-center justify-center rounded-full bg-ink font-display text-[11px] font-bold text-white dark:bg-ink-inverse dark:text-ink">
+        <span className="relative flex h-6 w-6 items-center justify-center rounded-full bg-ink font-display text-[11px] font-medium text-white dark:bg-ink-inverse dark:text-ink">
           {initial}
           {/* Signed-in indicator */}
           <span className="absolute -bottom-px -right-px h-2 w-2 rounded-full border-[1.5px] border-surface-100 bg-success dark:border-surface-950" aria-hidden />
@@ -87,7 +87,7 @@ export function UserMenu() {
       >
         {/* User info header */}
         <div className="flex items-center gap-3 px-2.5 py-2.5">
-          <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-ink font-display text-base font-bold text-white dark:bg-ink-inverse dark:text-ink">
+          <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-ink font-display text-base font-medium text-white dark:bg-ink-inverse dark:text-ink">
             {user?.name?.charAt(0).toUpperCase() || 'U'}
           </span>
           <div className="min-w-0 flex-1">

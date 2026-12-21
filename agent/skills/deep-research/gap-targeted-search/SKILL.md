@@ -3,7 +3,7 @@ name: gap-targeted-search
 description: "Execute precision surgical searches and extractions to close specific evidence gaps or replace broken citations uncovered during verification."
 allowed-tools: brave_web_search exa_search exa_get_contents bright_data extract_article_content http_request
 license: Proprietary
-compatibility: "Ren Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
+compatibility: "Oubli Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
 metadata:
   role: leaf
   stage: verification

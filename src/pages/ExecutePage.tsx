@@ -154,7 +154,7 @@ export function ExecutePage() {
                 <div className="relative min-w-0">
                   <div aria-hidden className="halftone pointer-events-none absolute -left-16 -top-12 h-44 w-[26rem] opacity-70 dark:opacity-50" />
                   <span className="tag-label tag-label-slash relative">Execute</span>
-                  <h1 className="ren-display relative mt-3 text-[40px] text-ink dark:text-ink-inverse sm:text-[52px]">
+                  <h1 className="oubli-display relative mt-3 text-[40px] text-ink dark:text-ink-inverse sm:text-[52px]">
                     Ship it,{' '}<span className="spray-halo inline-block"><Marker>already.</Marker></span>
                   </h1>
                   <p className="relative mt-2 text-body-sm text-ink-muted dark:text-ink-inverse-muted" aria-live="polite">
@@ -388,7 +388,7 @@ function ActionButton({ variant, className, children, ...props }: ButtonHTMLAttr
       className={cn(
         'inline-flex h-10 items-center gap-2 rounded-xl px-4 text-body-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50',
         variant === 'primary'
-          ? 'oubli-cta font-semibold text-[#101115]'
+          ? 'oubli-cta font-medium'
           : 'text-ink-muted hover:bg-surface-100 hover:text-ink dark:text-ink-inverse-muted dark:hover:bg-white/[0.06] dark:hover:text-ink-inverse',
         className,
       )}

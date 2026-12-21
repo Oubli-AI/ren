@@ -4,7 +4,7 @@ Guidance for AI coding agents working in this repository. Assume the reader know
 
 ## Project overview
 
-**Ren** is a local-first, agentic desktop browser (the repository, code, routes and storage keys predate the name and keep the `ron` spelling; see *Brand: Ren*). It combines:
+**Oubli** is a local-first, agentic desktop browser (the repository, code, routes and storage keys predate the name and keep the `ron` spelling; see *Brand: Oubli*). It combines:
 
 - an **Electron** main process (`electron/`) that owns native browser tabs (`WebContentsView`) and embeds browser automation via the sibling package `electron-playwright-mcp` (a `file:../electron-playwright-mcp` dependency — `npm install` fails without that checkout);
 - a **React 19 + TypeScript renderer** (`src/`) that acts as the browser chrome (tab bar, URL bar, agent panel, projects/issues boards, onboarding);
@@ -57,7 +57,7 @@ agent/                  Python backend and agent stack
       search_agent.py   Browser search Agent API client: level→preset requests (model always overridden), shopping frozen config, SSE normalizer
       issue_agents.py   Durable per-issue agents (A2A + SnapshotSessionManager + GoalLoop + issue/comment tools)
       project_agent.py  The per-project agent's prompt + tools (read/create/edit issues, add issue context/comments), bound to the caller's own project credential
-      workspace_tools.py  Ren's workspace tools (projects, issues, personal + project documents, move, issue links), bound to the caller's own project credential
+      workspace_tools.py  Oubli's workspace tools (projects, issues, personal + project documents, move, issue links), bound to the caller's own project credential
       media_understanding.py  media_tools: view_media (multimodal lead sees media itself) / understand_media (RON_MEDIA_MODEL), attachment download, HTML<->Markdown
       media_capabilities.py   which inputs a lead model accepts, from the provider's own catalogue or model docs
       projects.py / guest_projects.py   Supabase RLS persistence / guest SQLite workspaces

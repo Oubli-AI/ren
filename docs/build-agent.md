@@ -1,6 +1,6 @@
 # Build Agent workbench — contract
 
-The Build destination (`ChatRequest.destination="build"`) is Ren's Build Agent: one strands_harness
+The Build destination (`ChatRequest.destination="build"`) is Oubli's Build Agent: one strands_harness
 `create_harness` agent per build session, working in one private project directory per (user, session). The IDE
 workbench beside the chat shows that directory's files, a live preview and its git history through the `/build`
 routes. Code: `agent/api/core/build_agent.py` (the agent), `agent/api/core/build_workspace.py`,
@@ -56,7 +56,7 @@ After construction it adds `ToolObservation`, `ThreadProjection(destination="bui
 and the runtime's hooks with `agent.hooks.add_hook`. The Build Agent has no browser tools, memory, workspace
 (projects/documents) tools, A2A or specialist tools: it builds software in its workspace.
 
-**Prompt** (`build_agent_prompt`): "You are Ren's Build Agent", naming the absolute workspace path as the project
+**Prompt** (`build_agent_prompt`): "You are Oubli's Build Agent", naming the absolute workspace path as the project
 directory; plan multi-step work with `todo_write` first and keep it updated; inspect before editing; create files with
 `write` and change them with `edit` (absolute paths in the workspace); run commands with `shell`, each starting with
 `cd <workspace> && `; for a quick UI prefer a
@@ -64,7 +64,7 @@ self-contained static `index.html` at the root (served live in the preview pane)
 free port 4100–4999, starts in the background (`nohup … > .ren-dev.log 2>&1 &`) and its URL
 `http://127.0.0.1:<port>` is printed on its own line; `git init` before the first write (with a `.gitignore`) and a
 conventional commit at each milestone, under the user's own git identity (never another author; a repository-local
-`Ren <ren@localhost>` only when git has none); run the project's tests/build and report failures honestly; never touch files
+`Oubli <oubli@localhost>` only when git has none); run the project's tests/build and report failures honestly; never touch files
 outside the workspace unless the user names them.
 
 ## HTTP routes
@@ -188,14 +188,14 @@ Preview, then Code, Plan, Console.
 
 | Tab | Reads | Built on |
 |---|---|---|
-| Preview (`studio/PreviewPane.tsx`) | the static `index.html` (`/build/preview/<id>/`) or a dev server Ren printed (`http://127.0.0.1:<4100–4999>`) | AI Elements `WebPreview`; reload, desktop/tablet/mobile widths, open in a tab |
-| Code (`studio/CodePane.tsx`) | `/build/workspace` + `/build/file` | AI Elements `FileTree`, CodeMirror (`CodeEditor.tsx`, Ren light/dark themes); ⌘S saves with the file's sha256; a 409 offers Ren's version or yours |
+| Preview (`studio/PreviewPane.tsx`) | the static `index.html` (`/build/preview/<id>/`) or a dev server Oubli printed (`http://127.0.0.1:<4100–4999>`) | AI Elements `WebPreview`; reload, desktop/tablet/mobile widths, open in a tab |
+| Code (`studio/CodePane.tsx`) | `/build/workspace` + `/build/file` | AI Elements `FileTree`, CodeMirror (`CodeEditor.tsx`, Oubli light/dark themes); ⌘S saves with the file's sha256; a 409 offers Oubli's version or yours |
 | Console (`studio/ConsolePane.tsx`) | the conversation's `shell` calls (`lib/build-insights.ts`) | AI Elements `Terminal`, `TestResults` when a test runner's summary is in the output |
 | Plan (`studio/PlanPane.tsx`) | `todo_write` and file-changing tool calls | AI Elements `Queue`; changed files open in Code |
-| Git (`studio/GitPane.tsx`) | `/build/git` (loaded only while open) | AI Elements `Commit`; "Ask Ren to start one" sends a message |
-| Project (`studio/ProjectPane.tsx`) | `package.json`, env file names (never values) | AI Elements `Snippet`, `PackageInfo`, `EnvironmentVariables`; Run asks Ren to run a script |
+| Git (`studio/GitPane.tsx`) | `/build/git` (loaded only while open) | AI Elements `Commit`; "Ask Oubli to start one" sends a message |
+| Project (`studio/ProjectPane.tsx`) | `package.json`, env file names (never values) | AI Elements `Snippet`, `PackageInfo`, `EnvironmentVariables`; Run asks Oubli to run a script |
 
-The workspace is re-read when one of Ren's tool calls finishes, every 4 s while it works, and after edits made in the
+The workspace is re-read when one of Oubli's tool calls finishes, every 4 s while it works, and after edits made in the
 Studio. A Studio narrower than 680px shows its tabs as icons, with the open tab's name beside its icon. Tests:
 `src/lib/build-api.test.ts`, `src/lib/build-insights.test.ts`.
 

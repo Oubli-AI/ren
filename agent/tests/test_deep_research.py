@@ -160,7 +160,7 @@ def test_build_outcomes_are_offered_only_with_the_workspace_computer(monkeypatch
     assert deep_research.available_outcomes() == deep_research.VALID_OUTCOMES
     status = asyncio.run(deep_research_endpoints.get_deep_research_status())
     assert status["outcomes"] == list(deep_research.VALID_OUTCOMES)
-    # The tool Ren's agents start a run with names every outcome a run can make.
+    # The tool Oubli's agents start a run with names every outcome a run can make.
     start = deep_research_tools(user_id="u1")[0]
     assert tuple(start.tool_spec["inputSchema"]["json"]["properties"]["outcome"]["enum"]) == deep_research.VALID_OUTCOMES
 
@@ -248,7 +248,7 @@ async def test_a_build_outcome_needs_the_computer_a_mobile_app_an_account_and_th
         await deep_research.start_run(user_id="u1", query="A tide-table app", outcome="mobile_app")
     monkeypatch.setattr(app_config, "COMPUTER_MCP_URL", "http://computer:8080/computer/mcp")
     monkeypatch.setattr(app_config, "COMPUTER_MCP_TOKEN", "token")
-    with pytest.raises(ValueError, match="Sign in to Ren"):
+    with pytest.raises(ValueError, match="Sign in to Oubli"):
         await deep_research.start_run(user_id="u1", query="A tide-table app", outcome="mobile_app")
     monkeypatch.setattr(deep_research, "computer_client", lambda: computer_start_process)
     listeners: list[Callable[[deep_research.Application], None]] = []

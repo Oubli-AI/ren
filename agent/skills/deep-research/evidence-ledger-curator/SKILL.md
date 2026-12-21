@@ -3,7 +3,7 @@ name: evidence-ledger-curator
 description: "Fuse parallel web, temporal/quantitative, and adversarial swarm findings into a single deduplicated, confidence-graded Evidence Ledger via use_skill triangulation."
 allowed-tools: use_skill
 license: Proprietary
-compatibility: "Ren Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
+compatibility: "Oubli Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
 metadata:
   role: orchestrator
   stage: investigation

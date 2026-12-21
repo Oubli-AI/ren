@@ -214,7 +214,7 @@ function ThinkingAnimation() {
     <div className="relative w-16 h-16">
       {/* Central pulsing core */}
       <motion.div
-        className="absolute inset-0 m-auto w-4 h-4 rounded-full bg-gradient-to-br from-violet-400 to-purple-500"
+        className="absolute inset-0 m-auto w-4 h-4 rounded-full bg-violet-400"
         animate={{
           scale: [1, 1.2, 1],
           opacity: [0.6, 1, 0.6],

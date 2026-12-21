@@ -1,4 +1,4 @@
-"""The tools Ren's agents start, check and cancel a Deep Research run with.
+"""The tools Oubli's agents start, check and cancel a Deep Research run with.
 
 Each returns a plain JSON ``dict``. ``deep_research_start`` returns as soon as the run has started.
 """
@@ -61,7 +61,7 @@ def deep_research_tools(*, user_id: str = "default") -> list[AgentTool]:
             depth: fastest to most complete: "fast", "low", "medium" (default), "high", "xhigh" or "max".
             outcome: "report" (a Document, printed to PDF from it), "deck" (a Slidev deck written from the report),
                 "datagrid" (a spreadsheet of the researched data with formulas, as a Document that downloads as Excel
-                or CSV), "web_app" or "website" (built and deployed by OpenCode, opened in Ren's browser from
+                or CSV), "web_app" or "website" (built and deployed by OpenCode, opened in Oubli's browser from
                 Applications) or "mobile_app" (an Android app OpenCode builds, installed from Applications on the
                 phone).
         """

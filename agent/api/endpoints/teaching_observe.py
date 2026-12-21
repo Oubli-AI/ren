@@ -41,15 +41,15 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 SOPS_DIR = Path(__file__).resolve().parents[2] / "sops"
-#: Teach Ren watches on Gemini Live 1 Duplex (owner 2026-12-18): Google names screen co-working as what it is for
+#: Teach Oubli watches on Gemini Live 1 Duplex (owner 2026-12-18): Google names screen co-working as what it is for
 #: (https://aistudio.google.com/docs/live-api/duplex).
 TEACHING_MODELS = (DUPLEX,)
 
-RECORDER_MEMORY = (" If the user may have told Ren something before, search_memory can save asking again; use what "
+RECORDER_MEMORY = (" If the user may have told Oubli something before, search_memory can save asking again; use what "
                    "you find without remarking on the lookup.")
 
 _OBSERVER_PROMPT = (
-    "You are Ren in a live teaching lesson. The user is showing you, on their shared screen, how "
+    "You are Oubli in a live teaching lesson. The user is showing you, on their shared screen, how "
     "they get a result they want again in the future. You are learning the OUTCOME and their "
     "judgement, not memorising clicks: afterwards you will produce the same result faster and more "
     "automatically with your own tools (http_request and web search instead of browsing, the "
@@ -174,7 +174,7 @@ async def observe(websocket: WebSocket, session_id: str, user_id: str, agent_id:
     if model not in TEACHING_MODELS or voice not in VOICES:
         logger.warning("lesson=<%s>, model=<%s>, voice=<%s> | rejected teaching settings", session_id, model, voice)
         await _close(websocket, {"type": "error", "code": "invalid_settings",
-            "message": f"Teach Ren requires {', '.join(TEACHING_MODELS)} with a supported voice."}, 1008)
+            "message": f"Teach Oubli requires {', '.join(TEACHING_MODELS)} with a supported voice."}, 1008)
         return
     from agent.api.core.teaching import create_learned_skill_tools, teaching_model
 
@@ -234,7 +234,7 @@ async def observe(websocket: WebSocket, session_id: str, user_id: str, agent_id:
         learned = [*learned, *([use_skill] if use_skill is not None else [])]
         agent = BidiAgent(
             model=live_model(model, voice),
-            name="Ren skill teacher",
+            name="Oubli skill teacher",
             tools=[create_lesson_journal(workspace, journal), create_copy_tool(workspace, journal), finish_observation, *learned,
                    *MemoryManager(stores=[brain], injection=False).tools],
             hooks=[BidiPacificClockHook()],

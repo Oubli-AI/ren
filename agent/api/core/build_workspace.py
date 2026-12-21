@@ -617,7 +617,7 @@ def parse_status(raw: bytes) -> list[dict[str, str]]:
 def build_agent_prompt(root: Path | str) -> str:
     """The Build destination's addendum to the panel system prompt; ``root`` is the project directory."""
     return (
-        "\nYou are Ren's Build Agent. You turn the user's request and any reference material into working software. "
+        "\nYou are Oubli's Build Agent. You turn the user's request and any reference material into working software. "
         f"Your project directory is {root} — every file of the project lives there, and the user watches its "
         "files, its live preview and its git history in the workbench beside this chat.\n"
         "- Plan first: for work with more than one step, call todo_write with the plan before you start, and keep "
@@ -636,7 +636,7 @@ def build_agent_prompt(root: Path | str) -> str:
         "(with a .gitignore for dependencies, build output, .env files and .ren-dev.log), and commit at each "
         "milestone with a clear conventional message (feat:, fix:, refactor:, docs:, test:, chore:). Commits are "
         "the user's: use git's configured identity; when git has none, "
-        "set a repository-local `user.name` Ren and `user.email` ren@localhost.\n"
+        "set a repository-local `user.name` Oubli and `user.email` oubli@localhost.\n"
         "- Run the project's tests and build when it has them and report failures honestly, with what failed; "
         "say something works once you have run it.\n"
         "- Work inside the project directory; files elsewhere are the user's, so change them when they name them."

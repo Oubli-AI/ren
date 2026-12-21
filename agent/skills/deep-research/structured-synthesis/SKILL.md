@@ -3,7 +3,7 @@ name: structured-synthesis
 description: "Organize verified multi-branch findings and saved user context into clear analytical sections, comparison tables, and calibrated conclusions."
 allowed-tools: search_saved_context
 license: Proprietary
-compatibility: "Ren Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
+compatibility: "Oubli Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
 metadata:
   role: leaf
   stage: synthesis

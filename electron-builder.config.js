@@ -1,7 +1,7 @@
-// Ren.app: `npm run app` builds it into release/. Its Info.plist declares http, https and HTML files
+// Oubli.app: `npm run app` builds it into release/. Its Info.plist declares http, https and HTML files
 // (CFBundleURLTypes, CFBundleDocumentTypes), which is what macOS reads to list a web browser, and Electron can make an
-// app the default only for the schemes its bundle declares (app.setAsDefaultProtocolClient). Ren itself runs on the
-// server the checkout's .env names (VITE_API_BASE_URL); the app runs only ren desktop's link to Ren's hub from this
+// app the default only for the schemes its bundle declares (app.setAsDefaultProtocolClient). Oubli itself runs on the
+// server the checkout's .env names (VITE_API_BASE_URL); the app runs only Oubli desktop's link to Oubli's hub from this
 // checkout (`renRepo`, read by electron/main.ts), so build it where the checkout's venv is.
 const { execFileSync } = require('node:child_process')
 const { existsSync } = require('node:fs')
@@ -22,9 +22,9 @@ function resolveRenRepo() {
 
 module.exports = {
   appId: 'com.oubliai.ren',
-  productName: 'Ren',
+  productName: 'Oubli',
   directories: { output: 'release' },
-  files: ['dist/electron/**', 'dist/renderer/**', 'public/ren-app-icon.png'],
+  files: ['dist/electron/**', 'dist/renderer/**', 'public/oubli-app-icon.png'],
   asar: false,
   npmRebuild: false,
   extraMetadata: { renRepo: resolveRenRepo() },
@@ -32,13 +32,13 @@ module.exports = {
   fileAssociations: [{ ext: ['html', 'htm', 'xhtml'], name: 'HTML document', role: 'Viewer' }],
   mac: {
     target: 'dir',
-    icon: 'public/ren-app-icon.png',
+    icon: 'public/oubli-app-icon.png',
     category: 'public.app-category.productivity',
     identity: '-',
     hardenedRuntime: false,
     extendInfo: {
-      NSMicrophoneUsageDescription: 'Ren listens when you talk to it.',
-      NSCameraUsageDescription: 'Ren sees your camera when you share it.',
+      NSMicrophoneUsageDescription: 'Oubli listens when you talk to it.',
+      NSCameraUsageDescription: 'Oubli sees your camera when you share it.',
     },
   },
 }

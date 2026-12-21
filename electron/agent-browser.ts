@@ -1,7 +1,7 @@
 import type { WebContentsView } from 'electron'
 
 /**
- * Ren's browser tools as the ElevenLabs agents define them (client tools named `browser_*`, the same ones ren mobile
+ * Oubli's browser tools as the ElevenLabs agents define them (client tools named `browser_*`, the same ones Oubli mobile
  * answers in `mcp/BrowserTools.kt`), answered on this window's own tabs. A page is read as the phone reads one: its
  * title, address, text and interactive elements, each with a `ref` that `browser_click` and `browser_type` take. Refs
  * belong to the page as it was last read. Every answer is JSON text, the way a client tool answers; a failure throws,
@@ -19,13 +19,13 @@ export interface AgentBrowserTabs {
   back(): boolean
   forward(): boolean
   reload(): boolean
-  /** The tab's web page; none for one of Ren's own pages (`ron://`), which the window draws itself. */
+  /** The tab's web page; none for one of Oubli's own pages (`ron://`), which the window draws itself. */
   view(id: string): WebContentsView | undefined
   displayed(id: string): boolean
 }
 
 /**
- * What the tools run in the page (ren mobile's `PAGE_SCRIPT`, without the vault, which is on the phone): `ren.read`
+ * What the tools run in the page (Oubli mobile's `PAGE_SCRIPT`, without the vault, which is on the phone): `ren.read`
  * lists the visible interactive elements and keeps them as the page's refs; `ren.point` says where a ref is on screen,
  * as fractions of the viewport; `ren.click`, `ren.type` and `ren.scroll` act on a ref and say whether they could.
  */

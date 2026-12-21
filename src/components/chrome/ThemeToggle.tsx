@@ -31,7 +31,7 @@ const HINTS: Record<ThemeName, string> = {
 /**
  * Appearance control in the toolbar: Light, Dark, Glass and System, laid out as a segmented
  * control inside the menu (same menu, radio items and keyboard handling as before). Glass makes
- * the browser shell (sidebar, toolbar, tab strip, panels, Ren's own pages) translucent over native
+ * the browser shell (sidebar, toolbar, tab strip, panels, Oubli's own pages) translucent over native
  * macOS Liquid Glass (vibrancy before macOS 26); websites stay opaque.
  */
 export function ThemeToggle() {

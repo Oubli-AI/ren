@@ -5,7 +5,7 @@ description: Use when about to claim work is complete, fixed, or passing, before
   making any success claims; evidence before assertions always
 allowed-tools: extract_article_content http_request brave_web_search exa_search exa_get_contents bright_data
 license: MIT
-compatibility: skills.sh / Ren Deep Research (Strands SDK 1.57.2 / strands-harness
+compatibility: skills.sh / Oubli Deep Research (Strands SDK 1.57.2 / strands-harness
   0.1.2)
 metadata:
   role: leaf

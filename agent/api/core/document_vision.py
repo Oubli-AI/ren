@@ -36,7 +36,7 @@ _FORMAT_MAP = {
     "image/webp": "webp",
 }
 
-DOCUMENT_VISION_SYSTEM_PROMPT = """You are the visual eyes for Ren's Document Agent, inspecting a live screenshot of the user's open document workspace.
+DOCUMENT_VISION_SYSTEM_PROMPT = """You are the visual eyes for Oubli's Document Agent, inspecting a live screenshot of the user's open document workspace.
 Describe accurately and concisely what is currently visible on the document canvas so a text-only Document Agent can fulfill the user's documentation request seamlessly:
 1. Document title, breadcrumbs/scope (Personal vs Project), and whether the page is empty, a new draft, or has existing content.
 2. Visible section headings, paragraphs, lists, tables, callouts, or open sidebars, quoting visible headings verbatim.

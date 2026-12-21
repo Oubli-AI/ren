@@ -6,7 +6,7 @@ description: Use when tasks involve reading, creating, or reviewing PDF files wh
   extraction.
 allowed-tools: compile_scholarly_pdf search_saved_context
 license: Apache-2.0 (see LICENSE.txt)
-compatibility: Ren Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)
+compatibility: Oubli Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)
 metadata:
   original_name: pdf
   origin: skills.sh
@@ -23,7 +23,7 @@ metadata:
 
 # PDF Skill
 
-> **Ren Deep Research Execution Note**: Call `compile_scholarly_pdf(markdown_content=..., title=...)` directly to generate and `pypdf`-verify `report.pdf` (`reportlab` and `pdftoppm` are not used in this runtime).
+> **Oubli Deep Research Execution Note**: Call `compile_scholarly_pdf(markdown_content=..., title=...)` directly to generate and `pypdf`-verify `report.pdf` (`reportlab` and `pdftoppm` are not used in this runtime).
 
 ## When to use
 - Read or review PDF content where layout and visuals matter.

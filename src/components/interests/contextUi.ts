@@ -1,4 +1,4 @@
-/** Shared classes for the Context widget's tabs, on Ren's tokens (ink, surface, blurple) like the widget's shell. */
+/** Shared classes for the Context widget's tabs, on Oubli's tokens (ink, surface, blurple) like the widget's shell. */
 export const sectionLabel = 'text-[11px] font-semibold uppercase tracking-wide text-ink-muted dark:text-ink-inverse-muted'
 export const mutedText = 'text-[12px] leading-relaxed text-ink-secondary dark:text-ink-inverse-secondary'
 export const field = 'ron-field w-full rounded-lg border border-surface-200 bg-transparent px-2.5 py-1.5 text-[12px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-blurple-600 dark:border-surface-800 dark:text-ink-inverse dark:placeholder:text-ink-inverse-muted dark:focus:border-blurple-400'

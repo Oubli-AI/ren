@@ -190,7 +190,7 @@ class AgentScheduler:
 
                 url, key = os.getenv("SUPABASE_URL", ""), os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
                 if not url or not key:
-                    raise RuntimeError("Scheduled agents need SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY on the Ren API host.")
+                    raise RuntimeError("Scheduled agents need SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY on the Oubli API host.")
                 self._client = await acreate_client(url, key)
             return self._client
 
@@ -229,7 +229,7 @@ class AgentScheduler:
                 .select("id,agent_id,session_id,trigger,bot,status,summary,error,started_at,finished_at,seen_at,harness_agents(name)")
                 .eq("owner_id", owner).order("started_at", desc=True).limit(limit).execute()).data
         return [{**{key: value for key, value in row.items() if key != "harness_agents"},
-                 "agent_name": _run_name(row["harness_agents"]["name"] if row["agent_id"] else "Ren", row["bot"])}
+                 "agent_name": _run_name(row["harness_agents"]["name"] if row["agent_id"] else "Oubli", row["bot"])}
                 for row in rows]
 
     async def mark_seen(self, owner: str, run_id: str) -> bool:
@@ -245,24 +245,24 @@ class AgentScheduler:
     async def run(self, owner: str, agent_id: str | None, *, task: str = "", cadence: Cadence | None = None,
                   trigger: Literal["schedule", "manual", "bot"] = "manual", bot: str = "",
                   prompt: str = "") -> dict[str, Any]:
-        """Start one run of the specialist, or of Ren when ``agent_id`` is None, on a new panel session; returns its
+        """Start one run of the specialist, or of Oubli when ``agent_id`` is None, on a new panel session; returns its
         ``agent_runs`` row. A spreadsheet bot (``grid_bots.py``) names itself in ``bot`` and writes its own ``prompt``.
 
-        The selection is what the Agent Panel pins when Chat starts a conversation: the panel destination, Ren or the
+        The selection is what the Agent Panel pins when Chat starts a conversation: the panel destination, Oubli or the
         specialist, the default chat model and browser, the default runtime options.
         """
         from agent.api.core.panel_agent import default_selection
         from agent.api.core.projects import bind_identity, service_project_identity
         from agent.api.endpoints.chat import RuntimeOptions
 
-        agent = await self._agent(owner, agent_id) if agent_id is not None else {"name": "Ren", "description": ""}
+        agent = await self._agent(owner, agent_id) if agent_id is not None else {"name": "Oubli", "description": ""}
         if agent is None:
             raise LookupError("That specialist agent does not exist")
         if agent_id is not None and await self._running(owner, agent_id):
             raise AgentBusy(f"{agent['name']} is already running")
         chosen = default_selection()
         if chosen is None:
-            raise RuntimeError("No chat model provider is configured on the Ren API host.")
+            raise RuntimeError("No chat model provider is configured on the Oubli API host.")
         provider, model_id = chosen
         session_id = f"agent-{uuid.uuid4()}"
         if (identity := service_project_identity(owner)) is not None:

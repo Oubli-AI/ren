@@ -1,7 +1,7 @@
 """The second brain for agents that run outside this process, as an MCP server: the memory tool over the user's
 whole brain, writing the agent's own folder, the agent's journal, and the brain to search.
 
-OpenCode on Ren's workspace computer and ren mobile's ElevenLabs agents reach it over MCP. Each names itself in the
+OpenCode on Oubli's workspace computer and Oubli mobile's ElevenLabs agents reach it over MCP. Each names itself in the
 ``X-Ren-Agent`` header (its folder, ``dreaming.folder``) and the user in ``X-Ren-User``: OpenCode's config sends
 ``opencode`` and the ``REN_USER_ID`` the Context Agent starts it with (``deploy/vm/laptop/opencode.json`` in ren
 mobile), and the ElevenLabs agents send their own name and their ``user_id`` dynamic variable (``core/dreaming.py``).
@@ -33,7 +33,7 @@ def _caller() -> tuple[str, str]:
 
 @server.tool
 async def search_memory(query: str) -> list[str]:
-    """Search the user's long-term memory, which all of Ren's agents share: who the user is, the people in their
+    """Search the user's long-term memory, which all of Oubli's agents share: who the user is, the people in their
     life, their preferences, projects and decisions, and what each agent has learned."""
     user, agent = _caller()
     return [entry.content for entry in await agent_memory(user, agent)[0].search(query)]

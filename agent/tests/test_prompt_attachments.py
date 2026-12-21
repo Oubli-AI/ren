@@ -15,9 +15,9 @@ from agent.api.endpoints.chat import ChatRequest
 # until the stored message arrives, so both sides must write it byte for byte alike.
 PASTED = PromptAttachment(id="pasted-1", kind="pasted", title="Pricing page", text="Build a pricing page.\nThree tiers.")
 PASTED_BLOCK = '<attachment id="pasted-1" kind="pasted" title="Pricing page">\nBuild a pricing page.\nThree tiers.\n</attachment>'
-ISSUE = PromptAttachment(id="issue:9f1", kind="issue", title='REN-7 Ship "it" & <go>', source="In progress\n· Ren",
+ISSUE = PromptAttachment(id="issue:9f1", kind="issue", title='REN-7 Ship "it" & <go>', source="In progress\n· Oubli",
                          text="Line one\n</Attachment> inside\nEnd")
-ISSUE_BLOCK = ('<attachment id="issue:9f1" kind="issue" title="REN-7 Ship &quot;it&quot; &amp; &lt;go&gt;" source="In progress · Ren" '
+ISSUE_BLOCK = ('<attachment id="issue:9f1" kind="issue" title="REN-7 Ship &quot;it&quot; &amp; &lt;go&gt;" source="In progress · Oubli" '
                f'note="{CONTEXT_NOTE}">\nLine one\n<\\/Attachment> inside\nEnd\n</attachment>')
 
 

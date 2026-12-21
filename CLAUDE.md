@@ -3,7 +3,7 @@
 <!-- Tim's standing rules. Keep this section word for word the same in Oubli-AI/ren and Oubli-AI/ren-mobile. HTML comments like this one are stripped before Claude reads the file. -->
 ## Tim's rules
 
-Tim owns ren desktop and ren mobile and decides every change. These rules apply to every session in this repository and come before anything else in this file or in AGENTS.md. Where an older note says otherwise, these rules win.
+Tim owns Oubli desktop and Oubli mobile and decides every change. These rules apply to every session in this repository and come before anything else in this file or in AGENTS.md. Where an older note says otherwise, these rules win.
 
 ### Nothing changes before Tim approves it
 - Before you change code, configuration, a server, an ElevenLabs agent or anything else, show Tim the list of changes and wait. Change nothing until he approves the list in his own words.
@@ -29,7 +29,7 @@ Tim owns ren desktop and ren mobile and decides every change. These rules apply 
 ### How to build
 - As little code as possible. Reuse what exists. Simple over clever.
 - Never remove a feature Tim built, or any part of one, unless Tim himself says in his own words to remove that feature. "Simpler" or "don't over-engineer" is about how you build, never a reason to cut.
-- Build for both ren desktop (Oubli-AI/ren) and ren mobile (Oubli-AI/ren-mobile).
+- Build for both Oubli desktop (Oubli-AI/ren) and Oubli mobile (Oubli-AI/ren-mobile).
 - Mistral 5 Flash (`mistral-5-flash`) is the default everywhere, for every agent (Tim, 2026-12-17). The ElevenLabs agents stay a choice.
 - Back every technical claim with the doc page or source you read. If the docs don't say, write "unverified" and propose a test.
 

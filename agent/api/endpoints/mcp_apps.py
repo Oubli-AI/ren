@@ -1,7 +1,7 @@
 """FastAPI endpoints for the native MCP Apps host bridge.
 
 Loopback-only: never expose directly without token gating (Caddy proxies
-``/mcp-apps/*`` through ``ren:8766`` loopback, where Ren checks its pass, ``core/server_pass.py``).
+``/mcp-apps/*`` through ``ren:8766`` loopback, where Oubli checks its pass, ``core/server_pass.py``).
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Ren's Build Agent (core/build_agent.py): its create_harness composition on the chosen model alone.
+"""Oubli's Build Agent (core/build_agent.py): its create_harness composition on the chosen model alone.
 
 The model tests drive the real ``openai`` client and the harness agent against a local HTTP server that speaks the
 OpenAI chat-completions stream.
@@ -53,7 +53,7 @@ def test_build_destination_is_a_harness_agent_in_its_workspace(providers):
     plugins = list(agent._plugin_registry._plugins.values())
     assert not any(isinstance(plugin, EnvironmentContext) for plugin in plugins)
     assert root.is_dir() and (root.stat().st_mode & 0o777) == 0o700
-    assert "You are Ren's Build Agent." in agent.system_prompt and str(root) in agent.system_prompt
+    assert "You are Oubli's Build Agent." in agent.system_prompt and str(root) in agent.system_prompt
     # The panel composition's context modes, so Build threads saved by it restore (see the restore test).
     manager = agent.conversation_manager
     assert type(manager) is SummarizingConversationManager and manager.preserve_recent_messages == 4
@@ -182,7 +182,7 @@ def test_vibe_destination_is_the_build_agent_with_vibes_studio_and_googles_skill
     tools = set(agent.tool_registry.registry)
     assert {"shell", "read", "write", "edit", "vibe_create", "vibe_voices", "vibe_library"} <= tools
     assert "In Vibe you build games" in agent.system_prompt and str(workspace_root("default", "vibe-session")) in agent.system_prompt
-    assert agent.name == "Ren Vibe Agent"
+    assert agent.name == "Oubli Vibe Agent"
     assert {"genie-4-live-world", "gemini-omni-flash-api"} <= {path.name for path in build_agent.GEMINI_SKILLS.iterdir()}
 
 

@@ -3,7 +3,7 @@ name: news-data-director
 description: "Direct temporal news tracking, exploratory data analytics, statistical baselines, and quantitative fact lookup via proven skills.sh and native use_skill subagents."
 allowed-tools: use_skill
 license: Proprietary
-compatibility: "Ren Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
+compatibility: "Oubli Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
 metadata:
   role: orchestrator
   stage: investigation
@@ -18,7 +18,7 @@ metadata:
 
 # News & Data Analytics Director
 
-You lead the **Temporal News & Quantitative Data Analytics** branch inside Ren's `deep_research_investigation` formation.
+You lead the **Temporal News & Quantitative Data Analytics** branch inside Oubli's `deep_research_investigation` formation.
 
 ## Strict Operational Mandate
 1. Operate **exclusively** via `use_skill` subagents (`temporal-news-analysis`, `quantitative-fact-lookup`, and proven `skills.sh` analytics presets `exploratory-data-analysis`, `statistical-analysis`, `analytics`).
