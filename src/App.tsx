@@ -1,4 +1,4 @@
-import { Component, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { Component, Suspense, lazy, useEffect, useState, type ReactNode } from 'react'
 import { SIGN_IN_HASH, closeSignIn, isCloudBrowserMode, isFirstRun, markLaunched, openSignIn } from '@/lib/sign-in'
 import { useTheme } from '@/hooks/useTheme'
 import { handleDeepLinkCallback, useAuthStore } from '@/stores/authStore'
@@ -14,9 +14,9 @@ import { SEARCH_LEVELS, type SearchLevel } from '@/lib/search-api'
 import { BrowserLayout } from '@/layouts/BrowserLayout'
 import { AuthPageLayout } from '@/layouts/AuthPageLayout'
 import { TabRouteContent } from '@/components/chrome/TabRouteContent'
-import { SignInPage } from '@/pages/SignInPage'
-import { OnboardingPage } from '@/pages/OnboardingPage'
-import { AIElementsShowcase } from '@/pages/AIElementsShowcase'
+const SignInPage = lazy(() => import('@/pages/SignInPage').then((m) => ({ default: m.SignInPage })))
+const OnboardingPage = lazy(() => import('@/pages/OnboardingPage').then((m) => ({ default: m.OnboardingPage })))
+const AIElementsShowcase = lazy(() => import('@/pages/AIElementsShowcase').then((m) => ({ default: m.AIElementsShowcase })))
 import { TabPaneProvider, navigateTabByIdOrActive } from '@/context/TabPaneContext'
 
 // ============================================

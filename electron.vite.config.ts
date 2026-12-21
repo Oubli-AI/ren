@@ -8,8 +8,7 @@ export default defineConfig({
     build: {
       outDir: 'dist/electron',
       rollupOptions: {
-        // electron-liquid-glass is a native (N-API) optional dependency: never bundle it.
-        external: ['electron', 'electron-playwright-mcp', 'electron-liquid-glass'],
+        external: ['electron', 'electron-playwright-mcp'],
         input: {
           index: resolve(__dirname, 'electron/main.ts')
         }
@@ -26,7 +25,8 @@ export default defineConfig({
           preload: resolve(__dirname, 'electron/preload.ts'),
           'repair-surface-preload': resolve(__dirname, 'electron/repair-surface-preload.ts'),
           'context-surface-preload': resolve(__dirname, 'electron/context-surface-preload.ts'),
-          'screen-access-preload': resolve(__dirname, 'electron/screen-access-preload.ts')
+          'screen-access-preload': resolve(__dirname, 'electron/screen-access-preload.ts'),
+          'quick-agent-preload': resolve(__dirname, 'electron/quick-agent-preload.ts'),
         }
       }
     }
@@ -36,7 +36,8 @@ export default defineConfig({
     plugins: [react()],
     resolve: {
       alias: {
-        '@': resolve(__dirname, './src')
+        '@': resolve(__dirname, './src'),
+        '@catalyst': resolve(__dirname, './src/components/catalyst'),
       }
     },
     build: {
@@ -45,8 +46,15 @@ export default defineConfig({
         input: {
           index: resolve(__dirname, 'index.html'),
           'repair-surface': resolve(__dirname, 'repair-surface.html'),
-          'context-surface': resolve(__dirname, 'context-surface.html')
-        }
+          'context-surface': resolve(__dirname, 'context-surface.html'),
+          'quick-agent': resolve(__dirname, 'quick-agent.html'),
+        },
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules/@supabase/')) return 'vendor-supabase'
+            if (id.includes('node_modules/react-dom/') || id.includes('node_modules/react/')) return 'vendor-react'
+          },
+        },
       }
     }
   }

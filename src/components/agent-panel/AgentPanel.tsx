@@ -44,7 +44,7 @@ import { PANEL_COMMANDS, parsePanelCommand } from '@/lib/panel-commands'
 import { RepairPanel } from './RepairPanel'
 import { useTextAssist } from '@/hooks/useTextAssist'
 import { TextAssist, handleAssistKey } from '@/components/shared/TextAssist'
-import { RenMark } from '@/components/brand'
+import { OubliMark } from '@/components/brand'
 import { ArrowLeft, ArrowUp, ArrowUpRight, GlobeIcon, ImageIcon, Maximize2, Minimize2, SearchIcon, SparklesIcon, Square } from 'lucide-react'
 import { agentFromSelection, projectChoices, RON_AGENT, specialistChoices, type AgentChoice } from '@/lib/panel-agents'
 import { createContextClient } from '@/lib/context-api'
@@ -544,7 +544,7 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
                   <div className="flex min-w-0 items-center gap-2.5">
                     {destination === 'panel' && currentAgent.kind !== 'ron'
                       ? <span aria-hidden className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] bg-ink font-display text-[13px] font-extrabold text-surface-0 dark:bg-ink-inverse dark:text-ink">{currentAgent.name.charAt(0).toUpperCase()}</span>
-                      : <RenMark className="h-7 w-7" />}
+                      : <OubliMark className="h-7 w-7" />}
                     <div className="min-w-0 leading-none">
                       <h2 className="truncate font-display text-[15px] font-bold tracking-[-0.015em]"
                         title={destination === 'panel' && currentAgent.kind !== 'ron' ? `${currentAgent.name}: ${currentAgent.description}` : undefined}>

@@ -13,7 +13,7 @@ import { useTheme } from '@/hooks/useTheme'
 import { useAuthStore } from '@/stores/authStore'
 import { useProjectsStore } from '@/stores/projectsStore'
 import { articleDraftKey } from '@/stores/articleDraftStore'
-import { RenMark } from '@/components/brand'
+import { OubliMark } from '@/components/brand'
 import { ContextPicker } from '@/components/agent-panel/ContextPicker'
 import { ComposerAttachmentTray } from '@/components/agent-panel/PromptAttachments'
 import { useComposerAttachments } from '@/components/agent-panel/useComposerAttachments'
@@ -36,7 +36,7 @@ const hide = () => window.electron?.quickAgent?.hide()
 
 /** The agent's mark: Ren's tile, or the agent's initial on an ink square (as the panel's header draws it). */
 function AgentMark({ agent, className }: { agent: AgentChoice; className?: string }) {
-  if (agent.kind === 'ron') return <RenMark className={cn('h-[18px] w-[18px] rounded-[5px]', className)} />
+  if (agent.kind === 'ron') return <OubliMark className={cn('h-[18px] w-[18px] rounded-[5px]', className)} />
   return <span aria-hidden className={cn('flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] bg-ink font-display text-[10.5px] font-extrabold text-surface-0 dark:bg-ink-inverse dark:text-ink', className)}>
     {agent.name.charAt(0).toUpperCase()}
   </span>
@@ -166,7 +166,7 @@ function QuickPrompt() {
         )}>
           <ComposerAttachmentTray attachments={attachments} className="px-5 pt-4" />
           <label className="flex items-start gap-3.5 px-5 pb-3 pt-[18px]">
-            <RenMark className="mt-[3px] h-7 w-7 rounded-[8px]" />
+            <OubliMark className="mt-[3px] h-7 w-7 rounded-[8px]" />
             <span className="sr-only">Ask {agent.name}</span>
             <textarea
               ref={inputRef}

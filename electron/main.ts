@@ -1,8 +1,10 @@
-import { app, BrowserWindow, clipboard, desktopCapturer, globalShortcut, ipcMain, Menu, NativeImage, nativeImage, nativeTheme, powerSaveBlocker, screen, session, shell, systemPreferences, WebContentsView } from 'electron'
+import { app, BrowserWindow, clipboard, desktopCapturer, globalShortcut, ipcMain, Menu, NativeImage, nativeImage, nativeTheme, net, powerMonitor, powerSaveBlocker, safeStorage, screen, session, shell, systemPreferences, WebContentsView } from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs'
+import { createReadStream, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFile, mkdir, open, readFile, stat } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
+import { enableCompileCache } from 'node:module'
 import { extname, join, normalize, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
@@ -39,6 +41,7 @@ import {
 } from '../src/lib/tab-split'
 import { ContextSurface, contextSurfaceEntry, type ContextSurfaceSnapshot } from './context-surface'
 import { startMcpAppSandboxServer, type McpAppSandboxServerHandle } from './mcp-app-sandbox'
+import { OVERLAY_PARTITION } from './overlay-session'
 import { RepairSurface, surfaceEntry, type RepairSurfaceState } from './repair-surface'
 import { ScreenAccessSurface } from './screen-access-surface'
 import { SplitDropSurface } from './split-drop-surface'
@@ -46,15 +49,31 @@ import { applyWindowMaterial } from './window-material'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = join(__filename, '..')
+const RENDERER_INDEX_PATH = normalize(join(__dirname, '../renderer/index.html'))
+const QUICK_AGENT_HTML_PATH = normalize(join(__dirname, '../renderer/quick-agent.html'))
 
 const IS_CLOUD_BROWSER = process.env['RON_CLOUD_BROWSER'] === '1'
 const DISABLE_GPU = IS_CLOUD_BROWSER || process.env['ELECTRON_DISABLE_GPU'] === '1'
+app.enableSandbox()
+app.commandLine.appendSwitch('disable-features', 'SpareRendererForSitePerProcess')
+app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1')
 if (DISABLE_GPU) {
   app.disableHardwareAcceleration()
   app.commandLine.appendSwitch('disable-gpu')
   app.commandLine.appendSwitch('disable-gpu-compositing')
   app.commandLine.appendSwitch('disable-software-rasterizer')
 }
+if (IS_CLOUD_BROWSER) {
+  app.commandLine.appendSwitch('mute-audio')
+  app.commandLine.appendSwitch('disable-background-networking')
+  app.commandLine.appendSwitch('js-flags', '--max-old-space-size=512 --optimize-for-size')
+}
+
+// Oubli.app keeps the profile `npm run electron:dev` uses (cookies, tabs, sign-in) and is one app with it.
+app.setPath('userData', join(app.getPath('appData'), 'ronbrowser-rebuilt'))
+enableCompileCache(join(app.getPath('userData'), 'main-compile-cache'))
+const singleInstance = app.requestSingleInstanceLock()
+if (!singleInstance) app.exit(0)
 
 const ELECTRON_PORT = Number(process.env["ELECTRON_PLAYWRIGHT_MCP_ELECTRON_PORT"]) || 3000
 const PLAYWRIGHT_PORT = Number(process.env["ELECTRON_PLAYWRIGHT_MCP_PLAYWRIGHT_PORT"]) || 8931
@@ -131,23 +150,151 @@ function sendContextAdd(payload: ContextAddPayload): void {
 
 let mainWindow: BrowserWindow | null = null
 let currentTheme: 'light' | 'dark' | 'glass' | 'system' = 'light'
+let lastMaterialKey = ''
 let isAgentPanelOpen = false
+let powerPaused = false
+let onBattery = false
+let thermalThrottled = false
+const isSevereThermal = (s: string) => s === 'serious' || s === 'critical'
+const currentImagePolicy = (): 'animate' | 'animateOnce' | 'noAnimation' =>
+  powerPaused || thermalThrottled ? 'noAnimation' : onBattery ? 'animateOnce' : 'animate'
+const syncPowerPolicy = () => tabsManager.applyPowerPolicy(currentImagePolicy())
 
 // Initialize the automation server (this appends the remote-debugging-port command-line switch synchronously)
-const mcpPromise = registerElectronPlaywrightMcp({
-  electronPort: ELECTRON_PORT,
-  playwrightPort: PLAYWRIGHT_PORT,
-  remoteDebuggingPort: CDP_PORT,
-  sessionPartition: SESSION_PARTITION,
-  requireApproval: false
-})
+const mcpPromise = singleInstance
+  ? registerElectronPlaywrightMcp({
+      electronPort: ELECTRON_PORT,
+      playwrightPort: PLAYWRIGHT_PORT,
+      remoteDebuggingPort: CDP_PORT,
+      sessionPartition: SESSION_PARTITION,
+      requireApproval: false,
+    })
+  : null
 
-
-function validateIpcSender(frame: Electron.WebFrameMain | null): boolean {
-  if (!frame) return false
-  const url = new URL(frame.url)
-  return url.protocol === 'file:' || url.origin === process.env["ELECTRON_RENDERER_URL"]
+function matchesEntry(rawUrl: string, entry: { url?: string; file?: string; pathname?: string }): boolean {
+  if (!rawUrl) return false
+  if (entry.url) {
+    const base = entry.url.replace(/\/$/, '')
+    if (!entry.pathname) {
+      if (!rawUrl.startsWith(base)) return false
+      const next = rawUrl.charCodeAt(base.length)
+      return Number.isNaN(next) || next === 47 || next === 63 || next === 35
+    }
+    try {
+      const parsed = new URL(rawUrl)
+      const expected = new URL(base)
+      return parsed.origin === expected.origin && parsed.pathname === entry.pathname
+    } catch {
+      return false
+    }
+  }
+  try {
+    const parsed = new URL(rawUrl)
+    return Boolean(entry.file) && parsed.protocol === 'file:' && normalize(fileURLToPath(parsed)) === normalize(entry.file!)
+  } catch {
+    return false
+  }
 }
+
+function validateIpcSender(frame: Electron.WebFrameMain | null, target: BrowserWindow | null = mainWindow): boolean {
+  if (!frame || !target || target.isDestroyed() || target.webContents.isDestroyed()) return false
+  if (frame !== target.webContents.mainFrame) return false
+  const devUrl = process.env['ELECTRON_RENDERER_URL']
+  if (target === quickAgentWindow) {
+    return matchesEntry(frame.url, devUrl ? { url: devUrl, pathname: '/quick-agent.html' } : { file: QUICK_AGENT_HTML_PATH })
+  }
+  return matchesEntry(frame.url, devUrl ? { url: devUrl } : { file: RENDERER_INDEX_PATH })
+}
+
+function isAllowedTabUrl(raw: string, allowLocalHtml = false): boolean {
+  if (raw === 'about:blank' || raw.startsWith('ron://')) return true
+  try {
+    const { protocol, pathname } = new URL(raw)
+    if (protocol === 'http:' || protocol === 'https:') return true
+    return allowLocalHtml && protocol === 'file:' && /\.x?html?$/i.test(pathname) && existsSync(fileURLToPath(raw))
+  } catch {
+    return false
+  }
+}
+
+function isProtectedFrameOrigin(rawUrl: string): boolean {
+  try {
+    const { hostname } = new URL(rawUrl)
+    return (
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname === '[::1]' ||
+      hostname.endsWith('.supabase.co') ||
+      /^(accounts\.google|github|login\.)/.test(hostname)
+    )
+  } catch {
+    return true
+  }
+}
+
+function isYouTubeEmbedUrl(rawUrl: string): boolean {
+  return rawUrl.startsWith('https://www.youtube.com/embed/') ||
+    rawUrl.startsWith('https://www.youtube-nocookie.com/embed/')
+}
+
+const ALLOWED_MAC_PANES = new Set(['Privacy_ScreenCapture', 'Privacy_Camera', 'Privacy_Microphone'])
+async function safeOpenExternal(rawUrl: string): Promise<boolean> {
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol === 'x-apple.systempreferences:') {
+      if (process.platform !== 'darwin' || parsed.pathname !== 'com.apple.preference.security' || !ALLOWED_MAC_PANES.has(parsed.search.slice(1))) {
+        return false
+      }
+      await shell.openExternal(parsed.href)
+      return true
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
+    await shell.openExternal(parsed.href)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const runInIsolatedWorld = (wc: Electron.WebContents, code: string): Promise<unknown> =>
+  wc.executeJavaScriptInIsolatedWorld(1001, [{ code }])
+
+function lockDownSession(ses: Electron.Session): void {
+  ses.setPermissionCheckHandler(() => false)
+  ses.setPermissionRequestHandler((_wc, _p, cb) => cb(false))
+  ses.setDevicePermissionHandler(() => false)
+  ses.setDisplayMediaRequestHandler((_req, cb) => { try { cb({}) } catch {} })
+  ses.setUSBProtectedClassesHandler(({ protectedClasses }) => protectedClasses)
+  if (process.platform === 'win32' || process.platform === 'linux') {
+    ses.setBluetoothPairingHandler((_details, cb) => cb({ confirmed: false }))
+  }
+  ses.on('select-hid-device', (event, _d, cb) => { event.preventDefault(); cb() })
+  ses.on('select-serial-port', (event, _p, _wc, cb) => { event.preventDefault(); cb('') })
+  ses.on('select-usb-device', (event, _d, cb) => { event.preventDefault(); cb() })
+}
+
+app.on('session-created', lockDownSession)
+app.on('web-contents-created', (_event, wc) => {
+  wc.on('will-attach-webview', (event) => event.preventDefault())
+  wc.on('select-bluetooth-device', (event, _list, cb) => { event.preventDefault(); cb('') })
+  wc.on('will-redirect', (event) => {
+    if (wc === mainWindow?.webContents) {
+      const devUrl = process.env['ELECTRON_RENDERER_URL']
+      if (!matchesEntry(event.url, devUrl ? { url: devUrl } : { file: RENDERER_INDEX_PATH })) event.preventDefault()
+      return
+    }
+    if (wc === quickAgentWindow?.webContents) {
+      const devUrl = process.env['ELECTRON_RENDERER_URL']
+      if (!matchesEntry(event.url, devUrl ? { url: devUrl, pathname: '/quick-agent.html' } : { file: QUICK_AGENT_HTML_PATH })) event.preventDefault()
+      return
+    }
+    if (wc.session === session.fromPartition(OVERLAY_PARTITION)) {
+      event.preventDefault()
+      return
+    }
+    if (!isAllowedTabUrl(event.url)) event.preventDefault()
+  })
+})
 
 async function ensureMacMediaAccess(kind: 'microphone' | 'camera'): Promise<{ status: string; granted: boolean }> {
   if (process.platform !== 'darwin') return { status: 'granted', granted: true }
@@ -192,19 +339,24 @@ function calculateChromeBounds(): { x: number; y: number; width: number; height:
   return { x: left, y: 0, width: Math.max(0, windowWidth - left), height }
 }
 
-function raiseAllOverlays(): void {
-  repairSurface.raise()
-  contextSurface.raise()
-  splitDropSurface.raise()
+function setBoundsIfChanged(view: WebContentsView, next: Electron.Rectangle): void {
+  const cur = view.getBounds()
+  if (cur.x !== next.x || cur.y !== next.y || cur.width !== next.width || cur.height !== next.height) {
+    view.setBounds(next)
+  }
+}
+
+const viewRadii = new WeakMap<WebContentsView, number>()
+function setRadiusIfChanged(view: WebContentsView, r: number): void {
+  if (viewRadii.get(view) === r) return
+  viewRadii.set(view, r)
+  view.setBorderRadius(r)
 }
 
 function updateWebContentsViewBounds(): void {
-  tabsManager.updateActiveViewBounds()
-  repairSurface.layout()
   contextSurface.syncZoom()
-  contextSurface.layout()
   splitDropSurface.syncZoom()
-  splitDropSurface.layout()
+  tabsManager.updateActiveViewBounds()
 }
 
 /**
@@ -406,7 +558,14 @@ interface TabRecord {
   favicon?: string | undefined
   isExternal: boolean
   view?: WebContentsView | undefined
+  allowBackgroundAudio?: boolean | undefined
+  lastActiveAt: number
+  savedHistory?: { entries: Electron.NavigationEntry[]; index: number } | undefined
 }
+
+const TAB_DISCARD_IDLE_MS = 10 * 60_000
+const TAB_MEMORY_HIGH_KB = 350 * 1024
+const SYSTEM_FREE_RATIO_LOW = 0.15
 
 function defaultInternalTitle(url: string): string {
   return internalTitleForUrl(url)
@@ -420,10 +579,63 @@ class TabsManager {
   private htmlFullscreenTabId: string | null = null
   private programmaticFocusTargetId: string | null = null
   private programmaticFocusTimer: NodeJS.Timeout | null = null
+  private discardTimer: NodeJS.Timeout | null = null
+  private tabsDirty = false
+  private lastSplitMode: SplitState['mode'] = 'single'
+  private lastExternalSingleMode: boolean | null = null
 
   get activeTabId() { return this._activeTabId }
   get activeTab(): TabRecord | undefined { return this._activeTabId ? this.tabs.get(this._activeTabId) : undefined }
   get split(): SplitState { return this.splitState }
+  get(id: string): TabRecord | undefined { return this.tabs.get(id) }
+
+  startMemoryMonitor(): void {
+    if (this.discardTimer) return
+    this.discardTimer = setInterval(() => this.reclaimIdleTabs(), 60_000)
+    this.discardTimer.unref?.()
+  }
+
+  applyPowerPolicy(policy: 'animate' | 'animateOnce' | 'noAnimation'): void {
+    for (const tab of this.tabs.values()) {
+      if (tab.view && !tab.view.webContents.isDestroyed()) {
+        tab.view.webContents.setImageAnimationPolicy(policy)
+      }
+    }
+  }
+
+  private discardTab(tab: TabRecord): void {
+    const wc = tab.view?.webContents
+    if (!wc || wc.isDestroyed() || wc.isCurrentlyAudible() || wc.isLoading() || wc.isWaitingForResponse()) return
+    const entries = wc.navigationHistory.getAllEntries()
+    tab.savedHistory = entries.length > 0 ? { entries, index: wc.navigationHistory.getActiveIndex() } : undefined
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.contentView.children.includes(tab.view!)) {
+      mainWindow.contentView.removeChildView(tab.view!)
+    }
+    wc.close()
+    tab.view = undefined
+  }
+
+  private reclaimIdleTabs(): void {
+    const sys = process.getSystemMemoryInfo()
+    const lowFree = sys.total > 0 && sys.free / sys.total < SYSTEM_FREE_RATIO_LOW
+    const rssByPid = new Map(app.getAppMetrics().map((m) => [m.pid, m.memory.workingSetSize]))
+    const now = Date.now()
+    for (const tab of this.tabs.values()) {
+      if (!tab.isExternal || !tab.view || this.isTabDisplayed(tab.id)) continue
+      const wc = tab.view.webContents
+      if (wc.isDestroyed()) continue
+      const idle = now - tab.lastActiveAt >= TAB_DISCARD_IDLE_MS
+      const rss = rssByPid.get(wc.getOSProcessId()) ?? 0
+      if (idle && (lowFree || rss >= TAB_MEMORY_HIGH_KB)) this.discardTab(tab)
+    }
+  }
+
+  private restoreIfDiscarded(tab: TabRecord): void {
+    if (!tab.savedHistory || !tab.view || tab.view.webContents.isDestroyed()) return
+    const { entries, index } = tab.savedHistory
+    tab.savedHistory = undefined
+    void tab.view.webContents.navigationHistory.restore({ entries, index })
+  }
 
   isTabDisplayed(id: string): boolean {
     if (!isShellMounted || !this.tabs.has(id)) return false
@@ -465,21 +677,23 @@ class TabsManager {
     if (tab) this.focusVisibleSurface(tab)
   }
 
-  create(clientTabId?: string, url = 'ron://home'): TabRecord {
+  create(clientTabId?: string, url = 'ron://home', allowLocalHtml = false): TabRecord {
+    const safeUrl = isAllowedTabUrl(url, allowLocalHtml) ? url : 'about:blank'
     const id = clientTabId || `tab-${Date.now()}`
-    const isExternal = !url.startsWith('ron://') && url !== 'about:blank'
+    const isExternal = !safeUrl.startsWith('ron://') && safeUrl !== 'about:blank'
     const record: TabRecord = {
       id,
-      url,
-      title: isExternal ? 'New Tab' : defaultInternalTitle(url),
+      url: safeUrl,
+      title: isExternal ? 'New Tab' : defaultInternalTitle(safeUrl),
       isExternal,
+      lastActiveAt: Date.now(),
     }
     this.tabs.set(id, record)
     this.order.push(id)
 
     if (record.isExternal) {
       this.ensureView(record)
-      record.view!.webContents.loadURL(url)
+      record.view!.webContents.loadURL(safeUrl)
     }
 
     if (!this._activeTabId) this.switch(id)
@@ -491,8 +705,7 @@ class TabsManager {
     if (!tabId) return
     const prev = this.tabs.get(tabId)
     if (prev?.view && !prev.view.webContents.isDestroyed()) {
-      void prev.view.webContents
-        .executeJavaScript('document.getElementById("ron-agent-cursor")?.remove()')
+      void runInIsolatedWorld(prev.view.webContents, 'document.getElementById("ron-agent-cursor")?.remove()')
         .catch(() => undefined)
     }
   }
@@ -517,6 +730,11 @@ class TabsManager {
       if (existing.view && !shouldAttach) {
         if (!existing.view.webContents.isDestroyed()) {
           existing.view.webContents.setBackgroundThrottling(true)
+          if (IS_CLOUD_BROWSER || (!existing.allowBackgroundAudio && !existing.view.webContents.isCurrentlyAudible())) {
+            existing.view.webContents.setAudioMuted(true)
+          } else {
+            existing.allowBackgroundAudio = true
+          }
         }
         if (contentView.children.includes(existing.view)) {
           contentView.removeChildView(existing.view)
@@ -532,27 +750,29 @@ class TabsManager {
         const fsTab = this.tabs.get(this.htmlFullscreenTabId)
         if (fsTab?.isExternal) {
           this.ensureView(fsTab)
+          this.restoreIfDiscarded(fsTab)
           const [windowWidth = 0, windowHeight = 0] = mainWindow.getContentSize()
           if (!fsTab.view!.webContents.isDestroyed()) {
-            fsTab.view!.webContents.setBackgroundThrottling(false)
-            fsTab.view!.setBorderRadius(0)
-            fsTab.view!.setBounds({ x: 0, y: 0, width: windowWidth, height: windowHeight })
+            if (!IS_CLOUD_BROWSER) fsTab.view!.webContents.setAudioMuted(false)
+            setRadiusIfChanged(fsTab.view!, 0)
+            setBoundsIfChanged(fsTab.view!, { x: 0, y: 0, width: windowWidth, height: windowHeight })
           }
           if (!contentView.children.includes(fsTab.view!)) {
-            contentView.addChildView(fsTab.view!)
+            contentView.addChildView(fsTab.view!, 0)
           }
         }
       } else if (this.splitState.mode === 'single') {
         const tab = this.activeTab
         if (tab?.isExternal) {
           this.ensureView(tab)
+          this.restoreIfDiscarded(tab)
           if (!tab.view!.webContents.isDestroyed()) {
-            tab.view!.webContents.setBackgroundThrottling(false)
-            tab.view!.setBorderRadius(0)
-            tab.view!.setBounds(contentArea)
+            if (!IS_CLOUD_BROWSER) tab.view!.webContents.setAudioMuted(false)
+            setRadiusIfChanged(tab.view!, 0)
+            setBoundsIfChanged(tab.view!, contentArea)
           }
           if (!contentView.children.includes(tab.view!)) {
-            contentView.addChildView(tab.view!)
+            contentView.addChildView(tab.view!, 0)
           }
         }
       } else {
@@ -569,23 +789,30 @@ class TabsManager {
           const tab = this.tabs.get(pane.tabId)
           if (!tab?.isExternal) continue
           this.ensureView(tab)
+          this.restoreIfDiscarded(tab)
           if (!tab.view!.webContents.isDestroyed()) {
-            tab.view!.webContents.setBackgroundThrottling(false)
-            tab.view!.setBorderRadius(viewportRadiusDip)
-            tab.view!.setBounds(pane.webContentsBounds)
+            if (!IS_CLOUD_BROWSER) tab.view!.webContents.setAudioMuted(false)
+            setRadiusIfChanged(tab.view!, viewportRadiusDip)
+            setBoundsIfChanged(tab.view!, pane.webContentsBounds)
           }
           if (!contentView.children.includes(tab.view!)) {
-            contentView.addChildView(tab.view!)
+            contentView.addChildView(tab.view!, 0)
           }
         }
       }
     }
 
-    raiseAllOverlays()
-    syncWindowMaterial()
+    repairSurface.layout()
+    contextSurface.layout()
+    splitDropSurface.layout()
+    if (this.lastSplitMode !== this.splitState.mode) {
+      this.lastSplitMode = this.splitState.mode
+      syncWindowMaterial()
+    }
 
     const externalSingleMode = this.splitState.mode === 'single' && Boolean(this.activeTab?.isExternal)
-    if (!mainWindow.webContents.isDestroyed()) {
+    if (this.lastExternalSingleMode !== externalSingleMode && !mainWindow.webContents.isDestroyed()) {
+      this.lastExternalSingleMode = externalSingleMode
       mainWindow.webContents.send('browser:external-mode', externalSingleMode)
     }
 
@@ -602,9 +829,11 @@ class TabsManager {
       this.clearAgentCursorFrom(this._activeTabId)
     }
 
+    tab.lastActiveAt = Date.now()
     this.splitState = selectTabInSplit(this.splitState, id)
     this._activeTabId = id
     this.syncVisibleViews({ focusActive: true })
+    retargetFrameStreams()
 
     mainWindow.webContents.send('browser:url-changed', tab.url)
     this.emitTabsUpdated()
@@ -723,11 +952,14 @@ class TabsManager {
     return true
   }
 
-  navigateTab(tabId: string, url: string, focusIfActive = false) {
+  navigateTab(tabId: string, url: string, focusIfActive = false, allowLocalHtml = false) {
     const tab = this.tabs.get(tabId)
     if (!tab) return { success: false, isExternal: false, url }
+    if (!isAllowedTabUrl(url, allowLocalHtml)) return { success: false, isExternal: false, url }
     const isActive = this._activeTabId === tab.id
     tab.url = url
+    tab.lastActiveAt = Date.now()
+    tab.savedHistory = undefined
     tab.isExternal = !url.startsWith('ron://') && url !== 'about:blank'
 
     if (tab.isExternal) {
@@ -808,8 +1040,21 @@ class TabsManager {
         nodeIntegration: false,
         contextIsolation: true,
         sandbox: true,
-        backgroundThrottling: false
+        backgroundThrottling: true,
+        autoplayPolicy: 'document-user-activation-required',
+        safeDialogs: true,
       }
+    })
+    tab.view.webContents.setImageAnimationPolicy(currentImagePolicy())
+    if (IS_CLOUD_BROWSER) tab.view.webContents.setAudioMuted(true)
+    tab.view.webContents.on('audio-state-changed', ({ audible }) => {
+      if (!audible && !this.isTabDisplayed(tab.id)) {
+        tab.allowBackgroundAudio = false
+        if (tab.view && !tab.view.webContents.isDestroyed()) tab.view.webContents.setAudioMuted(true)
+      }
+    })
+    tab.view.webContents.on('will-navigate', (event) => {
+      if (!isAllowedTabUrl(event.url)) event.preventDefault()
     })
 
     const syncNavigation = (url: string) => {
@@ -866,8 +1111,10 @@ class TabsManager {
     // window.open / target=_blank from page or automation: open as a real app
     // tab (chrome-managed), never a detached BrowserWindow.
     tab.view.webContents.setWindowOpenHandler(({ url }) => {
-      const created = this.create(undefined, url)
-      this.switch(created.id)
+      if (isAllowedTabUrl(url) && /^https?:\/\//i.test(url)) {
+        const created = this.create(undefined, url)
+        this.switch(created.id)
+      }
       return { action: 'deny' }
     })
     // Electron webContents `focus` fires when user focus moves between attached split
@@ -916,9 +1163,6 @@ class TabsManager {
     const tab = this.tabs.get(id)
     if (!tab) return undefined
     this.ensureView(tab)
-    if (tab.view && !tab.view.webContents.isDestroyed()) {
-      tab.view.webContents.setBackgroundThrottling(false)
-    }
     // A never-loaded WebContentsView has no renderer or DevTools target; CDP calls against it hang. Give automation a real about:blank document to attach to.
     if (tab.view && tab.view.webContents.getURL() === '') { void tab.view.webContents.loadURL('about:blank') }
     return tab.view
@@ -946,7 +1190,12 @@ class TabsManager {
   }
 
   emitTabsUpdated() {
-    mainWindow?.webContents.send('tabs:updated', this.list())
+    if (this.tabsDirty) return
+    this.tabsDirty = true
+    queueMicrotask(() => {
+      this.tabsDirty = false
+      mainWindow?.webContents.send('tabs:updated', this.list())
+    })
   }
 
   emitSplitUpdated() {
@@ -967,9 +1216,15 @@ class TabsManager {
     this.splitState = SINGLE_SPLIT_STATE
     this.htmlFullscreenTabId = null
     this.programmaticFocusTargetId = null
+    this.lastSplitMode = 'single'
+    this.lastExternalSingleMode = null
     if (this.programmaticFocusTimer) {
       clearTimeout(this.programmaticFocusTimer)
       this.programmaticFocusTimer = null
+    }
+    if (this.discardTimer) {
+      clearInterval(this.discardTimer)
+      this.discardTimer = null
     }
   }
 
@@ -992,27 +1247,6 @@ class TabsManager {
 }
 
 const tabsManager = new TabsManager()
-
-const pendingContextBridgeCalls = new Map<string, (value: unknown) => void>()
-let contextBridgeCallSeq = 0
-
-function invokeShellContextBridge(channel: 'context-surface:action' | 'context-surface:send-to-issue', payload: unknown): Promise<unknown> {
-  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) {
-    return Promise.resolve(null)
-  }
-  const requestId = `ctx-${++contextBridgeCallSeq}`
-  return new Promise((resolve) => {
-    pendingContextBridgeCalls.set(requestId, resolve)
-    mainWindow?.webContents.send(channel, { requestId, payload })
-  })
-}
-
-function clearPendingContextBridgeCalls(): void {
-  for (const [, resolve] of pendingContextBridgeCalls) {
-    resolve(null)
-  }
-  pendingContextBridgeCalls.clear()
-}
 
 // Native repair surface (electron/repair-surface.ts): drawn above the tab views, fed by the shell
 // renderer (`repair-surface:update`), its decisions relayed back to the shell (`repair-surface:action`).
@@ -1041,12 +1275,6 @@ const contextSurface = new ContextSurface({
   },
   focusActiveBrowserSurface: () => tabsManager.focusActiveSurface(),
   onOrbClearanceChanged: (clearanceDip) => repairSurface.setOrbClearance(clearanceDip),
-  onAction: (action) => invokeShellContextBridge('context-surface:action', action),
-  onSendToIssue: async (payload) => {
-    const res = await invokeShellContextBridge('context-surface:send-to-issue', payload)
-    if (res && typeof res === 'object') return res as { message?: string; error?: string }
-    return { error: 'Context bridge did not respond.' }
-  },
   onOpenSignIn: () => {
     mainWindow?.webContents.send('context-surface:open-sign-in')
   },
@@ -1220,7 +1448,8 @@ app.on('browser-window-created', (_event, win) => {
     adopted = true
     if (!win.isDestroyed()) win.destroy()
     if (!mainWindow || mainWindow.isDestroyed()) return
-    const created = tabsManager.create(undefined, url || 'about:blank')
+    const safeUrl = isAllowedTabUrl(url) ? url : 'about:blank'
+    const created = tabsManager.create(undefined, safeUrl)
     tabsManager.switch(created.id)
   }
   // Hide immediately so the stray window never flashes over the app.
@@ -1260,7 +1489,8 @@ async function createWindow() {
         contextIsolation: true,
         sandbox: true,
         // Chromium's built-in PDF viewer is an internal plugin; without this a PDF embed block renders blank.
-        plugins: true
+        plugins: true,
+        v8CacheOptions: 'bypassHeatCheck',
       }
     })
   } finally {
@@ -1278,9 +1508,10 @@ async function createWindow() {
   // it that tries to take over the window (an unsandboxed PDF viewer frame whose link serves a page, a
   // `target=_top` link) is refused; a web link opens as an app tab instead, as window.open does above.
   win.webContents.on('will-navigate', (event) => {
+    const devUrl = process.env['ELECTRON_RENDERER_URL']
+    if (matchesEntry(event.url, devUrl ? { url: devUrl } : { file: RENDERER_INDEX_PATH })) return
     let url: URL
     try { url = new URL(event.url) } catch { event.preventDefault(); return }
-    if (url.protocol === 'file:' || url.origin === process.env["ELECTRON_RENDERER_URL"]) return
     event.preventDefault()
     if (url.protocol === 'https:' || url.protocol === 'http:') tabsManager.switch(tabsManager.create(undefined, url.href).id)
   })
@@ -1296,14 +1527,14 @@ async function createWindow() {
     'fullscreen',
   ])
 
-  win.webContents.session.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
+  win.webContents.session.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
     if (!webContents || webContents.id !== win.webContents.id) return false
-    try {
-      const url = new URL(requestingOrigin)
-      if (url.protocol !== 'file:' && url.origin !== process.env["ELECTRON_RENDERER_URL"]) return false
-    } catch {
-      return false
+    if (permission === 'fullscreen' && !details.isMainFrame && isYouTubeEmbedUrl(details.requestingUrl || requestingOrigin)) {
+      return true
     }
+    if (!details.isMainFrame) return false
+    const devUrl = process.env['ELECTRON_RENDERER_URL']
+    if (!matchesEntry(requestingOrigin, devUrl ? { url: devUrl } : { file: RENDERER_INDEX_PATH })) return false
     return allowedPermissions.has(permission)
   })
 
@@ -1312,24 +1543,21 @@ async function createWindow() {
       callback(false)
       return
     }
-    if (details.requestingUrl) {
-      try {
-        const url = new URL(details.requestingUrl)
-        if (url.protocol !== 'file:' && url.origin !== process.env["ELECTRON_RENDERER_URL"]) {
-          callback(false)
-          return
-        }
-      } catch {
-        callback(false)
-        return
-      }
+    if (permission === 'fullscreen' && !details.isMainFrame && isYouTubeEmbedUrl(details.requestingUrl)) {
+      callback(true)
+      return
+    }
+    const devUrl = process.env['ELECTRON_RENDERER_URL']
+    if (!details.isMainFrame || !details.requestingUrl || !matchesEntry(details.requestingUrl, devUrl ? { url: devUrl } : { file: RENDERER_INDEX_PATH })) {
+      callback(false)
+      return
     }
     if (permission === 'media' && process.platform === 'darwin') {
       const mediaTypes = 'mediaTypes' in details && Array.isArray(details.mediaTypes) ? details.mediaTypes : ['audio', 'video']
       void (async () => {
-        if (mediaTypes.includes('audio')) await ensureMacMediaAccess('microphone')
-        if (mediaTypes.includes('video')) await ensureMacMediaAccess('camera')
-        callback(true)
+        const micOk = !mediaTypes.includes('audio') || (await ensureMacMediaAccess('microphone')).granted
+        const camOk = !mediaTypes.includes('video') || (await ensureMacMediaAccess('camera')).granted
+        callback(micOk && camOk)
       })()
       return
     }
@@ -1338,69 +1566,77 @@ async function createWindow() {
 
   // 1) Ensure embedded YouTube iframes inside the reader (`ron://read`) always send a valid HTTPS
   //    Referer even when the packaged app loads from `file://` (avoids YouTube player Error 153).
-  // 2) Rewrite Sec-Fetch-Dest for subFrames so sites that block `Sec-Fetch-Dest: iframe` render in Embed Tabs.
-  win.webContents.session.webRequest.onBeforeSendHeaders(
-    { urls: ['*://*/*'] },
-    (details, callback) => {
-      const isYouTubeEmbed = details.url.startsWith('https://www.youtube.com/embed/') ||
-        details.url.startsWith('https://www.youtube-nocookie.com/embed/')
-      if (!isYouTubeEmbed && details.resourceType !== 'subFrame') {
-        callback({ requestHeaders: details.requestHeaders })
-        return
-      }
-      const requestHeaders = { ...details.requestHeaders }
-      if (isYouTubeEmbed) {
-        const existing = requestHeaders['Referer'] || requestHeaders['referer'] || ''
-        if (!existing || existing.startsWith('file:')) {
-          delete requestHeaders['referer']
-          requestHeaders['Referer'] = 'https://ren.local/'
+  // 2) Rewrite Sec-Fetch-Dest and framing headers ONLY on unprotected third-party subFrames
+  //    (never on localhost, 127.0.0.1, Supabase, MCP App sandbox, or OAuth hosts).
+  if (!IS_CLOUD_BROWSER) {
+    const SUBFRAME_FILTER: Electron.WebRequestFilter = {
+      urls: ['*://*/*'],
+      excludeUrls: ['http://localhost/*', 'http://127.0.0.1/*'],
+      types: ['subFrame'],
+    }
+    win.webContents.session.webRequest.onBeforeSendHeaders(
+      SUBFRAME_FILTER,
+      (details, callback) => {
+        const isYouTubeEmbed = isYouTubeEmbedUrl(details.url)
+        const requestHeaders = { ...details.requestHeaders }
+        if (isYouTubeEmbed) {
+          const existing = requestHeaders['Referer'] || requestHeaders['referer'] || ''
+          if (!existing || existing.startsWith('file:')) {
+            delete requestHeaders['referer']
+            requestHeaders['Referer'] = 'https://ren.local/'
+          }
         }
-      }
-      if (details.resourceType === 'subFrame') {
-        if (requestHeaders['Sec-Fetch-Dest'] === 'iframe') {
-          requestHeaders['Sec-Fetch-Dest'] = 'document'
-        } else if (requestHeaders['sec-fetch-dest'] === 'iframe') {
-          requestHeaders['sec-fetch-dest'] = 'document'
+        if (!isProtectedFrameOrigin(details.url)) {
+          if (requestHeaders['Sec-Fetch-Dest'] === 'iframe') {
+            requestHeaders['Sec-Fetch-Dest'] = 'document'
+          } else if (requestHeaders['sec-fetch-dest'] === 'iframe') {
+            requestHeaders['sec-fetch-dest'] = 'document'
+          }
         }
-      }
-      callback({ requestHeaders })
-    },
-  )
+        callback({ requestHeaders })
+      },
+    )
 
-  win.webContents.session.webRequest.onHeadersReceived(
-    { urls: ['*://*/*'] },
-    (details, callback) => {
-      if (details.resourceType !== 'subFrame' || !details.responseHeaders) {
-        callback(details.responseHeaders ? { responseHeaders: details.responseHeaders } : {})
-        return
-      }
-      const responseHeaders: Record<string, string[]> = {}
-      for (const [key, value] of Object.entries(details.responseHeaders)) {
-        const lower = key.toLowerCase()
-        if (lower === 'x-frame-options') continue
-        if (lower === 'content-security-policy' && Array.isArray(value)) {
-          const filtered = value
-            .map((policy) => policy.replace(/(?:^|;)\s*frame-ancestors\b[^;]*/gi, '').replace(/^;\s*/, '').trim())
-            .filter(Boolean)
-          if (filtered.length > 0) responseHeaders[key] = filtered
-          continue
+    win.webContents.session.webRequest.onHeadersReceived(
+      SUBFRAME_FILTER,
+      (details, callback) => {
+        if (!details.responseHeaders || isProtectedFrameOrigin(details.url)) {
+          callback(details.responseHeaders ? { responseHeaders: details.responseHeaders } : {})
+          return
         }
-        if (value !== undefined) responseHeaders[key] = value
-      }
-      callback({ responseHeaders })
-    },
-  )
+        const responseHeaders: Record<string, string[]> = {}
+        for (const [key, value] of Object.entries(details.responseHeaders)) {
+          const lower = key.toLowerCase()
+          if (lower === 'x-frame-options') continue
+          if (lower === 'content-security-policy' && Array.isArray(value)) {
+            const filtered = value
+              .map((policy) => policy.replace(/(?:^|;)\s*frame-ancestors\b[^;]*/gi, '').replace(/^;\s*/, '').trim())
+              .filter(Boolean)
+            if (filtered.length > 0) responseHeaders[key] = filtered
+            continue
+          }
+          if (value !== undefined) responseHeaders[key] = value
+        }
+        callback({ responseHeaders })
+      },
+    )
+  }
 
-  // Lock down permissions on the untrusted web tab partition (`persist:ron-browser`)
+  // Lock down permissions on the untrusted web tab partition (`persist:default`)
   // so external sites cannot auto-grant camera, microphone, geolocation, MIDI, HID, or USB.
   const tabSession = session.fromPartition(SESSION_PARTITION)
   const cleanUa = tabSession.getUserAgent()
     .replace(/\s+Electron\/[^\s]+/g, '')
     .replace(/\s+ronbrowser-rebuilt\/[^\s]+/gi, '')
   tabSession.setUserAgent(cleanUa)
-  try {
-    tabSession.setCodeCachePath(join(app.getPath('userData'), 'code-cache'))
-  } catch {}
+  if (IS_CLOUD_BROWSER) {
+    tabSession.setSpellCheckerEnabled(false)
+    session.defaultSession.setSpellCheckerEnabled(false)
+  } else if (process.platform !== 'darwin') {
+    const locale = app.getLocale()
+    const lang = tabSession.availableSpellCheckerLanguages.includes(locale) ? locale : 'en-US'
+    tabSession.setSpellCheckerLanguages([lang])
+  }
   const allowedTabPermissions = new Set(['fullscreen', 'clipboard-sanitized-write'])
   tabSession.setPermissionCheckHandler((_webContents, permission) => {
     return allowedTabPermissions.has(permission)
@@ -1433,7 +1669,7 @@ async function createWindow() {
     // Never keep a handle to a destroyed window: every `mainWindow?.` call
     // would otherwise throw "Object has been destroyed".
     if (mainWindow === win) {
-      clearPendingContextBridgeCalls()
+      lastMaterialKey = ''
       repairSurface.update({ repair: null })
       contextSurface.reset()
       splitDropSurface.reset()
@@ -1486,9 +1722,17 @@ async function createWindow() {
 const QUICK_AGENT_SHORTCUT = 'Alt+Space'
 const QUICK_AGENT_SIZE = { width: 720, height: 520 }
 let quickAgentWindow: BrowserWindow | null = null
+let quickAgentIdleTimer: NodeJS.Timeout | null = null
+const clearQuickAgentIdle = () => {
+  if (quickAgentIdleTimer) {
+    clearTimeout(quickAgentIdleTimer)
+    quickAgentIdleTimer = null
+  }
+}
 
 /** Shows the prompt window centred in the upper part of the screen the pointer is on, and focuses its input. */
 function showQuickAgent(win: BrowserWindow): void {
+  clearQuickAgentIdle()
   const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
   win.setBounds({
     x: Math.round(workArea.x + (workArea.width - QUICK_AGENT_SIZE.width) / 2),
@@ -1501,9 +1745,9 @@ function showQuickAgent(win: BrowserWindow): void {
 }
 
 /**
- * The shortcut's prompt window (`src/QuickAgent.tsx`, `#quick`): the browser's prompt bar with its context, agent and
- * model pickers, floating above every app (full-screen ones included). A prompt goes to the main window's Agent Panel.
- * The window hides when it loses focus, on Escape, or when the shortcut is pressed again.
+ * The shortcut's prompt window (`src/QuickAgent.tsx`, `quick-agent.html`): the browser's prompt bar with its context,
+ * agent and model pickers, floating above every app (full-screen ones included). A prompt goes to the main window's
+ * Agent Panel. The window hides on blur/Escape and destroys after 60 s idle to reclaim its renderer process.
  */
 function toggleQuickAgent(): void {
   const existing = quickAgentWindow
@@ -1528,7 +1772,7 @@ function toggleQuickAgent(): void {
     skipTaskbar: true,
     alwaysOnTop: true,
     webPreferences: {
-      preload: join(__dirname, 'preload.js'),
+      preload: join(__dirname, 'quick-agent-preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
@@ -1536,23 +1780,32 @@ function toggleQuickAgent(): void {
   })
   quickAgentWindow = win
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
-  win.on('blur', () => win.hide())
-  win.on('closed', () => { if (quickAgentWindow === win) quickAgentWindow = null })
+  win.on('blur', () => {
+    win.hide()
+    clearQuickAgentIdle()
+    quickAgentIdleTimer = setTimeout(() => {
+      if (!win.isDestroyed() && !win.isVisible()) win.destroy()
+    }, 60_000)
+  })
+  win.on('closed', () => {
+    clearQuickAgentIdle()
+    if (quickAgentWindow === win) quickAgentWindow = null
+  })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event) => event.preventDefault())
   win.once('ready-to-show', () => showQuickAgent(win))
-  if (process.env['ELECTRON_RENDERER_URL']) void win.loadURL(`${process.env['ELECTRON_RENDERER_URL']}#quick`)
-  else void win.loadFile(join(__dirname, '../renderer/index.html'), { hash: 'quick' })
+  if (process.env['ELECTRON_RENDERER_URL']) void win.loadURL(`${process.env['ELECTRON_RENDERER_URL'].replace(/\/$/, '')}/quick-agent.html`)
+  else void win.loadFile(QUICK_AGENT_HTML_PATH)
 }
 
 ipcMain.on('quick-agent:hide', (event) => {
-  if (!validateIpcSender(event.senderFrame)) return
+  if (!validateIpcSender(event.senderFrame, quickAgentWindow)) return
   quickAgentWindow?.hide()
 })
 
 // The prompt goes to the main window's Agent Panel, which opens and answers it there.
 ipcMain.handle('quick-agent:send', async (event, request: unknown) => {
-  if (!validateIpcSender(event.senderFrame)) throw new Error('Untrusted sender')
+  if (!validateIpcSender(event.senderFrame, quickAgentWindow)) throw new Error('Untrusted sender')
   quickAgentWindow?.hide()
   if (!mainWindow || mainWindow.isDestroyed()) await openMainWindow()
   const win = mainWindow
@@ -1591,17 +1844,17 @@ async function pickScreenShareSource(win: BrowserWindow): Promise<Electron.Deskt
   if (process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') === 'denied') {
     // macOS lists no screen or window to an app it hasn't let record the screen; the switch is in this pane, and
     // the helper beside it holds Oubli's icon to drag into the list.
-    await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture')
+    await safeOpenExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture')
     await screenAccessSurface.show()
     return null
   }
-  const listed = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 480, height: 300 }, fetchWindowIcons: true })
+  const listed = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 200 }, fetchWindowIcons: true })
   if (!listed.length || win.isDestroyed()) return null
   const sources: ScreenShareSource[] = listed.map((source) => ({
     id: source.id,
     name: source.name,
     kind: source.id.startsWith('screen:') ? 'screen' : 'window',
-    thumbnail: source.thumbnail.isEmpty() ? '' : source.thumbnail.toDataURL(),
+    thumbnail: source.thumbnail.isEmpty() ? '' : `data:image/jpeg;base64,${source.thumbnail.toJPEG(65).toString('base64')}`,
     icon: source.appIcon && !source.appIcon.isEmpty() ? source.appIcon.toDataURL() : '',
   }))
   const page = tabsManager.activeTab?.view
@@ -1610,7 +1863,7 @@ async function pickScreenShareSource(win: BrowserWindow): Promise<Electron.Deskt
   let backdrop: ScreenShareRequest['backdrop'] = null
   if (shown) {
     try {
-      const image = jpegDataUrl(await shown.webContents.capturePage())
+      const image = jpegDataUrl(await shown.webContents.capturePage(), { maxEdge: 1280, quality: 55 })
       const zoom = win.webContents.getZoomFactor() || 1
       const bounds = shown.getBounds()
       if (image) backdrop = { image, x: bounds.x / zoom, y: bounds.y / zoom, width: bounds.width / zoom, height: bounds.height / zoom }
@@ -1662,33 +1915,58 @@ function openMainWindow(): Promise<void> {
 }
 
 // --- Oubli.app (electron-builder.config.js) ----------------------------------------------------------------------
-// Oubli.app keeps the profile `npm run electron:dev` uses (cookies, tabs, sign-in) and is one app with it.
-app.setPath('userData', join(app.getPath('appData'), 'ronbrowser-rebuilt'))
-
 // Oubli.app serves its built pages on the origin `npm run electron:dev` loads them from (Vite's localhost:5173), so the
 // pages keep their localStorage and Oubli's backend, which answers only localhost origins, answers them. Every check of
 // ELECTRON_RENDERER_URL then treats them as it does in development.
 const RENDERER_PORT = 5173
 const RENDERER_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
-  '.json': 'application/json', '.map': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png',
+  '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.ico': 'image/x-icon',
   '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.wasm': 'application/wasm',
   '.mp3': 'audio/mpeg', '.mp4': 'video/mp4', '.webm': 'video/webm', '.txt': 'text/plain; charset=utf-8',
 }
+let rendererServer: Server | null = null
+const flushSessions = () => {
+  session.defaultSession.flushStorageData()
+  session.fromPartition(SESSION_PARTITION).flushStorageData()
+}
 
 function serveRenderer(): Promise<string> {
   const root = normalize(join(__dirname, '../renderer'))
-  const server = createServer((request, response) => {
-    const path = decodeURIComponent(new URL(request.url ?? '/', 'http://localhost').pathname)
-    const file = normalize(join(root, path === '/' ? 'index.html' : path))
-    if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) {
+  const server = createServer(async (request, response) => {
+    const port = (server.address() as { port: number } | null)?.port
+    const host = request.headers.host ?? ''
+    if (host !== `localhost:${port}` && host !== `127.0.0.1:${port}`) {
+      response.writeHead(403).end()
+      return
+    }
+    let pathname: string
+    try {
+      pathname = decodeURIComponent(new URL(request.url ?? '/', `http://${host}`).pathname)
+    } catch {
+      response.writeHead(400).end()
+      return
+    }
+    const file = normalize(join(root, pathname === '/' ? 'index.html' : pathname))
+    const info = extname(file) !== '.map' && file.startsWith(root + sep) ? await stat(file).catch(() => null) : null
+    if (!info?.isFile()) {
       response.writeHead(404).end()
       return
     }
-    response.writeHead(200, { 'Content-Type': RENDERER_TYPES[extname(file)] ?? 'application/octet-stream' })
+    const ext = extname(file)
+    const headers: Record<string, string | number> = {
+      'Content-Type': RENDERER_TYPES[ext] ?? 'application/octet-stream',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'strict-origin-when-cross-origin',
+      'Content-Length': info.size,
+      'Cache-Control': ext === '.html' ? 'no-store' : pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'public, max-age=3600',
+    }
+    if (ext === '.html') headers['X-Frame-Options'] = 'DENY'
+    response.writeHead(200, headers)
     createReadStream(file).pipe(response)
   })
+  rendererServer = server
   const listen = (port: number): Promise<string> => new Promise((resolve, reject) => {
     const onError = (error: NodeJS.ErrnoException) => {
       server.removeListener('listening', onListening)
@@ -1716,27 +1994,38 @@ function serveRenderer(): Promise<string> {
 // Oubli runs on the server (VITE_API_BASE_URL). Oubli.app starts only Oubli desktop's link to Oubli's hub from the checkout it
 // was built from (`renRepo`, electron-builder's extraMetadata): `agent/desktop_link.py` serves this window's browser
 // tabs to the server's Oubli over FastMCP, the way the phone attaches, and runs no agent, shell or file tool. The link
-// stops with Oubli.app and starts again on unexpected exit (e.g. launching at login before Wi-Fi/DNS is ready). Its
+// stops with Oubli.app and restarts with network-aware exponential backoff (2s -> 60s), paused during suspend. Its
 // standard input is a pipe this process holds open: the system closes it when Oubli.app is gone without `will-quit`
 // (crash, force quit, replaced), and the link exits on that.
 const LINK_RESTART_DELAY_MS = 2000
+const LINK_RESTART_MAX_MS = 60_000
 /** Oubli's API: the server's origin in a built app, the address the renderer was built with. */
 const REN_SERVER = normalizeApiBaseUrl(import.meta.env.VITE_API_BASE_URL)
 let renServerToken: string | null = null
 let desktopLink: ChildProcess | null = null
 let linkRestartTimer: NodeJS.Timeout | null = null
+let linkRestartDelay = LINK_RESTART_DELAY_MS
+let linkRepo: string | null = null
 let appQuitting = false
+let oauthServer: Server | null = null
+let oauthTimeout: NodeJS.Timeout | null = null
+const clearOauthTimeout = () => {
+  if (oauthTimeout) {
+    clearTimeout(oauthTimeout)
+    oauthTimeout = null
+  }
+}
 
-function builtFrom(): string | null {
-  const meta: unknown = JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8'))
+async function builtFrom(): Promise<string | null> {
+  const meta: unknown = JSON.parse(await readFile(join(app.getAppPath(), 'package.json'), 'utf8'))
   return typeof meta === 'object' && meta !== null && 'renRepo' in meta && typeof meta.renRepo === 'string'
     ? meta.renRepo : null
 }
 
 /** The hub's token from the checkout's `.env`: Oubli's pass on the server. */
-function renToken(repo: string): string | null {
-  const env = join(repo, '.env')
-  const match = existsSync(env) ? /^REN_HUB_TOKEN=(.*)$/m.exec(readFileSync(env, 'utf8')) : null
+async function renToken(repo: string): Promise<string | null> {
+  const raw = await readFile(join(repo, '.env'), 'utf8').catch(() => null)
+  const match = raw ? /^REN_HUB_TOKEN=(.*)$/m.exec(raw) : null
   const token = match?.[1]?.trim().replace(/^(['"])(.*)\1$/, '$2')
   return token ? token : null
 }
@@ -1760,81 +2049,103 @@ function keepServerPass(): void {
     void session.defaultSession.cookies.get({ url: REN_SERVER, name: 'ren_token' }).then(async (left) => {
       if (left.length > 0) return
       const logsDir = app.getPath('logs')
-      mkdirSync(logsDir, { recursive: true })
-      appendFileSync(join(logsDir, 'server-pass.log'), `${new Date().toISOString()} removed (${cause}), set again\n`)
+      await mkdir(logsDir, { recursive: true })
+      await appendFile(join(logsDir, 'server-pass.log'), `${new Date().toISOString()} removed (${cause}), set again\n`)
       await setServerPass()
     })
   })
 }
 
-function startDesktopLink(repo: string): void {
+function scheduleDesktopLinkRestart(repo: string): void {
+  if (appQuitting || powerPaused || linkRestartTimer) return
+  const delay = linkRestartDelay
+  linkRestartDelay = Math.min(linkRestartDelay * 2, LINK_RESTART_MAX_MS)
+  linkRestartTimer = setTimeout(() => {
+    linkRestartTimer = null
+    void startDesktopLink(repo)
+  }, delay)
+}
+
+async function startDesktopLink(repo: string): Promise<void> {
+  linkRepo = repo
   if (appQuitting || desktopLink) return
+  if (powerPaused || !net.isOnline()) {
+    scheduleDesktopLinkRestart(repo)
+    return
+  }
+  const startedAt = Date.now()
   const logsDir = app.getPath('logs')
-  mkdirSync(logsDir, { recursive: true })
-  const log = openSync(join(logsDir, 'desktop-link.log'), 'a')
+  await mkdir(logsDir, { recursive: true })
+  const log = await open(join(logsDir, 'desktop-link.log'), 'a')
   const child = spawn(join(repo, 'venv', 'bin', 'python'), ['-m', 'agent.desktop_link'], {
     cwd: repo,
     env: process.env,
-    stdio: ['pipe', log, log],
+    stdio: ['pipe', log.fd, log.fd],
   })
-  closeSync(log)
+  await log.close()
   desktopLink = child
   child.once('exit', () => {
     if (desktopLink === child) desktopLink = null
-    if (appQuitting || linkRestartTimer) return
-    linkRestartTimer = setTimeout(() => {
-      linkRestartTimer = null
-      startDesktopLink(repo)
-    }, LINK_RESTART_DELAY_MS)
+    if (Date.now() - startedAt > 30_000) linkRestartDelay = LINK_RESTART_DELAY_MS
+    scheduleDesktopLinkRestart(repo)
   })
 }
 
 app.on('will-quit', () => {
   appQuitting = true
+  globalShortcut.unregisterAll()
   if (linkRestartTimer) {
     clearTimeout(linkRestartTimer)
     linkRestartTimer = null
   }
   desktopLink?.kill()
+  clearOauthTimeout()
   oauthServer?.close()
   oauthServer = null
+  rendererServer?.close()
+  rendererServer = null
+  const handle = mcpAppSandbox
+  mcpAppSandbox = null
+  mcpAppSandboxPromise = null
+  if (handle) void handle.close()
+  flushSessions()
 })
 
 // Oubli as the system's web browser. A link another app opens arrives as `open-url` (macOS, for the schemes Oubli.app's
 // Info.plist declares), `open-file` (an HTML file) or a second instance's arguments (Windows, Linux), and opens in a
 // new tab. Electron's docs: listen for `open-url` and `open-file` before `ready`, or the link that launched Oubli is lost.
 const WEB_SCHEMES = ['http', 'https'] as const
-const pendingLinks: string[] = []
+const pendingLinks: Array<{ url: string; allowLocalHtml?: boolean }> = []
 
-function linksIn(argv: string[]): string[] {
-  return argv.flatMap((arg) => /^https?:\/\//i.test(arg) ? [arg]
-    : /\.x?html?$/i.test(arg) && existsSync(arg) ? [pathToFileURL(arg).href] : [])
+function linksIn(argv: string[]): Array<{ url: string; allowLocalHtml?: boolean }> {
+  return argv.flatMap((arg) => /^https?:\/\//i.test(arg) ? [{ url: arg }]
+    : /\.x?html?$/i.test(arg) && existsSync(arg) ? [{ url: pathToFileURL(arg).href, allowLocalHtml: true }] : [])
 }
 
 function flushLinks(): void {
   if (!mainWindow || mainWindow.isDestroyed() || pendingLinks.length === 0) return
-  for (const url of pendingLinks.splice(0)) tabsManager.switch(tabsManager.create(undefined, url).id)
+  for (const item of pendingLinks.splice(0)) {
+    tabsManager.switch(tabsManager.create(undefined, item.url, Boolean(item.allowLocalHtml)).id)
+  }
   if (mainWindow.isMinimized()) mainWindow.restore()
   mainWindow.focus()
 }
 
-function openLink(url: string): void {
-  pendingLinks.push(url)
+function openLink(url: string, allowLocalHtml = false): void {
+  pendingLinks.push({ url, allowLocalHtml })
   if (!app.isReady()) return
   if (mainWindow && !mainWindow.isDestroyed() && !openingMainWindow) flushLinks()
   else void openMainWindow().then(flushLinks)
 }
 
-const singleInstance = app.requestSingleInstanceLock()
-if (!singleInstance) app.quit()
-app.on('second-instance', (_event, argv) => { for (const url of linksIn(argv)) openLink(url) })
+app.on('second-instance', (_event, argv) => { for (const item of linksIn(argv)) openLink(item.url, Boolean(item.allowLocalHtml)) })
 app.on('open-url', (event, url) => {
   event.preventDefault()
   openLink(url)
 })
 app.on('open-file', (event, path) => {
   event.preventDefault()
-  openLink(pathToFileURL(path).href)
+  openLink(pathToFileURL(path).href, true)
 })
 pendingLinks.push(...linksIn(process.argv.slice(1)))
 
@@ -1855,10 +2166,10 @@ function renAppIconFile(): string | undefined {
 }
 
 /** The Oubli mark in the macOS Dock. */
-function setDockIcon() {
+async function setDockIcon(): Promise<void> {
   if (process.platform !== 'darwin' || !app.dock) return
   const file = renAppIconFile()
-  if (file) app.dock.setIcon(nativeImage.createFromPath(file))
+  if (file) app.dock.setIcon(nativeImage.createFromBuffer(await readFile(file)))
 }
 
 let mcpAppSandbox: McpAppSandboxServerHandle | null = null
@@ -1866,7 +2177,11 @@ let mcpAppSandboxPromise: Promise<McpAppSandboxServerHandle> | null = null
 
 function ensureMcpAppSandbox(): Promise<McpAppSandboxServerHandle> {
   if (!mcpAppSandboxPromise) {
-    mcpAppSandboxPromise = startMcpAppSandboxServer().then((handle) => {
+    let allowedHostOrigin = 'http://localhost:5173'
+    if (process.env['ELECTRON_RENDERER_URL']) {
+      try { allowedHostOrigin = new URL(process.env['ELECTRON_RENDERER_URL']).origin } catch {}
+    }
+    mcpAppSandboxPromise = startMcpAppSandboxServer({ allowedHostOrigin }).then((handle) => {
       mcpAppSandbox = handle
       return handle
     })
@@ -1876,31 +2191,61 @@ function ensureMcpAppSandbox(): Promise<McpAppSandboxServerHandle> {
 
 app.whenReady().then(async () => {
   if (!singleInstance) return
+  try {
+    session.fromPartition(SESSION_PARTITION).setCodeCachePath(join(app.getPath('userData'), 'Partitions', 'default', 'code-cache'))
+  } catch {}
+  try {
+    session.defaultSession.setCodeCachePath(join(app.getPath('userData'), 'shell-code-cache'))
+  } catch {}
   if (app.isPackaged) {
     process.env['ELECTRON_RENDERER_URL'] = await serveRenderer()
-    const repo = builtFrom()
+    const repo = await builtFrom()
     if (repo) {
-      renServerToken = renToken(repo)
-      await setServerPass()
+      renServerToken = await renToken(repo)
+      const cookieTask = setServerPass()
       keepServerPass()
-      startDesktopLink(repo)
+      void startDesktopLink(repo)
+      await cookieTask
     }
   }
-  void ensureMcpAppSandbox().catch((err) => console.error('MCP App sandbox startup error:', err))
-  setDockIcon()
+  if (REN_SERVER.startsWith('https://')) {
+    session.defaultSession.preconnect({ url: REN_SERVER, numSockets: 2 })
+  }
+  onBattery = powerMonitor.isOnBatteryPower()
+  powerMonitor.on('suspend', () => {
+    powerPaused = true
+    syncPowerPolicy()
+    flushSessions()
+    if (linkRestartTimer) { clearTimeout(linkRestartTimer); linkRestartTimer = null }
+  })
+  powerMonitor.on('resume', () => {
+    powerPaused = false
+    syncPowerPolicy()
+    if (linkRepo && !desktopLink) { linkRestartDelay = LINK_RESTART_DELAY_MS; void startDesktopLink(linkRepo) }
+  })
+  powerMonitor.on('lock-screen', () => { powerPaused = true; syncPowerPolicy() })
+  powerMonitor.on('unlock-screen', () => { powerPaused = false; syncPowerPolicy() })
+  powerMonitor.on('on-battery', () => { onBattery = true; syncPowerPolicy() })
+  powerMonitor.on('on-ac', () => { onBattery = false; syncPowerPolicy() })
+  if (process.platform === 'darwin') {
+    thermalThrottled = isSevereThermal(powerMonitor.getCurrentThermalState())
+    powerMonitor.on('thermal-state-change', ({ state }) => {
+      const next = isSevereThermal(state)
+      if (next !== thermalThrottled) { thermalThrottled = next; syncPowerPolicy() }
+    })
+  }
+  powerMonitor.on('speed-limit-change', ({ limit }) => {
+    const next = limit < 75 ? true : limit >= 85 ? false : thermalThrottled
+    if (next !== thermalThrottled) { thermalThrottled = next; syncPowerPolicy() }
+  })
+  syncPowerPolicy()
   await openMainWindow()
+  tabsManager.startMemoryMonitor()
+  void setDockIcon().catch(() => undefined)
   flushLinks()
   if (!IS_CLOUD_BROWSER && !globalShortcut.register(QUICK_AGENT_SHORTCUT, toggleQuickAgent)) {
     console.error(`Shortcut ${QUICK_AGENT_SHORTCUT} is taken by another app`)
   }
-})
-
-app.on('will-quit', () => {
-  globalShortcut.unregisterAll()
-  const handle = mcpAppSandbox
-  mcpAppSandbox = null
-  mcpAppSandboxPromise = null
-  if (handle) void handle.close()
 })
 
 app.on('window-all-closed', () => {
@@ -1917,25 +2262,75 @@ ipcMain.handle('mcp-apps:sandbox-origin', async (event) => {
   return handle.origin
 })
 
-// Supabase OAuth (PKCE): the provider page loads in a Ron tab. Supabase then redirects to this
-// one-shot loopback listener (RFC 8252 §7.3). A ron:// deep link cannot reach Ron on macOS unless
-// a packaged Info.plist declares the scheme. The callback URL goes to the renderer, which holds
-// the PKCE verifier and calls exchangeCodeForSession. Google and GitHub never see this loopback
-// URL; they see https://<project>.supabase.co/auth/v1/callback, which must be registered on
-// those OAuth apps.
-let oauthServer: Server | null = null
+const SECRETS_FILE = () => join(app.getPath('userData'), 'secrets.enc.json')
+const ALLOWED_SECRET_KEY = /^sb-[a-z0-9-]+-auth-token$/
+const isSafeStorageStrong = () =>
+  safeStorage.isEncryptionAvailable() &&
+  !(process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')
+const readSecrets = (): Record<string, string> => {
+  try { return JSON.parse(readFileSync(SECRETS_FILE(), 'utf8')) as Record<string, string> } catch { return {} }
+}
+const writeSecrets = (data: Record<string, string>) =>
+  writeFileSync(SECRETS_FILE(), JSON.stringify(data), { mode: 0o600 })
 
+ipcMain.handle('secrets:get', (event, key: unknown) => {
+  if (!validateIpcSender(event.senderFrame) || typeof key !== 'string' || !ALLOWED_SECRET_KEY.test(key)) return null
+  if (!isSafeStorageStrong()) return null
+  const encoded = readSecrets()[key]
+  if (!encoded) return null
+  try { return safeStorage.decryptString(Buffer.from(encoded, 'base64')) } catch { return null }
+})
+
+ipcMain.handle('secrets:set', (event, key: unknown, value: unknown) => {
+  if (!validateIpcSender(event.senderFrame) || typeof key !== 'string' || !ALLOWED_SECRET_KEY.test(key) || typeof value !== 'string') return false
+  if (!isSafeStorageStrong()) return false
+  try {
+    writeSecrets({ ...readSecrets(), [key]: safeStorage.encryptString(value).toString('base64') })
+    return true
+  } catch {
+    return false
+  }
+})
+
+ipcMain.handle('secrets:remove', (event, key: unknown) => {
+  if (!validateIpcSender(event.senderFrame) || typeof key !== 'string' || !ALLOWED_SECRET_KEY.test(key)) return false
+  const next = readSecrets()
+  delete next[key]
+  try { writeSecrets(next) } catch {}
+  return true
+})
+
+// Supabase OAuth (PKCE): the provider page loads in a Ron tab. Supabase then redirects to this
+// one-shot loopback listener (RFC 8252 §7.3).
 ipcMain.handle('auth:oauth-redirect', async (event) => {
   if (!validateIpcSender(event.senderFrame)) throw new Error('Untrusted sender')
+  clearOauthTimeout()
   oauthServer?.close()
   const server = createServer((request, response) => {
-    const callback = new URL(request.url ?? '/', `http://${request.headers.host}`)
+    const port = (server.address() as { port: number } | null)?.port
+    if (request.headers.host !== `127.0.0.1:${port}`) {
+      response.writeHead(403).end()
+      return
+    }
+    let callback: URL
+    try {
+      callback = new URL(request.url ?? '/', `http://127.0.0.1:${port}`)
+    } catch {
+      response.writeHead(400).end()
+      return
+    }
     if (callback.pathname !== '/auth/callback') {
       response.writeHead(404).end()
       return
     }
-    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+    response.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+    })
       .end('<!doctype html><meta charset="utf-8"><title>Oubli</title><p style="font:16px system-ui;margin:3rem">Sign-in finished. Returning to Oubli.</p>')
+    clearOauthTimeout()
     server.close()
     if (oauthServer === server) oauthServer = null
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1949,6 +2344,13 @@ ipcMain.handle('auth:oauth-redirect', async (event) => {
     server.listen(0, '127.0.0.1', resolve)
   })
   oauthServer = server
+  oauthTimeout = setTimeout(() => {
+    if (oauthServer === server) {
+      server.close()
+      oauthServer = null
+    }
+    oauthTimeout = null
+  }, 180_000).unref()
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('OAuth listener has no port')
   return `http://127.0.0.1:${address.port}/auth/callback`
@@ -1980,10 +2382,13 @@ ipcMain.handle('get-theme', (event) => {
 function syncWindowMaterial(): void {
   if (!mainWindow || mainWindow.isDestroyed()) return
   const dark = currentTheme === 'dark' || (currentTheme === 'system' && nativeTheme.shouldUseDarkColors)
+  const clearSplitShell = isShellMounted && tabsManager.split.mode !== 'single'
+  const key = `${currentTheme}:${dark}:${clearSplitShell}`
+  if (key === lastMaterialKey) return
+  lastMaterialKey = key
   if (process.platform === 'darwin') {
     nativeTheme.themeSource = currentTheme === 'system' ? 'system' : dark ? 'dark' : 'light'
   }
-  const clearSplitShell = isShellMounted && tabsManager.split.mode !== 'single'
   void applyWindowMaterial(mainWindow, currentTheme, dark, clearSplitShell).catch((error) => {
     console.warn('[glass] could not apply window material:', error)
   })
@@ -2012,7 +2417,7 @@ function syncVoiceBlocker(): void {
   if (voiceConversations.size > 0 && voiceBlocker === null) {
     voiceBlocker = powerSaveBlocker.start('prevent-app-suspension')
   } else if (voiceConversations.size === 0 && voiceBlocker !== null) {
-    powerSaveBlocker.stop(voiceBlocker)
+    if (powerSaveBlocker.isStarted(voiceBlocker)) powerSaveBlocker.stop(voiceBlocker)
     voiceBlocker = null
   }
 }
@@ -2032,10 +2437,12 @@ ipcMain.on('voice:awake', (event, on: boolean) => {
       const onRelease = () => releaseVoiceAwake(senderId)
       sender.once('destroyed', onRelease)
       sender.once('render-process-gone', onRelease)
+      sender.once('did-navigate', onRelease)
       voiceConversations.set(senderId, () => {
         if (!sender.isDestroyed()) {
           sender.removeListener('destroyed', onRelease)
           sender.removeListener('render-process-gone', onRelease)
+          sender.removeListener('did-navigate', onRelease)
         }
       })
     }
@@ -2047,7 +2454,7 @@ ipcMain.on('voice:awake', (event, on: boolean) => {
 app.on('before-quit', () => {
   for (const senderId of [...voiceConversations.keys()]) releaseVoiceAwake(senderId)
   if (voiceBlocker !== null) {
-    powerSaveBlocker.stop(voiceBlocker)
+    if (powerSaveBlocker.isStarted(voiceBlocker)) powerSaveBlocker.stop(voiceBlocker)
     voiceBlocker = null
   }
 })
@@ -2090,20 +2497,31 @@ ipcMain.handle('browser:get-url', (event) => {
   return tabsManager.activeTab?.url ?? ''
 })
 
-ipcMain.handle('browser:set-panel-open', (event, isOpen: boolean) => {
-  if (!validateIpcSender(event.senderFrame)) return { success: false }
-  isAgentPanelOpen = Boolean(isOpen)
-  updateWebContentsViewBounds()
-  return { success: true }
+ipcMain.on('browser:preconnect', (event, rawUrl: unknown) => {
+  if (!validateIpcSender(event.senderFrame) || typeof rawUrl !== 'string') return
+  try {
+    const { origin, protocol } = new URL(rawUrl)
+    if (protocol === 'https:') session.fromPartition(SESSION_PARTITION).preconnect({ url: origin, numSockets: 1 })
+  } catch {}
 })
 
-ipcMain.handle('browser:set-side-inset', (event, width: number) => {
-  if (!validateIpcSender(event.senderFrame)) return { success: false }
-  hasExplicitSideInset = true
-  rightSideInset = Number.isFinite(width) && width > 0 ? width : 0
-  isAgentPanelOpen = rightSideInset > 0
+ipcMain.on('browser:set-panel-open', (event, isOpen: boolean) => {
+  if (!validateIpcSender(event.senderFrame)) return
+  const next = Boolean(isOpen)
+  if (next === isAgentPanelOpen) return
+  isAgentPanelOpen = next
   updateWebContentsViewBounds()
-  return { success: true }
+})
+
+ipcMain.on('browser:set-side-inset', (event, width: number) => {
+  if (!validateIpcSender(event.senderFrame)) return
+  const next = Number.isFinite(width) && width > 0 ? width : 0
+  const nextOpen = next > 0
+  if (hasExplicitSideInset && next === rightSideInset && nextOpen === isAgentPanelOpen) return
+  hasExplicitSideInset = true
+  rightSideInset = next
+  isAgentPanelOpen = nextOpen
+  updateWebContentsViewBounds()
 })
 
 ipcMain.handle('browser:set-shell-mounted', (event, mounted: boolean) => {
@@ -2119,37 +2537,29 @@ ipcMain.handle('browser:set-shell-mounted', (event, mounted: boolean) => {
   return { success: true }
 })
 
-ipcMain.handle('browser:set-agent-cursor', (event, point: { x?: number; y?: number } | null) => {
+const cursorStyled = new WeakSet<Electron.WebContents>()
+const CURSOR_CSS = '@keyframes ron-cursor-breathe{0%,100%{opacity:.78}50%{opacity:1}}#ron-agent-cursor{position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;transition:transform 450ms cubic-bezier(.16,1,.3,1);animation:ron-cursor-breathe 5.5s ease-in-out infinite}@media(prefers-reduced-motion:reduce){#ron-agent-cursor{transition:none;animation:none}}'
+function ensureCursorCss(wc: Electron.WebContents): void {
+  if (cursorStyled.has(wc)) return
+  cursorStyled.add(wc)
+  wc.once('did-navigate', () => cursorStyled.delete(wc))
+  void wc.insertCSS(CURSOR_CSS, { cssOrigin: 'user' }).catch(() => cursorStyled.delete(wc))
+}
+
+ipcMain.on('browser:set-agent-cursor', (event, point: { x?: number; y?: number } | null) => {
   if (!validateIpcSender(event.senderFrame)) return
   const view = tabsManager.activeTab?.view
   if (!view || view.webContents.isDestroyed()) return
   const x = !userTakeoverActive && typeof point?.x === 'number' && Number.isFinite(point.x) ? point.x : null
   const y = !userTakeoverActive && typeof point?.y === 'number' && Number.isFinite(point.y) ? point.y : null
-  const script = `(() => {
-    const existing = document.getElementById('ron-agent-cursor');
-    if (${x == null || y == null}) { existing?.remove(); return; }
-    let node = existing;
-    if (!node || !node.isConnected) {
-      node?.remove();
-      node = document.createElement('div');
-      node.id = 'ron-agent-cursor';
-      node.setAttribute('aria-hidden', 'true');
-      node.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;';
-      node.innerHTML = ${JSON.stringify(CURSOR_SVG)};
-      document.documentElement.append(node);
-    }
-    if (!document.getElementById('ron-agent-cursor-style')) {
-      const style = document.createElement('style');
-      style.id = 'ron-agent-cursor-style';
-      style.textContent = '@keyframes ron-cursor-breathe{0%,100%{opacity:.78}50%{opacity:1}}';
-      document.documentElement.append(style);
-    }
-    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    node.style.transition = reduce ? 'none' : 'transform 450ms cubic-bezier(0.16, 1, 0.3, 1)';
-    node.style.animation = reduce ? 'none' : 'ron-cursor-breathe 5.5s ease-in-out infinite';
-    node.style.transform = ${JSON.stringify(x != null && y != null ? `translate(${x - CURSOR_TIP}px, ${y - CURSOR_TIP}px)` : '')};
-  })()`
-  void view.webContents.executeJavaScript(script).catch(() => undefined)
+  if (x != null && y != null) ensureCursorCss(view.webContents)
+  const tx = x != null && y != null ? `translate(${x - CURSOR_TIP}px,${y - CURSOR_TIP}px)` : null
+  void runInIsolatedWorld(
+    view.webContents,
+    tx
+      ? `(n=>{if(!n){n=document.createElement('div');n.id='ron-agent-cursor';n.setAttribute('aria-hidden','true');n.innerHTML=${JSON.stringify(CURSOR_SVG)};document.documentElement.append(n)}n.style.transform=${JSON.stringify(tx)}})(document.getElementById('ron-agent-cursor'))`
+      : 'document.getElementById("ron-agent-cursor")?.remove()',
+  ).catch(() => undefined)
 })
 
 ipcMain.handle('browser:set-takeover', (event, active: boolean) => {
@@ -2163,8 +2573,7 @@ ipcMain.handle('browser:set-takeover', (event, active: boolean) => {
       recordTakeoverBreadcrumb(activeTab.url, activeTab.title)
     }
     if (activeTab?.view && !activeTab.view.webContents.isDestroyed()) {
-      void activeTab.view.webContents
-        .executeJavaScript('document.getElementById("ron-agent-cursor")?.remove()')
+      void runInIsolatedWorld(activeTab.view.webContents, 'document.getElementById("ron-agent-cursor")?.remove()')
         .catch(() => undefined)
     }
     tabsManager.focusActiveSurface()
@@ -2190,75 +2599,59 @@ ipcMain.handle('browser:get-takeover', (event) => {
   }
 })
 
-ipcMain.handle('browser:set-drawer-height', (event, height: number) => {
+ipcMain.on('browser:set-drawer-height', (event, height: number) => {
   if (!validateIpcSender(event.senderFrame)) return
-  drawerHeight = Number.isFinite(height) && height >= 0 ? height : COLLAPSED_DRAWER_HEIGHT
+  const next = Number.isFinite(height) && height >= 0 ? height : COLLAPSED_DRAWER_HEIGHT
+  if (next === drawerHeight) return
+  drawerHeight = next
   updateWebContentsViewBounds()
-  return { success: true }
 })
 
 // Measured header (toolbar + tab strip) height in CSS px. Also sent on every
 // renderer resize, which is how shell zoom changes reach the view bounds.
-ipcMain.handle('browser:set-chrome-height', (event, height: number) => {
-  if (!validateIpcSender(event.senderFrame)) return { success: false }
-  chromeHeight = Number.isFinite(height) && height > 0 ? height : CHROME_HEIGHT
+ipcMain.on('browser:set-chrome-height', (event, height: number) => {
+  if (!validateIpcSender(event.senderFrame)) return
+  const next = Number.isFinite(height) && height > 0 ? height : CHROME_HEIGHT
+  if (next === chromeHeight) return
+  chromeHeight = next
   updateWebContentsViewBounds()
-  return { success: true }
 })
 
 // Measured width of the persistent left sidebar in CSS px (0 = closed).
-ipcMain.handle('browser:set-sidebar-width', (event, width: number) => {
-  if (!validateIpcSender(event.senderFrame)) return { success: false }
-  sidebarWidth = Number.isFinite(width) && width > 0 ? width : 0
+ipcMain.on('browser:set-sidebar-width', (event, width: number) => {
+  if (!validateIpcSender(event.senderFrame)) return
+  const next = Number.isFinite(width) && width > 0 ? width : 0
+  if (next === sidebarWidth) return
+  sidebarWidth = next
   updateWebContentsViewBounds()
-  return { success: true }
 })
 
-ipcMain.handle('interests:set-menu', (event, payload: InterestMenuPayload) => {
-  if (!validateIpcSender(event.senderFrame)) return { success: false }
-  if (!payload || !Array.isArray(payload.interests)) return { success: false }
+ipcMain.on('interests:set-menu', (event, payload: InterestMenuPayload) => {
+  if (!validateIpcSender(event.senderFrame)) return
+  if (!payload || !Array.isArray(payload.interests)) return
   interestMenu = {
     interests: payload.interests,
     stories: Array.isArray(payload.stories) ? payload.stories : [],
     agents: Array.isArray(payload.agents) ? payload.agents : [],
   }
-  return { success: true }
 })
 
-ipcMain.handle('interests:set-inset', (event, _width: number) => {
-  if (!validateIpcSender(event.senderFrame)) return { success: false }
+ipcMain.on('interests:set-inset', (event, _width: number) => {
+  if (!validateIpcSender(event.senderFrame)) return
   // Full-shell rendering: websites never reserve a blank column for the Context Widget.
-  return { success: true }
 })
 
-ipcMain.handle('context-surface:update', (event, state: ContextSurfaceSnapshot) => {
-  if (!validateIpcSender(event.senderFrame) || !mainWindow || event.senderFrame !== mainWindow.webContents.mainFrame) {
-    return { success: false }
-  }
-  if (!state || typeof state !== 'object' || !('layout' in state)) return { success: false }
+ipcMain.on('context-surface:update', (event, state: ContextSurfaceSnapshot) => {
+  if (!validateIpcSender(event.senderFrame)) return
+  if (!state || typeof state !== 'object' || !('layout' in state)) return
   contextSurface.update(state)
-  return { success: true }
-})
-
-ipcMain.on('context-surface:action-result', (event, reply: unknown) => {
-  if (!validateIpcSender(event.senderFrame) || !mainWindow || event.senderFrame !== mainWindow.webContents.mainFrame) {
-    return
-  }
-  if (!reply || typeof reply !== 'object') return
-  const { requestId, result } = reply as { requestId?: unknown; result?: unknown }
-  if (typeof requestId !== 'string') return
-  const resolve = pendingContextBridgeCalls.get(requestId)
-  if (!resolve) return
-  pendingContextBridgeCalls.delete(requestId)
-  resolve(result)
 })
 
 // Only the shell's main frame may drive the repair surface (never a page or an iframe).
-ipcMain.handle('repair-surface:update', (event, state: RepairSurfaceState) => {
-  if (!validateIpcSender(event.senderFrame) || !mainWindow || event.senderFrame !== mainWindow.webContents.mainFrame) return { success: false }
-  if (!state || typeof state !== 'object' || !('repair' in state)) return { success: false }
+ipcMain.on('repair-surface:update', (event, state: RepairSurfaceState) => {
+  if (!validateIpcSender(event.senderFrame)) return
+  if (!state || typeof state !== 'object' || !('repair' in state)) return
   repairSurface.update(state)
-  return { success: true }
 })
 
 // Tabs IPC
@@ -2306,16 +2699,15 @@ ipcMain.handle('tabs:navigate', (event, tabId: string, url: string) => {
   return tabsManager.navigateTab(tabId, url, false)
 })
 
-ipcMain.handle('tabs:preview-split-drop', (event, zone: SplitDropZone | null) => {
-  if (!validateIpcSender(event.senderFrame)) return { success: false }
+ipcMain.on('tabs:preview-split-drop', (event, zone: SplitDropZone | null) => {
+  if (!validateIpcSender(event.senderFrame)) return
   const validZones = new Set<string>(['regroup', 'left', 'right', 'topLeft', 'bottomLeft', 'topRight', 'bottomRight'])
   splitDropSurface.preview(typeof zone === 'string' && validZones.has(zone) ? zone : null)
-  return { success: true }
 })
 
 ipcMain.handle('tabs:get-context', async (event, tabId: string) => {
   if (!validateIpcSender(event.senderFrame)) return { success: false, error: 'Unauthorized' }
-  const tab = tabsManager.list().find((entry) => entry.id === tabId)
+  const tab = tabsManager.get(tabId)
   if (!tab) return { success: false, error: 'Unknown tab' }
 
   const record = tabsManager.materializeView(tabId)
@@ -2337,17 +2729,21 @@ ipcMain.handle('tabs:get-context', async (event, tabId: string) => {
   let pageHtml = ''
   let metas: Array<{ name: string; content: string }> = []
   try {
-    pageText = await webContents.executeJavaScript('document.body?.innerText ?? ""')
+    const snap = await runInIsolatedWorld(webContents, `(() => {
+      const safe = (fn, d) => { try { return fn() } catch { return d } };
+      return {
+        text: safe(() => document.body?.innerText ?? '', ''),
+        html: safe(() => document.documentElement?.outerHTML ?? '', ''),
+        metas: safe(() => Array.from(document.querySelectorAll('meta[name], meta[property]')).map((n) => ({
+          name: n.getAttribute('name') || n.getAttribute('property') || '',
+          content: n.getAttribute('content') || '',
+        })).filter((e) => e.name && e.content), []),
+      };
+    })()`) as { text?: unknown; html?: unknown; metas?: Array<{ name: string; content: string }> } | null
+    pageText = typeof snap?.text === 'string' ? snap.text : ''
+    pageHtml = typeof snap?.html === 'string' ? snap.html : ''
+    metas = Array.isArray(snap?.metas) ? snap.metas : []
   } catch { /* Detached or restricted document. */ }
-  try {
-    pageHtml = await webContents.executeJavaScript('document.documentElement?.outerHTML ?? ""')
-  } catch { /* Detached or restricted document. */ }
-  try {
-    metas = await webContents.executeJavaScript(`Array.from(document.querySelectorAll('meta[name], meta[property]')).map((node) => ({
-      name: node.getAttribute('name') || node.getAttribute('property') || '',
-      content: node.getAttribute('content') || '',
-    })).filter((entry) => entry.name && entry.content)`)
-  } catch { /* Optional metadata. */ }
 
   return {
     success: true,
@@ -2362,24 +2758,53 @@ ipcMain.handle('tabs:get-context', async (event, tabId: string) => {
   }
 })
 
+async function readAllFramesText(wc: Electron.WebContents, maxPerFrame = 4000, maxFrames = 8) {
+  const mainSnap = await runInIsolatedWorld(wc, `({
+    selectedText: window.getSelection()?.toString() ?? '',
+    pageText: document.body?.innerText ?? '',
+    pageHtml: document.documentElement?.outerHTML ?? '',
+  })`).catch(() => ({ selectedText: '', pageText: '', pageHtml: '' })) as {
+    selectedText?: unknown
+    pageText?: unknown
+    pageHtml?: unknown
+  } | null
+  const subframes: Array<{ origin: string; url: string; text: string }> = []
+  for (const frame of wc.mainFrame.framesInSubtree.slice(1, maxFrames + 1)) {
+    if (frame.detached || frame.isDestroyed() || !/^https?:/i.test(frame.url)) continue
+    try {
+      const text = await Promise.race([
+        frame.executeJavaScript(`(document.body?.innerText ?? '').slice(0, ${maxPerFrame})`),
+        new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timeout')), 350)),
+      ])
+      if (typeof text === 'string' && text.trim()) {
+        subframes.push({ origin: frame.origin, url: frame.url, text })
+      }
+    } catch { /* Detached, sandboxed, or slow cross-origin frame. */ }
+  }
+  return {
+    selectedText: typeof mainSnap?.selectedText === 'string' ? mainSnap.selectedText : '',
+    pageText: typeof mainSnap?.pageText === 'string' ? mainSnap.pageText : '',
+    pageHtml: typeof mainSnap?.pageHtml === 'string' ? mainSnap.pageHtml : '',
+    subframes,
+  }
+}
+
 ipcMain.handle('browser:get-panel-context', async (event) => {
   if (!validateIpcSender(event.senderFrame)) return null
-  
+
   let selectedText = ''
   let pageText = ''
   let pageHtml = ''
-  
+  let subframes: Array<{ origin: string; url: string; text: string }> = []
+
   const activeTab = tabsManager.activeTab
   if (activeTab?.view && !activeTab.view.webContents.isDestroyed()) {
     try {
-      const snapshot = await activeTab.view.webContents.executeJavaScript(`(() => ({
-        selectedText: window.getSelection()?.toString() ?? '',
-        pageText: document.body?.innerText ?? '',
-        pageHtml: document.documentElement?.outerHTML ?? '',
-      }))()`) as { selectedText?: unknown; pageText?: unknown; pageHtml?: unknown } | null
-      selectedText = typeof snapshot?.selectedText === 'string' ? snapshot.selectedText : ''
-      pageText = typeof snapshot?.pageText === 'string' ? snapshot.pageText : ''
-      pageHtml = typeof snapshot?.pageHtml === 'string' ? snapshot.pageHtml : ''
+      const snap = await readAllFramesText(activeTab.view.webContents)
+      selectedText = snap.selectedText
+      pageText = snap.pageText
+      pageHtml = snap.pageHtml
+      subframes = snap.subframes
     } catch {}
   }
 
@@ -2391,6 +2816,7 @@ ipcMain.handle('browser:get-panel-context', async (event) => {
     selected_text: selectedText,
     text: pageText,
     html: pageHtml,
+    subframes,
     tabs: tabsManager.list(),
     theme: currentTheme,
     width: agentPanelWidth,
@@ -2403,7 +2829,7 @@ ipcMain.handle('browser:get-html', async (event) => {
   const activeTab = tabsManager.activeTab
   if (activeTab?.view && !activeTab.view.webContents.isDestroyed()) {
     try {
-      return await activeTab.view.webContents.executeJavaScript('document.documentElement.outerHTML')
+      return String(await runInIsolatedWorld(activeTab.view.webContents, 'document.documentElement?.outerHTML ?? ""') ?? '')
     } catch {}
   }
   return ''
@@ -2414,7 +2840,7 @@ ipcMain.handle('browser:get-text', async (event) => {
   const activeTab = tabsManager.activeTab
   if (activeTab?.view && !activeTab.view.webContents.isDestroyed()) {
     try {
-      return await activeTab.view.webContents.executeJavaScript('document.body.innerText')
+      return String(await runInIsolatedWorld(activeTab.view.webContents, 'document.body?.innerText ?? ""') ?? '')
     } catch {}
   }
   return ''
@@ -2425,8 +2851,8 @@ interface ScreenshotOptions {
   quality?: number | undefined
 }
 
-const jpegDataUrl = (image: NativeImage, options?: ScreenshotOptions): string => {
-  if (image.isEmpty()) return ''
+const jpegBytes = (image: NativeImage, options?: ScreenshotOptions): Uint8Array => {
+  if (image.isEmpty()) return new Uint8Array(0)
   let target = image
   const rawMaxEdge = options?.maxEdge
   if (typeof rawMaxEdge === 'number' && Number.isFinite(rawMaxEdge) && rawMaxEdge > 0) {
@@ -2442,42 +2868,141 @@ const jpegDataUrl = (image: NativeImage, options?: ScreenshotOptions): string =>
   const quality = typeof rawQuality === 'number' && Number.isFinite(rawQuality)
     ? Math.max(1, Math.min(100, Math.round(rawQuality)))
     : 70
-  return `data:image/jpeg;base64,${target.toJPEG(quality).toString('base64')}`
+  return target.toJPEG(quality)
 }
 
-ipcMain.handle('browser:screenshot', async (event, options?: ScreenshotOptions) => {
-  if (!validateIpcSender(event.senderFrame)) return ''
+const jpegDataUrl = (image: NativeImage, options?: ScreenshotOptions): string => {
+  const bytes = jpegBytes(image, options)
+  return bytes.byteLength ? `data:image/jpeg;base64,${Buffer.from(bytes).toString('base64')}` : ''
+}
+
+const captureActiveScreenshot = async (): Promise<NativeImage | null> => {
   const activeTab = tabsManager.activeTab
   if (activeTab?.view && !activeTab.view.webContents.isDestroyed()) {
     try {
-      const page = jpegDataUrl(await activeTab.view.webContents.capturePage(undefined, { stayHidden: true }), options)
-      if (page) return page
+      const img = await activeTab.view.webContents.capturePage(undefined, { stayHidden: true })
+      if (!img.isEmpty()) return img
     } catch {}
   }
-  // Internal tabs (ron://) have no page view. Capture the active split pane cell if split,
-  // otherwise capture the window to the left of the side panel.
-  if (!mainWindow || mainWindow.isDestroyed()) return ''
+  if (!mainWindow || mainWindow.isDestroyed()) return null
   try {
     const paneCell = tabsManager.activeInternalPaneBounds()
     if (paneCell && paneCell.width > 0 && paneCell.height > 0) {
-      const image = await mainWindow.webContents.capturePage({
+      return await mainWindow.webContents.capturePage({
         x: paneCell.x,
         y: paneCell.y,
         width: Math.max(1, paneCell.width),
         height: Math.max(1, paneCell.height),
       })
-      return jpegDataUrl(image, options)
     }
     const [width = 0, height = 0] = mainWindow.getContentSize()
     const zoom = getShellZoomFactor()
     const left = Math.min(Math.ceil(sidebarWidth * zoom), Math.max(0, width - 1))
     const effectiveRightCss = hasExplicitSideInset ? rightSideInset : (isAgentPanelOpen ? agentPanelWidth : 0)
     const panel = Math.min(Math.ceil(effectiveRightCss * zoom), Math.max(0, width - left - 1))
-    const image = await mainWindow.webContents.capturePage({ x: left, y: 0, width: Math.max(1, width - left - panel), height: Math.max(1, height) })
-    return jpegDataUrl(image, options)
+    return await mainWindow.webContents.capturePage({ x: left, y: 0, width: Math.max(1, width - left - panel), height: Math.max(1, height) })
   } catch {
-    return ''
+    return null
   }
+}
+
+ipcMain.handle('browser:screenshot', async (event, options?: ScreenshotOptions) => {
+  if (!validateIpcSender(event.senderFrame)) return ''
+  const img = await captureActiveScreenshot()
+  return img ? jpegDataUrl(img, options) : ''
+})
+
+ipcMain.handle('browser:screenshot-bytes', async (event, options?: ScreenshotOptions) => {
+  if (!validateIpcSender(event.senderFrame)) return new Uint8Array(0)
+  const img = await captureActiveScreenshot()
+  return img ? jpegBytes(img, options) : new Uint8Array(0)
+})
+
+const frameStreams = new Map<number, {
+  sender: Electron.WebContents
+  wc: Electron.WebContents | null
+  options?: (ScreenshotOptions & { minIntervalMs?: number }) | undefined
+  stop: () => void
+}>()
+
+const stopFrameStream = (senderId: number) => {
+  const entry = frameStreams.get(senderId)
+  if (!entry) return
+  frameStreams.delete(senderId)
+  entry.stop()
+}
+
+function bindFrameStream(senderId: number): void {
+  const entry = frameStreams.get(senderId)
+  if (!entry) return
+  entry.stop()
+  const { sender, options } = entry
+  if (sender.isDestroyed()) {
+    frameStreams.delete(senderId)
+    return
+  }
+  const wc = tabsManager.activeTab?.view?.webContents ?? null
+  if (!wc || wc.isDestroyed()) {
+    entry.wc = null
+    entry.stop = () => {}
+    return
+  }
+  const minMs = Math.max(200, Math.min(5000, Math.round(options?.minIntervalMs ?? 1000)))
+  let lastSent = 0
+  const emit = (image: Electron.NativeImage) => {
+    if (sender.isDestroyed()) { stopFrameStream(senderId); return }
+    const dataUrl = jpegDataUrl(image, options)
+    if (dataUrl) sender.send('browser:frame', dataUrl)
+  }
+  const onFrame = (image: Electron.NativeImage, dirtyRect: Electron.Rectangle) => {
+    if (dirtyRect.width === 0 || dirtyRect.height === 0) return
+    const now = Date.now()
+    if (now - lastSent < minMs) return
+    lastSent = now
+    emit(image)
+  }
+  void wc.capturePage(undefined, { stayHidden: true }).then((img) => {
+    if (frameStreams.get(senderId)?.wc === wc) { lastSent = Date.now(); emit(img) }
+  }).catch(() => undefined)
+  wc.beginFrameSubscription(false, onFrame)
+  const onSenderGone = () => stopFrameStream(senderId)
+  const onWcGone = () => {
+    if (frameStreams.get(senderId)?.wc === wc) {
+      entry.wc = null
+      entry.stop = () => {}
+    }
+  }
+  sender.once('destroyed', onSenderGone)
+  sender.once('render-process-gone', onSenderGone)
+  wc.once('destroyed', onWcGone)
+  entry.wc = wc
+  entry.stop = () => {
+    if (!wc.isDestroyed()) {
+      wc.endFrameSubscription()
+      wc.removeListener('destroyed', onWcGone)
+    }
+    if (!sender.isDestroyed()) {
+      sender.removeListener('destroyed', onSenderGone)
+      sender.removeListener('render-process-gone', onSenderGone)
+    }
+  }
+}
+
+function retargetFrameStreams(): void {
+  for (const senderId of [...frameStreams.keys()]) bindFrameStream(senderId)
+}
+
+ipcMain.on('browser:frame-stream-start', (event, options?: ScreenshotOptions & { minIntervalMs?: number }) => {
+  if (!validateIpcSender(event.senderFrame)) return
+  const sender = event.sender
+  stopFrameStream(sender.id)
+  if (sender.isDestroyed()) return
+  frameStreams.set(sender.id, { sender, wc: null, options, stop: () => {} })
+  bindFrameStream(sender.id)
+})
+
+ipcMain.on('browser:frame-stream-stop', (event) => {
+  if (validateIpcSender(event.senderFrame)) stopFrameStream(event.sender.id)
 })
 
 ipcMain.handle('browser:set-panel-mode', (event, mode: 'narrow' | 'wide' | 'fullscreen') => {
@@ -2505,12 +3030,11 @@ ipcMain.handle('media:ensure-access', async (event, kind: 'microphone' | 'camera
   return ensureMacMediaAccess(kind)
 })
 
-ipcMain.handle('media:open-settings', async (event, kind: 'microphone' | 'camera') => {
-  if (!validateIpcSender(event.senderFrame)) return false
+ipcMain.handle('media:open-settings', async (event, kind: unknown) => {
+  if (!validateIpcSender(event.senderFrame) || (kind !== 'microphone' && kind !== 'camera')) return false
   if (process.platform === 'darwin') {
     const pane = kind === 'camera' ? 'Privacy_Camera' : 'Privacy_Microphone'
-    await shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?${pane}`)
-    return true
+    return safeOpenExternal(`x-apple.systempreferences:com.apple.preference.security?${pane}`)
   }
   return false
 })
