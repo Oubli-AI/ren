@@ -51,3 +51,29 @@ def test_a_failed_live_run_continues_on_a_fresh_agent_with_the_conversation(monk
     assert built[1][0].messages[-1] == {"role": "user", "content": [{"text": "hello"}]}
     # A BidiAgent takes no plugins: the fresh one reads why the last one stopped in its system prompt.
     assert built[1][1]["context"].endswith(describe(RuntimeError("Live provider error")))
+
+
+def test_a_failed_start_closes_with_its_reason_in_the_close_frame(monkeypatch) -> None:
+    from starlette.websockets import WebSocketDisconnect
+
+    def create(*args: Any, **kwargs: Any) -> tuple[FakeLive, str]:
+        raise ValueError("Failed to load tool <MCPClient>: " + "x" * 200)
+
+    async def nothing(*args: Any) -> str:
+        return ""
+
+    monkeypatch.setattr(bidi, "create_live_agent", create)
+    monkeypatch.setattr(bidi, "local_origin", lambda websocket: True)
+    monkeypatch.setattr(bidi, "index_block", nothing)
+    monkeypatch.setattr(bidi, "live_model", lambda model, voice: None)
+    app = FastAPI()
+    app.include_router(bidi.router)
+    with TestClient(app).websocket_connect("/bidi") as socket:
+        socket.send_json({"type": "context", "context": {}})
+        assert socket.receive_json()["code"] == "live_failed"
+        try:
+            socket.receive_json()
+        except WebSocketDisconnect as closed:
+            assert closed.code == 1011
+            assert closed.reason.startswith("Failed to load tool <MCPClient>: ")
+            assert len(closed.reason.encode()) == 123
