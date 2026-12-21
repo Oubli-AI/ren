@@ -1706,7 +1706,9 @@ function serveRenderer(): Promise<string> {
 // Oubli runs on the server (VITE_API_BASE_URL). Oubli.app starts only Oubli desktop's link to Oubli's hub from the checkout it
 // was built from (`renRepo`, electron-builder's extraMetadata): `agent/desktop_link.py` serves this window's browser
 // tabs to the server's Oubli over FastMCP, the way the phone attaches, and runs no agent, shell or file tool. The link
-// stops with Oubli.app and starts again on unexpected exit (e.g. launching at login before Wi-Fi/DNS is ready).
+// stops with Oubli.app and starts again on unexpected exit (e.g. launching at login before Wi-Fi/DNS is ready). Its
+// standard input is a pipe this process holds open: the system closes it when Oubli.app is gone without `will-quit`
+// (crash, force quit, replaced), and the link exits on that.
 const LINK_RESTART_DELAY_MS = 2000
 /** Oubli's API: the server's origin in a built app, the address the renderer was built with. */
 const REN_SERVER = normalizeApiBaseUrl(import.meta.env.VITE_API_BASE_URL)
@@ -1737,7 +1739,7 @@ function startDesktopLink(repo: string): void {
   const child = spawn(join(repo, 'venv', 'bin', 'python'), ['-m', 'agent.desktop_link'], {
     cwd: repo,
     env: process.env,
-    stdio: ['ignore', log, log],
+    stdio: ['pipe', log, log],
   })
   closeSync(log)
   desktopLink = child
