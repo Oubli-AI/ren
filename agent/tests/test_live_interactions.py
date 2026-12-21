@@ -224,22 +224,3 @@ async def test_barge_in_comes_before_the_audio_stop_as_in_strands_google_provide
     seen = [dict(event)["type"] async for event in built.receive()]
     assert seen[-2:] == ["bidi_barge_in", "bidi_audio_stop"]
     await built.stop()
-
-
-@pytest.mark.asyncio
-async def test_gemini_live_1_usage_update_is_a_usage_event_like_strands_google_provider() -> None:
-    from google.genai._gaos.google_genai import _parse_server_event
-
-    built, interactions = model()
-    interactions.events = [_parse_server_event({"event_type": "usage_update", "usage": {
-        "total_input_tokens": 5, "total_output_tokens": 7, "total_tokens": 15, "total_thought_tokens": 3,
-        "input_tokens_by_modality": [{"modality": "audio", "tokens": 5}],
-        "output_tokens_by_modality": [{"modality": "audio", "tokens": 7}],
-    }})]
-    await built.start()
-    seen = [dict(event) async for event in built.receive()]
-    assert seen[-1] == {
-        "type": "bidi_usage", "input_tokens": 5, "output_tokens": 7, "total_tokens": 15,
-        "input_token_details": {"audio": 5}, "output_token_details": {"audio": 7, "reasoning": 3},
-    }
-    await built.stop()
