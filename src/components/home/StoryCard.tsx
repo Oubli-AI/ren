@@ -6,24 +6,24 @@ import type { Story } from '@/lib/articles'
 import type { StickerHue } from '@/lib/story-animations'
 
 /**
- * Topic accents. Oubli is ink and volt, so every topic hue resolves to a shade of volt (no rainbow,
+ * Topic accents. Oubli is ink on paper, so every topic hue resolves to a neutral shade (no rainbow,
  * no orange): a small swatch beside the kicker keeps slots distinguishable, and the same shade
  * paints the typographic poster a story shows when it has no image.
  */
 const HUE_SWATCH: Record<StickerHue, string> = {
-  amber: 'bg-blurple-300',
-  rose: 'bg-blurple-400',
-  emerald: 'bg-blurple-500',
-  sky: 'bg-blurple-600 dark:bg-blurple-400',
-  violet: 'bg-blurple-800 dark:bg-blurple-200',
+  amber: 'bg-surface-300 dark:bg-surface-600',
+  rose: 'bg-surface-400 dark:bg-surface-500',
+  emerald: 'bg-surface-500 dark:bg-surface-400',
+  sky: 'bg-ink dark:bg-ink-inverse',
+  violet: 'bg-surface-700 dark:bg-surface-200',
 }
 
 const HUE_POSTER: Record<StickerHue, string> = {
-  amber: 'bg-blurple-100 text-blurple-700 dark:bg-blurple-950 dark:text-blurple-300',
-  rose: 'bg-blurple-200 text-blurple-800 dark:bg-blurple-900 dark:text-blurple-200',
-  emerald: 'bg-blurple-500 text-white',
-  sky: 'bg-blurple-600 text-white dark:bg-blurple-400 dark:text-ink',
-  violet: 'bg-blurple-900 text-blurple-200 dark:bg-blurple-200 dark:text-blurple-900',
+  amber: 'bg-surface-100 text-ink dark:bg-surface-850 dark:text-ink-inverse',
+  rose: 'bg-surface-200 text-ink dark:bg-surface-800 dark:text-ink-inverse',
+  emerald: 'bg-surface-700 text-surface-0 dark:bg-surface-300 dark:text-ink',
+  sky: 'bg-ink text-surface-0 dark:bg-ink-inverse dark:text-ink',
+  violet: 'bg-surface-900 text-surface-200 dark:bg-surface-200 dark:text-surface-900',
 }
 
 /**

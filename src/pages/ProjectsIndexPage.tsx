@@ -297,7 +297,7 @@ export function ProjectsIndexPage() {
                 autoComplete="off"
                 spellCheck={false}
                 enterKeyHint="search"
-                className="h-9 w-full min-w-0 rounded-xl border border-surface-200 bg-surface-0 pl-9 pr-9 text-[13px] text-ink transition-colors placeholder:text-ink-muted focus:border-blurple-400 focus:outline-none focus:ring-2 focus:ring-blurple-500/20 dark:border-surface-800 dark:bg-surface-850 dark:text-ink-inverse dark:placeholder:text-ink-inverse-muted dark:focus:border-blurple-500"
+                className="h-9 w-full min-w-0 rounded-xl border border-surface-200 bg-surface-0 pl-9 pr-9 text-[13px] text-ink transition-colors placeholder:text-ink-muted focus:border-blurple-600 focus:outline-none focus:ring-2 focus:ring-blurple-500/20 dark:border-surface-800 dark:bg-surface-850 dark:text-ink-inverse dark:placeholder:text-ink-inverse-muted dark:focus:border-blurple-400"
               />
               {searchQuery ? (
                 <button

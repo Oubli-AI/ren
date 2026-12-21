@@ -154,9 +154,6 @@ function QuickPrompt() {
         transition={{ duration: 0.22, ease: EASE }}
         className="relative w-full"
       >
-        {/* Spray halo: one soft volt bloom behind the card. */}
-        <div aria-hidden className="pointer-events-none absolute -inset-x-6 -top-6 h-28 rounded-[50%] opacity-60 blur-2xl"
-          style={{ background: 'radial-gradient(closest-side, rgb(var(--oubli-ember) / 0.22), transparent)' }} />
         <div ref={cardRef} className={cn(
           'ron-field relative overflow-hidden rounded-[22px] border shadow-float transition-[border-color,box-shadow] duration-150 ease-out',
           'bg-surface-0 dark:bg-surface-900',

@@ -22,7 +22,9 @@ Screenshot:  The opening: a ledger of everyday tasks in Clash Display, the orang
 
 1. **One orange mark per view.** A hairline, the wordmark's I, a caret, an active edge. Never a button fill, never
    a gradient, never a glow or bloom.
-2. **Ink does the work.** The main action is flat ink on paper (bone on obsidian): `.oubli-cta`, `.btn-primary`.
+2. **Ink does the work.** The main action is flat ink on paper (bone on obsidian): `.oubli-cta`, `.btn-primary`. The
+   `blurple-*` classes the pages are written in are that ink accent (`INK_ACCENT` in `tailwind.config.ts`: 500-900 ink
+   for Light, 200-400 bone for Dark), so pair every Light class with its `dark:` one. Orange is `ember-*` and `volt-*`.
 3. **Hairlines, not boxes.** 1px rules and flat sheets (`.oubli-smoke-glass`, `.card`, `.input`). No specular rims, no
    drop shadows on resting surfaces.
 4. **Type carries the hierarchy.** Clash Display at 400/500, large and tight; never bold. Fragment Mono only for small

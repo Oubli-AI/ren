@@ -93,7 +93,7 @@ export function GridRen({ read, onGrid }: {
           <div className="absolute inset-x-0 top-full z-10 hidden gap-1.5 overflow-x-auto border-b border-surface-200 bg-surface-0 px-3 py-2 scrollbar-none peer-focus:peer-placeholder-shown:flex dark:border-surface-800 dark:bg-surface-900">
             {SUGGESTIONS.map((each) => (
               <button key={each} type="button" onPointerDown={(event) => event.preventDefault()} onClick={() => void send(each)}
-                className="h-7 shrink-0 rounded-full border border-surface-200 px-3 text-[12px] font-medium text-ink-secondary transition-colors hover:border-blurple-300 hover:text-blurple-700 dark:border-surface-700 dark:text-ink-inverse-secondary dark:hover:text-blurple-300">
+                className="h-7 shrink-0 rounded-full border border-surface-200 px-3 text-[12px] font-medium text-ink-secondary transition-colors hover:border-blurple-600 hover:text-blurple-700 dark:border-surface-700 dark:text-ink-inverse-secondary dark:hover:text-blurple-300">
                 {each}
               </button>
             ))}
