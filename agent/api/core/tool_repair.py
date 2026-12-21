@@ -41,6 +41,7 @@ import logging
 import os
 import re
 import shutil
+import socket
 import subprocess
 import threading
 import uuid
@@ -96,6 +97,16 @@ _TOOL = re.compile(r"^[A-Za-z0-9_]{1,80}$")
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _host() -> str:
+    """The process family a repair runs in: manifests live in shared storage, and only the host that ran a fixer
+    continues it after a restart."""
+    return f"{socket.gethostname()}:{config.SESSION_STORAGE_DIR}"
+
+
+def _workspace(user_id: str, revision: str) -> Path:
+    return config.SESSION_STORAGE_DIR / "repairs" / _user_scope(user_id).rsplit("/", 1)[-1] / revision
 
 
 def fixer_a2a_tools(urls: Sequence[str] | None = None) -> list[AgentTool]:
@@ -1161,6 +1172,9 @@ class RepairService:
         self._reload_live_sessions = reload_live_sessions
         self._by_key: dict[tuple[str, str], Investigation] = {}
         self._results: dict[tuple[str, str], dict[str, Any]] = {}
+        #: Set by ``shutdown``: a fixer stopped by it stays ``investigating`` for this host's next start.
+        self._closing = False
+        self._resumed: set[str] = set()
         self._emit: Callable[[str, str, dict[str, Any]], Any] | None = None
         self._steering: Callable[[str, str], Any] | None = None
         # Test seams (production uses panel_agent.build_model / create_sandbox / the native SOP server).
@@ -1298,6 +1312,7 @@ class RepairService:
         self._record_state(investigation)
 
     async def shutdown(self) -> None:
+        self._closing = True
         tasks = [inv.task for inv in self._by_key.values() if inv.task is not None and not inv.task.done()]
         for task in tasks:
             task.cancel()
@@ -1335,7 +1350,9 @@ class RepairService:
                 "target_kind": manifest.get("target_kind"), "diff": manifest.get("diff", ""),
                 "approval_token": manifest.get("approval_token"), "artifact_digest": manifest.get("artifact_digest")}
 
-    async def _run(self, investigation: Investigation, request: dict[str, Any]) -> dict[str, Any]:
+    async def _run(self, investigation: Investigation, request: dict[str, Any], resume: bool = False) -> dict[str, Any]:
+        """One repair. ``resume``: a fixer this host was running when it stopped; a fresh instance restores its
+        session and continues it (``resume_interrupted``)."""
         run, evidence = investigation.run, investigation.evidence
         try:
             await write_manifest(run.user_id, run.manifest)
@@ -1343,18 +1360,20 @@ class RepairService:
                                                                   "exception_class": evidence.exception_class}})
             self._record_state(investigation)
             fixer_provider, fixer_model_id, fixer_effort = _resolve_fixer_selection(evidence)
-            diagnosis = None
-            try:
-                from agent.api.core import panel_agent
+            diagnosis = run.manifest.get("diagnosis")
+            if not resume:
+                try:
+                    from agent.api.core import panel_agent
 
-                diag_builder = self.build_model or panel_agent.build_model
-                diagnosis = await diagnose(run.session_id, model=diag_builder(fixer_provider, fixer_model_id, None, hosted_tools=False))
-            except Exception as error:
-                logger.info("error=<%s> | diagnosis unavailable; fixer works from recorded outcomes", error)
-            run.manifest["diagnosis"] = diagnosis
+                    diag_builder = self.build_model or panel_agent.build_model
+                    diagnosis = await diagnose(run.session_id, model=diag_builder(fixer_provider, fixer_model_id, None, hosted_tools=False))
+                except Exception as error:
+                    logger.info("error=<%s> | diagnosis unavailable; fixer works from recorded outcomes", error)
+                run.manifest["diagnosis"] = diagnosis
             failing_use = {"toolUseId": evidence.tool_use.get("toolUseId"), "input": evidence.tool_use.get("input", {})}
             context = select_context_examples(evidence.messages, run.tool_name, exclude_tool_use_id=evidence.failing_tool_use_id)
-            task_text = await asyncio.to_thread(sop_task, run, request, failing_use, context, diagnosis, sop_prompt=self.sop_prompt)
+            task_text: str | list[Any] = [] if resume else await asyncio.to_thread(
+                sop_task, run, request, failing_use, context, diagnosis, sop_prompt=self.sop_prompt)
             note = FailureNote()
             steering = self._steering(evidence.user_id, evidence.session_id) if self._steering is not None else None
             sandbox: tuple[Any, str] | None = None
@@ -1368,6 +1387,8 @@ class RepairService:
             fixer = await asyncio.to_thread(new_fixer)
             sandbox = (fixer.sandbox, run.sandbox)
             investigation.fixer = fixer
+            if resume:
+                note.arm("The server restarted while you were working on this repair.", fixer)
             logger.warning("tool_name=<%s>, revision=<%s>, provider=<%s>, model=<%s> | fixer started",
                            run.tool_name, run.revision, fixer_provider, fixer_model_id)
 
@@ -1378,7 +1399,7 @@ class RepairService:
                 # restores on construction, and [] continues it, told why the last one stopped, every time,
                 # until the fixer submits, ends or is cancelled (as the Squad lead, deep_research._execute).
                 nonlocal fixer
-                prompt: str | list[Any] = task_text
+                prompt = task_text
                 recoveries = 0
                 while True:
                     try:
@@ -1405,6 +1426,8 @@ class RepairService:
             if not run.submitted:
                 run.manifest.update({"status": "failed", "summary": "The fixer ended without calling submit_repair."})
         except asyncio.CancelledError:
+            if self._closing:
+                raise  # the manifest stays investigating, so this host's next start continues the fixer
             run.manifest.update({"status": "cancelled", "summary": "The repair was cancelled."})
         except asyncio.TimeoutError:
             run.manifest.update({"status": "failed", "summary": f"The repair exceeded {self.config.timeout_s}s and was stopped."})
@@ -1435,12 +1458,42 @@ class RepairService:
         await self._notify(investigation, {"approval" if status == "verified" else "ready": result})
         return result
 
+    async def resume_interrupted(self, user_id: str) -> int:
+        """Once per user per process: every repair this host was running when it stopped (its stored manifest still
+        says ``investigating``) continues on a fresh fixer restored from its own Strands session."""
+        if not self.config.enabled or user_id in self._resumed:
+            return 0
+        self._resumed.add(user_id)
+        count = 0
+        for manifest in await list_repairs(user_id):
+            if manifest.get("status") != "investigating" or manifest.get("host") != _host():
+                continue
+            key = (user_id, _tool_key(manifest["tool_name"]))
+            if (current := self._by_key.get(key)) is not None and current.task is not None and not current.task.done():
+                continue
+            run = RepairRun(user_id=user_id, session_id=manifest["session_id"], tool_name=manifest["tool_name"],
+                            revision=manifest["revision"], workspace=_workspace(user_id, manifest["revision"]), manifest=manifest)
+            request: dict[str, Any] = manifest.get("request") or {}
+            evidence = RepairEvidence(
+                user_id=user_id, session_id=run.session_id, tool_name=run.tool_name, kind=manifest.get("target_kind") or "library",
+                exception_class=str(request.get("exception_class") or "error"), count=int(request.get("count") or 0),
+                failing_tool_use_id="", tool_use={}, outcome=dict(request.get("outcome") or {}), error=None,
+                tool_spec=manifest.get("tool_spec"), current_request=request.get("current_request"), messages=[],
+                browser=request.get("browser"), agent=None, observation=bool(request.get("observation")), side_effecting=False)
+            investigation = Investigation(run=run, evidence=evidence)
+            self._by_key[key] = investigation
+            investigation.task = asyncio.get_running_loop().create_task(
+                self._run(investigation, request, resume=True), name=f"tool-repair-{user_id}-{run.tool_name}")
+            logger.warning("tool_name=<%s>, revision=<%s> | repair resumed after a restart", run.tool_name, run.revision)
+            count += 1
+        return count
+
     def _prepare(self, user_id: str, session_id: str, tool_name: str, source: dict[str, Any] | None, registered: Any,
                  request: dict[str, Any], kind: str = "library") -> RepairRun:
         from agent.api.core.panel_agent import PROJECT_TOOLS_DIR
 
         revision = new_revision_id()
-        workspace = config.SESSION_STORAGE_DIR / "repairs" / _user_scope(user_id).rsplit("/", 1)[-1] / revision
+        workspace = _workspace(user_id, revision)
         workspace.mkdir(parents=True, exist_ok=True)
         source_path = source["path"] if source is not None else None
         if kind == "library" and source_path is not None:
@@ -1460,6 +1513,7 @@ class RepairService:
             "tool_name": tool_name, "revision": revision, "target_kind": kind,
             "source_path": source_path, "base_sha256": source["sha256"] if source is not None else None,
             "session_id": session_id, "owner_id": user_id, "created_at": _now(), "status": "investigating", "sop": SOP_NAME,
+            "host": _host(),
             "request": {k: v for k, v in request.items() if k in ("count", "exception_class", "outcome", "observation", "current_request", "browser")},
             "tool_spec": {"name": spec.get("name"), "inputSchema": spec.get("inputSchema")} if isinstance(spec, dict) else None,
             "demonstrations": [], "reflection": {}, "wrapper_audit": {}, "diagnosis": None,

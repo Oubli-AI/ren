@@ -446,6 +446,7 @@ async def _create_runtime_agent(*, user_id, session_id, selection, options, runt
         from agent.api.core.tool_repair import ensure_active_markers_restored
 
         await ensure_active_markers_restored(user_id)
+        await service.resume_interrupted(user_id)
         # The service's trigger is a native HookProvider; create_panel_agent recognises it among the
         # runtime hooks and does not add its own bare trigger.
         runtime_options = {
