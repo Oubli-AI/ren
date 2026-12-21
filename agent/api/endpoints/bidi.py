@@ -261,7 +261,8 @@ async def bidi(
         end_reason = f"the Live session failed: {type(error).__name__}"
         try:
             await _send(websocket, {"type": "error", "code": "live_failed", "message": str(error)})
-            # The phone reads only the close frame; its reason holds at most 123 bytes (RFC 6455, section 5.5).
+            # The phone reads only the close frame: Starlette close(code, reason) (ASGI 2.3 close reason); its reason
+            # holds at most 123 bytes (RFC 6455, section 5.5: control frames carry 125 bytes, the code takes 2).
             await websocket.close(code=1011, reason=str(error).encode()[:123].decode(errors="ignore"))
         except Exception:
             pass
