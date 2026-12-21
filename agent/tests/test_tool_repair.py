@@ -1161,3 +1161,42 @@ def test_fixer_runs_mistral_5_flash_whatever_the_session_chose(library, monkeypa
     asyncio.run(scenario())
     assert ("mistral", "mistral-5-flash", None) in seen
     assert not any(provider == "nim" for provider, _, _ in seen)
+
+
+def test_a_fixer_stopped_by_shutdown_continues_on_its_session_after_the_restart(library):
+    """Shutdown leaves the running fixer's manifest investigating; the next process on this host builds a fresh
+    fixer that restores the fixer's own session, is told the server restarted, and finishes the repair."""
+    gate = asyncio.Event()
+
+    class StallingModel(FixerModel):
+        async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+            if not gate.is_set():
+                gate.set()
+                await asyncio.Event().wait()  # the process stops while the model is streaming
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                yield event
+
+    first = _service([])
+    first.build_model = lambda provider, model_id, effort=None, *, hosted_tools=True: StallingModel(_fixer_script())
+
+    async def before():
+        agent = _fail_twice(library, service=first)
+        await agent.invoke_async("go")
+        await gate.wait()
+        revision = first._by_key[("alice", "flaky")].run.revision
+        await first.shutdown()
+        return revision
+
+    revision = asyncio.run(before())
+
+    async def after():
+        assert (await tool_repair.read_manifest("alice", "flaky", revision))["status"] == "investigating"
+        second = _service(_fixer_script())
+        assert await second.resume_interrupted("alice") == 1
+        assert await second.resume_interrupted("alice") == 0
+        result = await second.wait("alice", "flaky")
+        assert result["revision"] == revision and result["status"] == "verified"
+        fixer = second._by_key[("alice", "flaky")].fixer
+        assert "SOP" in str(fixer.messages[0]["content"]) and "The server restarted" in str(fixer.messages)
+
+    asyncio.run(after())
