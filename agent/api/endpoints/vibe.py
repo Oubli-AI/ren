@@ -4,32 +4,16 @@ Oubli's own music session."""
 
 from __future__ import annotations
 
-import asyncio
 from typing import Annotated, Any
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from starlette.requests import HTTPConnection
 
 from agent.api.core import studio
 from agent.api.core.live_music import LiveMusicSession, validate_config, validate_prompts
-from agent.api.core.projects import credential_identity
-from agent.api.core.server_pass import has_valid_pass, is_direct_loopback
 
 router = APIRouter(prefix="/vibe")
-
-
-async def _authorize_vibe(conn: HTTPConnection, claimed_user_id: str | None = None) -> str | None:
-    auth = conn.headers.get("authorization", "")
-    if auth.lower().startswith("bearer "):
-        identity = await credential_identity(auth, "")
-        if claimed_user_id is not None and identity.user_id != claimed_user_id:
-            raise HTTPException(403, "Credential belongs to another user")
-        return identity.user_id
-    if is_direct_loopback(conn) or has_valid_pass(conn, allow_call_token=False):
-        return claimed_user_id
-    raise HTTPException(401, "Authentication required")
 
 
 class SpeakRequest(BaseModel):
@@ -41,8 +25,7 @@ class SpeakRequest(BaseModel):
 
 
 @router.post("/speak")
-async def vibe_speak(body: SpeakRequest, request: Request) -> Response:
-    await _authorize_vibe(request)
+async def vibe_speak(body: SpeakRequest) -> Response:
     try:
         spoken, mime = await studio.speech(body.voice_provider, body.text, body.voice)
         return Response(content=spoken, media_type=mime)
@@ -73,11 +56,9 @@ class Change(Make):
 
 
 @router.post("/make")
-async def vibe_change(change: Change, request: Request) -> list[studio.Item]:
-    owner = await _authorize_vibe(request, change.user_id)
-    assert owner is not None
+async def vibe_change(change: Change) -> list[studio.Item]:
     try:
-        return await studio.make(owner, change.kind, change.provider, change.prompt, change.title, change.voice,
+        return await studio.make(change.user_id, change.kind, change.provider, change.prompt, change.title, change.voice,
                                  change.style, change.seconds, model=change.model, references=change.references,
                                  source=change.source, options=change.options)
     except (ValueError, FileNotFoundError) as error:
@@ -87,20 +68,16 @@ async def vibe_change(change: Change, request: Request) -> list[studio.Item]:
 
 
 @router.post("/upload")
-async def vibe_upload(request: Request, user_id: Annotated[str, Form()], file: Annotated[UploadFile, File()]) -> studio.Item:
-    owner = await _authorize_vibe(request, user_id)
-    assert owner is not None
-    data = await file.read()
+async def vibe_upload(user_id: Annotated[str, Form()], file: Annotated[UploadFile, File()]) -> studio.Item:
     try:
-        return await asyncio.to_thread(studio.upload, owner, file.filename or "Upload", data, file.content_type or "application/octet-stream")
+        return studio.upload(user_id, file.filename or "Upload", await file.read(), file.content_type or "application/octet-stream")
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
 
 
 @router.get("/models")
-async def vibe_models(request: Request) -> dict[str, dict[str, Any]]:
+async def vibe_models() -> dict[str, dict[str, Any]]:
     """The models each provider makes pictures, clips and songs with."""
-    await _authorize_vibe(request)
     return {"gemini": dict(studio.GOOGLE_MODELS), "elevenlabs": dict(studio.ELEVENLABS_MODELS)}
 
 
@@ -111,11 +88,9 @@ class World(BaseModel):
 
 
 @router.post("/world")
-async def vibe_world(world: World, request: Request) -> dict[str, str]:
-    owner = await _authorize_vibe(request, world.user_id)
-    assert owner is not None
+async def vibe_world(world: World) -> dict[str, str]:
     try:
-        return await studio.world(owner, world.prompt, world.picture)
+        return await studio.world(world.user_id, world.prompt, world.picture)
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
     except Exception as error:
@@ -123,18 +98,14 @@ async def vibe_world(world: World, request: Request) -> dict[str, str]:
 
 
 @router.get("/library")
-async def vibe_library(user_id: str, request: Request) -> list[studio.Item]:
-    owner = await _authorize_vibe(request, user_id)
-    assert owner is not None
-    return await asyncio.to_thread(studio.library, owner)
+async def vibe_library(user_id: str) -> list[studio.Item]:
+    return studio.library(user_id)
 
 
 @router.post("/library")
-async def vibe_make(make: Make, request: Request) -> studio.Item:
-    owner = await _authorize_vibe(request, make.user_id)
-    assert owner is not None
+async def vibe_make(make: Make) -> studio.Item:
     try:
-        return await studio.create(owner, make.kind, make.provider, make.prompt, make.title, make.voice, make.style, make.seconds)
+        return await studio.create(make.user_id, make.kind, make.provider, make.prompt, make.title, make.voice, make.style, make.seconds)
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
     except Exception as error:
@@ -143,32 +114,26 @@ async def vibe_make(make: Make, request: Request) -> studio.Item:
 
 
 @router.get("/library/{item}")
-async def vibe_audio(user_id: str, item: str, request: Request) -> FileResponse:
-    owner = await _authorize_vibe(request, user_id)
-    assert owner is not None
+async def vibe_audio(user_id: str, item: str) -> FileResponse:
     try:
-        path, record = await asyncio.to_thread(studio.audio, owner, item)
+        path, record = studio.audio(user_id, item)
     except (FileNotFoundError, ValueError) as error:
         raise HTTPException(404, "Not in the library") from error
     return FileResponse(path, media_type=record.mime)
 
 
 @router.delete("/library/{item}")
-async def vibe_forget(user_id: str, item: str, request: Request) -> None:
-    owner = await _authorize_vibe(request, user_id)
-    assert owner is not None
+async def vibe_forget(user_id: str, item: str) -> None:
     try:
-        await asyncio.to_thread(studio.forget, owner, item)
+        studio.forget(user_id, item)
     except (FileNotFoundError, ValueError) as error:
         raise HTTPException(404, "Not in the library") from error
 
 
 @router.get("/voices")
-async def vibe_voices(user_id: str, provider: studio.Provider, request: Request) -> list[studio.Voice]:
-    owner = await _authorize_vibe(request, user_id)
-    assert owner is not None
+async def vibe_voices(user_id: str, provider: studio.Provider) -> list[studio.Voice]:
     try:
-        return await studio.voices(provider, owner)
+        return await studio.voices(provider, user_id)
     except Exception as error:
         raise HTTPException(502, f"{type(error).__name__}: {error}") from error
 
@@ -178,12 +143,6 @@ async def vibe_music(websocket: WebSocket, user_id: str) -> None:
     """Lyria RealTime for Vibe, on Oubli's own session: the page sends `{"prompts": [...]}`, `{"config": {...}}`,
     `{"action": "play" | "pause" | "stop" | "reset_context"}` or `{"save": <title>}` and gets Oubli's `music_*` frames,
     the audio as `music_audio_delta` (48 kHz stereo PCM16), and `{"type": "vibe_saved", "item": ...}` for a kept take."""
-    try:
-        owner = await _authorize_vibe(websocket, user_id)
-    except HTTPException as exc:
-        await websocket.close(code=1008, reason=str(exc.detail))
-        return
-    assert owner is not None
     await websocket.accept()
     session = LiveMusicSession(websocket.send_json)
     try:
@@ -201,8 +160,7 @@ async def vibe_music(websocket: WebSocket, user_id: str) -> None:
                     await session.playback_control(asked["action"])
                 elif "save" in asked:
                     prompt = ", ".join(prompt["text"] for prompt in session.prompts)
-                    wav = await asyncio.to_thread(lambda: bytes(session.recorder.wav()))
-                    item = await asyncio.to_thread(studio.keep, owner, "music", "gemini", prompt, asked["save"], wav, "audio/wav")
+                    item = studio.keep(user_id, "music", "gemini", prompt, asked["save"], bytes(session.recorder.wav()), "audio/wav")
                     session.recorder.clear()
                     await websocket.send_json({"type": "vibe_saved", "item": item.model_dump()})
             except WebSocketDisconnect:

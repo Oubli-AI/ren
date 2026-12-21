@@ -17,28 +17,17 @@ export interface McpAppResourceCsp {
 }
 
 const DEFAULT_SANDBOX_PORT = 8935
-const DEFAULT_HOST_ORIGIN = 'http://localhost:5173'
-const ALLOWED_SANDBOX_TOKENS = ['allow-scripts', 'allow-same-origin', 'allow-forms', 'allow-popups', 'allow-downloads']
+const ALLOWED_REFERRER_RE = '^http://(localhost|127\\.0\\.0\\.1)(:|/|$)'
 
 export function sanitizeCspDomains(domains: unknown): string[] {
   if (!Array.isArray(domains)) return []
-  return domains.filter((entry): entry is string => {
-    if (typeof entry !== 'string' || entry.length === 0 || entry.includes('*') || /[;\r\n'"\s]/.test(entry)) {
-      return false
-    }
-    try {
-      const u = new URL(entry)
-      return (
-        u.protocol === 'https:' ||
-        (u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost'))
-      )
-    } catch {
-      return false
-    }
-  })
+  return domains.filter(
+    (entry): entry is string =>
+      typeof entry === 'string' && entry.length > 0 && !/[;\r\n'"\s]/.test(entry),
+  )
 }
 
-export function buildMcpAppCspHeader(csp?: McpAppResourceCsp, hostOrigin = DEFAULT_HOST_ORIGIN): string {
+export function buildMcpAppCspHeader(csp?: McpAppResourceCsp): string {
   const resourceDomains = sanitizeCspDomains(csp?.resourceDomains).join(' ')
   const connectDomains = sanitizeCspDomains(csp?.connectDomains).join(' ')
   const frameDomains = sanitizeCspDomains(csp?.frameDomains).join(' ') || null
@@ -56,13 +45,12 @@ export function buildMcpAppCspHeader(csp?: McpAppResourceCsp, hostOrigin = DEFAU
     frameDomains ? `frame-src ${frameDomains}` : "frame-src 'none'",
     "object-src 'none'",
     baseUriDomains ? `base-uri ${baseUriDomains}` : "base-uri 'none'",
-    `frame-ancestors ${hostOrigin}`,
   ]
 
   return directives.join('; ')
 }
 
-function buildSandboxHtml(hostOrigin: string): string {
+function buildSandboxHtml(allowFileHost: boolean): string {
   // Double-iframe relay matching @modelcontextprotocol/ext-apps basic-host sandbox.ts.
   return `<!DOCTYPE html>
 <html>
@@ -77,7 +65,8 @@ function buildSandboxHtml(hostOrigin: string): string {
 <body>
 <script>
 (function () {
-  var ALLOWED_SANDBOX_TOKENS = ${JSON.stringify(ALLOWED_SANDBOX_TOKENS)};
+  var ALLOW_FILE_HOST = ${allowFileHost ? 'true' : 'false'};
+  var ALLOWED_REFERRER = new RegExp(${JSON.stringify(ALLOWED_REFERRER_RE)});
   var RESOURCE_READY = "ui/notifications/sandbox-resource-ready";
   var PROXY_READY = "ui/notifications/sandbox-proxy-ready";
 
@@ -85,16 +74,16 @@ function buildSandboxHtml(hostOrigin: string): string {
     throw new Error("MCP App sandbox may only load inside an iframe.");
   }
 
-  var expectedHostOrigin = ${JSON.stringify(hostOrigin)};
-  var postTargetOrigin = expectedHostOrigin;
+  var expectedHostOrigin = "";
+  var postTargetOrigin = "*";
   if (document.referrer) {
-    try {
-      if (new URL(document.referrer).origin !== expectedHostOrigin) {
-        throw new Error("Embedding origin not allowed: " + document.referrer);
-      }
-    } catch (e) {
+    if (!ALLOWED_REFERRER.test(document.referrer)) {
       throw new Error("Embedding origin not allowed: " + document.referrer);
     }
+    expectedHostOrigin = new URL(document.referrer).origin;
+    postTargetOrigin = expectedHostOrigin;
+  } else if (!ALLOW_FILE_HOST) {
+    throw new Error("Missing referrer for MCP App sandbox.");
   }
 
   var ownOrigin = new URL(window.location.href).origin;
@@ -132,8 +121,7 @@ function buildSandboxHtml(hostOrigin: string): string {
       if (data && data.method === RESOURCE_READY && data.params) {
         var params = data.params;
         if (typeof params.sandbox === "string") {
-          var safe = params.sandbox.split(/\\s+/).filter(function (t) { return ALLOWED_SANDBOX_TOKENS.indexOf(t) !== -1; });
-          if (safe.length) inner.setAttribute("sandbox", safe.join(" "));
+          inner.setAttribute("sandbox", params.sandbox);
         }
         var allowAttr = buildAllowAttr(params.permissions);
         if (allowAttr) {
@@ -150,7 +138,7 @@ function buildSandboxHtml(hostOrigin: string): string {
           }
         }
       } else if (inner && inner.contentWindow) {
-        inner.contentWindow.postMessage(data, ownOrigin);
+        inner.contentWindow.postMessage(data, "*");
       }
     } else if (event.source === inner.contentWindow) {
       if (event.origin !== ownOrigin) {
@@ -177,7 +165,6 @@ function handleRequest(
   req: IncomingMessage,
   res: ServerResponse,
   sandboxHtml: string,
-  hostOrigin: string,
 ): void {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Method Not Allowed')
@@ -204,7 +191,7 @@ function handleRequest(
 
   res.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8',
-    'Content-Security-Policy': buildMcpAppCspHeader(csp, hostOrigin),
+    'Content-Security-Policy': buildMcpAppCspHeader(csp),
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
   })
@@ -239,16 +226,12 @@ function listenOnPort(server: Server, port: number): Promise<number> {
 export async function startMcpAppSandboxServer(options?: {
   port?: number | undefined
   allowFileHost?: boolean | undefined
-  allowedHostOrigin?: string | undefined
 }): Promise<McpAppSandboxServerHandle> {
   const configuredPort =
     options?.port ?? (Number(process.env['RON_MCP_APP_SANDBOX_PORT']) || DEFAULT_SANDBOX_PORT)
-  let hostOrigin = options?.allowedHostOrigin ?? DEFAULT_HOST_ORIGIN
-  if (!options?.allowedHostOrigin && process.env['ELECTRON_RENDERER_URL']) {
-    try { hostOrigin = new URL(process.env['ELECTRON_RENDERER_URL']).origin } catch {}
-  }
-  const sandboxHtml = buildSandboxHtml(hostOrigin)
-  const server = createServer((req, res) => handleRequest(req, res, sandboxHtml, hostOrigin))
+  const allowFileHost = options?.allowFileHost ?? !process.env['ELECTRON_RENDERER_URL']
+  const sandboxHtml = buildSandboxHtml(allowFileHost)
+  const server = createServer((req, res) => handleRequest(req, res, sandboxHtml))
 
   let boundPort: number
   try {

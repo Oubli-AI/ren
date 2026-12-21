@@ -8,13 +8,20 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from agent.api.core.mcp_apps import McpAppError, get_mcp_app_registry
-from agent.api.core.server_pass import require_loopback_or_pass
 
-router = APIRouter(prefix="/mcp-apps", tags=["mcp-apps"], dependencies=[Depends(require_loopback_or_pass("mcp-apps"))])
+
+def require_loopback(request: Request) -> None:
+    """Reject any non-loopback caller with HTTP 403."""
+    host = request.client.host if request.client else ""
+    if host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+        raise HTTPException(status_code=403, detail="mcp-apps is a loopback-only surface")
+
+
+router = APIRouter(prefix="/mcp-apps", tags=["mcp-apps"], dependencies=[Depends(require_loopback)])
 
 
 class McpAppToolCallRequest(BaseModel):

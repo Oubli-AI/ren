@@ -305,7 +305,7 @@ async def test_use_skill_runs_a_published_page_through_the_native_sop(app: FastA
                                                        demonstrate=True)
     outcome = await use_skill(skill_name="weekly-brief", request="Brief me on solar power")  # type: ignore[operator]
     assert outcome["status"] == "completed" and outcome["results"][0]["result"] == "brief written"
-    assert {"http_request", "current_time", "read_skill_file", "call_specialist"} <= set(child.seen["tools"])
+    assert {"http_request", "current_time", "read_skill_file", "a2a_client"} <= set(child.seen["tools"])
     assert "# Weekly brief" in child.seen["system"] and "### 1. Gather sources" in child.seen["prompt"]
     assert "Brief me on solar power" in child.seen["prompt"]
 
@@ -350,6 +350,5 @@ async def test_use_skill_allows_user_specialists_from_capabilities_json(app: Fas
                                                        demonstrate=True)
     outcome = await use_skill(skill_name="weekly-brief", request="Delegate to Analyst")  # type: ignore[operator]
     assert outcome["status"] == "completed"
-    assert "call_specialist" in set(child.seen["tools"])
-    assert "11111111-1111-4111-8111-111111111111" in child.seen["system"]
-    assert "a2a_client" not in set(child.seen["tools"])
+    a2a_desc = child.seen["specs"]["a2a_client"]["description"]
+    assert specialist_url in a2a_desc

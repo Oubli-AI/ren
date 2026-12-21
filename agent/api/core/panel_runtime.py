@@ -73,6 +73,8 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import aclosing, suppress
 from typing import Any, Protocol
 
+import grpc
+import grpc.aio
 import httpx
 from strands import Agent
 from strands.agent.agent_result import AgentResult
@@ -82,19 +84,14 @@ from strands.hooks.events import (
 from strands.hooks.registry import HookRegistry
 from strands.multiagent.base import MultiAgentResult, NodeResult
 from strands.storage import Storage
-from strands.types.exceptions import ContextWindowOverflowException, MaxTokensReachedException
+from strands.types.exceptions import ContextWindowOverflowException
+from strands.vended_plugins.context_injector import ContextInjector, InjectionContext
 
-from . import config as app_config
+from strands.session import SnapshotSessionManager
+
 from .failure_note import FailureNote
 from .panel_storage import get_user_session_storage, thread_agent_id
 from .panel_tools import serializable_event
-from .retry_policy import (
-    EphemeralContextPlugin,
-    backoff_delay,
-    is_deterministic_fatal_error,
-    is_model_timeout,
-    is_transient_model_error,
-)
 from .user_steering import FIXER_NAME, ROOT, SUBAGENT, Steer, UserSteering, node_changes
 
 STEERING_STATE_KEY = "panel.runtime.steering"
@@ -110,11 +107,27 @@ _DELTA_SKIP_KEYS = frozenset({
 })
 _LOGGER = logging.getLogger(__name__)
 
-#: Name of the runtime's ephemeral context middleware plugin.
+#: Name of the runtime's ContextInjector. The SDK stores the block it writes in the latest user
+#: message (``injected`` with this ``source``) and never writes that message again, also after a
+#: session restore (strands.vended_plugins.context_injector.plugin.ContextInjector).
 REQUEST_CONTEXT_INJECTOR = "ron:request-context"
 
 #: Share of the model's context window the per-request reference context may use after an overflow.
 RECOVERY_CONTEXT_SHARE = 0.25
+
+
+def is_model_timeout(error: BaseException | None) -> bool:
+    """True when a provider call failed on a timeout: TimeoutError, an httpx timeout, or gRPC
+    DEADLINE_EXCEEDED (xai_sdk), anywhere on the exception's cause/context chain."""
+    seen: set[int] = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if isinstance(error, (TimeoutError, httpx.TimeoutException)) or (
+                isinstance(error, (grpc.Call, grpc.aio.AioRpcError))
+                and error.code() == grpc.StatusCode.DEADLINE_EXCEEDED):
+            return True
+        error = error.__cause__ or error.__context__
+    return False
 
 
 class RuntimeConflict(RuntimeError):
@@ -172,17 +185,11 @@ class SessionRun:
         self, user_id: str, session_id: str, storage: Storage, *, history_limit: int,
         history_bytes: int, factory: AgentFactory | None,
     ) -> None:
-        from .panel_storage import PromptPreservingSnapshotSessionManager
-
         self.user_id, self.session_id = user_id, session_id
         self.storage = storage
-        self.session_manager = PromptPreservingSnapshotSessionManager(session_id, storage=storage)
+        self.session_manager = SnapshotSessionManager(session_id, storage=storage)
         self.agent_id = thread_agent_id(user_id)
-        digest = hashlib.sha256(session_id.encode()).hexdigest()
-        self.key = f"panel-runtime/{digest}.json"
-        self._events_prefix = f"panel-runtime/{digest}/events"
-        self._persisted_sequence = 0
-        self._persist_lock = asyncio.Lock()
+        self.key = f"panel-runtime/{hashlib.sha256(session_id.encode()).hexdigest()}.json"
         self.factory = factory
         self.selection: dict[str, Any] = {}
         self.options: dict[str, Any] = {}
@@ -243,9 +250,8 @@ class SessionRun:
         self._subagents: set[str] = set()
         self._repairs: set[str] = set()  # revisions whose fixer is running (a child the user can message)
         self._nodes: Counter[str] = Counter()
-        # In-run recovery: bounded counters for transient and overflow respawns (reset only on progress).
+        # In-run recovery: how many fresh agents this run has had (logged and journaled).
         self.recoveries = 0
-        self._overflow_recoveries = 0
         # What continues the run: its input, or [] once that input is in the saved conversation.
         self._run_input: Any = None
         # A previous process stopped during this session's run; the next access continues it.
@@ -265,8 +271,9 @@ class SessionRun:
         return {
             "agent_id": self.agent_id,
             "session_manager": self.session_manager,
-            # Ephemeral InvokeModelStage.Input middleware: never mutates agent.messages or snapshots.
-            "plugins": [EphemeralContextPlugin(self._render_context, name=REQUEST_CONTEXT_INJECTOR),
+            # Native per-call context: the browser context on each user turn, and why the last instance stopped on a
+            # fresh instance's first model call.
+            "plugins": [ContextInjector(self._render_context, trigger="userTurn", name=REQUEST_CONTEXT_INJECTOR),
                         self._failure_note],
             "interventions": [self._user_steering],
             "hooks": [self],
@@ -274,44 +281,27 @@ class SessionRun:
         }
 
     def _metadata(self) -> dict[str, Any]:
+        # json.dumps does not mutate inputs; shallow copy of the event deque avoids copy.deepcopy overhead.
         return {name: getattr(self, name) for name in (
             "selection", "options", "run_id", "status", "sequence", "replay_after",
             "messages", "input", "checkpoint", "interrupts", "result", "snapshot_id",
             "steering", "recovery_required", "error", "recoveries",
-        )} | {"version": 2}
-
-    def _pending_events(self) -> list[dict[str, Any]]:
-        return [event for event in self._history if event.get("sequence", 0) > self._persisted_sequence]
-
-    async def _write_journal(self, snapshot: dict[str, Any], new_events: list[dict[str, Any]]) -> None:
-        async with self._persist_lock:
-            to_write = [ev for ev in new_events if ev.get("sequence", 0) > self._persisted_sequence]
-            if to_write:
-                last_seq = int(to_write[-1]["sequence"])
-                seg_key = f"{self._events_prefix}/seg-{last_seq:08d}.ndjson"
-                seg_bytes = await asyncio.to_thread(
-                    lambda: ("\n".join(json.dumps(ev, ensure_ascii=False) for ev in to_write) + "\n").encode("utf-8")
-                )
-                await self.storage.write(seg_key, seg_bytes)
-                self._persisted_sequence = max(self._persisted_sequence, last_seq)
-            payload = await asyncio.to_thread(
-                lambda: json.dumps(snapshot, ensure_ascii=False).encode("utf-8")
-            )
-            await self.storage.write(self.key, payload)
+        )} | {"version": 1, "events": list(self._history)}
 
     def _schedule_persist_locked(self) -> None:
         """Capture a shallow metadata snapshot and serialize/write asynchronously without blocking streaming."""
-        self._pending_persist = (self._metadata(), self._pending_events())
+        self._pending_persist = self._metadata()
         if self._persist_task is None or self._persist_task.done():
             self._persist_task = self._loop.create_task(self._run_persist())
             self._persist_task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
 
     async def _run_persist(self) -> None:
         while self._pending_persist is not None:
-            snapshot, new_events = self._pending_persist
+            snapshot = self._pending_persist
             self._pending_persist = None
             try:
-                await self._write_journal(snapshot, new_events)
+                payload = json.dumps(snapshot, ensure_ascii=False).encode()
+                await self.storage.write(self.key, payload)
             except Exception:
                 _LOGGER.exception("session_id=<%s> | background journal persist failed", self.session_id)
 
@@ -322,19 +312,18 @@ class SessionRun:
 
     async def _persist(self) -> None:
         """Immediate journal write (used on shutdown/explicit flush)."""
-        snapshot, new_events = self._metadata(), self._pending_events()
+        payload = json.dumps(self._metadata(), ensure_ascii=False).encode()
         self._pending_persist = None
-        await self._write_journal(snapshot, new_events)
+        await self.storage.write(self.key, payload)
 
     async def _load(self) -> bool:
         data = await self.storage.read(self.key)
         if data is None:
             return False
         metadata = json.loads(data)
-        version = metadata.get("version")
-        if version not in (1, 2):
+        if metadata.get("version") != 1:
             raise ValueError("Unsupported panel runtime journal version")
-        for name in self._metadata().keys() - {"version"}:
+        for name in self._metadata().keys() - {"version", "events"}:
             if name in metadata:
                 setattr(self, name, metadata[name])
         for record in self.steering:
@@ -345,38 +334,10 @@ class SessionRun:
             else:
                 # The agent it named ran in the previous process.
                 record["status"] = "expired"
-        loaded_events: list[dict[str, Any]] = []
-        if version == 1:
-            loaded_events = list(metadata.get("events") or ())
-        else:
-            keys = sorted(
-                key for key in await self.storage.list(f"{self._events_prefix}/")
-                if key.endswith(".ndjson")
-            )
-            seen_seq: set[int] = set()
-            for key in keys:
-                seg = await self.storage.read(key)
-                if not seg:
-                    continue
-                for line in seg.decode("utf-8", errors="replace").splitlines():
-                    line = line.strip()
-                    if not line:
-                        continue
-                    event = json.loads(line)
-                    seq = int(event.get("sequence", 0))
-                    if seq not in seen_seq:
-                        seen_seq.add(seq)
-                        loaded_events.append(event)
-            loaded_events.sort(key=lambda ev: int(ev.get("sequence", 0)))
-        self._persisted_sequence = max((int(ev.get("sequence", 0)) for ev in loaded_events), default=0)
-        self._history = deque(loaded_events)
+        self._history = deque(metadata.get("events") or ())
         self._encoded_history = deque(self._format_sse_frame(event) for event in self._history)
         self._event_sizes = deque(len(frame.encode("utf-8")) for frame in self._encoded_history)
         self._retained_bytes = sum(self._event_sizes)
-        while self._history and (len(self._history) > self._history_limit or self._retained_bytes > self._history_bytes):
-            self._history.popleft()
-            self._encoded_history.popleft()
-            self._retained_bytes -= self._event_sizes.popleft()
         if self.status in _ACTIVE or self.recovery_required:
             # The native snapshot_latest is ahead of any earlier immutable snapshot:
             # the next agent restores it natively on construction.
@@ -436,12 +397,10 @@ class SessionRun:
         conversation (the SDK then closes a toolUse that was never answered with "Tool was
         interrupted."). The pre-run immutable snapshot and the pre-run ``messages`` stay put.
         """
-        if kind == "overflow":
-            self._overflow_recoveries += 1
-        elif kind != "restart":
+        if kind != "restart":
             self.recoveries += 1
-        _LOGGER.warning("session_id=<%s>, kind=<%s>, recovery=<%d>, overflow_recovery=<%d>, error=<%s> | respawning the agent on "
-                        "the same session", self.session_id, kind, self.recoveries, self._overflow_recoveries, error)
+        _LOGGER.warning("session_id=<%s>, kind=<%s>, recovery=<%d>, error=<%s> | respawning the agent on "
+                        "the same session", self.session_id, kind, self.recoveries, error)
         # Silent: the renderer drops the failed attempt's partial text without showing a retry.
         await self._model_retry(kind, silent=True)
         for tool_id in sorted(self._tools_in_flight):
@@ -468,6 +427,23 @@ class SessionRun:
         self.messages = pre_run
         if kind == "overflow" and self.request_context:
             self.request_context = await self._fit_request_context(self.agent.model, self.request_context)
+            self._drop_injected_request_context(self.agent)
+
+    @staticmethod
+    def _drop_injected_request_context(agent: Agent) -> None:
+        """Let the ContextInjector render again for the fresh instance's first model call.
+
+        The restored conversation's unanswered latest user message still holds the block the failed
+        attempt's injector wrote, and the SDK never writes a message that already has one, so the
+        fresh call would resend the whole window again after an overflow. Only this injector's block is removed, only from that last message.
+        """
+        if not agent.messages or agent.messages[-1]["role"] != "user":
+            return
+        latest = agent.messages[-1]
+        content = [block for block in latest["content"]
+                   if not ("injected" in block and block["injected"].get("source") == REQUEST_CONTEXT_INJECTOR)]
+        if len(content) != len(latest["content"]):
+            agent.messages[-1] = {**latest, "content": content}
 
     @staticmethod
     async def _dispose(agent: Agent) -> None:
@@ -678,8 +654,12 @@ class SessionRun:
                     "options": copy.deepcopy(self.options), "result": copy.deepcopy(self.result),
                     "recovery_required": self.recovery_required, "error": copy.deepcopy(self.error)}
 
-    async def _render_context(self, _context: Any) -> str | None:
-        """``EphemeralContextPlugin`` render: browser context for this outgoing model request only."""
+    async def _render_context(self, context: InjectionContext) -> str | None:
+        """``ContextInjector`` render: the browser context for this model call.
+
+        Runs after BeforeModel hooks/interrupt gates and the complete tool batch; the SDK folds
+        the text into this call's input only (never agent.messages, the session or the journal).
+        """
         if self._cancel.is_set():
             return None
         async with self._lock:
@@ -701,9 +681,6 @@ class SessionRun:
         await self._emit("retry", attempt=self._model_attempt + 1, reason=reason, **self._model_scope(), **extra)
 
     async def _after_model(self, event: AfterModelCallEvent) -> None:
-        if event.stop_response is not None and event.exception is None:
-            self.recoveries = 0
-            self._overflow_recoveries = 0
         if event.retry:
             # A hook that recovered an overflow is invisible like a respawn.
             await self._model_retry(_wire(event.exception) or "model hook retry",
@@ -751,7 +728,6 @@ class SessionRun:
     async def _after_tool(self, event: AfterToolCallEvent) -> None:
         self._tools_in_flight.discard(str(event.tool_use.get("toolUseId", "")))
         self.recoveries = 0
-        self._overflow_recoveries = 0
         payload = {"tool_result": _wire(event.result), "tool_use": _wire(event.tool_use), "retry": event.retry}
         background = self._background_id(event.tool_use["toolUseId"])
         if threading.get_ident() != self._thread:
@@ -811,6 +787,11 @@ class SessionRun:
         for kind, node_id in node_changes(event):
             await self._track_node(kind, node_id)
 
+    async def _announce_repair_proposal(self) -> None:
+        """Investigations start from the native tool hook (``ToolRepairTrigger`` -> ``RepairService``);
+        there is no proposal to announce and nothing to approve before investigating."""
+        return
+
     def _repair_fields(self, result: Mapping[str, Any]) -> dict[str, Any]:
         return {"tool": result.get("tool_name"), "rev": result.get("revision"), "repair_kind": result.get("repair_kind"),
                 "status": result.get("status"), "summary": result.get("summary", ""), "diff": result.get("diff", ""),
@@ -852,6 +833,11 @@ class SessionRun:
             await self._tool_result({"toolUseId": tool_use["toolUseId"], "status": "success" if ok else "error",
                                      "content": [{"json": _wire(result)}]}, (), name="repair")
             await self._emit("tool_repair_ready", **self._repair_fields(result))
+            return
+        if "a2a" in payload:
+            # The fixer's A2A task progress (status/artifact text) renders in the Repair chain.
+            await self._tool_input(tool_use, ())
+            await self._emit("tool_progress", id=tool_use["toolUseId"], name="repair", data=payload["a2a"])
             return
         if "event" in payload:
             await self._tool_input(tool_use, ())
@@ -977,27 +963,8 @@ class SessionRun:
                 await self._translate(event)
         return final
 
-    def _can_recover(self, failure: BaseException | None = None) -> bool:
-        if self._cancel.is_set() or self.factory is None:
-            return False
-        if failure is None:
-            return self.recoveries < app_config.RON_MAX_RECOVERIES
-        if isinstance(failure, ContextWindowOverflowException):
-            return self._overflow_recoveries < app_config.RON_MAX_OVERFLOW_RECOVERIES
-        if is_deterministic_fatal_error(failure):
-            return False
-        if is_transient_model_error(failure) or isinstance(failure, MaxTokensReachedException):
-            return self.recoveries < app_config.RON_MAX_RECOVERIES
-        return False
-
-    async def _sleep_cancelable(self, delay: float) -> bool:
-        deadline = asyncio.get_running_loop().time() + delay
-        while not self._cancel.is_set():
-            remaining = deadline - asyncio.get_running_loop().time()
-            if remaining <= 0:
-                return True
-            await asyncio.sleep(min(remaining, 0.05))
-        return False
+    def _can_recover(self) -> bool:
+        return not self._cancel.is_set() and self.factory is not None
 
     def _answered(self) -> bool:
         """The restored conversation already ends with the assistant's answer to this run."""
@@ -1007,18 +974,8 @@ class SessionRun:
                 and not any("toolUse" in block for block in last["content"]))
 
     async def _run_attempt(self, recovery: tuple[str, Any] | None) -> AgentResult | None:
-        """One attempt: backoff + respawn for recoveries, then the native stream."""
+        """One attempt: the respawn a recovery asks for, then the native stream."""
         if recovery is not None:
-            kind = recovery[0]
-            if kind != "restart":
-                attempt = (self._overflow_recoveries if kind == "overflow" else self.recoveries) + 1
-                delay = backoff_delay(
-                    attempt,
-                    base=app_config.RON_RECOVERY_BASE_DELAY_S,
-                    cap=app_config.RON_RECOVERY_MAX_DELAY_S,
-                )
-                if not await self._sleep_cancelable(delay):
-                    return None
             await self._respawn(*recovery)
             if self._answered():
                 return None
@@ -1048,16 +1005,17 @@ class SessionRun:
                     break
                 except ContextWindowOverflowException as overflow:
                     # The SDK already ran the conversation manager's reduce_context and retried.
-                    if not self._can_recover(overflow):
+                    if not self._can_recover():
                         raise
                     recovery = ("overflow", overflow)
                 except Exception as failure:
-                    # Bounded recovery for transient / max-tokens failures only; fatal errors fail fast.
-                    if not self._can_recover(failure):
+                    # Any model or provider failure, after the native retry strategy's attempts, gets a fresh agent.
+                    if not self._can_recover():
                         raise
                     recovery = ("timeout" if is_model_timeout(failure) else "error", failure)
             async with self._lock:
                 self.status = "finishing"
+            await self._announce_repair_proposal()
             assert self.agent is not None
             answered = final is None and not self._cancel.is_set() and self._answered()
             if final is None and not self._cancel.is_set() and not answered:
@@ -1118,7 +1076,6 @@ class SessionRun:
             self.input = _wire(prompt)
             self.replay_after = self.sequence
             self.recoveries = 0
-            self._overflow_recoveries = 0
         self.status = "starting"
         self.error = None
         self.request_context = request_context or None

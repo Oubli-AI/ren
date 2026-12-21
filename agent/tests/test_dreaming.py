@@ -339,10 +339,8 @@ def test_an_agents_own_memory_writes_wait_in_the_review_before_and_after(monkeyp
         first = (await dreaming.pending_dream("u1") or ("", {}))[0]
         await dreaming.memory_command("u1", "panel", "create", "/memories/panel/food.md", file_text="# Food\nTacos.")
         version, record = await dreaming.pending_dream("u1") or ("", {})
-        # Each write gives the waiting version a new name (plus the O(1) pending pointer), so a review only applies what it showed.
-        assert version != first
-        assert sorted(await _keys("memory/dreams/")) == sorted([dreaming.PENDING_POINTER, f"memory/dreams/{version}.json"])
-        assert json.loads(await _read(dreaming.PENDING_POINTER) or "{}") == {"version": version}
+        # Each write gives the waiting version a new name, so a review only applies what it showed.
+        assert version != first and await _keys("memory/dreams/") == [f"memory/dreams/{version}.json"]
         assert await dreaming.apply_dream("u1", first, [(seat, True, "")]) == []
         assert record["topics"] == {
             seat: {"before": "# Seat\nAisle.", "after": "# Seat\nWindow.", "agent": "panel", "op": "edit"},
@@ -379,24 +377,22 @@ def test_a_topic_is_rewritten_only_after_it_was_read() -> None:
         await storage.write("memory/brain/shared/mom.md", b"# Mom\nHer birthday is 2026-11-20.")
         changes: dict[str, str | None] = {}
         topics = dreaming.Proposal("u1", "shared", changes)
-        overlay = dreaming.BrainOverlayStore(storage, changes, [topics])
         with pytest.raises(ValueError, match="Read it with search_memory"):
             await topics.add("# Mom\nLoves dolphins.")
         with pytest.raises(ValueError, match="markdown heading"):
             await topics.add("###\nno name")
-        assert changes == {} and await topics.search("mom birthday") == []
-        assert len(await overlay.search("mom birthday")) == 1
+        assert changes == {} and len(await topics.search("mom birthday")) == 1
         await topics.add("# Mom\nLoves dolphins.\nHer birthday is 2026-11-20.")
         await topics.add("# Mom\nLoves dolphins.")
         assert changes == {"memory/brain/shared/mom.md": "# Mom\nLoves dolphins."}
-        assert (await overlay.search("mom"))[0].content == "# Mom\nLoves dolphins."  # the dream reads its own change
+        assert (await topics.search("mom"))[0].content == "# Mom\nLoves dolphins."  # the dream reads its own change
         assert await _read("memory/brain/shared/mom.md") == "# Mom\nHer birthday is 2026-11-20."
 
     asyncio.run(run())
 
 
 def test_the_dream_runs_on_one_model_with_no_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    from agent.api.core import config, panel_agent
+    from agent.api.core import panel_agent
 
     built: list[tuple[str, str]] = []
 
@@ -405,21 +401,13 @@ def test_the_dream_runs_on_one_model_with_no_fallback(monkeypatch: pytest.Monkey
         return Scripted(RuntimeError("down"))
 
     monkeypatch.setattr(panel_agent, "build_model", build_model)
-    monkeypatch.setattr(config, "RON_DREAM_MODEL", "")
-    monkeypatch.delenv("RON_DREAM_MODEL", raising=False)
-    monkeypatch.setattr(panel_agent, "default_selection", lambda: ("mistral", "mistral-5-flash"))
 
     async def run() -> None:
         await dreaming.agent_memory("u1", "panel")[1].add("Prefers an aisle seat")
         await dreaming.dream("u1")
 
     asyncio.run(run())
-    assert built == [("mistral", "mistral-5-flash")]
-
-    built.clear()
-    monkeypatch.setattr(config, "RON_DREAM_MODEL", "gemini/gemini-4-hydrogen")
-    asyncio.run(dreaming.dream("u1"))
-    assert built == [("gemini", "gemini-4-hydrogen")]
+    assert built == [("nim", "minimaxai/minimax-m3.1-flash")]
 
 
 def test_a_failed_dream_keeps_that_agents_journal_and_still_files_the_others(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -629,41 +617,5 @@ def test_dream_due_stops_sweep_on_429_rate_limit(monkeypatch: pytest.MonkeyPatch
         await asyncio.gather(*dreaming._tasks)
         await dreaming.dream_due()
         assert len(attempted) == 1
-
-    asyncio.run(run())
-
-
-def test_pending_dream_negative_caches_pointer_without_relisting(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def run() -> None:
-        storage = panel_storage.get_user_session_storage("u1")
-        list_calls: list[str] = []
-        original_list = storage.list
-
-        async def counted_list(query: str = "", *, recursive: bool = True) -> list[str]:
-            list_calls.append(query)
-            return await original_list(query, recursive=recursive)
-
-        monkeypatch.setattr(storage, "list", counted_list)
-        monkeypatch.setattr(dreaming, "get_user_session_storage", lambda _uid: storage)
-
-        # Cold miss scans once and backfills {"version": null}.
-        assert await dreaming.pending_dream("u1") is None
-        assert list_calls == ["memory/dreams/"]
-        assert json.loads(await _read(dreaming.PENDING_POINTER) or "{}") == {"version": None}
-
-        # Subsequent checks hit the negative pointer with zero listing.
-        assert await dreaming.pending_dream("u1") is None
-        assert list_calls == ["memory/dreams/"]
-
-        # Applying a pending dream writes {"version": null}, so later checks still skip list().
-        version = "20261121T000000000000"
-        record = {"status": "pending", "topics": {"memory/brain/shared/a.md": {"before": None, "after": "# A"}},
-                  "applied": []}
-        await storage.write(f"memory/dreams/{version}.json", json.dumps(record).encode("utf-8"))
-        await dreaming._write_pending_pointer(storage, version)
-        assert await dreaming.apply_dream("u1", version, []) == []
-        assert json.loads(await _read(dreaming.PENDING_POINTER) or "{}") == {"version": None}
-        assert await dreaming.pending_dream("u1") is None
-        assert list_calls == ["memory/dreams/"]
 
     asyncio.run(run())

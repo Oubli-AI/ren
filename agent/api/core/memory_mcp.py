@@ -14,48 +14,28 @@ from typing import Literal
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
-from fastmcp.server.dependencies import get_http_headers, get_http_request
+from fastmcp.server.dependencies import get_http_headers
 
 from agent.api.core.dreaming import JOURNAL_TOOL, MEMORY_PROTOCOL, MEMORY_TOOL, Journal, agent_memory, folder, memory_command
 from agent.api.core.memory import people_store
-from agent.api.core.projects import credential_identity
-from agent.api.core.server_pass import pass_ok
 
 server = FastMCP("ren-memory", instructions=MEMORY_PROTOCOL.strip())
 
 
-async def _caller() -> tuple[str, str]:
-    """The authenticated user and the calling agent's folder, from the request's headers."""
+def _caller() -> tuple[str, str]:
+    """The user and the calling agent's folder, from the request's headers."""
     headers = get_http_headers()
-    user = headers.get("x-ren-user", "").strip()
-    if not user:
-        raise ToolError("The X-Ren-User header is required.")
-    agent = headers.get("x-ren-agent", "").strip()
+    agent = headers.get("x-ren-agent", "")
     if not agent:
         raise ToolError("The X-Ren-Agent header names the agent's memory folder and is required.")
-    auth = headers.get("authorization", "").strip()
-    if auth.lower().startswith("bearer "):
-        try:
-            identity = await credential_identity(auth, "")
-        except Exception as error:
-            raise ToolError("Invalid or expired Bearer token.") from error
-        if identity.user_id != user:
-            raise ToolError("The Bearer token does not match X-Ren-User.")
-    else:
-        try:
-            request = get_http_request()
-        except Exception as error:
-            raise ToolError("Authentication required: provide a valid server pass or Bearer token.") from error
-        if not pass_ok(request):
-            raise ToolError("Authentication required: provide a valid server pass or Bearer token.")
-    return user, folder(agent)
+    return headers.get("x-ren-user") or "default", folder(agent)
 
 
 @server.tool
 async def search_memory(query: str) -> list[str]:
     """Search the user's long-term memory, which all of Oubli's agents share: who the user is, the people in their
     life, their preferences, projects and decisions, and what each agent has learned."""
-    user, agent = await _caller()
+    user, agent = _caller()
     return [entry.content for entry in await agent_memory(user, agent)[0].search(query)]
 
 
@@ -64,7 +44,7 @@ async def remember_person(name: str, relationship: str = "", contact: str = "",
                           notes: str = "", applies_to: str = "") -> str:
     """Remember or update a person in the user's life: friendship/relationship, contact info, notes, and what
     interests, projects or plans they connect to."""
-    user, _ = await _caller()
+    user, _ = _caller()
     clean, _ = await people_store(user).remember(name=name, relationship=relationship, contact=contact,
                                                  notes=notes, applies_to=applies_to)
     return f"Remembered {clean}."
@@ -75,9 +55,8 @@ async def memory(command: Literal["view", "create", "str_replace", "insert", "de
                  file_text: str | None = None, view_range: list[int] | None = None, old_str: str | None = None,
                  new_str: str | None = None, insert_line: int | None = None, insert_text: str | None = None,
                  old_path: str = "", new_path: str = "") -> str:
-    user, agent = await _caller()
     try:
-        return await memory_command(user, agent, command, path, file_text=file_text, view_range=view_range,
+        return await memory_command(*_caller(), command, path, file_text=file_text, view_range=view_range,
                                     old_str=old_str, new_str=new_str, insert_line=insert_line,
                                     insert_text=insert_text, old_path=old_path, new_path=new_path)
     except ValueError as error:
@@ -86,5 +65,4 @@ async def memory(command: Literal["view", "create", "str_replace", "insert", "de
 
 @server.tool(description=JOURNAL_TOOL)
 async def journal(entry: str = "") -> str:
-    user, agent = await _caller()
-    return await Journal(user, agent).jot(entry)
+    return await Journal(*_caller()).jot(entry)

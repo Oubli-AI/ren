@@ -17,10 +17,8 @@
  * not focused (coalesced per revision); clicking it focuses the window and asks the shell to open
  * the review, never approves.
  */
-import { BrowserWindow, Notification, WebContentsView, ipcMain } from 'electron'
-import { join, normalize } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { getOverlaySession } from './overlay-session'
+import { BrowserWindow, Notification, WebContentsView, ipcMain, session } from 'electron'
+import { join } from 'path'
 
 export interface RepairSurfaceState {
   /** Mirrors `RepairInvestigation` in the renderer; `null` hides the surface. */
@@ -47,6 +45,7 @@ const SURFACE_MAX_HEIGHT = 420
 const SURFACE_MARGIN = 16
 /** Space for the Interests orb (bottom-right, 56px + margin). */
 const ORB_CLEARANCE = 88
+const SURFACE_PARTITION = 'ron-repair-surface' // in-memory: no `persist:` prefix
 
 export interface SurfaceHost {
   window: () => BrowserWindow | null
@@ -70,32 +69,25 @@ export class RepairSurface {
 
   constructor(private readonly host: SurfaceHost) {
     ipcMain.on('repair-surface:decision', (event, decision: unknown, rev: unknown) => {
-      if (!this.trusted(event.senderFrame) || typeof rev !== 'string') return
+      if (!this.trusted(event.sender) || typeof rev !== 'string') return
       if (decision !== 'approve' && decision !== 'decline' && decision !== 'cancel' && decision !== 'rollback' && decision !== 'open' && decision !== 'dismiss') return
       if (!this.state.repair || this.state.repair.rev !== rev) return
       this.host.onAction({ type: decision, rev })
     })
     ipcMain.on('repair-surface:size', (event, height: unknown) => {
-      if (!this.trusted(event.senderFrame) || typeof height !== 'number' || !Number.isFinite(height)) return
+      if (!this.trusted(event.sender) || typeof height !== 'number' || !Number.isFinite(height)) return
       this.height = Math.max(SURFACE_MIN_HEIGHT, Math.min(SURFACE_MAX_HEIGHT, Math.ceil(height)))
       this.layout()
     })
   }
 
   /** The sender must be this surface's own main frame at the bundled entry; pages and iframes never qualify. */
-  private trusted(frame: Electron.WebFrameMain | null): boolean {
-    if (!frame || !this.view || this.view.webContents.isDestroyed() || frame !== this.view.webContents.mainFrame) return false
-    try {
-      const parsed = new URL(frame.url)
-      const entry = this.host.entry()
-      if (entry.url) {
-        const expected = new URL(entry.url)
-        return parsed.origin === expected.origin && parsed.pathname === expected.pathname
-      }
-      return Boolean(entry.file) && parsed.protocol === 'file:' && normalize(fileURLToPath(parsed)) === normalize(entry.file!)
-    } catch {
-      return false
-    }
+  private trusted(sender: Electron.WebContents): boolean {
+    if (!this.view || this.view.webContents.isDestroyed() || sender !== this.view.webContents) return false
+    const url = sender.mainFrame.url
+    const entry = this.host.entry()
+    if (entry.url) return url.split('#')[0] === entry.url.split('#')[0]
+    return url.startsWith('file:') && url.includes('repair-surface')
   }
 
   /** New investigation state from the shell renderer. */
@@ -103,7 +95,7 @@ export class RepairSurface {
     if (this.disposed) return
     this.state = state
     if (!state.repair || !this.shellMounted) {
-      this.detach(true)
+      this.detach()
       return
     }
     this.ensure()
@@ -126,7 +118,7 @@ export class RepairSurface {
     if (this.shellMounted === mounted) return
     this.shellMounted = mounted
     if (!mounted) {
-      this.detach(true)
+      this.detach()
     } else if (this.state.repair) {
       this.ensure()
       this.send()
@@ -140,8 +132,8 @@ export class RepairSurface {
     const win = this.host.window()
     if (!this.view || !win || win.isDestroyed() || !this.state.repair || !this.shellMounted) return
     const content = win.contentView
-    const kids = content.children
-    if (kids[kids.length - 1] !== this.view) content.addChildView(this.view)
+    if (content.children.includes(this.view)) content.removeChildView(this.view)
+    content.addChildView(this.view)
     this.layout()
   }
 
@@ -151,21 +143,19 @@ export class RepairSurface {
     const area = this.host.contentBounds()
     const width = Math.min(SURFACE_WIDTH, Math.max(0, area.width - SURFACE_MARGIN * 2))
     const height = Math.min(this.height, Math.max(0, area.height - SURFACE_MARGIN - this.orbClearance))
-    const next = {
+    this.view.setBounds({
       x: Math.max(area.x, area.x + area.width - width - SURFACE_MARGIN),
       y: Math.max(area.y, area.y + area.height - height - this.orbClearance),
       width, height,
-    }
-    const cur = this.view.getBounds()
-    if (cur.x !== next.x || cur.y !== next.y || cur.width !== next.width || cur.height !== next.height) {
-      this.view.setBounds(next)
-    }
+    })
   }
 
   private ensure(): void {
     const win = this.host.window()
     if (this.view || !win || win.isDestroyed()) return
-    const surfaceSession = getOverlaySession()
+    const surfaceSession = session.fromPartition(SURFACE_PARTITION)
+    surfaceSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
+    surfaceSession.setPermissionCheckHandler(() => false)
     const view = new WebContentsView({
       webPreferences: {
         session: surfaceSession,
@@ -174,8 +164,7 @@ export class RepairSurface {
         contextIsolation: true,
         nodeIntegration: false,
         webSecurity: true,
-        backgroundThrottling: true,
-        spellcheck: false,
+        backgroundThrottling: false,
       },
     })
     view.setBackgroundColor('#00000000')

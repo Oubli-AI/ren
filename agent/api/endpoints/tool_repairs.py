@@ -24,14 +24,19 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent.api.core import tool_repair
-from agent.api.core.server_pass import require_loopback_or_pass
 from agent.api.endpoints.chat import Identifier
 
-router = APIRouter(dependencies=[Depends(require_loopback_or_pass("tool repair"))])
+router = APIRouter()
+
+
+def _require_loopback(request: Request) -> None:
+    host = request.client.host if request.client else ""
+    if host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+        raise HTTPException(403, "tool repair is a loopback-only surface")
 
 
 def _service(request: Request) -> tool_repair.RepairService:
@@ -75,6 +80,7 @@ class RepairUser(BaseModel):
 
 @router.post("/tools/repairs")
 async def start_repair(body: RepairStart, request: Request) -> dict[str, Any]:
+    _require_loopback(request)
     manager = _manager(request)
     session = await manager.get(body.user_id, body.session_id)
     if session is None or session.agent is None:
@@ -97,11 +103,13 @@ async def start_repair(body: RepairStart, request: Request) -> dict[str, Any]:
 
 @router.get("/tools/repairs/active")
 async def active_repairs(request: Request, user_id: Identifier = "default") -> dict[str, Any]:
+    _require_loopback(request)
     return {"user_id": user_id, "investigations": _service(request).active(user_id)}
 
 
 @router.get("/tools/repairs")
-async def list_repairs(user_id: Identifier = "default", tool: str | None = None) -> dict[str, Any]:
+async def list_repairs(request: Request, user_id: Identifier = "default", tool: str | None = None) -> dict[str, Any]:
+    _require_loopback(request)
     try:
         revisions = await tool_repair.list_repairs(user_id, tool)
     except ValueError as error:
@@ -112,6 +120,7 @@ async def list_repairs(user_id: Identifier = "default", tool: str | None = None)
 
 @router.post("/tools/repairs/{tool}/decline")
 async def decline_repair(tool: str, body: RepairDecline, request: Request) -> dict[str, Any]:
+    _require_loopback(request)
     try:
         return _service(request).decline(body.user_id, tool, body.rev)
     except LookupError as error:
@@ -122,6 +131,7 @@ async def decline_repair(tool: str, body: RepairDecline, request: Request) -> di
 
 @router.post("/tools/repairs/{tool}/cancel")
 async def cancel_repair(tool: str, body: RepairUser, request: Request) -> dict[str, Any]:
+    _require_loopback(request)
     try:
         return await _service(request).cancel(body.user_id, tool)
     except LookupError as error:
@@ -186,6 +196,7 @@ async def reload_live_sessions(manager: Any, user_id: str, tool_name: str, revis
 
 @router.post("/tools/repairs/{tool}/activate")
 async def activate_repair(tool: str, body: RepairActivate, request: Request) -> dict[str, Any]:
+    _require_loopback(request)
     try:
         active = await tool_repair.activate(body.user_id, tool, body.rev, approval_token_=body.approval_token)
     except tool_repair.RevisionConflict as error:
@@ -208,6 +219,7 @@ async def activate_repair(tool: str, body: RepairActivate, request: Request) -> 
 
 @router.post("/tools/repairs/{tool}/rollback")
 async def rollback_repair(tool: str, body: RepairUser, request: Request) -> dict[str, Any]:
+    _require_loopback(request)
     try:
         result = await tool_repair.rollback(body.user_id, tool)
     except ValueError as error:

@@ -53,7 +53,6 @@ class FakeHF:
         self.check("read", token)
         assert raise_on_missing_files is True
         for key, path in files:
-            key = key.path if hasattr(key, "path") else key
             if key not in self.data:
                 raise EntryNotFoundError(key)
             if not self.skip_download:
@@ -282,46 +281,42 @@ def test_hf_xet_hash_read_cache_hits_and_invalidates(hf):
 
     async def run():
         await storage.write("notes/a.md", b"tea")
-        # Own write populates the write-through cache immediately (0 downloads).
         assert await storage.read("notes/a.md") == b"tea"
-        assert downloads() == 0
+        assert downloads() == 1
+        # Without a listing there is no hash to trust: still a download.
         assert await storage.read("notes/a.md") == b"tea"
-        assert downloads() == 0
-        # Listing upgrades the write-through entry to authoritative xet_hash without re-downloading.
+        assert downloads() == 2
         await storage.list("")
+        assert await storage.read("notes/a.md") == b"tea"  # downloads and caches under the listed hash
+        assert downloads() == 3
+        assert await storage.read("notes/a.md") == b"tea"  # served from cache
         assert await storage.read("notes/a.md") == b"tea"
-        assert await storage.read("notes/a.md") == b"tea"
-        assert downloads() == 0
-        # Own write updates the write-through cache immediately, before any listing.
+        assert downloads() == 3
+        # Own write invalidates immediately, before any listing.
         await storage.write("notes/a.md", b"tea coffee")
         assert await storage.read("notes/a.md") == b"tea coffee"
-        assert downloads() == 0
+        assert downloads() == 4
         await storage.list("notes/")
         assert await storage.read("notes/a.md") == b"tea coffee"
+        assert downloads() == 5
         assert await storage.read("notes/a.md") == b"tea coffee"
-        assert downloads() == 0
+        assert downloads() == 5
         # A foreign writer changes the bytes behind our back: the next listing reports a new
         # hash, so the stale entry is dropped and re-downloaded.
         client.data["notes/a.md"] = b"chai"
         assert await storage.read("notes/a.md") == b"tea coffee"  # listing not refreshed yet
         await storage.list("")
         assert await storage.read("notes/a.md") == b"chai"
-        assert downloads() == 1
+        assert downloads() == 6
         # Own delete invalidates.
         await storage.delete("notes/a.md")
         assert await storage.read("notes/a.md") is None
-        # Search uses the write-through cache for own writes (0 extra downloads) and caches foreign reads.
+        # Search goes through the cache too (keyword strategy reads via storage.read).
         await storage.write("notes/b.md", b"coffee beans")
         await storage.list("")
         before = downloads()
         await storage.search("coffee")
         await storage.search("beans")
-        assert downloads() == before
-        client.data["notes/c.md"] = b"espresso roast"
-        storage._list_cache.clear()  # simulate list_ttl expiry so the foreign object is observed
-        await storage.list("")
-        await storage.search("espresso")
-        await storage.search("roast")
         assert downloads() == before + 1
 
     asyncio.run(run())

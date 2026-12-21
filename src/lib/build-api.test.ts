@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { BuildConflict, buildFile, buildFileUrl, buildPreviewUrl, buildSaveFile, buildTree, buildWorkspace, createBuildRequest, defaultBuildFile, buildDeleteFile,
+import { BuildConflict, buildClientTools, buildFile, buildFileUrl, buildPreviewUrl, buildSaveFile, buildTree, buildWorkspace, createBuildRequest, defaultBuildFile, buildDeleteFile,
   previewVersion, workspaceRelative, type BuildEntry } from './build-api.ts'
 
 const recording = (responses: { status: number; body?: unknown }[]) => {
@@ -98,4 +98,16 @@ test('tool paths become workspace paths, including macOS /private aliases; paths
   assert.equal(workspaceRelative(workspace, '/var/folders/x/ren-build/abc123/src/app.ts'), 'src/app.ts')
   assert.equal(workspaceRelative(workspace, '/private/var/folders/x/ren-build/abc123/index.html'), 'index.html')
   assert.equal(workspaceRelative(workspace, '/etc/hosts'), null)
+})
+
+test("the ElevenLabs agents' build_write creates a file, and writes over one that exists at its version on disk", async () => {
+  const { request, calls } = recording([
+    { status: 200, body: { path: 'a.html', size: 1, modified: 1, sha256: 'new' } },
+    { status: 409, body: { detail: { message: 'index.html exists', sha256: 'old' } } },
+    { status: 200, body: { path: 'index.html', size: 2, modified: 2, sha256: 'next' } },
+  ])
+  const tools = buildClientTools(request, 'u1', 's1')
+  assert.equal(await tools['build_write']?.({ path: 'a.html', content: 'a' }), 'Wrote a.html.')
+  assert.equal(await tools['build_write']?.({ path: 'index.html', content: 'hi' }), 'Wrote index.html.')
+  assert.deepEqual(calls.map((call) => (call.body as { base_sha256: string | null }).base_sha256), [null, null, 'old'])
 })

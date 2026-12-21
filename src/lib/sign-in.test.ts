@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { FIRST_RUN_KEY, SIGN_IN_HASH, closeSignIn, isCloudBrowserMode, isFirstRun, isGuestUserId, markLaunched, openSignIn } from './sign-in.ts'
+import { FIRST_RUN_KEY, SIGN_IN_HASH, closeSignIn, isFirstRun, isGuestUserId, markLaunched, openSignIn } from './sign-in.ts'
 
 test('isGuestUserId: every identity the backend refuses for owner-scoped data is a guest', () => {
   for (const id of ['default', 'guest:abc', 'dev-user', '', null, undefined]) assert.equal(isGuestUserId(id), true, String(id))
@@ -30,11 +30,4 @@ test('first run: a fresh install is first-run until signed in or continued as gu
   assert.ok(store.has(FIRST_RUN_KEY))
   store.clear() // what resetAppStorage()'s localStorage.clear() does
   assert.equal(isFirstRun(storage), true)
-})
-
-test('isCloudBrowserMode detects ?cloudBrowser=1 query param', () => {
-  assert.equal(isCloudBrowserMode('?cloudBrowser=1'), true)
-  assert.equal(isCloudBrowserMode('?other=1&cloudBrowser=1'), true)
-  assert.equal(isCloudBrowserMode('?cloudBrowser=0'), false)
-  assert.equal(isCloudBrowserMode(''), false)
 })

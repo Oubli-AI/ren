@@ -532,211 +532,27 @@ class IssueAgentMessage(StrictModel):
     message: str = Field(min_length=1, max_length=20000)
 
 
-def _issue_session_id(issue_id: str) -> str:
-    return f"issue-desc-{issue_id}"
-
-
-def _panel_runtime(request: Request):
-    runtime = getattr(request.app.state, "panel_runtime", None)
+def issue_runtime(request: Request):
+    runtime = getattr(request.app.state, "issue_agents", None)
     if runtime is None:
-        raise HTTPException(503, "Panel runtime has not started")
+        raise HTTPException(503, "Task agent runtime has not started")
     return runtime
-
-
-def _project_issue_runs(session: Any) -> list[dict[str, Any]]:
-    """Project ``SessionRun`` history into the ``issue_agent_runs`` response shape expected by the UI."""
-    runs: dict[str, dict[str, Any]] = {}
-    order: list[str] = []
-    for event in getattr(session, "_history", ()):
-        rid = event.get("run_id")
-        if not rid:
-            continue
-        if rid not in runs:
-            runs[rid] = {
-                "id": rid,
-                "status": "running",
-                "message": "",
-                "output": "",
-                "error": None,
-                "activity": [],
-            }
-            order.append(rid)
-        rec = runs[rid]
-        ev_type = event.get("type")
-        if ev_type == "text_delta" and not event.get("node_path"):
-            rec["output"] += str(event.get("data") or "")
-        elif ev_type == "tool_input" and not event.get("node_path"):
-            rec["activity"].append({
-                "id": event.get("id", ""),
-                "name": event.get("name", ""),
-                "status": "running",
-                "input": event.get("input", {}),
-            })
-        elif ev_type == "tool_result" and not event.get("node_path"):
-            tid = event.get("id", "")
-            matched = next((item for item in reversed(rec["activity"]) if item["id"] == tid), None)
-            if matched is not None:
-                matched["status"] = event.get("status", "success")
-            else:
-                rec["activity"].append({
-                    "id": tid,
-                    "name": event.get("name", ""),
-                    "status": event.get("status", "success"),
-                })
-        elif ev_type == "error" and not event.get("node_path"):
-            rec["error"] = str(event.get("error") or "Agent execution failed")
-        elif ev_type == "run_finished":
-            status = str(event.get("status") or "completed")
-            rec["status"] = "canceled" if status == "cancelled" else status
-    if session.run_id and session.run_id not in runs:
-        status = str(session.status or "idle")
-        if status in ("starting", "finishing"):
-            status = "running"
-        elif status == "cancelled":
-            status = "canceled"
-        runs[session.run_id] = {
-            "id": session.run_id,
-            "status": status,
-            "message": session.input if isinstance(session.input, str) else "",
-            "output": "",
-            "error": str(session.error) if session.error else None,
-            "activity": [],
-        }
-        order.append(session.run_id)
-    if session.run_id and session.run_id in runs and isinstance(session.input, str):
-        runs[session.run_id]["message"] = session.input
-    return [runs[rid] for rid in reversed(order)]
-
-
-def _issue_agent_factory(identity: ProjectIdentity):
-    import asyncio
-    from agent.api.core.issue_agents import bind_issue_chat_identity, create_issue_chat_agent
-    from agent.api.core.panel_agent import build_model
-
-    async def factory(*, user_id: str, session_id: str, selection: dict[str, Any],
-                      options: dict[str, Any], runtime_options: dict[str, Any]):
-        bind_issue_chat_identity(user_id, session_id, identity)
-        provider = selection["provider"]
-        model_id = selection["model_id"]
-        issue_id = selection["issue_id"]
-        project_id = selection["project_id"]
-        owner_id = selection["owner_id"]
-
-        def build():
-            model = build_model(provider, model_id, hosted_tools=True)
-            side = lambda _name: build_model(provider, model_id, hosted_tools=False)
-            return create_issue_chat_agent(
-                user_id=user_id,
-                session_id=session_id,
-                issue_id=issue_id,
-                project_id=project_id,
-                owner_id=owner_id,
-                provider=provider,
-                model_id=model_id,
-                model=model,
-                side_model_factory=side,
-                options=options,
-                **runtime_options,
-            )
-
-        return await asyncio.to_thread(build)
-
-    return factory
 
 
 @router.get("/issues/{issue_id}/agent")
 async def issue_agent_history(issue_id: UUID, identity: Identity, request: Request, offset: int = Query(0, ge=0)):
-    from agent.api.core.issue_agents import bind_issue_chat_identity
-    from agent.api.core.panel_agent import default_selection
-
-    service = ProjectService(identity)
-    issue = await service.issue(str(issue_id))
-    session_id = _issue_session_id(str(issue_id))
-    bind_issue_chat_identity(identity.user_id, session_id, identity)
-    runtime = _panel_runtime(request)
-    session = await runtime.get(identity.user_id, session_id, factory=_issue_agent_factory(identity))
-    runs = _project_issue_runs(session)[offset:offset + 50] if session is not None else []
-    agent_info = {
-        "id": session_id,
-        "issue_id": str(issue_id),
-        "project_id": issue["project_id"],
-        "user_id": identity.user_id,
-    } if session is not None else None
-    return {
-        "agent": agent_info,
-        "runs": runs,
-        "available": default_selection() is not None,
-        "owner_id": identity.user_id,
-    }
+    history = await issue_runtime(request).history(ProjectService(identity), str(issue_id), offset)
+    return {**history, "owner_id": identity.user_id}
 
 
 @router.post("/issues/{issue_id}/agent/messages", status_code=202)
 async def issue_agent_message(issue_id: UUID, body: IssueAgentMessage, identity: Identity, request: Request):
-    from agent.api.core.issue_agents import bind_issue_chat_identity
-    from agent.api.core.panel_agent import default_selection
-    from agent.api.core.panel_runtime import RuntimeConflict
-
-    text = body.message.strip()
-    if not text:
+    if not body.message.strip():
         raise HTTPException(422, "Message cannot be blank")
-    service = ProjectService(identity)
-    issue = await service.issue(str(issue_id))
-    selection = default_selection()
-    if selection is None:
-        raise HTTPException(503, "Configure an agent provider before starting task Ren")
-    session_id = _issue_session_id(str(issue_id))
-    bind_issue_chat_identity(identity.user_id, session_id, identity)
-    runtime = _panel_runtime(request)
-    prompt = text
-    options: dict[str, Any] = {}
-    if text.startswith("/goal "):
-        options["goal"] = text[6:].strip()
-        prompt = options["goal"] or text
-    sel_payload = {
-        "provider": selection[0],
-        "model_id": selection[1],
-        "issue_id": str(issue_id),
-        "project_id": issue["project_id"],
-        "owner_id": identity.user_id,
-    }
-    try:
-        session = await runtime.start(
-            identity.user_id,
-            session_id,
-            message=prompt,
-            factory=_issue_agent_factory(identity),
-            selection=sel_payload,
-            options=options,
-        )
-    except RuntimeConflict as conflict:
-        raise HTTPException(409, str(conflict)) from conflict
-    return {
-        "agent": {
-            "id": session_id,
-            "issue_id": str(issue_id),
-            "project_id": issue["project_id"],
-            "user_id": identity.user_id,
-            "provider": selection[0],
-            "model_id": selection[1],
-        },
-        "run": {
-            "id": session.run_id,
-            "status": "running",
-            "message": text,
-            "output": "",
-            "error": None,
-            "activity": [],
-        },
-        "owner_id": identity.user_id,
-    }
+    result = await issue_runtime(request).start(ProjectService(identity), str(issue_id), body.message.strip())
+    return {**result, "owner_id": identity.user_id}
 
 
 @router.post("/issues/{issue_id}/agent/cancel")
 async def cancel_issue_agent(issue_id: UUID, identity: Identity, request: Request):
-    await ProjectService(identity).issue(str(issue_id))
-    session_id = _issue_session_id(str(issue_id))
-    runtime = _panel_runtime(request)
-    try:
-        return await runtime.cancel(identity.user_id, session_id)
-    except KeyError as missing:
-        raise HTTPException(409, "No live run. Refresh to recover an interrupted run.") from missing
+    return await issue_runtime(request).cancel(ProjectService(identity), str(issue_id))

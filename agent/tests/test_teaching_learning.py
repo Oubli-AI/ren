@@ -14,21 +14,16 @@ def _names(tools) -> set[str]:
     return {item.tool_name for item in tools}
 
 
-def test_review_discovers_every_capability_category_but_cannot_create(tmp_path, monkeypatch):
-    monkeypatch.delenv("RON_A2A_AGENTS", raising=False)
+def test_review_discovers_every_capability_category_but_cannot_create(tmp_path):
     service = teaching.TeachingService(tmp_path)
     review = _names(service.discovery_tools("u", "panel"))
-    # Loopback /a2a is excluded; without RON_A2A_AGENTS only local skill/specialist discovery is exposed.
-    assert review == {"list_learned_skills", "list_harness_agents"}
+    assert review == {"list_learned_skills", "list_harness_agents", "a2a_client"}
     assert review <= teaching.DISCOVERY_TOOLS
     publish = _names(service.discovery_tools("u", "panel", authoring=True))
     assert publish == review | {"create_harness"} and publish <= teaching.AUTHORING_TOOLS
     assert "call_specialist" not in teaching.AUTHORING_TOOLS, "learning must not execute the workflow"
-    assert _names(service.discovery_tools("u", "issue:1", authoring=True)) == {"list_learned_skills"}
-
-    monkeypatch.setenv("RON_A2A_AGENTS", "https://external.example/a2a")
-    assert _names(service.discovery_tools("u", "panel")) == {"list_learned_skills", "list_harness_agents", "a2a_client"}
-    assert _names(service.discovery_tools("u", "issue:1", authoring=True)) == {"list_learned_skills", "a2a_client"}
+    assert _names(service.discovery_tools("u", "issue:1", authoring=True)) == {
+        "list_learned_skills", "a2a_client"}
 
 
 def test_process_document_carries_the_implementation_choice_and_questions():

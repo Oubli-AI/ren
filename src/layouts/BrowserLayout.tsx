@@ -185,8 +185,6 @@ function BrowserLayoutContent({ children }: BrowserLayoutProps) {
     const header = chromeRef.current
     const setChromeHeight = window.electron?.browser?.setChromeHeight
     if (!header || !setChromeHeight) return
-    let lastBottom = -1
-    let rafId = 0
     const report = () => {
       const chromeBottom = header.getBoundingClientRect().height
       let bottom = chromeBottom
@@ -201,30 +199,12 @@ function BrowserLayoutContent({ children }: BrowserLayoutProps) {
           bottom = Math.min(window.innerHeight, Math.ceil(rect.bottom + 8))
         }
       }
-      if (bottom !== lastBottom) {
-        lastBottom = bottom
-        void setChromeHeight(bottom)
-      }
+      void setChromeHeight(bottom)
     }
     report()
     const observer = new ResizeObserver(report)
     observer.observe(header)
-    const mutationObserver = new MutationObserver((records) => {
-      if (
-        rafId ||
-        records.every(
-          (r) =>
-            r.target instanceof Element &&
-            r.target.closest('[data-agent-panel], .teaching-studio, [data-panel-overlay]'),
-        )
-      ) {
-        return
-      }
-      rafId = requestAnimationFrame(() => {
-        rafId = 0
-        report()
-      })
-    })
+    const mutationObserver = new MutationObserver(() => requestAnimationFrame(report))
     mutationObserver.observe(document.body, {
       childList: true,
       subtree: true,
@@ -233,7 +213,6 @@ function BrowserLayoutContent({ children }: BrowserLayoutProps) {
     })
     window.addEventListener('resize', report)
     return () => {
-      if (rafId) cancelAnimationFrame(rafId)
       observer.disconnect()
       mutationObserver.disconnect()
       window.removeEventListener('resize', report)

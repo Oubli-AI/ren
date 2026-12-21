@@ -8,10 +8,9 @@ fixed when the socket starts, and it holds only tools the bidi loop can run:
 * The browser is the selected target's native ``MCPClient`` (``electron-playwright-mcp``),
   passed directly in ``tools`` with all of its tools; every server's tools reach Live as the
   server declares them (Strands ``MCPClient`` + ``GoogleGeminiLiveModel``, nothing filtered).
-* Brave's search tools join via ``web_tools()`` directly; Desktop Commander on the user's computer
-  is reached through Strands' MCP router (``make_mcp_router``), whose one tool connects, lists and
-  calls at run time: ``GoogleGeminiLiveModel`` validates each declared tool's schema with
-  ``genai.types.Schema``, which refuses theirs.
+* Brave's server and Desktop Commander on the user's computer are reached through Strands' MCP router
+  (``make_mcp_router``), whose one tool connects, lists and calls at run time: ``GoogleGeminiLiveModel``
+  validates each declared tool's schema with ``genai.types.Schema``, which refuses theirs.
 * The text agent's host tools, memory tools, learned skills and formations, minus four
   tools that cannot work on ``BidiAgent``. ``think`` is text-only. ``ask_user`` is a tool
   interrupt, and the bidi loop raises "tool interrupts are not supported in bidi".
@@ -27,7 +26,7 @@ fixed when the socket starts, and it holds only tools the bidi loop can run:
 from __future__ import annotations
 
 import uuid
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -96,7 +95,6 @@ def build_live_tools(
     agent_scope: str,
     *,
     resolve_agent: Callable[[], Any] | None = None,
-    extra_routed_servers: Mapping[str, Any] | None = None,
 ) -> list[AgentTool | MCPClient]:
     """Host, learned-skill and memory tools and the hosted servers' clients; the browser ``MCPClient`` is added by
     ``create_live_agent``."""
@@ -169,12 +167,12 @@ def build_live_tools(
         make_graph(builder=_live_member),
         make_swarm(builder=_live_member),
     ]
-    from agent.api.core.web_tools import hosted_web_clients
+    from agent.api.core.web_tools import brave_servers, hosted_web_clients
 
-    # Desktop Commander on the user's computer (plus any caller-supplied workspace servers) share
-    # a single Strands MCP router tool so BidiAgent never registers duplicate `mcp_router` tools.
-    routed = {**local_computer_servers(), **(extra_routed_servers or {})}
-    return [*tools, *hosted_web_clients(), *connection_clients(user_id), *mcp_app_clients(),
+    # Brave's server and Desktop Commander on the user's computer through Strands' MCP router: Gemini Live refuses
+    # their tools' input schemas when they are declared one by one (strands/bidi/models/google.py, Schema).
+    routed = {**brave_servers(), **local_computer_servers()}
+    return [*tools, *hosted_web_clients(brave=False), *connection_clients(user_id), *mcp_app_clients(),
             *([make_mcp_router(servers=routed)] if routed else [])]
 
 
@@ -201,7 +199,6 @@ def create_live_agent(
     context: str = "",
     messages: Messages | None = None,
     extra_tools: Sequence[Any] = (),
-    extra_routed_servers: Mapping[str, Any] | None = None,
 ) -> tuple[BidiAgent, str]:
     """``BidiAgent(tools=[browser MCPClient, *tools])``; the registry owns the client's lifecycle.
 
@@ -224,12 +221,7 @@ def create_live_agent(
     from agent.api.core.panel_agent import get_user_session_storage
 
     created: dict[str, Any] = {}
-    tools = build_live_tools(
-        user_id,
-        agent_scope,
-        resolve_agent=lambda: created.get("agent"),
-        extra_routed_servers=extra_routed_servers,
-    )
+    tools = build_live_tools(user_id, agent_scope, resolve_agent=lambda: created.get("agent"))
     music_tools, music_addendum, music = live_music_tools(emit, user_id)
     client = browser_client_factory(browser)()
     live_id = f"live-{uuid.uuid4().hex}"
@@ -238,11 +230,9 @@ def create_live_agent(
     if session_id:
         from agent.api.core.threads import ThreadProjection
 
-        from agent.api.core.panel_storage import PromptPreservingSnapshotSessionManager
-
         session_kwargs = {
             "agent_id": thread_agent_id(user_id),
-            "session_manager": PromptPreservingSnapshotSessionManager(session_id, storage=get_user_session_storage(user_id)),
+            "session_manager": SnapshotSessionManager(session_id, storage=get_user_session_storage(user_id)),
         }
         # Same Supabase read model the Chat agent writes; `agent="live"` marks who wrote each row.
         hooks.append(ThreadProjection(user_id=user_id, session_id=session_id, destination=agent_scope, agent="live", browser=browser))
@@ -261,9 +251,6 @@ def create_live_agent(
             )
     else:
         session_kwargs = {"agent_id": live_id}
-    from agent.api.core.connections import ConnectionApprovalHook
-
-    hooks.append(ConnectionApprovalHook())
     hooks.append(BidiPacificClockHook())
     session_kwargs["hooks"] = hooks
     system_prompt = with_pacific_clock(live_system_prompt(browser) + music_addendum + (f"\n\n{context}" if context else ""))

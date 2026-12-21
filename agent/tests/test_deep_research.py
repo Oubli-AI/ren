@@ -141,6 +141,7 @@ def computer_start_process(command: str) -> str:
 def computer(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(app_config, "COMPUTER_MCP_URL", "http://computer:8080/computer/mcp")
     monkeypatch.setattr(app_config, "COMPUTER_MCP_TOKEN", "token")
+    monkeypatch.setattr(deep_research, "computer_client", lambda: computer_start_process)
 
 
 def _lead(outcome: deep_research.Outcome = "report", session_id: str = "dr-lead") -> Agent:
@@ -151,16 +152,15 @@ def _lead(outcome: deep_research.Outcome = "report", session_id: str = "dr-lead"
 
 
 def test_build_outcomes_are_offered_only_with_the_workspace_computer(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Build outcomes now run in-process via coding_tools(build_software), independent of COMPUTER_MCP_URL.
     monkeypatch.setattr(app_config, "COMPUTER_MCP_URL", "")
-    assert deep_research.available_outcomes() == deep_research.VALID_OUTCOMES
-    assert asyncio.run(deep_research_endpoints.get_deep_research_status())["outcomes"] == list(deep_research.VALID_OUTCOMES)
+    assert deep_research.available_outcomes() == ("report", "deck", "datagrid")
+    assert asyncio.run(deep_research_endpoints.get_deep_research_status())["outcomes"] == ["report", "deck", "datagrid"]
     monkeypatch.setattr(app_config, "COMPUTER_MCP_URL", "http://computer:8080/computer/mcp")
     monkeypatch.setattr(app_config, "COMPUTER_MCP_TOKEN", "token")
     assert deep_research.available_outcomes() == deep_research.VALID_OUTCOMES
     status = asyncio.run(deep_research_endpoints.get_deep_research_status())
     assert status["outcomes"] == list(deep_research.VALID_OUTCOMES)
-    # The tool Ren's agents start a run with names every outcome a run can make.
+    # The tool Oubli's agents start a run with names every outcome a run can make.
     start = deep_research_tools(user_id="u1")[0]
     assert tuple(start.tool_spec["inputSchema"]["json"]["properties"]["outcome"]["enum"]) == deep_research.VALID_OUTCOMES
 
@@ -214,15 +214,15 @@ def test_a_member_is_a_harness_agent_with_its_assigned_tools_skills_subagent_and
 
 @pytest.mark.parametrize("outcome", sorted(deep_research.BUILD_OUTCOMES))
 def test_a_build_outcome_has_opencode_build_it(
-    isolated: None, scripted: ScriptedModel, outcome: deep_research.Outcome
+    isolated: None, scripted: ScriptedModel, computer: None, outcome: deep_research.Outcome
 ) -> None:
     lead = _lead(outcome)
     prompt = lead.system_prompt or ""
     assert deep_research.BUILD_NOTES[outcome] in prompt
-    assert "build_software(" in prompt and "directly in-process" in prompt and "report.md" not in prompt
+    assert "REN_USER_ID=u1 opencode run" in prompt and "--continue" in prompt and "report.md" not in prompt
     graph_spec = next(spec for spec in lead.tool_registry.get_all_tool_specs() if spec["name"] == "graph")
-    assignable = set(graph_spec["inputSchema"]["json"]["properties"]["nodes"]["items"]["properties"]["tools"]["items"]["enum"])
-    assert {"register_application", "build_software", "review_automation"} <= assignable
+    assert "register_application" in graph_spec["inputSchema"]["json"]["properties"]["nodes"]["items"]["properties"][
+        "tools"]["items"]["enum"]
 
 
 def test_the_web_tools_are_the_documented_mcp_servers(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -244,9 +244,13 @@ async def test_a_build_outcome_needs_the_computer_a_mobile_app_an_account_and_th
     isolated: None, scripted: ScriptedModel, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(app_config, "COMPUTER_MCP_URL", "")
-    # Mobile app requires a signed-in account; builds run in-process without COMPUTER_MCP_URL.
-    with pytest.raises(ValueError, match="Sign in to Ren"):
+    with pytest.raises(ValueError, match="workspace computer"):
         await deep_research.start_run(user_id="u1", query="A tide-table app", outcome="mobile_app")
+    monkeypatch.setattr(app_config, "COMPUTER_MCP_URL", "http://computer:8080/computer/mcp")
+    monkeypatch.setattr(app_config, "COMPUTER_MCP_TOKEN", "token")
+    with pytest.raises(ValueError, match="Sign in to Oubli"):
+        await deep_research.start_run(user_id="u1", query="A tide-table app", outcome="mobile_app")
+    monkeypatch.setattr(deep_research, "computer_client", lambda: computer_start_process)
     listeners: list[Callable[[deep_research.Application], None]] = []
     build = deep_research.build_squad_agent
 
@@ -268,18 +272,12 @@ async def test_a_build_outcome_needs_the_computer_a_mobile_app_an_account_and_th
     assert meta.get("application") == app.model_dump()
 
 
-class _TransientServiceUnavailable(RuntimeError):
-    status_code = 503
-
-
 class FailsOnceModel(ScriptedModel):
-    """Fails the lead's first model call after its graph past in-place retries, as a provider's 503 outage would."""
+    """The lead's first model call after its graph fails, as a provider's 503 would."""
 
-    def __init__(self, *, fail_count: int = 4) -> None:
+    def __init__(self) -> None:
         super().__init__()
-        self.remaining = fail_count
         self.failed = False
-        self.seen_lead_messages: list[str] = []
 
     async def stream(
         self,
@@ -288,12 +286,9 @@ class FailsOnceModel(ScriptedModel):
         system_prompt: str | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[StreamEvent]:
-        if "graph" in {spec["name"] for spec in tool_specs or ()}:
-            self.seen_lead_messages.append(json.dumps(messages, default=str))
-            if self.remaining > 0 and self.nodes:
-                self.remaining -= 1
-                self.failed = True
-                raise _TransientServiceUnavailable("503 Service Unavailable")
+        if not self.failed and "graph" in {spec["name"] for spec in tool_specs or ()} and self.nodes:
+            self.failed = True
+            raise RuntimeError("503 Service Unavailable")
         async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
             yield event
 
@@ -302,13 +297,7 @@ class FailsOnceModel(ScriptedModel):
 async def test_a_model_failure_respawns_the_lead_on_the_same_session(
     isolated: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def no_wait(_delay: float, _cancel: Any) -> None:
-        return
-
-    monkeypatch.setattr("strands.event_loop._retry._wait_for_retry_delay", no_wait)
-    monkeypatch.setattr(deep_research, "backoff_delay", lambda *_a, **_kw: 0.0)
-
-    model = FailsOnceModel(fail_count=4)
+    model = FailsOnceModel()
     leads: list[Agent] = []
     build = deep_research.build_squad_agent
 
@@ -322,14 +311,11 @@ async def test_a_model_failure_respawns_the_lead_on_the_same_session(
     meta = await deep_research.start_run(user_id="u1", query="Grid storage", depth="fast")
     run = await _wait_until_done("u1", meta["session_id"])
     assert run["status"] == "completed" and model.failed and len(leads) == 2
-    assert ("u1", meta["session_id"]) not in deep_research._RUNS
     # The graph ran once: the fresh lead restored it from the session and went on from there.
     assert model.nodes == ["researcher", "writer"]
     assert any("toolResult" in block for message in leads[1].messages for block in message["content"])
-    # FailureNote injects ephemerally on the outgoing model request copy without mutating agent.messages.
-    note = describe(EventLoopException(_TransientServiceUnavailable("503 Service Unavailable")))
-    assert note in model.seen_lead_messages[-1]
-    assert note not in json.dumps(leads[1].messages)
+    # The fresh lead was told why the last one stopped.
+    assert describe(EventLoopException(RuntimeError("503 Service Unavailable"))) in json.dumps(leads[1].messages)
 
 
 @pytest.mark.asyncio
@@ -541,7 +527,6 @@ async def test_a_refused_save_neither_holds_the_events_nor_fails_the_run(
 
     meta = await deep_research.start_run(user_id="u1", query="Surface codes vs qLDPC", depth="fast")
     session_id = meta["session_id"]
-    run_obj = deep_research._RUNS[("u1", session_id)]
     storage.refusing = True
     started.set()
     seen = 0
@@ -553,12 +538,11 @@ async def test_a_refused_save_neither_holds_the_events_nor_fails_the_run(
     assert storage.refused == 0
 
     storage.gate.set()
-    task = run_obj.task
+    run = await _wait_until_done("u1", session_id)
+    assert run["status"] == "completed", run["error"]
+    task = deep_research._RUNS[("u1", session_id)].task
     assert task is not None
     await task
-    assert ("u1", session_id) not in deep_research._RUNS
-    run = await deep_research.get_run(user_id="u1", session_id=session_id)
-    assert run is not None and run["status"] == "completed", run["error"]
     assert storage.refused == 1
 
     monkeypatch.setattr(deep_research, "_RUNS", {})
@@ -649,7 +633,7 @@ async def test_a_run_saved_before_the_levels_is_listed_and_opened(isolated: None
 
 
 class FailingModel(ScriptedModel):
-    """Fails every call with a transient 503 error, as a stalled provider does."""
+    """Fails every call, as a stalled provider does."""
 
     calls = 0
 
@@ -658,7 +642,7 @@ class FailingModel(ScriptedModel):
     ) -> AsyncIterator[StreamEvent]:
         del messages, tool_specs, system_prompt
         self.calls += 1
-        raise _TransientServiceUnavailable("NIM container stalled")
+        raise RuntimeError("NIM container stalled")
         yield {}
 
 
@@ -666,22 +650,15 @@ class FailingModel(ScriptedModel):
 async def test_a_failing_model_gets_fresh_leads_until_the_run_is_stopped(
     isolated: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def no_wait(_delay: float, _cancel: Any) -> None:
-        return
-
-    monkeypatch.setattr("strands.event_loop._retry._wait_for_retry_delay", no_wait)
-    monkeypatch.setattr(deep_research, "backoff_delay", lambda *_a, **_kw: 0.0)
-    monkeypatch.setattr(app_config, "RON_MAX_RECOVERIES", 3)
-
     model = FailingModel()
     monkeypatch.setattr(deep_research, "build_model", lambda *args, **kwargs: model)
     monkeypatch.setattr(deep_research, "resolve_selection", lambda *args: ("nim", "minimaxai/minimax-m3.1-flash"))
     meta = await deep_research.start_run(user_id="u1", query="Coachella Valley population health")
+    while model.calls < 4:
+        await _sleep(0.05)
+    await deep_research.cancel_run(user_id="u1", session_id=meta["session_id"])
     run = await _wait_until_done("u1", meta["session_id"])
-    assert run["status"] == "failed"
-    assert ("u1", meta["session_id"]) not in deep_research._RUNS
-    # Bounded to RON_MAX_RECOVERIES=3 respawns (4 leads total, 4 in-place attempts each).
-    assert model.calls == 16
+    assert run["status"] == "cancelled"
 
 
 class FlakyTimeoutModel(ScriptedModel):
@@ -707,12 +684,12 @@ class FlakyTimeoutModel(ScriptedModel):
 async def test_transient_timeout_retries_and_the_chosen_model_is_the_only_model(
     isolated: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def no_wait(_delay: float, _cancel: Any) -> None:
-        return
+    real_sleep = asyncio.sleep
 
-    monkeypatch.setattr("strands.event_loop._retry._wait_for_retry_delay", no_wait)
-    monkeypatch.setattr(deep_research, "backoff_delay", lambda *_a, **_kw: 0.0)
-    monkeypatch.setattr(app_config, "RON_MAX_RECOVERIES", 3)
+    async def fast_sleep(_delay: float) -> None:
+        await real_sleep(0)
+
+    monkeypatch.setattr("strands.event_loop._retry.asyncio.sleep", fast_sleep)
 
     # 1. A transient timeout recovers in place via TimeoutRetryStrategy.
     flaky = FlakyTimeoutModel(fail_times=1)
@@ -721,7 +698,6 @@ async def test_transient_timeout_retries_and_the_chosen_model_is_the_only_model(
     meta_retry = await deep_research.start_run(user_id="u1", query="Retry test")
     run_retry = await _wait_until_done("u1", meta_retry["session_id"])
     assert run_retry["status"] == "completed", run_retry["error"]
-    assert ("u1", meta_retry["session_id"]) not in deep_research._RUNS
     assert flaky.nodes == ["researcher", "writer"]
 
     # 2. The research model is the chosen model alone, even with other providers configured.
@@ -741,16 +717,15 @@ async def test_transient_timeout_retries_and_the_chosen_model_is_the_only_model(
     assert built == [("nim", "minimaxai/minimax-m3.1-flash")]
 
     meta_failed = await deep_research.start_run(user_id="u1", query="No fallback test")
-    run_failed = await _wait_until_done("u1", meta_failed["session_id"])
-    assert run_failed["status"] == "failed"
-    assert ("u1", meta_failed["session_id"]) not in deep_research._RUNS
+    while dead_nim.calls < 3:
+        await real_sleep(0.05)
+    await deep_research.cancel_run(user_id="u1", session_id=meta_failed["session_id"])
+    await _wait_until_done("u1", meta_failed["session_id"])
     assert {provider for provider, _model in built} == {"nim"}
 
 
 def test_squad_defaults_have_no_timeouts(isolated: None, scripted: ScriptedModel) -> None:
-    """The graph and swarm the lead runs enforce finite default timeouts."""
-    assert math.isfinite(app_config.RON_DEEP_RESEARCH_EXECUTION_TIMEOUT)
-    assert app_config.RON_DEEP_RESEARCH_EXECUTION_TIMEOUT == 1800.0
-    assert math.isfinite(app_config.RON_DEEP_RESEARCH_NODE_TIMEOUT)
-    assert app_config.RON_DEEP_RESEARCH_NODE_TIMEOUT == 300.0
+    """The graph and swarm the lead runs and programmatic_tool_caller impose no timeouts."""
+    assert math.isinf(app_config.RON_DEEP_RESEARCH_EXECUTION_TIMEOUT)
+    assert app_config.RON_DEEP_RESEARCH_NODE_TIMEOUT == float("inf")
     assert {"graph", "swarm"} <= set(_lead().tool_names)

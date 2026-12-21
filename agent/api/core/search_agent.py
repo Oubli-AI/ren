@@ -417,46 +417,24 @@ class _SearchSessionEntry:
 
 
 _SEARCH_SESSIONS: OrderedDict[str, _SearchSessionEntry] = OrderedDict()
-_SEARCH_SESSIONS_LOCK = threading.Lock()
 #: The answered turn of each session (question + answer), which the Search Agent starts from
 #: when the user asks a follow-up.
 _ANSWER_TURNS: OrderedDict[str, list[dict[str, Any]]] = OrderedDict()
 
 
-def _cleanup_agent(agent: Any) -> None:
-    cleanup = getattr(agent, "cleanup", None)
-    if callable(cleanup):
-        try:
-            cleanup()
-        except Exception:
-            logger.debug("Search agent cleanup failed", exc_info=True)
-
-
 def clear_search_sessions() -> None:
     """Clear in-memory search sessions (used by tests)."""
-    with _SEARCH_SESSIONS_LOCK:
-        _SEARCH_SESSIONS.clear()
-        _ANSWER_TURNS.clear()
-
-
-async def shutdown_search_sessions() -> None:
-    """Clean up and clear all cached search sessions during shutdown."""
-    with _SEARCH_SESSIONS_LOCK:
-        entries = list(_SEARCH_SESSIONS.values())
-        _SEARCH_SESSIONS.clear()
-        _ANSWER_TURNS.clear()
-    for entry in entries:
-        await asyncio.to_thread(_cleanup_agent, entry.agent)
+    _SEARCH_SESSIONS.clear()
+    _ANSWER_TURNS.clear()
 
 
 def get_search_session(session_id: str) -> Agent | None:
     """Return an existing in-memory Search Agent for ``session_id`` if present."""
-    with _SEARCH_SESSIONS_LOCK:
-        entry = _SEARCH_SESSIONS.get(session_id)
-        if entry is not None:
-            _SEARCH_SESSIONS.move_to_end(session_id)
-            entry.updated_at = time.monotonic()
-            return entry.agent
+    entry = _SEARCH_SESSIONS.get(session_id)
+    if entry is not None:
+        _SEARCH_SESSIONS.move_to_end(session_id)
+        entry.updated_at = time.monotonic()
+        return entry.agent
     return None
 
 
@@ -476,18 +454,12 @@ def get_or_create_search_session(
     resolved_provider = (provider or app_config.RON_SEARCH_PROVIDER).strip().lower()
     resolved_model_id = model_id or app_config.RON_SEARCH_AGENT_MODEL
 
-    with _SEARCH_SESSIONS_LOCK:
-        existing = _SEARCH_SESSIONS.get(session_id)
-        if existing is not None:
-            _SEARCH_SESSIONS.move_to_end(session_id)
-            existing.updated_at = time.monotonic()
-            existing.shopping_invoked = False
-            needs_rebuild = existing.level != level
-        else:
-            needs_rebuild = False
-
+    existing = _SEARCH_SESSIONS.get(session_id)
     if existing is not None:
-        if needs_rebuild:
+        _SEARCH_SESSIONS.move_to_end(session_id)
+        existing.updated_at = time.monotonic()
+        existing.shopping_invoked = False
+        if existing.level != level:
             cfg = load_search_harness_config(level)
             effort = resolve_search_effort(resolved_provider, resolved_model_id, level, str(cfg.get("effort") or "low"))
             if resolved_provider in PROVIDERS:
@@ -523,24 +495,10 @@ def get_or_create_search_session(
     )
     entry = _SearchSessionEntry(agent, level)
     holder["entry"] = entry
-    evicted: list[Any] = []
-    with _SEARCH_SESSIONS_LOCK:
-        prior = _SEARCH_SESSIONS.get(session_id)
-        if prior is not None:
-            _SEARCH_SESSIONS.move_to_end(session_id)
-            prior.updated_at = time.monotonic()
-            prior.shopping_invoked = False
-            evicted.append(agent)
-            chosen_agent, chosen_entry = prior.agent, prior
-        else:
-            _SEARCH_SESSIONS[session_id] = entry
-            while len(_SEARCH_SESSIONS) > MAX_SEARCH_SESSIONS:
-                _, old = _SEARCH_SESSIONS.popitem(last=False)
-                evicted.append(old.agent)
-            chosen_agent, chosen_entry = agent, entry
-    for old_agent in evicted:
-        _cleanup_agent(old_agent)
-    return chosen_agent, chosen_entry
+    _SEARCH_SESSIONS[session_id] = entry
+    while len(_SEARCH_SESSIONS) > MAX_SEARCH_SESSIONS:
+        _SEARCH_SESSIONS.popitem(last=False)
+    return agent, entry
 
 
 # --- Event & Tool Output Normalization ---------------------------------------
@@ -830,8 +788,7 @@ async def stream_search_session(
             status=503,
         )
 
-    agent, entry = await asyncio.to_thread(
-        get_or_create_search_session,
+    agent, entry = get_or_create_search_session(
         session_id or "ephemeral",
         level,
         user_id=user_id,
@@ -842,8 +799,7 @@ async def stream_search_session(
         country=country,
     )
     entry.shopping_invoked = False
-    with _SEARCH_SESSIONS_LOCK:
-        answered = _ANSWER_TURNS.pop(session_id or "ephemeral", None)
+    answered = _ANSWER_TURNS.pop(session_id or "ephemeral", None)
     if answered and not agent.messages:
         agent.messages.extend(answered)
 
@@ -971,13 +927,12 @@ async def stream_search_session(
 def _remember_answer(session_id: str | None, q: str, text: list[str]) -> None:
     """Keep the answered turn, which the Search Agent starts from on a follow-up."""
     if session_id and text:
-        with _SEARCH_SESSIONS_LOCK:
-            _ANSWER_TURNS[session_id] = [
-                {"role": "user", "content": [{"text": q}]},
-                {"role": "assistant", "content": [{"text": "".join(text)}]},
-            ]
-            while len(_ANSWER_TURNS) > MAX_SEARCH_SESSIONS:
-                _ANSWER_TURNS.popitem(last=False)
+        _ANSWER_TURNS[session_id] = [
+            {"role": "user", "content": [{"text": q}]},
+            {"role": "assistant", "content": [{"text": "".join(text)}]},
+        ]
+        while len(_ANSWER_TURNS) > MAX_SEARCH_SESSIONS:
+            _ANSWER_TURNS.popitem(last=False)
 
 
 async def _exa_answer_events(q: str, session_id: str | None, country: str) -> AsyncIterator[tuple[str, dict[str, Any]]]:

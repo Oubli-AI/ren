@@ -119,17 +119,13 @@ def test_live_from_the_phone_has_the_phones_tools_and_any_google_voice(live: lis
 
 
 def test_a_call_to_rens_number_is_heard_and_answered_as_telnyx_media() -> None:
-    import asyncio
     import audioop
     import base64
-
-    from strands.bidi.types.events import BidiAudioDeltaEvent, BidiBargeInEvent
 
     silence = base64.b64encode(audioop.lin2ulaw(b"\0\0" * 160, 2)).decode()
 
     class Socket:
-        def __init__(self) -> None:
-            self.sent: list[dict[str, Any]] = []
+        sent: list[dict[str, Any]] = []
 
         async def receive_text(self) -> str:
             return '{"event": "media", "media": {"payload": "%s"}}' % silence
@@ -137,79 +133,23 @@ def test_a_call_to_rens_number_is_heard_and_answered_as_telnyx_media() -> None:
         async def send_json(self, frame: dict[str, Any]) -> None:
             self.sent.append(frame)
 
-    async def run() -> Socket:
-        socket: Any = Socket()
-        heard = await bidi.CallAudio(socket, "PCMU")()
-        # 20 ms of 8 kHz call audio arrives as 20 ms at Live's 16 kHz input rate.
-        assert heard.source["bytes"] == audioop.ratecv(b"\0\0" * 160, 2, 1, 8000, 16000, None)[0]
-        say = bidi.Call(socket, "PCMU", stream_id="stream-1")
-        await say.start(None)
-        try:
-            await say(BidiAudioDeltaEvent(audio=base64.b64encode(b"\0\0" * 480).decode(), format="pcm", sample_rate=24000, channels=1, content_id="a"))
-            for _ in range(20):
-                if socket.sent:
-                    break
-                await asyncio.sleep(0.01)
-            await say(BidiBargeInEvent())
-        finally:
-            await say.stop()
-        return socket
+    import asyncio
 
-    socket = asyncio.run(run())
-    assert socket.sent[0]["event"] == "media"
-    assert socket.sent[0]["stream_id"] == "stream-1"
+    from strands.bidi.types.events import BidiAudioDeltaEvent, BidiBargeInEvent
+
+    socket: Any = Socket()
+    heard = asyncio.run(bidi.CallAudio(socket, "PCMU")())
+    # 20 ms of 8 kHz call audio arrives as 20 ms at Live's 16 kHz input rate.
+    assert heard.source["bytes"] == audioop.ratecv(b"\0\0" * 160, 2, 1, 8000, 16000, None)[0]
+    say = bidi.Call(socket, "PCMU")
+    asyncio.run(say(BidiAudioDeltaEvent(audio=base64.b64encode(b"\0\0" * 480).decode(), format="pcm", sample_rate=24000, channels=1, content_id="a")))
+    asyncio.run(say(BidiBargeInEvent()))
     assert len(base64.b64decode(socket.sent[0]["media"]["payload"])) == 160
-    assert socket.sent[1] == {"event": "clear", "stream_id": "stream-1"}
+    assert socket.sent[1] == {"event": "clear"}
 
 
-def test_the_call_texml_streams_to_ren_with_the_token_the_proxy_took_from_the_url(monkeypatch: pytest.MonkeyPatch) -> None:
-    import base64
-    import re
-    import time
-
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-
-    from agent.api.core import telnyx_auth
-
+def test_the_call_texml_streams_to_ren_with_the_token_the_proxy_took_from_the_url() -> None:
     app = FastAPI()
     app.include_router(bidi.router)
-    client = TestClient(app)
-
-    # Without TELNYX_PUBLIC_KEY, loopback / X-Call-Token is accepted and static token is stripped from URL.
-    monkeypatch.setattr(config, "TELNYX_PUBLIC_KEY", "")
-    response = client.post("/call/answer?token=t0k&direction=outbound&purpose=book", headers={"X-Call-Token": "t0k"})
-    assert response.status_code == 200, response.text
-    texml = response.text
-    assert 'url="wss://testserver/call/stream?direction=outbound&amp;purpose=book"' in texml
-    assert "token=t0k" not in texml
-    match = re.search(r'<Parameter name="stream_token" value="([^"]+)"/>', texml)
-    assert match is not None, texml
-    assert telnyx_auth.consume_stream_token(match.group(1)) is True
-    assert telnyx_auth.consume_stream_token(match.group(1)) is False
-
-    # With TELNYX_PUBLIC_KEY set, Ed25519 signature verification is enforced.
-    private_key = Ed25519PrivateKey.generate()
-    public_b64 = base64.b64encode(
-        private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
-    ).decode("ascii")
-    monkeypatch.setattr(config, "TELNYX_PUBLIC_KEY", public_b64)
-    assert client.post("/call/answer?direction=outbound", headers={"X-Call-Token": "t0k"}).status_code == 401
-
-    body = b'{"data":{"event_type":"call.initiated"}}'
-    timestamp = str(int(time.time()))
-    signature = base64.b64encode(private_key.sign(timestamp.encode("ascii") + b"|" + body)).decode("ascii")
-    signed = client.post(
-        "/call/answer?token=secret&direction=outbound&purpose=book",
-        content=body,
-        headers={
-            "Content-Type": "application/json",
-            "telnyx-timestamp": timestamp,
-            "telnyx-signature-ed25519": signature,
-        },
-    )
-    assert signed.status_code == 200, signed.text
-    assert "token=secret" not in signed.text
-    signed_match = re.search(r'<Parameter name="stream_token" value="([^"]+)"/>', signed.text)
-    assert signed_match is not None, signed.text
-    assert telnyx_auth.consume_stream_token(signed_match.group(1)) is True
+    texml = TestClient(app).post("/call/answer?direction=outbound&purpose=book", headers={"X-Call-Token": "t0k"}).text
+    assert 'url="wss://testserver/call/stream?token=t0k&amp;direction=outbound&amp;purpose=book"' in texml

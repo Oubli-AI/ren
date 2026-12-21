@@ -14,6 +14,7 @@ import {
 } from '@/components/ai-elements/model-selector'
 import { API_BASE_URL } from '@/lib/api-base'
 import { cn } from '@/utils/cn'
+import { ELEVENLABS_MODEL, ELEVENLABS_PROVIDER } from '@/lib/elevenlabs-agents'
 
 export interface AgentModelOption {
   id: string
@@ -32,6 +33,8 @@ export const DEFAULT_AGENT_MODEL = ''
 
 const API = API_BASE_URL
 const PROVIDERS = [
+  // The owner's ElevenLabs agents, which the agent panel offers itself (`AgentConversation`); the backend never lists them.
+  { id: ELEVENLABS_PROVIDER, label: 'ElevenLabs' },
   { id: 'telnyx', label: 'Telnyx' },
   { id: 'gemini', label: 'Gemini AI Studio' },
   { id: 'nim', label: 'NVIDIA NIM' },
@@ -158,7 +161,13 @@ function useResource<T>(url: string | null, parse: (raw: unknown) => T) {
   return { data: current?.data, error: current?.error ?? '', loading: Boolean(url && !current), refresh }
 }
 
-/** A picker's starting selection: delegates the default to the backend (Mistral 5 Flash). */
+/** A picker's catalogue with the owner's ElevenLabs agents first: every agent conversation offers them. */
+export function withElevenLabs<T extends { providers: Record<string, boolean>; models: AgentModelOption[] }>(catalogue: T): T {
+  return { ...catalogue, providers: { ...catalogue.providers, [ELEVENLABS_PROVIDER]: true },
+    models: [{ id: ELEVENLABS_MODEL, provider: ELEVENLABS_PROVIDER }, ...catalogue.models] }
+}
+
+/** A picker's starting selection: the backend's default (Mistral 5 Flash, Tim 2026-12-17); ElevenLabs stays a choice. */
 export const DEFAULT_SELECTION: AgentModelSelection = { model: DEFAULT_AGENT_MODEL, provider: '', effort: '' }
 
 export function useAgentModels() {
@@ -228,7 +237,7 @@ export function ModelSelector({ value, provider = '', effort = '', models, provi
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [selectedProvider, setSelectedProvider] = useState<string | null>(null)
-  const capabilities = useModelEfforts(value, provider, open && !disabled && Boolean(value && provider))
+  const capabilities = useModelEfforts(value, provider, open && !disabled && Boolean(value && provider) && provider !== ELEVENLABS_PROVIDER)
   const modelName = value ? readableModelName(value) : 'Default model'
   const level = effort && (!capabilities.ready || capabilities.efforts.includes(effort)) ? effort : ''
   const summary = [modelName, level && capitalize(level)].filter(Boolean).join(' · ')

@@ -73,11 +73,20 @@ async def test_lyria_generate_calls_interactions_create_like_the_docs():
         await mg.lyria_generate("x", client=SimpleNamespace(aio=SimpleNamespace(interactions=Blocked())), timeout=5)
 
 
-def test_strip_trailing_multipart_boundary_preserves_audio_payload():
-    audio = mp3_frames(3)
+def test_parse_multipart_mixed_splits_metadata_and_audio():
     boundary = "ronboundary"
-    assert mg._strip_trailing_multipart_boundary(audio + f"\r\n--{boundary}--\r\n".encode()) == audio
-    assert mg._strip_trailing_multipart_boundary(audio) == audio
+    meta = {"composition_plan": {"sections": [{"section_name": "Verse 1", "lines": ["la la"], "duration_ms": 10000}]}, "song_metadata": {"title": "My Song"}}
+    body = (f"--{boundary}\r\nContent-Type: application/json\r\n\r\n{json.dumps(meta)}\r\n"
+            f"--{boundary}\r\nContent-Type: audio/mpeg\r\n\r\n").encode() + mp3_frames(3) + f"\r\n--{boundary}--\r\n".encode()
+    parsed, audio, ctype = mg.parse_multipart_mixed(f'multipart/mixed; boundary="{boundary}"', body)
+    assert parsed == meta and audio == mp3_frames(3) and ctype == "audio/mpeg"
+    # binary payload edges that look like CR/LF survive: only the single delimiter CRLF is removed
+    edgy = b"\r\n\n" + mp3_frames(2) + b"\n\r\n\r"
+    body2 = (f"--{boundary}\r\nContent-Type: application/json\r\n\r\n{{}}\r\n--{boundary}\r\nContent-Type: audio/mpeg\r\n\r\n").encode() + edgy + f"\r\n--{boundary}--\r\n".encode()
+    _, audio2, _ = mg.parse_multipart_mixed(f"multipart/mixed; boundary={boundary}", body2)
+    assert audio2 == edgy
+    with pytest.raises(ValueError, match="boundary"):
+        mg.parse_multipart_mixed("multipart/mixed", body)
 
 
 @pytest.mark.asyncio

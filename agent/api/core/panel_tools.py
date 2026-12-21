@@ -57,14 +57,14 @@ __all__ = [
 #: `programmatic_tool_caller` come from `create_harness` built-in tools; `tool_catalog` is
 #: appended by `create_tool_catalog`; `ask_user` is native `make_handoff_to_user`).
 CORE_TOOL_NAMES = (
-    "read", "write", "edit", "shell", "http_request",
+    "mcp_router", "read", "write", "edit", "shell", "http_request",
     "render_ui", "render_workflow", "programmatic_tool_caller", "tool_catalog",
 )
 
 #: Core tools NOT supplied by `create_harness` `builtin_tools` (used when `create_harness` enables
 #: `read`/`write`/`edit`/`shell`/`programmatic_tool_caller` natively).
 PANEL_EXTRA_CORE_TOOL_NAMES = (
-    "http_request", "web_search", "places_search", "render_ui", "render_workflow",
+    "mcp_router", "http_request", "web_search", "places_search", "render_ui", "render_workflow",
 )
 
 #: Scoped research + diagram tool set for the Document Agent (no host shell/editor/MCP/UI tools).
@@ -207,15 +207,9 @@ class PanelToolCatalog(ToolProvider):
     def _cleanup(self) -> None:
         # Never hold _lock while stop joins MCP refresh workers: a callback on
         # such a worker may be waiting for _lock to publish its new generation.
-        from agent.api.core.provider_clients import is_lifespan_mcp_client
-
         errors = []
         for registry in [self._registry, *self._extra_registries]:
             try:
-                for value in list(registry.registry.values()):
-                    client = getattr(value, "mcp_client", None)
-                    if client is not None and is_lifespan_mcp_client(client):
-                        registry.remove(value.tool_name)
                 registry.cleanup()
             except Exception as exc:
                 errors.append(exc)
@@ -441,7 +435,6 @@ class PanelToolCatalog(ToolProvider):
         alone; ``_loaded`` dynamic tools and static vendored tools it adapted are swapped).
         """
         self._require_agent(agent)
-        invalidate_vendored_scan_cache()
         value = await asyncio.to_thread(load_library_tool, root, path, name, revision_file)
         with self._lock:
             self._require_agent(agent)
@@ -708,46 +701,10 @@ def load_library_tool(root: Path, path: Path, name: str, revision_file: Path | N
     return value
 
 
-_VENDORED_SCAN_LOCK = threading.Lock()
-_VENDORED_SCAN_CACHE: dict[tuple[str, int, int, tuple[str, ...]], list[dict[str, Any]]] = {}
-
-
-def invalidate_vendored_scan_cache() -> None:
-    """Clear the cached ``scan_vendored_tools`` results (called on ``reload_tool``)."""
-    with _VENDORED_SCAN_LOCK:
-        _VENDORED_SCAN_CACHE.clear()
-
-
-def _vendored_tree_fingerprint(root: Path) -> tuple[int, int]:
-    max_mtime = 0
-    count = 0
-    if not root.is_dir():
-        return (0, 0)
-    for path in root.rglob("*.py"):
-        rel = path.relative_to(root)
-        if path.name.startswith("_") or "utils" in rel.parts or "__pycache__" in rel.parts:
-            continue
-        count += 1
-        try:
-            mtime = path.stat().st_mtime_ns
-        except OSError:
-            continue
-        if mtime > max_mtime:
-            max_mtime = mtime
-    return (max_mtime, count)
-
-
 def scan_vendored_tools(root: Path, *, exclude: Sequence[str] = ()) -> list[dict[str, Any]]:
-    """AST-scan the vendored tree for @tool functions and TOOL_SPEC dicts (no imports), cached by tree fingerprint."""
+    """AST-scan the vendored tree for @tool functions and TOOL_SPEC dicts (no imports)."""
     root = root.resolve()
-    excluded_tuple = tuple(sorted(set(exclude)))
-    max_mtime, file_count = _vendored_tree_fingerprint(root)
-    cache_key = (str(root), max_mtime, file_count, excluded_tuple)
-    with _VENDORED_SCAN_LOCK:
-        cached = _VENDORED_SCAN_CACHE.get(cache_key)
-        if cached is not None:
-            return [dict(item) for item in cached]
-    excluded = set(excluded_tuple)
+    excluded = set(exclude)
     found: list[dict[str, Any]] = []
     for path in sorted(root.rglob("*.py")):
         rel = path.relative_to(root)
@@ -782,9 +739,7 @@ def scan_vendored_tools(root: Path, *, exclude: Sequence[str] = ()) -> list[dict
                     "name": name, "category": rel.parts[0] if len(rel.parts) > 1 else "",
                     "path": str(rel), "description": description or "",
                 })
-    with _VENDORED_SCAN_LOCK:
-        _VENDORED_SCAN_CACHE[cache_key] = found
-    return [dict(item) for item in found]
+    return found
 
 
 def create_tool_catalog(catalog: PanelToolCatalog, project_tools_dir: Path) -> AgentTool:

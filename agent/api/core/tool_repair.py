@@ -713,34 +713,6 @@ def sandbox_run_args(run: RepairRun, container: str) -> list[str]:
     return args
 
 
-ACTIVE_INDEX_KEY = "active_index.json"
-
-
-async def _read_active_index(user_id: str) -> dict[str, dict[str, Any]] | None:
-    data = await repair_storage(user_id).read(ACTIVE_INDEX_KEY)
-    if not data:
-        return None
-    try:
-        parsed = json.loads(data)
-    except (ValueError, UnicodeDecodeError):
-        return None
-    tools = parsed.get("tools") if isinstance(parsed, dict) else None
-    return tools if isinstance(tools, dict) else {}
-
-
-async def _update_active_index(user_id: str, tool_name: str, active: dict[str, Any] | None) -> None:
-    tools = await _read_active_index(user_id)
-    index: dict[str, dict[str, Any]] = dict(tools) if tools is not None else {}
-    if active is None:
-        index.pop(tool_name, None)
-    else:
-        index[tool_name] = active
-    await repair_storage(user_id).write(
-        ACTIVE_INDEX_KEY,
-        json.dumps({"version": 1, "tools": index}, ensure_ascii=False).encode("utf-8"),
-    )
-
-
 def create_sandbox(run: RepairRun) -> tuple[Any, str]:
     """``(environment, kind)`` for one run: a fresh SDK ``DockerSandbox`` (``docker run`` of
     ``SANDBOX_IMAGE`` with the binds/bounds of ``sandbox_run_args``) when Docker works, otherwise the
@@ -754,6 +726,8 @@ def create_sandbox(run: RepairRun) -> tuple[Any, str]:
         try:
             subprocess.run(sandbox_run_args(run, container), check=True, capture_output=True)
             run.container = container
+            subprocess.run(["docker", "exec", container, "pip", "install", "-q", "pytest"], check=False,
+                           capture_output=True)
             return DockerSandbox(container, working_dir=SANDBOX_WORKDIR), "docker"
         except (subprocess.SubprocessError, OSError) as error:
             detail = getattr(error, "stderr", b"") or b""
@@ -1007,31 +981,10 @@ class RepairAdapter(HookProvider):
 
 
 FIXER_PROVIDER, FIXER_MODEL, FIXER_EFFORT = "mistral", "mistral-5-flash", None
-"""The fixer's fallback model when evidence and env overrides are unset."""
+"""The fixer's model (Tim, 2026-12-17): Mistral 5 Flash, the default for everything, on the model's own reasoning."""
 
-
-def _resolve_fixer_selection(evidence: RepairEvidence | None) -> tuple[str, str, str | None]:
-    """``(provider, model_id, effort)``: evidence -> ``RON_TOOL_REPAIR_*`` env -> ``default_selection()``."""
-    from agent.api.core import panel_agent
-
-    if evidence is not None and (evidence.model_id or evidence.provider):
-        model_id = evidence.model_id or (
-            panel_agent.provider_default_model(evidence.provider) if evidence.provider else FIXER_MODEL  # type: ignore[arg-type]
-        )
-        provider = evidence.provider or panel_agent.infer_provider(model_id) or FIXER_PROVIDER
-        return provider, model_id, evidence.effort
-    env_provider = os.getenv("RON_TOOL_REPAIR_PROVIDER", "").strip() or None
-    env_model = os.getenv("RON_TOOL_REPAIR_MODEL", "").strip() or None
-    env_effort = os.getenv("RON_TOOL_REPAIR_EFFORT", "").strip() or None
-    if env_model or env_provider:
-        model_id = env_model or (
-            panel_agent.provider_default_model(env_provider) if env_provider else FIXER_MODEL  # type: ignore[arg-type]
-        )
-        provider = env_provider or panel_agent.infer_provider(model_id) or FIXER_PROVIDER
-        return provider, model_id, env_effort
-    selection = panel_agent.default_selection()
-    if selection is not None:
-        return selection[0], selection[1], None
+def _resolve_fixer_selection(evidence: RepairEvidence) -> tuple[str, str, str | None]:
+    """``(provider, model_id, effort)`` for a fixer run."""
     return FIXER_PROVIDER, FIXER_MODEL, FIXER_EFFORT
 
 
@@ -1402,7 +1355,6 @@ class RepairService:
         session and continues it (``resume_interrupted``)."""
         run, evidence = investigation.run, investigation.evidence
         try:
-            await asyncio.to_thread(self._copy_workspace_sources, run)
             await write_manifest(run.user_id, run.manifest)
             await self._notify(investigation, {"investigating": {"kind": run.manifest.get("target_kind"), "count": evidence.count,
                                                                   "exception_class": evidence.exception_class}})
@@ -1538,10 +1490,24 @@ class RepairService:
 
     def _prepare(self, user_id: str, session_id: str, tool_name: str, source: dict[str, Any] | None, registered: Any,
                  request: dict[str, Any], kind: str = "library") -> RepairRun:
+        from agent.api.core.panel_agent import PROJECT_TOOLS_DIR
+
         revision = new_revision_id()
         workspace = _workspace(user_id, revision)
         workspace.mkdir(parents=True, exist_ok=True)
         source_path = source["path"] if source is not None else None
+        if kind == "library" and source_path is not None:
+            vendored = PROJECT_TOOLS_DIR / source_path
+            target = workspace / "files" / source_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if vendored.is_file():
+                shutil.copyfile(vendored, target)
+        (workspace / "adapter").mkdir(exist_ok=True)
+        if kind == "mcp":
+            package = mcp_server_package_dir()
+            if package is not None:
+                shutil.copytree(package, workspace / "server" / MCP_SERVER_PACKAGE,
+                                ignore=shutil.ignore_patterns("__pycache__"), dirs_exist_ok=True)
         spec = getattr(registered, "tool_spec", None)
         manifest = {
             "tool_name": tool_name, "revision": revision, "target_kind": kind,
@@ -1554,31 +1520,6 @@ class RepairService:
         }
         return RepairRun(user_id=user_id, session_id=session_id, tool_name=tool_name, revision=revision,
                          workspace=workspace, manifest=manifest)
-
-    @staticmethod
-    def _copy_workspace_sources(run: RepairRun) -> None:
-        from agent.api.core.panel_agent import PROJECT_TOOLS_DIR
-
-        workspace = run.workspace
-        workspace.mkdir(parents=True, exist_ok=True)
-        kind = run.manifest.get("target_kind", "library")
-        source_path = run.manifest.get("source_path")
-        if kind == "library" and source_path is not None:
-            vendored = PROJECT_TOOLS_DIR / source_path
-            target = workspace / "files" / source_path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if vendored.is_file():
-                shutil.copyfile(vendored, target)
-        (workspace / "adapter").mkdir(exist_ok=True)
-        if kind == "mcp":
-            package = mcp_server_package_dir()
-            if package is not None:
-                shutil.copytree(
-                    package,
-                    workspace / "server" / MCP_SERVER_PACKAGE,
-                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".git", "node_modules", "*.egg-info"),
-                    dirs_exist_ok=True,
-                )
 
 
 async def _maybe_await(value: Any) -> None:
@@ -1643,7 +1584,6 @@ async def activate(user_id: str, tool_name: str, rev: str, *, approval_token_: s
               "activated_by": user_id, "source_path": manifest.get("source_path"), "repair_kind": repair_kind,
               "target_kind": manifest.get("target_kind", "library"), "artifact_digest": digest}
     await repair_storage(user_id).write(f"{_tool_key(tool_name)}/active.json", json.dumps(active).encode())
-    await _update_active_index(user_id, tool_name, active)
     _write_active_marker(user_id, tool_name, active)
     manifest["status"] = "active"
     manifest["activated_at"] = active["activated_at"]
@@ -1655,7 +1595,6 @@ async def rollback(user_id: str, tool_name: str) -> dict[str, Any]:
     """Remove ``active.json`` so the vendored file is used again (restart recovery is automatic)."""
     active = await read_active(user_id, tool_name)
     await repair_storage(user_id).delete(f"{_tool_key(tool_name)}/active.json")
-    await _update_active_index(user_id, tool_name, None)
     _write_active_marker(user_id, tool_name, None)
     if active is not None:
         manifest = await read_manifest(user_id, tool_name, str(active.get("revision", "")))
@@ -1672,17 +1611,17 @@ _RESTORE_INFLIGHT: dict[tuple[int, str, str], asyncio.Task[int]] = {}
 
 
 async def restore_active_markers(user_id: str) -> int:
-    """After a restart: read ``active_index.json`` first (zero ``list_bucket_tree`` on cold users)."""
+    """After a restart: materialize every active revision from storage so the sync loader finds it."""
     from agent.api.core.panel_storage import get_panel_storage
 
     count = 0
-    index = await _read_active_index(user_id)
-    if index is not None:
-        for tool_name, active in index.items():
-            if not isinstance(active, dict) or not active.get("revision"):
+    for manifest in await list_repairs(user_id):
+        if manifest.get("active"):
+            active = await read_active(user_id, manifest["tool_name"])
+            if active is None:
                 continue
-            await materialize_revision(user_id, tool_name, str(active["revision"]))
-            _write_active_marker(user_id, tool_name, active)
+            await materialize_revision(user_id, manifest["tool_name"], manifest["revision"])
+            _write_active_marker(user_id, manifest["tool_name"], active)
             count += 1
     with _RESTORED_USERS_LOCK:
         _RESTORED_USERS.add((id(get_panel_storage()), str(config.SESSION_STORAGE_DIR), user_id))

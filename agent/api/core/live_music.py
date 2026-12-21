@@ -547,7 +547,10 @@ async def list_songs(user_id: str, *, client: Any = None, limit: int = 50) -> li
     result = await (client.table(SONGS_TABLE).select("id,title,source,model,duration_seconds,format,storage_path,prompt,lyrics,prompts,config,timeline,composition_plan,created_at")
                     .eq("owner_id", owner).order("created_at", desc=True).limit(limit).execute())
     songs = list(result.data or [])
-    return await _sign_songs(client, songs)
+    for song in songs:
+        signed = await client.storage.from_(config.LIVE_MUSIC_BUCKET).create_signed_url(song["storage_path"], 3600)
+        song["signed_url"] = (signed.get("signedURL") or signed.get("signedUrl")) if isinstance(signed, dict) else None
+    return songs
 
 
 async def delete_song(user_id: str, song_id: str, *, client: Any = None) -> bool:
@@ -571,26 +574,10 @@ PLAYLIST_KINDS = ("playlist", "album")
 SONG_COLUMNS = "id,title,source,model,duration_seconds,format,storage_path,prompt,lyrics,prompts,config,timeline,composition_plan,created_at"
 
 
-_SIGN_CHUNK_SIZE = 100
-
-
 async def _sign_songs(client: Any, songs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    paths = [str(song["storage_path"]) for song in songs if song.get("storage_path")]
-    unique_paths = list(dict.fromkeys(paths))
-    signed_by_path: dict[str, str | None] = {}
-    bucket = client.storage.from_(config.LIVE_MUSIC_BUCKET)
-    for start in range(0, len(unique_paths), _SIGN_CHUNK_SIZE):
-        chunk = unique_paths[start:start + _SIGN_CHUNK_SIZE]
-        items = await bucket.create_signed_urls(chunk, 3600)
-        for index, item in enumerate(items or []):
-            if not isinstance(item, dict):
-                continue
-            url = item.get("signedURL") or item.get("signedUrl")
-            key = item.get("path") or (chunk[index] if index < len(chunk) else None)
-            if key:
-                signed_by_path[str(key)] = url
     for song in songs:
-        song["signed_url"] = signed_by_path.get(str(song.get("storage_path") or ""))
+        signed = await client.storage.from_(config.LIVE_MUSIC_BUCKET).create_signed_url(song["storage_path"], 3600)
+        song["signed_url"] = (signed.get("signedURL") or signed.get("signedUrl")) if isinstance(signed, dict) else None
     return songs
 
 

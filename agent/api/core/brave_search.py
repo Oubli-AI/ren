@@ -505,30 +505,15 @@ class BraveClient:
                                                  "spellcheck": False})
         return [normalize_image(r) for r in body.get("results", [])]
 
-    async def web(self, q: str, *, count: int = 10, offset: int = 0, freshness: Freshness | None = None,
-                  country: str = "US", search_lang: str | None = None, safesearch: SafeSearch = "moderate",
-                  extra_snippets: bool = False) -> list[DiscoverItem]:
+    async def web(self, q: str, *, count: int = 10, freshness: Freshness | None = None, country: str = "US",
+                  safesearch: SafeSearch = "moderate", extra_snippets: bool = False) -> list[DiscoverItem]:
         """Web + discussions in one call; buckets are flattened web-first."""
-        body = await self.get("/web/search", {"q": q, "count": count, "offset": offset or None, "freshness": freshness,
-                                              "country": country, "search_lang": search_lang, "safesearch": safesearch,
-                                              "result_filter": "web,discussions",
+        body = await self.get("/web/search", {"q": q, "count": count, "freshness": freshness, "country": country,
+                                              "safesearch": safesearch, "result_filter": "web,discussions",
                                               "extra_snippets": extra_snippets, "spellcheck": False})
         items = [normalize_web(r) for r in (body.get("web") or {}).get("results", [])]
         items += [normalize_discussion(r) for r in (body.get("discussions") or {}).get("results", [])]
         return items
-
-    async def llm_context(self, q: str, *, count: int = 20, maximum_number_of_urls: int = 20,
-                          maximum_number_of_tokens: int = 8192, country: str = "US",
-                          search_lang: str | None = None) -> dict[str, Any]:
-        """Fetch grounded excerpts from ``GET /llm/context``."""
-        return await self.get("/llm/context", {
-            "q": q,
-            "count": count,
-            "maximum_number_of_urls": maximum_number_of_urls,
-            "maximum_number_of_tokens": maximum_number_of_tokens,
-            "country": country,
-            "search_lang": search_lang,
-        })
 
     async def places(self, q: str | None, *, latitude: float | None = None, longitude: float | None = None,
                      location: str | None = None, count: int = 10, radius: float | None = None,
@@ -871,20 +856,3 @@ async def run_section(client: BraveClient, section: SectionRequest, location: Fe
 
 async def build_feed(client: BraveClient, request: FeedRequest) -> list[FeedSection]:
     return list(await asyncio.gather(*(run_section(client, s, request.location, request.country) for s in request.sections)))
-
-
-_SEARCH_CLIENT: BraveClient | None = None
-
-
-def brave_search_client() -> BraveClient:
-    """Process-wide ``BraveClient`` sharing one Search token bucket across callers."""
-    global _SEARCH_CLIENT
-    if _SEARCH_CLIENT is None:
-        _SEARCH_CLIENT = BraveClient()
-    return _SEARCH_CLIENT
-
-
-def set_brave_search_client(client: BraveClient | None) -> None:
-    """Test seam."""
-    global _SEARCH_CLIENT
-    _SEARCH_CLIENT = client

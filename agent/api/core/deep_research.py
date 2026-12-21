@@ -14,7 +14,7 @@ picks from the lead's own (``strands.multiagent.spec``).
 - Streaming: the lead's ``stream_async`` events, each graph and swarm reaching it as its tool's stream, kept with the
   docs' own filter pattern (Event Serialization, https://strandsagents.com/docs/user-guide/concepts/streaming/).
 
-What the run must leave in its workspace (``OUTCOME_FILES``) is what Ren reads to show it: report.md as a Document,
+What the run must leave in its workspace (``OUTCOME_FILES``) is what Oubli reads to show it: report.md as a Document,
 a Slidev deck under slides/, grid.json as a spreadsheet, or an app listed under Applications.
 """
 
@@ -55,8 +55,7 @@ from strands_harness import BuiltinToolsConfig, create_harness
 
 from agent.api.core import config as app_config
 from agent.api.core.clock import ensure_pacific_clock
-from agent.api.core.coding_agent import coding_tools
-from agent.api.core.context_agent import OPENCODE_BUILD, Application, register_application_tool
+from agent.api.core.context_agent import OPENCODE_BUILD, Application, computer_client, register_application_tool
 from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
 from agent.api.core.failure_note import FailureNote
 from agent.api.core.grid import GRID_JSON, GRID_MARKDOWN, grid_block_html, grid_from_json
@@ -64,16 +63,11 @@ from agent.api.core.media_understanding import EMBED_TABS_MARKDOWN, markdown_to_
 from agent.api.core.panel_agent import (
     PROVIDERS,
     ProviderName,
+    TimeoutRetryStrategy,
     build_model,
     default_selection,
     infer_provider,
     provider_default_model,
-)
-from agent.api.core.retry_policy import (
-    RunBudgetHook,
-    TransientModelRetryStrategy,
-    backoff_delay,
-    is_transient_model_error,
 )
 from agent.api.core.panel_storage import get_user_session_storage
 from agent.api.core.panel_tools import installed_http_request
@@ -97,7 +91,7 @@ Outcome = Literal["report", "deck", "datagrid", "web_app", "website", "mobile_ap
 VALID_OUTCOMES: Final[tuple[Outcome, ...]] = ("report", "deck", "datagrid", "web_app", "website", "mobile_app")
 #: The outcomes whose run writes report.md.
 REPORT_OUTCOMES: Final[frozenset[Outcome]] = frozenset({"report", "deck"})
-#: The outcomes OpenCode builds on Ren's workspace computer, offered only while it is configured.
+#: The outcomes OpenCode builds on Oubli's workspace computer, offered only while it is configured.
 BUILD_OUTCOMES: Final[frozenset[Outcome]] = frozenset({"web_app", "website", "mobile_app"})
 DEFAULT_OUTCOME: Final[Outcome] = "report"
 JsonDict = dict[str, object]
@@ -108,11 +102,11 @@ DEEP_RESEARCH_SKILLS_DIR: Final[Path] = (
 )
 
 _RUNS_PREFIX: Final[str] = "deep_research/runs"
-_SAVE_INTERVAL_SECONDS: Final[float] = 20.0
+_SAVE_INTERVAL_SECONDS: Final[float] = 5.0
 
-#: The files Ren reads from a run's workspace (``get_run``, ``report_document`` and the run page) and their formats.
+#: The files Oubli reads from a run's workspace (``get_run``, ``report_document`` and the run page) and their formats.
 _REPORT_FILE: Final[str] = (
-    "report.md, which Ren turns into a Document in the user's Squad folder: its first heading is the Document's "
+    "report.md, which Oubli turns into a Document in the user's Squad folder: its first heading is the Document's "
     "title; a chart is an image in figures/, written as ![Caption](figures/<name>.png); a workflow is a ```workflow "
     'fence holding {"title": ..., "steps": [...], "connections": [...]} (`render_workflow` draws one). '
     f"{EMBED_TABS_MARKDOWN} {GRID_MARKDOWN}"
@@ -121,10 +115,10 @@ OUTCOME_FILES: Final[dict[Outcome, str]] = {
     "report": f"Write {_REPORT_FILE}",
     "deck": (
         f"Write {_REPORT_FILE}\nThe deck is a Slidev project in the workspace: slides.md at its root with "
-        "`routerMode: hash` in its headmatter, built with `slidev build --out slides --base ./` (Ren opens "
+        "`routerMode: hash` in its headmatter, built with `slidev build --out slides --base ./` (Oubli opens "
         "slides/index.html) and exported with `slidev export --output slides.pdf`."
     ),
-    "datagrid": f"Write grid.json, the spreadsheet Ren opens, with Python (`json.dump`) as {GRID_JSON}",
+    "datagrid": f"Write grid.json, the spreadsheet Oubli opens, with Python (`json.dump`) as {GRID_JSON}",
     "web_app": "",
     "website": "",
     "mobile_app": "",
@@ -133,28 +127,35 @@ OUTCOME_FILES: Final[dict[Outcome, str]] = {
 #: What a build outcome has OpenCode make.
 BUILD_NOTES: Final[dict[Outcome, str]] = {
     "web_app": "Build a web app: an interactive tool that does what the inquiry asks, for the person who asked, its "
-    "features and data grounded in the run's research. It opens in Ren's browser from Applications.",
+    "features and data grounded in the run's research. It opens in Oubli's browser from Applications.",
     "website": "Build a website: the pages the inquiry asks for, their copy written from the run's research (every "
     "fact as the research states it, its source linked where a fact appears), designed for its subject. It opens in "
-    "Ren's browser from Applications.",
+    "Oubli's browser from Applications.",
     "mobile_app": "Build an Android app that does what the inquiry asks, its features and data grounded in the run's "
-    "research. Register it with the APK's full path: it shows under Applications on Ren's home on the user's phone, "
+    "research. Register it with the APK's full path: it shows under Applications on Oubli's home on the user's phone, "
     "where a tap installs it.",
 }
 
 
 def available_outcomes() -> tuple[Outcome, ...]:
-    """All outcomes are available in-process (apps build via ``coding_agent.build_software``)."""
-    return VALID_OUTCOMES
+    """The outcomes a run can have now: the build outcomes only while Oubli's workspace computer is configured."""
+    computer = bool(app_config.COMPUTER_MCP_URL and app_config.COMPUTER_MCP_TOKEN)
+    return tuple(outcome for outcome in VALID_OUTCOMES if computer or outcome not in BUILD_OUTCOMES)
 
 
 def build_note(outcome: Outcome, user_id: str) -> str:
-    """A build outcome's instructions using the in-process ``build_software`` tool."""
-    del user_id
+    """A build outcome's instructions: what to make and how OpenCode builds it.
+
+    A fix goes to the OpenCode session that built it: ``opencode run --continue`` continues the last session of the
+    folder it runs in (https://opencode.ai/docs/cli/commands/).
+    """
     return (
         f"{BUILD_NOTES[outcome]}\n"
-        "Use `build_software(project_name=..., kind=..., brief=..., workspace_dir=...)` directly in-process.\n"
-        + OPENCODE_BUILD
+        "OpenCode can't read this run's workspace: copy the research it needs into the project folder with "
+        "computer_write_file and have the brief point OpenCode at it. computer_read_process_output waits up to 50 s "
+        "a call, so keep reading until OpenCode exits. A fix goes to the session that built it: the same command in "
+        "the project folder with --continue before the message, which says exactly what fails.\n"
+        + OPENCODE_BUILD.replace("{user_id}", user_id)
     )
 
 
@@ -194,9 +195,6 @@ class _Run:
     steering: UserSteering | None = None
     #: The graph and swarm nodes started and not yet stopped, by node id.
     running: set[str] = field(default_factory=set)
-    persisted_count: int = 0
-    chunk_index: int = 0
-    save_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 _RUNS: dict[tuple[str, str], _Run] = {}
@@ -211,7 +209,7 @@ def _provider_name(value: str | None) -> ProviderName | None:
 
 
 def resolve_selection(provider: str | None = None, model_id: str | None = None) -> tuple[ProviderName, str] | None:
-    """The run's provider and model: the request's, then ``RON_DEEP_RESEARCH_*``, then Ren's default."""
+    """The run's provider and model: the request's, then ``RON_DEEP_RESEARCH_*``, then Oubli's default."""
     chosen_provider = _provider_name(provider or app_config.RON_DEEP_RESEARCH_PROVIDER)
     chosen_model = model_id or app_config.RON_DEEP_RESEARCH_MODEL
     if chosen_provider is not None:
@@ -285,8 +283,7 @@ def build_squad_agent(
     from agent.api.core.build_agent import _context_kwargs
     # The user's connected accounts (Vercel, Netlify, GitHub, GitLab, Supabase, Bitbucket): an app or a site the run
     # builds is pushed and deployed with them.
-    from agent.api.core.connections import ConnectionApprovalHook, connection_clients
-    from agent.api.core.panel_storage import PromptPreservingSnapshotSessionManager
+    from agent.api.core.connections import connection_clients
     from agent.api.core.mcp_apps import mcp_app_clients
     from agent.api.core.teaching import agent_skills
     from agent.api.core.use_skill import build_use_skill
@@ -300,7 +297,9 @@ def build_squad_agent(
     if outcome in REPORT_OUTCOMES:
         named.append(render_workflow)
     if outcome in BUILD_OUTCOMES:
-        named.extend(coding_tools(user_id, default_workspace=workspace))
+        computer = computer_client()
+        if computer is not None:
+            clients.append(computer)
         named.append(register_application_tool(user_id, on_application))
     outcome_note = build_note(outcome, user_id) if outcome in BUILD_OUTCOMES else OUTCOME_FILES[outcome]
     skills = agent_skills(user_id, "deep-research")
@@ -310,7 +309,7 @@ def build_squad_agent(
         "skills": AgentSkills(skills=[*skills]), "plugins": ensure_pacific_clock([Todos()]), "builtin_plugins": [],
         "caching": False, "interventions": None if steering is None else [steering], "session": False,
         "memory": False, "load_tools_from_directory": False, "sort_tools": True, "callback_handler": None,
-        "retry_strategy": TransientModelRetryStrategy(),
+        "retry_strategy": TimeoutRetryStrategy(),
     }
     use_skill = build_use_skill(create_harness, {
         **member_config, "model": model, "tools": [*named, *clients],
@@ -322,10 +321,6 @@ def build_squad_agent(
 
     def member(spec: AgentSpec) -> Agent:
         chosen = list(pool) + list(SQUAD_BUILTINS) + ["graph", "swarm"] if spec.tools is None else spec.tools
-        member_budget = RunBudgetHook(
-            max_turns=app_config.RON_DEEP_RESEARCH_MAX_TURNS,
-            run_timeout=app_config.RON_DEEP_RESEARCH_RUN_TIMEOUT,
-        )
         return create_harness(
             **member_config,
             name=spec.name,
@@ -334,7 +329,6 @@ def build_squad_agent(
             tools=[*(pool[name] for name in chosen if name in pool),
                    *(formation for formation in formations if formation.tool_name in chosen),
                    *clients, *([use_skill] if use_skill is not None else [])],
-            hooks=[member_budget, ConnectionApprovalHook()],
             builtin_tools=squad_builtins(chosen),
             background_tasks={"agentic": ["*"], "never": [*formations]},
         )
@@ -377,7 +371,7 @@ def build_squad_agent(
         caching=False,
         # The graph, swarm and subagent children share the lead's handlers, so the user can message any of them.
         interventions=None if steering is None else [steering],
-        session=PromptPreservingSnapshotSessionManager(
+        session=SnapshotSessionManager(
             session_id=session_id, storage=get_user_session_storage(user_id)
         ),
         memory=brain_memory(user_id, "deep-research"),
@@ -388,11 +382,7 @@ def build_squad_agent(
         load_tools_from_directory=False,
         sort_tools=True,
         callback_handler=None,
-        hooks=[RunBudgetHook(
-            max_turns=app_config.RON_DEEP_RESEARCH_MAX_TURNS,
-            run_timeout=app_config.RON_DEEP_RESEARCH_RUN_TIMEOUT,
-        )],
-        retry_strategy=TransientModelRetryStrategy(),
+        retry_strategy=TimeoutRetryStrategy(),
     )
 
 
@@ -470,19 +460,8 @@ def _run_key(session_id: str, name: str) -> str:
 async def _save(run: _Run) -> None:
     storage = get_user_session_storage(run.meta["user_id"])
     session_id = run.meta["session_id"]
-    async with run.save_lock:
-        total = len(run.events)
-        if total > run.persisted_count:
-            chunk = run.events[run.persisted_count:total]
-            chunk_key = _run_key(session_id, f"events/chunk-{run.chunk_index:06d}.ndjson")
-            chunk_bytes = await asyncio.to_thread(
-                lambda: ("\n".join(json.dumps(ev, default=str) for ev in chunk) + "\n").encode("utf-8")
-            )
-            await storage.write(chunk_key, chunk_bytes)
-            run.chunk_index += 1
-            run.persisted_count = total
-        meta_bytes = await asyncio.to_thread(lambda: json.dumps(run.meta).encode("utf-8"))
-        await storage.write(_run_key(session_id, "run.json"), meta_bytes)
+    await storage.write(_run_key(session_id, "events.json"), json.dumps(run.events, default=str).encode())
+    await storage.write(_run_key(session_id, "run.json"), json.dumps(run.meta).encode())
 
 
 def _append(run: _Run, event: JsonDict) -> None:
@@ -527,45 +506,31 @@ async def _execute(run: _Run, lead: Agent, task: str, respawn: Callable[[], Agen
     # The save runs beside the stream, one at a time, so a slow bucket never holds the run's events.
     checkpoint: asyncio.Task[None] | None = None
     prompt: str | list[ContentBlock] = task
-    recoveries = 0  # fresh leads this run has had, capped at RON_MAX_RECOVERIES
-    lead_cleaned = False
-
-    async def _drive() -> None:
-        nonlocal lead, prompt, recoveries, saved_at, checkpoint, lead_cleaned
+    recoveries = 0  # fresh leads this run has had, for the log
+    try:
         while True:
             try:
-                lead_cleaned = False
-                async for event in lead.stream_async(prompt):
-                    kept = filter_event(event)
-                    if kept is None:
-                        continue
-                    _append(run, kept)
-                    _track_nodes(run, kept)
-                    if (checkpoint is None or checkpoint.done()) and time.monotonic() - saved_at > _SAVE_INTERVAL_SECONDS:
-                        checkpoint = asyncio.create_task(_checkpoint(run))
-                        saved_at = time.monotonic()
+                async with lead:
+                    async for event in lead.stream_async(prompt):
+                        kept = filter_event(event)
+                        if kept is None:
+                            continue
+                        _append(run, kept)
+                        _track_nodes(run, kept)
+                        if (checkpoint is None or checkpoint.done()) and time.monotonic() - saved_at > _SAVE_INTERVAL_SECONDS:
+                            checkpoint = asyncio.create_task(_checkpoint(run))
+                            saved_at = time.monotonic()
                 break
             except Exception as error:
-                if not is_transient_model_error(error) or recoveries >= app_config.RON_MAX_RECOVERIES:
-                    raise
+                # Strands' retry strategy retries throttling only; any other model failure gets a fresh lead on the
+                # same session, which the SnapshotSessionManager restores on construction, and [] continues it, told
+                # why the last lead stopped, every time, until the run finishes or is cancelled.
                 recoveries += 1
-                delay = backoff_delay(
-                    recoveries,
-                    base=app_config.RON_RECOVERY_BASE_DELAY_S,
-                    cap=app_config.RON_RECOVERY_MAX_DELAY_S,
-                )
-                logger.warning(
-                    "session_id=<%s>, recovery=<%d>, delay=<%0.2fs>, error=<%s> | respawning the squad lead",
-                    run.meta["session_id"], recoveries, delay, error,
-                )
-                await asyncio.sleep(delay)
-                lead_cleaned = True
+                logger.warning("session_id=<%s>, recovery=<%d>, error=<%s> | respawning the squad lead",
+                               run.meta["session_id"], recoveries, error)
                 await asyncio.to_thread(lead.cleanup)
                 lead, prompt = await asyncio.to_thread(respawn), []
                 note.arm(error, lead)
-
-    try:
-        await asyncio.wait_for(_drive(), timeout=app_config.RON_DEEP_RESEARCH_RUN_TIMEOUT)
         _finish(run, "completed", None)
     except asyncio.CancelledError:
         _finish(run, "cancelled", None)
@@ -575,12 +540,10 @@ async def _execute(run: _Run, lead: Agent, task: str, respawn: Callable[[], Agen
     finally:
         run.running.clear()
         _expire(run)
-        if not lead_cleaned:
-            await asyncio.to_thread(lead.cleanup)
+        await asyncio.to_thread(lead.cleanup)
         if checkpoint is not None:
             await checkpoint
         await _save(run)
-        _RUNS.pop((run.meta["user_id"], run.meta["session_id"]), None)
 
 
 def _task_text(query: str, context: str) -> str:
@@ -605,9 +568,9 @@ async def start_run(
             the workspace computer, a mobile app for a guest (its APK is served from the account's Applications).
     """
     if outcome not in available_outcomes():
-        raise ValueError("Ren's workspace computer isn't configured, so Squad can't build apps or websites.")
+        raise ValueError("Oubli's workspace computer isn't configured, so Squad can't build apps or websites.")
     if outcome == "mobile_app" and owner_uuid(user_id) is None:
-        raise ValueError("Sign in to Ren to have Squad build a mobile app: it installs from your account's Applications.")
+        raise ValueError("Sign in to Oubli to have Squad build a mobile app: it installs from your account's Applications.")
     selection = resolve_selection(provider, model_id)
     if selection is None:
         raise ValueError("No model provider is configured for Squad.")
@@ -682,43 +645,9 @@ async def _load(user_id: str, session_id: str) -> _Run | None:
     meta = await _load_meta(user_id, session_id)
     if meta is None:
         return None
-    storage = get_user_session_storage(user_id)
-    chunk_prefix = _run_key(session_id, "events/")
-    chunk_keys = sorted(key for key in await storage.list(chunk_prefix) if key.endswith(".ndjson"))
-    events: list[JsonDict] = []
-    if chunk_keys:
-        for key in chunk_keys:
-            raw_chunk = await storage.read(key)
-            if not raw_chunk:
-                continue
-            for line in raw_chunk.decode("utf-8", errors="replace").splitlines():
-                line = line.strip()
-                if line:
-                    events.append(json.loads(line))
-    else:
-        raw_events = await storage.read(_run_key(session_id, "events.json"))
-        events = json.loads(raw_events) if raw_events else []
-    return _Run(meta=meta, events=events, persisted_count=len(events), chunk_index=len(chunk_keys))
-
-
-def prune_stale_artifacts(ttl_hours: float | None = None) -> int:
-    """Remove Deep Research workspace directories older than ``ttl_hours`` (default config TTL)."""
-    hours = app_config.RON_DEEP_RESEARCH_ARTIFACT_TTL_HOURS if ttl_hours is None else ttl_hours
-    root = app_config.RON_DEEP_RESEARCH_ARTIFACTS_DIR
-    if hours <= 0 or not root.is_dir():
-        return 0
-    cutoff = time.time() - hours * 3600.0
-    removed = 0
-    for child in list(root.iterdir()):
-        if not child.is_dir():
-            continue
-        try:
-            if child.stat().st_mtime < cutoff:
-                shutil.rmtree(child, ignore_errors=True)
-                removed += 1
-        except OSError:
-            continue
-    return removed
+    raw_events = await get_user_session_storage(user_id).read(_run_key(session_id, "events.json"))
+    events: list[JsonDict] = json.loads(raw_events) if raw_events else []
+    return _Run(meta=meta, events=events)
 
 
 def workspace_files(session_id: str) -> list[str]:
@@ -734,22 +663,17 @@ def workspace_files(session_id: str) -> list[str]:
     )
 
 
-def _read_run_texts(session_id: str) -> tuple[dict[str, str], list[str]]:
-    workspace = artifacts_dir(session_id)
-    texts = {
-        key: (workspace / name).read_text(encoding="utf-8") if (workspace / name).is_file() else ""
-        for key, name in (("report_markdown", "report.md"), ("slidev_markdown", "slides.md"), ("grid_json", "grid.json"))
-    }
-    return texts, workspace_files(session_id)
-
-
 async def get_run(*, user_id: str, session_id: str) -> JsonDict | None:
     """The run's meta, every kept event, its workspace files and the text of report.md, slides.md and grid.json."""
     run = await _load(user_id, session_id)
     if run is None:
         return None
-    texts, files = await asyncio.to_thread(_read_run_texts, session_id)
-    return {**run.meta, "events": list(run.events), "files": files, **texts}
+    workspace = artifacts_dir(session_id)
+    texts = {
+        key: (workspace / name).read_text(encoding="utf-8") if (workspace / name).is_file() else ""
+        for key, name in (("report_markdown", "report.md"), ("slidev_markdown", "slides.md"), ("grid_json", "grid.json"))
+    }
+    return {**run.meta, "events": list(run.events), "files": workspace_files(session_id), **texts}
 
 
 _FIGURE_TYPES: Final[dict[str, str]] = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
@@ -791,14 +715,20 @@ def _inline_image(workspace: Path, match: re.Match[str]) -> str:
     return f'<img src="data:{media_type};base64,{base64.b64encode(data).decode()}"'
 
 
-def _build_report_document_sync(session_id: str, meta: RunMeta) -> JsonDict | None:
+async def report_document(*, user_id: str, session_id: str) -> JsonDict | None:
+    """report.md as the page editor stores it (``markdown_to_html``, as Oubli's workspace tools save a page): its
+    first heading as the title, its workflows as workflow blocks, its ```embeds fences left for the editor's Embed
+    tabs, its figures inline. A spreadsheet's run gives grid.json as the editor's grid block."""
+    run = await _load(user_id, session_id)
+    if run is None:
+        return None
     workspace = artifacts_dir(session_id).resolve()
-    if meta.get("outcome") == "datagrid":
+    if run.meta.get("outcome") == "datagrid":
         sheet = workspace / "grid.json"
         grid = grid_from_json(sheet.read_text(encoding="utf-8")) if sheet.is_file() else None
         if grid is None:
             return None
-        return {"title": grid["title"], "content": grid_block_html(grid), "document_id": meta.get("document_id")}
+        return {"title": grid["title"], "content": grid_block_html(grid), "document_id": run.meta.get("document_id")}
     report = workspace / "report.md"
     if not report.is_file():
         return None
@@ -809,17 +739,7 @@ def _build_report_document_sync(session_id: str, meta: RunMeta) -> JsonDict | No
     title = re.sub(r"<[^>]+>", "", html.unescape(heading.group(1))).strip() if heading else ""
     if title:
         content = content[heading.end():] if heading else content
-    return {"title": title or meta["title"], "content": content, "document_id": meta.get("document_id")}
-
-
-async def report_document(*, user_id: str, session_id: str) -> JsonDict | None:
-    """report.md as the page editor stores it (``markdown_to_html``, as Ren's workspace tools save a page): its
-    first heading as the title, its workflows as workflow blocks, its ```embeds fences left for the editor's Embed
-    tabs, its figures inline. A spreadsheet's run gives grid.json as the editor's grid block."""
-    run = await _load(user_id, session_id)
-    if run is None:
-        return None
-    return await asyncio.to_thread(_build_report_document_sync, session_id, run.meta)
+    return {"title": title or run.meta["title"], "content": content, "document_id": run.meta.get("document_id")}
 
 
 async def set_report_document(*, user_id: str, session_id: str, document_id: str) -> RunMeta | None:
@@ -906,9 +826,7 @@ async def delete_run(*, user_id: str, session_id: str) -> bool:
     storage = get_user_session_storage(user_id)
     for name in ("run.json", "events.json"):
         await storage.delete(_run_key(session_id, name))
-    for key in await storage.list(_run_key(session_id, "events/")):
-        await storage.delete(key)
-    await asyncio.to_thread(shutil.rmtree, artifacts_dir(session_id), True)
+    shutil.rmtree(artifacts_dir(session_id), ignore_errors=True)
     return True
 
 

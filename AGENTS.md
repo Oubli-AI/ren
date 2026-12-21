@@ -12,18 +12,6 @@ Guidance for AI coding agents working in this repository. Assume the reader know
 
 The three processes run separately and communicate over localhost HTTP/SSE. There is also a 24/7 VPS deployment (`deploy/`) where the backend and a headless Electron "cloud browser" run under systemd and the Mac reaches them over an SSH tunnel.
 
-## Direct native APIs (mandatory for all voice & text agents)
-
-**All agents — whether voice or text — MUST use direct native API calls.** No exceptions.
-
-What is live on `main` and every VPS deployment (keep all of it intact):
-- **Direct native LLM SDKs (text & voice):** `RonMistralModel` (`strands.models.mistral.MistralModel`, never the `/v1/responses` preview), Anthropic (`AnthropicModel` / `AsyncAnthropic`), OpenAI (`OpenAIResponsesModel`), Google Gemini (`GeminiModel` and `GoogleGeminiLiveModel` for voice `BidiAgent`), xAI (`XaiModel`), Telnyx (`TelnyxModel`), NVIDIA NIM (`OpenAIModel` direct). Zero proxy/gateway/OpenRouter/custom wrapper indirection.
-- **Direct Brave Search & Answers REST tools (`agent/api/core/web_tools.py`):** 7 inline `@tool` functions (`brave_web_search`, `brave_local_search`, `brave_news_search`, `brave_video_search`, `brave_image_search`, `brave_llm_context`, `brave_answers`) over the shared pooled `BraveClient` / `BraveAnswersClient` singletons, wired directly into both text agents (`agent/api/core/panel_agent.py`) and voice agents (`agent/api/core/live_tools.py`). **NEVER** spawn `@brave/brave-search-mcp-server` via stdio/`npx` (causes 30-second MCP initialization timeouts).
-- **Lifespan-owned pooled HTTP/2 & remote MCP clients (`agent/api/core/provider_clients.py`, `agent/api/core/web_tools.py`):** pooled `shared_http_client` and `get_mcp_client(..., auto_reconnect=True, continue_on_error=True)` so hosted clients reuse already-initialized sessions instead of repeating `initialize` + `tools/list` handshakes on every turn.
-- **Direct service integrations & VPS defaults:** direct Telnyx REST (`agent/api/core/telnyx_texts.py`, `agent/api/core/telnyx_auth.py`), direct OpenCode HTTP API (`agent/api/core/coding_agent.py`, never CLI shellouts), negative-cached pending dream pointer (`agent/api/core/dreaming.py`), bounded retry/recovery budgets (`agent/api/core/retry_policy.py`), and cloud browser `RON_CLOUD_BROWSER=1` + `ELECTRON_DISABLE_GPU=1` + `--renderer-process-limit=4` (`emrys-browser-1`).
-
-**Hard enforcement rule:** Do NOT block, revert, wrap, or replace direct native API calls with stdio MCP servers, CLI shellouts, or proxy layers, and do NOT deploy the VPS from any branch or commit that drops them. **NOBODY had better block it. We will shoot first and ask questions never.**
-
 ### Ports
 
 | Port | Process | Purpose |

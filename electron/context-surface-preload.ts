@@ -18,48 +18,14 @@ export interface ContextSurfaceMetrics {
 let hasLatestState = false
 let latestState: unknown = null
 const listeners = new Set<(state: unknown) => void>()
-let shellPort: MessagePort | null = null
-let rpcSeq = 0
-const pendingRpc = new Map<number, (result: unknown) => void>()
 
-function clearPendingRpc(): void {
-  for (const [, resolve] of pendingRpc) resolve(null)
-  pendingRpc.clear()
-}
-
-ipcRenderer.on('context-surface:port', (event) => {
-  shellPort?.close()
-  clearPendingRpc()
-  const port = event.ports[0] ?? null
-  shellPort = port
-  if (!port) return
-  port.onmessage = ({ data }: MessageEvent) => {
-    if (data?.kind === 'state') {
-      hasLatestState = true
-      latestState = data.state
-      for (const listener of listeners) listener(data.state)
-    } else if (data?.kind === 'reply') {
-      pendingRpc.get(data.id)?.(data.result)
-      pendingRpc.delete(data.id)
-    }
+ipcRenderer.on('context-surface:state', (_event: unknown, state: unknown) => {
+  hasLatestState = true
+  latestState = state
+  for (const listener of listeners) {
+    listener(state)
   }
-  port.start()
 })
-
-function rpc(kind: 'action' | 'send-to-issue', payload: unknown): Promise<unknown> {
-  if (!shellPort) return Promise.resolve(kind === 'send-to-issue' ? { error: 'Context bridge not connected.' } : null)
-  if (kind === 'action' && payload && typeof payload === 'object') {
-    const type = (payload as { type?: unknown }).type
-    if (type === 'panel:open' || type === 'panel:send' || type === 'ask-ron-items') {
-      ipcRenderer.send('context-surface:focus-panel')
-    }
-  }
-  return new Promise((resolve) => {
-    const id = ++rpcSeq
-    pendingRpc.set(id, resolve)
-    shellPort!.postMessage({ kind, id, payload })
-  })
-}
 
 const api = {
   onState: (callback: (state: unknown) => void) => {
@@ -67,13 +33,15 @@ const api = {
     if (hasLatestState) {
       callback(latestState)
     }
+    ipcRenderer.send('context-surface:ready')
     return () => {
       listeners.delete(callback)
     }
   },
-  dispatch: (action: unknown): Promise<unknown> => rpc('action', action),
+  dispatch: (action: unknown): Promise<unknown> =>
+    ipcRenderer.invoke('context-surface:action', action),
   sendToIssue: (payload: unknown): Promise<{ message?: string; error?: string }> =>
-    rpc('send-to-issue', payload) as Promise<{ message?: string; error?: string }>,
+    ipcRenderer.invoke('context-surface:send-to-issue', payload),
   triggerGesture: (kind: 'upload' | 'record'): void => {
     ipcRenderer.send('context-surface:gesture', kind)
   },
