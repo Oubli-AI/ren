@@ -12,7 +12,7 @@ import { API_BASE_URL } from '@/lib/api-base'
 import { agentTarget, RON_AGENT, type AgentChoice } from '@/lib/panel-agents'
 import { chatScopeFields, panelSessionKey, sendsProjectCredential, shouldReloadAfterSteer, type PanelConnection } from '@/lib/panel-chat'
 import { projectAuthHeaders } from '@/api/supabase'
-import { useRepairStore } from '@/stores/repairStore'
+import { closedKey, useRepairStore } from '@/stores/repairStore'
 import { useContextAgentStore } from '@/stores/contextAgentStore'
 import { latestReply } from '@/lib/context-api'
 import { repairDecisionRequest } from '@/lib/repair-api'
@@ -538,7 +538,8 @@ export function usePanelChat(selection: Selection) {
    */
   const repairAction = useCallback(async (kind: 'approve' | 'decline' | 'cancel' | 'rollback' | 'dismiss', tool: string, rev?: string, approvalToken?: string): Promise<boolean> => {
     if (kind === 'dismiss') {
-      const { repairProposal: _repairProposal, repair: _repair, ...rest } = current.current
+      if (current.current.repair) useRepairStore.getState().close(current.current.repair)
+      const { repairProposal: _repairProposal, ...rest } = current.current
       commit(rest)
       return true
     }
@@ -573,15 +574,19 @@ export function usePanelChat(selection: Selection) {
   // surface's decisions come back through the same `repairAction`.
   const publishRepair = useRepairStore((store) => store.publish)
   const clearRepair = useRepairStore((store) => store.clear)
+  // A notice the user closed stays closed, also after a replay or a restart; the fixer keeps running and a
+  // later state of it (a fix waiting for approval) shows again.
+  const closed = useRepairStore((store) => store.closed)
+  const repair = state.repair && !closed.includes(closedKey(state.repair)) ? state.repair : undefined
   useEffect(() => {
-    publishRepair(state.sessionId, state.repair, (kind, repair) => repairAction(kind, repair.tool, repair.rev, repair.approvalToken))
-  }, [publishRepair, repairAction, state.repair, state.sessionId])
+    publishRepair(state.sessionId, repair, (kind, repair) => repairAction(kind, repair.tool, repair.rev, repair.approvalToken))
+  }, [publishRepair, repairAction, repair, state.sessionId])
   useEffect(() => () => clearRepair(state.sessionId), [clearRepair, state.sessionId])
 
   // `configurationLocked` flips optimistically on the first accepted POST and on
   // every hydrated snapshot; `runId` alone lags until run_started arrives.
   const browserLocked = Boolean(state.configurationLocked)
-  return { ...state, connection, transportError, controlBusy, browser, setBrowser, browserLocked, browserHydrated, newChat, openThread, sendMessage,
+  return { ...state, repair, connection, transportError, controlBusy, browser, setBrowser, browserLocked, browserHydrated, newChat, openThread, sendMessage,
     stop: () => sendControl('cancel'),
     /** Message one running agent: `MAIN_AGENT`, `SUBAGENT` or a node id (`runningAgents`). */
     steerAgent: (agent: string, message: string) => sendControl('steer', message, agent),
