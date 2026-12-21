@@ -16,9 +16,10 @@ WorkingDirectory=/opt/ron/RonBrowserRebuild
 EnvironmentFile=/etc/ronbrowser/ron.env
 UnsetEnvironment=ELECTRON_RUN_AS_NODE
 Environment=ELECTRON_PLAYWRIGHT_MCP_REQUIRE_APPROVAL=false
+Environment=RON_CLOUD_BROWSER=1
 Environment=PATH=/home/ron/.local/bin:/usr/local/bin:/usr/bin:/bin
 Environment=HOME=/home/ron
-ExecStart=/usr/bin/xvfb-run -a -s "-screen 0 1600x1000x24" /opt/ron/RonBrowserRebuild/node_modules/.bin/electron /opt/ron/RonBrowserRebuild
+ExecStart=/usr/bin/xvfb-run -a -s "-screen 0 1600x1000x24" /opt/ron/RonBrowserRebuild/node_modules/.bin/electron --renderer-process-limit=4 /opt/ron/RonBrowserRebuild
 Restart=always
 RestartSec=5
 KillSignal=SIGTERM

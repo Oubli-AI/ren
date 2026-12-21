@@ -1,10 +1,8 @@
-"""RLS-backed byte storage for native Strands snapshots and native A2A tasks."""
+"""RLS-backed byte storage for native Strands snapshots."""
 from __future__ import annotations
 
 import base64
 
-from a2a.server.tasks import TaskStore
-from a2a.types import Task
 from strands.storage import Storage
 
 from agent.api.core.panel_storage import _path
@@ -42,18 +40,3 @@ class IssueAgentStorage(Storage):
             if len(rows) < 200:
                 return keys
             offset += len(rows)
-
-
-class IssueA2ATaskStore(TaskStore):
-    def __init__(self, storage: Storage):
-        self.storage = storage
-
-    async def save(self, task: Task, context=None) -> None:
-        await self.storage.write(f"a2a/{task.id}", task.model_dump_json().encode())
-
-    async def get(self, task_id: str, context=None) -> Task | None:
-        data = await self.storage.read(f"a2a/{task_id}")
-        return Task.model_validate_json(data) if data else None
-
-    async def delete(self, task_id: str, context=None) -> None:
-        await self.storage.delete(f"a2a/{task_id}")

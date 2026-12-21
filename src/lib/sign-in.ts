@@ -44,3 +44,9 @@ export function isFirstRun(storage: FirstRunStorage = localStorage): boolean {
 export function markLaunched(storage: FirstRunStorage = localStorage): void {
   storage.setItem(FIRST_RUN_KEY, new Date().toISOString())
 }
+
+/** True when Electron launched the renderer for the headless cloud browser (`?cloudBrowser=1`). */
+export function isCloudBrowserMode(search?: string): boolean {
+  const raw = search ?? (typeof window !== 'undefined' ? window.location.search : '')
+  return new URLSearchParams(raw).get('cloudBrowser') === '1'
+}

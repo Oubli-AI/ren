@@ -6,10 +6,10 @@ import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
 
-from agent.api.core import issue_agents
-from agent.api.core.issue_agents import IssueAgentRuntime
-from agent.api.core.issue_agents import issue_tools
-from agent.api.endpoints.projects import router
+from agent.api.core import panel_agent, panel_storage
+from agent.api.core.issue_agents import create_issue_chat_agent, issue_tools
+from agent.api.core.panel_runtime import PanelRuntimeManager, RuntimeConflict
+from agent.api.endpoints.projects import _project_issue_runs, router
 from agent.tests.test_panel_tools import OfflineModel
 from agent.tests.test_panel_tools import call_tool
 
@@ -63,8 +63,11 @@ def test_guest_projects_persist_and_isolate_with_conflicts_and_validation(tmp_pa
 
 
 def test_guest_native_a2a_restart_snapshots_and_conversation_isolation(tmp_path, monkeypatch):
+    from strands.storage import LocalFileStorage
+
     monkeypatch.setenv('PROJECTS_GUEST_DB', str(tmp_path / 'projects.db'))
-    monkeypatch.setattr(issue_agents, 'default_selection', lambda: ('openai', 'offline'))
+    monkeypatch.setattr(panel_storage, '_storage', LocalFileStorage(str(tmp_path / 'panel')))
+    monkeypatch.setattr(panel_agent, 'default_selection', lambda: ('openai', 'offline'))
     models = []
 
     def factory(*args, **kwargs):
@@ -72,9 +75,11 @@ def test_guest_native_a2a_restart_snapshots_and_conversation_isolation(tmp_path,
         models.append(model)
         return model
 
+    monkeypatch.setattr(panel_agent, 'build_model', factory)
+
     async def scenario():
         app = application()
-        app.state.issue_agents = IssueAgentRuntime(factory)
+        app.state.panel_runtime = PanelRuntimeManager(storage_factory=panel_storage.get_user_session_storage)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
                                     headers={'X-Ron-Workspace': 'c' * 64}) as client:
             project = (await client.post('/projects', json={'name': 'Guest', 'key': 'GT'})).json()
@@ -83,26 +88,31 @@ def test_guest_native_a2a_restart_snapshots_and_conversation_isolation(tmp_path,
             response = await client.post(path + '/messages', json={'message': 'Remember my guest message'})
             assert response.status_code == 202, response.text
             agent_id = response.json()['agent']['id']
-            await asyncio.gather(*(r.task for r in app.state.issue_agents.active.values()))
+            for session in list(app.state.panel_runtime._sessions.values()):
+                await session.wait()
             history = (await client.get(path)).json()
             assert history['runs'][0]['status'] == 'completed', history
             assert history['runs'][0]['output'] == 'Guest reply'
-            await app.state.issue_agents.shutdown()
-            app.state.issue_agents = IssueAgentRuntime(factory)
+            await app.state.panel_runtime.shutdown()
+            app.state.panel_runtime = PanelRuntimeManager(storage_factory=panel_storage.get_user_session_storage)
             response = await client.post(path + '/messages', json={'message': 'Second turn after restart'})
             assert response.status_code == 202, response.text
             assert response.json()['agent']['id'] == agent_id
-            await asyncio.gather(*(r.task for r in app.state.issue_agents.active.values()))
+            for session in list(app.state.panel_runtime._sessions.values()):
+                await session.wait()
             assert 'Remember my guest message' in json.dumps(models[1].calls[0]['messages'])
             assert len((await client.get(path)).json()['runs']) == 2
             assert (await client.get(path, headers={'X-Ron-Workspace': 'd' * 64})).status_code == 404
-            await app.state.issue_agents.shutdown()
+            await app.state.panel_runtime.shutdown()
     asyncio.run(scenario())
 
 
 def test_guest_native_cancel_and_orphan_recovery(tmp_path, monkeypatch):
+    from strands.storage import LocalFileStorage
+
     monkeypatch.setenv('PROJECTS_GUEST_DB', str(tmp_path / 'projects.db'))
-    monkeypatch.setattr(issue_agents, 'default_selection', lambda: ('openai', 'offline'))
+    monkeypatch.setattr(panel_storage, '_storage', LocalFileStorage(str(tmp_path / 'panel')))
+    monkeypatch.setattr(panel_agent, 'default_selection', lambda: ('openai', 'offline'))
 
     async def scenario():
         from starlette.requests import Request
@@ -113,23 +123,48 @@ def test_guest_native_cancel_and_orphan_recovery(tmp_path, monkeypatch):
         project = (await service.request('POST', 'projects', body={'name': 'Cancel', 'key': 'CA'}))[0]
         issue = await service.create_issue({'project_id': project['id'], 'type': 'task', 'title': 'Cancel'})
         entered, release = asyncio.Event(), asyncio.Event()
-        runtime = IssueAgentRuntime(lambda *a, **k: OfflineModel(entered=entered, release=release))
-        await runtime.start(service, issue['id'], 'Wait')
+        session_id = f"issue-desc-{issue['id']}"
+        selection = {
+            'provider': 'openai',
+            'model_id': 'offline',
+            'issue_id': issue['id'],
+            'project_id': project['id'],
+            'owner_id': identity.user_id,
+        }
+
+        async def agent_factory(*, user_id, session_id, selection, options, runtime_options):
+            model = OfflineModel(entered=entered, release=release)
+            return await asyncio.to_thread(
+                create_issue_chat_agent,
+                user_id=user_id,
+                session_id=session_id,
+                issue_id=selection['issue_id'],
+                project_id=selection['project_id'],
+                owner_id=selection['owner_id'],
+                provider=selection['provider'],
+                model_id=selection['model_id'],
+                model=model,
+                side_model_factory=lambda _name: model,
+                options=options,
+                **runtime_options,
+            )
+
+        runtime = PanelRuntimeManager(factory=agent_factory, storage_factory=panel_storage.get_user_session_storage)
+        session = await runtime.start(identity.user_id, session_id, message='Wait', selection=selection)
         await asyncio.wait_for(entered.wait(), 5)
-        tasks = [r.task for r in runtime.active.values()]
         try:
-            with pytest.raises(HTTPException) as conflict:
-                await runtime.start(service, issue['id'], 'Duplicate')
-            assert conflict.value.status_code == 409
-            await runtime.cancel(service, issue['id'])
+            with pytest.raises(RuntimeConflict):
+                await runtime.start(identity.user_id, session_id, message='Duplicate', selection=selection)
+            await runtime.cancel(identity.user_id, session_id)
         finally:
             release.set()
-            await asyncio.wait_for(asyncio.gather(*tasks), 5)
+            await asyncio.wait_for(session.wait(), 5)
             await runtime.shutdown()
-        restarted = IssueAgentRuntime()
-        assert (await restarted.history(service, issue['id']))['runs'][0]['status'] == 'canceled'
-        await service.request('PATCH', 'issue_agent_runs', body={'status': 'running'})
-        assert (await restarted.history(service, issue['id']))['runs'][0]['status'] == 'interrupted'
+
+        restarted = PanelRuntimeManager(factory=agent_factory, storage_factory=panel_storage.get_user_session_storage)
+        loaded = await restarted.get(identity.user_id, session_id)
+        assert loaded is not None
+        assert _project_issue_runs(loaded)[0]['status'] == 'canceled'
         await restarted.shutdown()
     asyncio.run(scenario())
 

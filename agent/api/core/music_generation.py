@@ -10,18 +10,17 @@ URL when saved). Saving reuses ``live_music.store_song`` (Supabase Storage + ``s
   ``output_text`` the generated lyrics/structure (``<instrumental>`` when none). Verified live
   2026-10-06: ``lyria-3-clip-preview`` → ``audio/mpeg``, ~93 s latency for a 30 s clip. The API has no
   duration or seed parameters; length is prompt-controlled on ``lyria-3.5``.
-* **ElevenLabs** uses the public REST API over httpx (no SDK dependency):
-  ``POST /v1/music/detailed`` (``prompt`` | ``composition_plan``, ``music_length_ms`` 3000-600000,
-  ``model_id`` ``music_v1|music_v2|music_v2_5``, ``seed``, ``force_instrumental``, query
-  ``output_format``) returns ``multipart/mixed`` with JSON metadata (``composition_plan``,
-  ``song_metadata``) and the audio part; ``POST /v1/music/plan`` creates a composition plan for free.
+* **ElevenLabs** uses the official ``AsyncElevenLabs`` SDK over the shared httpx pool:
+  ``client.music.compose_detailed(...)`` (passing ``seed`` via ``request_options`` because
+  ``elevenlabs==2.75.0`` drops ``**kwargs`` on ``compose_detailed``) and
+  ``client.music.composition_plan.create(...)`` for free composition plans.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
-import json
+import math
 import re
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal
@@ -101,11 +100,11 @@ def mp3_info(data: bytes) -> tuple[float, int, int]:
 # ─── Lyria 3.5 / Lyria 3 Clip ────────────────────────────────────────────────
 
 def lyria_client() -> Any:
-    from google import genai
+    from agent.api.core.studio import gemini
 
     if not config.GEMINI_API_KEY:
         raise RuntimeError("GEMINI_API_KEY is not configured; Lyria needs the Gemini API key.")
-    return genai.Client(api_key=config.GEMINI_API_KEY)
+    return gemini()
 
 
 def lyria_input(prompt: str, image_base64: str | None, image_mime_type: str | None) -> Any:
@@ -149,53 +148,36 @@ async def lyria_generate(prompt: str, *, model: str = "lyria-3.5", audio_only: b
 
 # ─── ElevenLabs Music ────────────────────────────────────────────────────────
 
-def _elevenlabs_headers() -> dict[str, str]:
+def _elevenlabs_client(http: httpx.AsyncClient | None = None) -> Any:
+    from elevenlabs import AsyncElevenLabs
+    from agent.api.core.provider_clients import shared_http_client
+
     if not config.ELEVENLABS_API_KEY:
         raise RuntimeError("ELEVENLABS_API_KEY is not configured.")
-    return {"xi-api-key": config.ELEVENLABS_API_KEY}
+    return AsyncElevenLabs(
+        api_key=config.ELEVENLABS_API_KEY,
+        base_url=ELEVENLABS_BASE_URL,
+        httpx_client=http if http is not None else shared_http_client(),
+    )
 
 
-def parse_multipart_mixed(content_type: str, body: bytes) -> tuple[dict[str, Any], bytes, str]:
-    """``(json_metadata, audio_bytes, audio_content_type)`` from ElevenLabs' ``multipart/mixed`` response.
+_TRAILING_BOUNDARY_RE = re.compile(rb"\r?\n--[A-Za-z0-9'()+_,\-./:=? ]+--(?:\r?\n)?\Z")
 
-    Parts are split on ``CRLF + boundary`` so exactly one delimiter CRLF is removed from each payload;
-    the audio part is binary and may legitimately begin or end with 0x0D/0x0A bytes.
-    """
-    match = re.search(r'boundary="?([^";]+)"?', content_type)
+
+def _strip_trailing_multipart_boundary(audio: bytes) -> bytes:
+    """Trim the closing multipart delimiter left by ``elevenlabs==2.75.0`` ``_parse_multipart_async``."""
+    tail = audio[-256:]
+    match = _TRAILING_BOUNDARY_RE.search(tail)
     if not match:
-        raise ValueError(f"multipart response without a boundary: {content_type!r}")
-    boundary = ("--" + match.group(1)).encode()
-    metadata: dict[str, Any] = {}
-    audio = b""
-    audio_type = ""
-    # The first boundary has no preceding CRLF; normalise so every part is preceded by CRLF+boundary.
-    if body.startswith(boundary):
-        body = b"\r\n" + body
-    for part in body.split(b"\r\n" + boundary)[1:]:
-        if part.startswith(b"--"):  # closing delimiter
-            break
-        if part.startswith(b"\r\n"):
-            part = part[2:]
-        head, sep, payload = part.partition(b"\r\n\r\n")
-        if not sep:
-            continue
-        headers = {k.strip().lower(): v.strip() for k, _, v in (line.decode(errors="replace").partition(":") for line in head.split(b"\r\n")) if k}
-        ctype = headers.get("content-type", "")
-        if ctype.startswith("application/json"):
-            metadata = json.loads(payload.decode("utf-8", errors="replace") or "{}")
-        elif ctype.startswith("audio/") or ctype.startswith("application/octet-stream"):
-            audio = payload
-            audio_type = ctype
-    if not audio:
-        raise ValueError("multipart response contained no audio part")
-    return metadata, audio, audio_type
+        return audio
+    return audio[: len(audio) - len(tail) + match.start()]
 
 
 async def elevenlabs_compose(*, prompt: str | None = None, composition_plan: dict[str, Any] | None = None,
                              music_length_ms: int | None = None, model_id: str = "music_v2_5", seed: int | None = None,
                              force_instrumental: bool | None = None, output_format: str | None = None,
                              http: httpx.AsyncClient | None = None, timeout: float | None = None) -> dict[str, Any]:
-    """``POST /v1/music/detailed``: returns ``{audio, mime_type, composition_plan, song_metadata, song_id, model_id}``."""
+    """Compose via ``AsyncElevenLabs.music.compose_detailed``: returns ``{audio, mime_type, composition_plan, song_metadata, song_id, model_id}``."""
     if bool(prompt) == bool(composition_plan):
         raise ValueError("give exactly one of prompt or composition_plan")
     if model_id not in ELEVENLABS_MODELS:
@@ -204,67 +186,53 @@ async def elevenlabs_compose(*, prompt: str | None = None, composition_plan: dic
         raise ValueError("music_length_ms must be between 3000 and 600000")
     if seed is not None and not 0 <= seed <= 2_147_483_647:
         raise ValueError("seed must be between 0 and 2147483647")
-    body: dict[str, Any] = {"model_id": model_id}
+    kwargs: dict[str, Any] = {"model_id": model_id}
     if prompt:
-        body["prompt"] = prompt.strip()[:4100]
+        kwargs["prompt"] = prompt.strip()[:4100]
         if music_length_ms is not None:
-            body["music_length_ms"] = music_length_ms
+            kwargs["music_length_ms"] = music_length_ms
         if force_instrumental is not None:
-            body["force_instrumental"] = force_instrumental
+            kwargs["force_instrumental"] = force_instrumental
     else:
-        body["composition_plan"] = composition_plan
+        kwargs["composition_plan"] = composition_plan
+    if output_format:
+        kwargs["output_format"] = output_format
+    request_options: dict[str, Any] = {}
     if seed is not None:
-        body["seed"] = seed
-    params = {"output_format": output_format} if output_format else None
-    from agent.api.core.provider_clients import shared_http_client
-
-    if http is not None:
-        response = await http.post("/v1/music/detailed", json=body, params=params, headers=_elevenlabs_headers(), timeout=timeout)
-    else:
-        response = await shared_http_client().post(
-            f"{ELEVENLABS_BASE_URL}/v1/music/detailed",
-            json=body,
-            params=params,
-            headers=_elevenlabs_headers(),
-            timeout=timeout,
-        )
-    if response.status_code >= 400:
-        raise RuntimeError(f"ElevenLabs {response.status_code}: {response.text[:600]}")
-    content_type = response.headers.get("content-type", "")
-    if content_type.startswith("multipart/"):
-        metadata, audio, audio_type = parse_multipart_mixed(content_type, response.content)
-    else:  # defensive: a plain audio body
-        metadata, audio, audio_type = {}, response.content, content_type
+        # elevenlabs==2.75.0 AsyncMusicClient.compose_detailed silently drops **kwargs; pass seed in body params.
+        request_options["additional_body_parameters"] = {"seed": seed}
+    if timeout is not None:
+        request_options["timeout_in_seconds"] = max(1, int(math.ceil(timeout)))
+    if request_options:
+        kwargs["request_options"] = request_options
+    client = _elevenlabs_client(http)
+    result = await client.music.compose_detailed(**kwargs)
+    metadata = result.json if isinstance(getattr(result, "json", None), dict) else {}
     return {
-        "audio": audio, "mime_type": audio_type or "audio/mpeg", "composition_plan": metadata.get("composition_plan") or {},
-        "song_metadata": metadata.get("song_metadata") or {}, "song_id": response.headers.get("song-id"), "model_id": model_id,
+        "audio": _strip_trailing_multipart_boundary(result.audio),
+        "mime_type": "audio/mpeg",
+        "composition_plan": metadata.get("composition_plan") or metadata.get("compositionPlan") or {},
+        "song_metadata": metadata.get("song_metadata") or metadata.get("songMetadata") or {},
+        "song_id": getattr(result, "song_id", None),
+        "model_id": model_id,
     }
 
 
 async def elevenlabs_plan(*, prompt: str, music_length_ms: int | None = None, model_id: str = "music_v2_5",
                           source_plan: dict[str, Any] | None = None, http: httpx.AsyncClient | None = None) -> dict[str, Any]:
-    """``POST /v1/music/plan`` (free): a composition plan the user can edit before composing."""
+    """Create a free composition plan via ``AsyncElevenLabs.music.composition_plan.create``."""
     if model_id not in ELEVENLABS_MODELS:
         raise ValueError(f"model_id must be one of {', '.join(ELEVENLABS_MODELS)}")
-    body: dict[str, Any] = {"prompt": prompt.strip()[:4100], "model_id": model_id}
+    kwargs: dict[str, Any] = {"prompt": prompt.strip()[:4100], "model_id": model_id}
     if music_length_ms is not None:
-        body["music_length_ms"] = music_length_ms
+        kwargs["music_length_ms"] = music_length_ms
     if source_plan:
-        body["composition_plan"] = source_plan
-    from agent.api.core.provider_clients import shared_http_client
-
-    if http is not None:
-        response = await http.post("/v1/music/plan", json=body, headers=_elevenlabs_headers(), timeout=None)
-    else:
-        response = await shared_http_client().post(
-            f"{ELEVENLABS_BASE_URL}/v1/music/plan",
-            json=body,
-            headers=_elevenlabs_headers(),
-            timeout=None,
-        )
-    if response.status_code >= 400:
-        raise RuntimeError(f"ElevenLabs {response.status_code}: {response.text[:600]}")
-    return response.json()
+        kwargs["source_composition_plan"] = source_plan
+    client = _elevenlabs_client(http)
+    plan = await client.music.composition_plan.create(**kwargs)
+    if hasattr(plan, "model_dump"):
+        return plan.model_dump()
+    return dict(plan)
 
 
 # ─── Tools ───────────────────────────────────────────────────────────────────
@@ -330,7 +298,7 @@ class MusicGenerationTools:
             result = await self._lyria(prompt, model=model, audio_only=audio_only, image_base64=image_base64, image_mime_type=image_mime_type)
         except Exception as error:
             return _error(f"{type(error).__name__}: {error}")
-        duration, rate, channels = mp3_info(result["audio"])
+        duration, rate, channels = await asyncio.to_thread(mp3_info, result["audio"])
         out: dict[str, Any] = {"model": model, "duration_seconds": duration, "mime_type": result["mime_type"],
                                "lyrics": result["lyrics"], "interaction_id": result["interaction_id"], "saved": False}
         if save:
@@ -377,7 +345,7 @@ class MusicGenerationTools:
                                          model_id=model_id, seed=seed, force_instrumental=force_instrumental)
         except Exception as error:
             return _error(f"{type(error).__name__}: {error}")
-        duration, rate, channels = mp3_info(result["audio"])
+        duration, rate, channels = await asyncio.to_thread(mp3_info, result["audio"])
         meta = result["song_metadata"]
         plan = result["composition_plan"]
         lyrics = "\n".join(line for section in (plan.get("sections") or []) for line in (section.get("lines") or []))
@@ -426,5 +394,5 @@ def music_generation_tools(user_id: str) -> list[Any]:
 
 __all__ = [
     "ELEVENLABS_MODELS", "LYRIA_MODELS", "MusicGenerationTools", "elevenlabs_compose", "elevenlabs_plan", "lyria_generate",
-    "mp3_info", "music_generation_tools", "parse_multipart_mixed",
+    "mp3_info", "music_generation_tools",
 ]

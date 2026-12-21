@@ -24,9 +24,11 @@ from strands.bidi import BidiAgent
 from strands.memory import MemoryManager
 
 from agent.api.core.clock import BidiPacificClockHook, with_pacific_clock
+from agent.api.core.config import REPO_ROOT
 from agent.api.core.dreaming import agent_memory
 from agent.api.core.live_io import LessonStopped, TeachingObserveInput, WebSocketOutput, local_origin
 from agent.api.core.native_sop import native_sop_prompt
+from agent.api.core.panel_agent import PROJECT_TOOLS_DIR
 from agent.api.core.teaching import _scope, get_teaching_service
 from agent.api.core.teaching_journal import (
     create_copy_tool,
@@ -41,15 +43,15 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 SOPS_DIR = Path(__file__).resolve().parents[2] / "sops"
-#: Teach Oubli watches on Gemini Live 1 Duplex (owner 2026-12-18): Google names screen co-working as what it is for
+#: Teach Ren watches on Gemini Live 1 Duplex (owner 2026-12-18): Google names screen co-working as what it is for
 #: (https://aistudio.google.com/docs/live-api/duplex).
 TEACHING_MODELS = (DUPLEX,)
 
-RECORDER_MEMORY = (" If the user may have told Oubli something before, search_memory can save asking again; use what "
+RECORDER_MEMORY = (" If the user may have told Ren something before, search_memory can save asking again; use what "
                    "you find without remarking on the lookup.")
 
 _OBSERVER_PROMPT = (
-    "You are Oubli in a live teaching lesson. The user is showing you, on their shared screen, how "
+    "You are Ren in a live teaching lesson. The user is showing you, on their shared screen, how "
     "they get a result they want again in the future. You are learning the OUTCOME and their "
     "judgement, not memorising clicks: afterwards you will produce the same result faster and more "
     "automatically with your own tools (http_request and web search instead of browsing, the "
@@ -174,7 +176,7 @@ async def observe(websocket: WebSocket, session_id: str, user_id: str, agent_id:
     if model not in TEACHING_MODELS or voice not in VOICES:
         logger.warning("lesson=<%s>, model=<%s>, voice=<%s> | rejected teaching settings", session_id, model, voice)
         await _close(websocket, {"type": "error", "code": "invalid_settings",
-            "message": f"Teach Oubli requires {', '.join(TEACHING_MODELS)} with a supported voice."}, 1008)
+            "message": f"Teach Ren requires {', '.join(TEACHING_MODELS)} with a supported voice."}, 1008)
         return
     from agent.api.core.teaching import create_learned_skill_tools, teaching_model
 
@@ -232,16 +234,22 @@ async def observe(websocket: WebSocket, session_id: str, user_id: str, agent_id:
         from agent.api.core.use_skill import for_tools
         use_skill = for_tools(lambda _name: teaching_model(), [], agent_skills(user_id, agent_id))
         learned = [*learned, *([use_skill] if use_skill is not None else [])]
+        user_skills_dir = service.root / _scope(user_id, agent_id) / "skills"
+        allowed_roots = [PROJECT_TOOLS_DIR, SOPS_DIR, REPO_ROOT / "agent" / "skills", user_skills_dir]
         agent = BidiAgent(
             model=live_model(model, voice),
-            name="Oubli skill teacher",
-            tools=[create_lesson_journal(workspace, journal), create_copy_tool(workspace, journal), finish_observation, *learned,
-                   *MemoryManager(stores=[brain], injection=False).tools],
+            name="Ren skill teacher",
+            tools=[
+                create_lesson_journal(workspace, journal),
+                create_copy_tool(workspace, journal, allowed_roots=allowed_roots),
+                finish_observation,
+                *learned,
+                *MemoryManager(stores=[brain], injection=False).tools,
+            ],
             hooks=[BidiPacificClockHook()],
             system_prompt=with_pacific_clock(_OBSERVER_PROMPT + f" The lesson workspace is {workspace}." + RECORDER_MEMORY),
             messages=cast(Any, initial_seed(session, sop_prompt)),
         )
-        agent.system_prompt = with_pacific_clock(agent.system_prompt)
         await agent.run(inputs=[inputs],
                         outputs=[WebSocketOutput(websocket), TranscriptJournal(websocket, journal), LessonLog(session_id)])
         outcome = "finished" if finished else "ended"

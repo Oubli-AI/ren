@@ -16,8 +16,14 @@ export function useLivePlayback(onPlaying: (playing: boolean) => void) {
   const bins = useRef<Uint8Array<ArrayBuffer> | null>(null)
   const nodes = useRef(new Set<AudioBufferSourceNode>())
   const playAt = useRef(0)
+  const playingRef = useRef(false)
   const notify = useRef(onPlaying)
   notify.current = onPlaying
+  const setPlaying = useCallback((next: boolean) => {
+    if (playingRef.current === next) return
+    playingRef.current = next
+    notify.current(next)
+  }, [])
 
   const start = useCallback(async (): Promise<boolean> => {
     if (!context.current) {
@@ -35,8 +41,8 @@ export function useLivePlayback(onPlaying: (playing: boolean) => void) {
     nodes.current.forEach((node) => { try { node.stop() } catch { /* Already ended. */ } })
     nodes.current.clear()
     playAt.current = 0
-    notify.current(false)
-  }, [])
+    setPlaying(false)
+  }, [setPlaying])
 
   const close = useCallback(() => {
     stop()
@@ -66,9 +72,9 @@ export function useLivePlayback(onPlaying: (playing: boolean) => void) {
     node.start(Math.max(sink.currentTime, playAt.current))
     playAt.current = Math.max(sink.currentTime, playAt.current) + buffer.duration
     nodes.current.add(node)
-    notify.current(true)
-    node.onended = () => { nodes.current.delete(node); if (!nodes.current.size) notify.current(false) }
-  }, [stop])
+    setPlaying(true)
+    node.onended = () => { nodes.current.delete(node); if (!nodes.current.size) setPlaying(false) }
+  }, [stop, setPlaying])
 
   /** Byte frequency data of the audio currently playing, with the bin width in Hz; null when idle. */
   const frequencyData = useCallback((): { data: Uint8Array; binHz: number } | null => {

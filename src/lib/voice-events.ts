@@ -310,7 +310,7 @@ export function reduceLiveEvent(state: LiveState, event: unknown): LiveReduction
       const pending = Array.isArray(data["pending_tools"]) ? data["pending_tools"].map(String) : []
       effects.push('stop_playback')
       return { effects, state: derive({ ...state, processing: false, unknownResults: pending.length ? pending : undefined,
-        turns: state.turns.map((turn) => (turn.kind === 'tool' && !turn.final ? { ...turn, final: true, cancelled: pending.includes(turn.id) ? turn.cancelled : turn.cancelled } : turn)) }) }
+        turns: state.turns.map((turn) => (turn.kind === 'tool' && !turn.final ? { ...turn, final: true } : turn)) }) }
     }
     case 'tool_result': {
       const result = data["tool_result"] && typeof data["tool_result"] === 'object' ? data["tool_result"] as Record<string, unknown> : null
@@ -393,8 +393,9 @@ export function reduceLiveEvent(state: LiveState, event: unknown): LiveReduction
 
 /** Audio sink playback state is owned by the component; fold it in here so `activity` stays derived. */
 export function withPlayback(state: LiveState, playing: boolean): LiveState {
-  const next = { ...state, playing }
-  return { ...next, activity: deriveActivity(next) }
+  const activity = deriveActivity({ status: state.status, playing, processing: state.processing })
+  if (state.playing === playing && state.activity === activity) return state
+  return { ...state, playing, activity }
 }
 
 /** Playback (speaking) is distinct from processing (thinking / running tools). */

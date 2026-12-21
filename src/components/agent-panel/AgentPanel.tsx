@@ -30,7 +30,7 @@ import { useComposerAttachments, type ComposerAttachmentsState } from './useComp
 import { messageTitle, parseAttachmentBlock, withAttachmentBlocks } from '@/lib/prompt-attachments'
 import { useContextSources } from './useContextSources'
 import { mentionAt, removeMention, searchContexts, type ContextCategory } from '@/lib/chat-context'
-import { DEFAULT_AGENT_MODEL, DEFAULT_SELECTION, ModelSelector, useAgentModels, withElevenLabs, type AgentModelSelection } from './ModelSelector'
+import { DEFAULT_AGENT_MODEL, DEFAULT_SELECTION, ModelSelector, useAgentModels, type AgentModelSelection } from './ModelSelector'
 import { usePanelChat, type PanelChat, type WorkspaceChat } from './usePanelChat'
 import { useElementWidth } from '@/hooks/useElementWidth'
 import { DEFAULT_RUNTIME_OPTIONS, panelStatusText } from '@/lib/panel-chat'
@@ -39,9 +39,6 @@ import { AGENT_LABELS, parseArticle, type AgentDestination } from '@/lib/article
 import { articleDraftKey, EMPTY_ARTICLE_DRAFT, useArticleDraftStore } from '@/stores/articleDraftStore'
 import { ArticleAttachmentCard } from '@/components/interests/ArticleAttachmentCard'
 import { VoiceAgent } from './VoiceAgent'
-import { ConversationProvider } from '@elevenlabs/react'
-import { ElevenLabsApproval, ElevenLabsVoice, useElevenLabsAgents } from './ElevenLabsAgent'
-import { ELEVENLABS_PROVIDER } from '@/lib/elevenlabs-agents'
 import { Checkpoint, CheckpointIcon, CheckpointTrigger } from '@/components/ai-elements/checkpoint'
 import { PANEL_COMMANDS, parsePanelCommand } from '@/lib/panel-commands'
 import { RepairPanel } from './RepairPanel'
@@ -52,7 +49,6 @@ import { ArrowLeft, ArrowUp, ArrowUpRight, GlobeIcon, ImageIcon, Maximize2, Mini
 import { agentFromSelection, projectChoices, RON_AGENT, specialistChoices, type AgentChoice } from '@/lib/panel-agents'
 import { createContextClient } from '@/lib/context-api'
 import { API_BASE_URL } from '@/lib/api-base'
-import { buildClientTools, createBuildRequest } from '@/lib/build-api'
 import { useProjectsStore } from '@/stores/projectsStore'
 
 const compactInput = 'w-full rounded-lg border border-surface-200 bg-surface-0 px-2 py-1.5 text-xs dark:border-surface-700 dark:bg-surface-850 focus:outline-none focus:ring-2 focus:ring-blurple-500/30'
@@ -81,7 +77,7 @@ export function AgentPanel() {
   const { isPanelOpen } = useAgentUi()
   const user = useAuthStore((state) => state.user?.id || 'default')
   // Keep the conversation mounted once opened so closing the panel slides it out via Transition.Root
-  // without aborting an active stream, ending an ElevenLabs session, or resetting model selection.
+  // without aborting an active stream or resetting model selection.
   const [mounted, setMounted] = useState(isPanelOpen)
   useEffect(() => {
     if (isPanelOpen) setMounted(true)
@@ -108,9 +104,8 @@ type ConversationProps = {
   heroFooter?: ((pick: (prompt: string) => void) => ReactNode) | undefined
 }
 
-/** ElevenLabs' SDK keeps its conversation in a provider, which the panel's ElevenLabs agents need around them. */
 export function AgentConversation(props: ConversationProps) {
-  return <ConversationProvider><PanelConversation {...props} /></ConversationProvider>
+  return <PanelConversation {...props} />
 }
 
 function PanelConversation({ destination, embedded = false, onChat, hero, heroFooter }: ConversationProps) {
@@ -118,7 +113,7 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
     closeAskRon, agentPanelQueuedPrompts, consumeAgentPanelPrompt, agentPanelQueuedAttachments, consumeAgentPanelAttachments,
     interactionMode, setInteractionMode, liveDuplex, endDuplex } = useAgentUi()
   const voice = interactionMode === 'voice'
-  // Ask Oubli's voice and Play Oubli open a Gemini Live 1 Duplex conversation in the panel's voice view.
+  // Ask Ren's voice and Play Ren open a Gemini Live 1 Duplex conversation in the panel's voice view.
   const duplex = destination === 'panel' && voice ? liveDuplex : null
   const liveHandOff = useRef<(() => Promise<boolean>) | null>(null)
   const registerHandOff = useCallback((handOff: (() => Promise<boolean>) | null) => { liveHandOff.current = handOff }, [])
@@ -132,12 +127,9 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
     store.setText(draftKey, typeof value === 'function' ? value(store.drafts[draftKey]?.text || '') : value)
   }, [draftKey])
   const { defaultModel, defaultProvider, refresh: refreshModels, ...modelCatalogue } = useAgentModels()
-  // Opens on the backend's default model (Mistral 5 Flash); the owner's ElevenLabs agents stay a choice.
+  // Opens on the backend's default model (Mistral 5 Flash).
   const [selection, setSelection] = useState<AgentModelSelection>(DEFAULT_SELECTION)
-  // In Build they also work on the conversation's project files, which the Studio shows.
-  const buildTools = useCallback((sessionId: string) => buildClientTools(createBuildRequest(API_BASE_URL), user, sessionId), [user])
-  const elevenLabs = useElevenLabsAgents(user, destination === 'build' || destination === 'vibe' ? buildTools : undefined)
-  // Who the panel talks to. Always Oubli, unless a chat was started for a specialist or a project agent elsewhere
+  // Who the panel talks to. Always Ren, unless a chat was started for a specialist or a project agent elsewhere
   // (Chat in the Context widget, Ask the project agent); the known agents below name such a chat when it reopens.
   const [agentChoice, setAgentChoice] = useState<AgentChoice>(RON_AGENT)
   const [specialists, setSpecialists] = useState<AgentChoice[]>([])
@@ -194,27 +186,11 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
   const provider = chat.configuration?.provider ?? selection.provider
   const effort = chat.configuration?.effort ?? selection.effort
   const runtimeOptions = { ...options, ...chat.configuration?.options }
-  const eleven = provider === ELEVENLABS_PROVIDER
   useEffect(() => {
-    if (!eleven) onChatRef.current?.({ sessionId: chat.sessionId, messages: chat.messages, status: chat.status, recoveryRequired: chat.recoveryRequired, sendMessage: sendLatest })
-  }, [eleven, chat.sessionId, chat.messages, chat.status, chat.recoveryRequired, sendLatest])
-  const latestElevenLabs = useRef(elevenLabs)
-  latestElevenLabs.current = elevenLabs
-  const sendElevenLabs = useCallback<WorkspaceChat['sendMessage']>(async (text, _action, _responses, onAccepted) => {
-    latestElevenLabs.current.send(text)
-    onAccepted?.()
-    return true
-  }, [])
-  useEffect(() => {
-    if (eleven) onChatRef.current?.({ sessionId: elevenLabs.sessionId, messages: elevenLabs.messages, status: elevenLabs.working ? 'running' : 'idle', recoveryRequired: false, sendMessage: sendElevenLabs })
-  }, [eleven, elevenLabs.sessionId, elevenLabs.messages, elevenLabs.working, sendElevenLabs])
-  // Another configuration picked: an ElevenLabs session still open ends.
-  const endElevenLabs = elevenLabs.end
-  useEffect(() => { if (!eleven) endElevenLabs() }, [eleven, endElevenLabs])
-  const pickerCatalogue = withElevenLabs(modelCatalogue)
+    onChatRef.current?.({ sessionId: chat.sessionId, messages: chat.messages, status: chat.status, recoveryRequired: chat.recoveryRequired, sendMessage: sendLatest })
+  }, [chat.sessionId, chat.messages, chat.status, chat.recoveryRequired, sendLatest])
   const configurationLocked = Boolean(chat.configurationLocked) || chat.connection === 'loading'
-  const { status, sendMessage } = chat
-  const messages = eleven ? elevenLabs.messages : chat.messages
+  const { status, sendMessage, messages } = chat
   // render_ui: a later render with the same view_id replaces the earlier one; an interaction inside
   // a view becomes a user turn (or steering while a run is active) so the agent can react to it.
   const supersededViews = useMemo(() => supersededUiParts(messages), [messages])
@@ -226,7 +202,7 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
   }, [sendMessage])
   const active = status === 'running'
   const paused = status === 'checkpointed' || status === 'interrupted'
-  const unavailable = !eleven && (chat.connection !== 'connected' || chat.controlBusy || paused || chat.recoveryRequired)
+  const unavailable = chat.connection !== 'connected' || chat.controlBusy || paused || chat.recoveryRequired
   const input = draft.text
   const inputRef = useRef<HTMLTextAreaElement>(null)
   // `@` in the message mentions the same context the link button offers; it loads only while a mention is typed.
@@ -282,7 +258,6 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
     setGiveBackFeedback('')
     setGiveBackPromptOpen(false)
     followOutput.current = true
-    if (eleven) { elevenLabs.send(message); return }
     void sendMessage(message)
   }
 
@@ -304,20 +279,15 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
   const dispatchExternal = useCallback((text: string) => {
     // Native steering applies immediately; no second /chat invocation while running.
     const id = sessionRef.current
-    // The composer's cards (what Ask Oubli opened there) go with it and leave the composer once the send is accepted.
+    // The composer's cards (what Ask Ren opened there) go with it and leave the composer once the send is accepted.
     const sentPastes = attachments.pasted.map((item) => item.id)
     const sentItems = [...attachments.contexts, ...attachments.given].map((item) => item.id)
-    if (eleven) {
-      elevenLabs.send(withAttachmentBlocks(text, attachments.given))
-      attachments.clearContexts(sentItems)
-      return
-    }
     void sendMessage(text, 'message', undefined, () => {
       for (const pasted of sentPastes) attachments.removePasted(pasted)
       attachments.clearContexts(sentItems)
     }).then((sent) => { if (!sent && sessionRef.current === id) setInput((current) => current || text) })
-  }, [sendMessage, attachments, setInput, eleven, elevenLabs.send])
-  // What another surface opens in Oubli (Ask Oubli on a selection, saved context) lands in the composer as cards.
+  }, [sendMessage, attachments, setInput])
+  // What another surface opens in Ren (Ask Ren on a selection, saved context) lands in the composer as cards.
   useEffect(() => {
     if (destination !== 'panel' || !agentPanelQueuedAttachments.length) return
     attachments.addGiven(consumeAgentPanelAttachments())
@@ -370,8 +340,6 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
       setModeNotice('A Chat run is in progress. Stop it or wait before switching to Live so nothing runs hidden.')
       return
     }
-    // The text and voice agents are two ElevenLabs agents: the one in use ends with its mode.
-    elevenLabs.end()
     setInteractionMode(next)
   }
 
@@ -437,7 +405,6 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
       if (!done) { setModeNotice('Live is still working. Wait for pending tools or press Stop in Live before opening another thread.'); return }
     }
     setModeNotice('')
-    elevenLabs.reset()
     sessionRef.current = ''
     chat.openThread(id)
     attachments.clearContexts()
@@ -453,11 +420,10 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
       if (!done) { setModeNotice('Live is still working. Wait for pending tools or press Stop in Live before starting a new chat.'); return }
     }
     setModeNotice('')
-    // Every agent starts on the default model (Mistral 5 Flash); a plain new chat is with Oubli and keeps the model in use.
+    // Every agent starts on the default model (Mistral 5 Flash); a plain new chat is with Ren and keeps the model in use.
     setSelection(startWith ? { model: defaultModel, provider: defaultProvider, effort: defaultEffort(destination, defaultModel) } : { model, provider, effort })
     setAgentChoice(startWith ?? RON_AGENT)
     setOptions(runtimeOptions)
-    elevenLabs.reset()
     sessionRef.current = ''
     chat.newChat()
     attachments.clearContexts()
@@ -483,7 +449,7 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
     requestThread(null)
     void openRequested.current(requestedThread)
   }, [destination, requestedThread, requestThread, chat.connection])
-  // Ask Oubli on an article: a new chat with the requested agent, then exactly that message and article. The composer
+  // Ask Ren on an article: a new chat with the requested agent, then exactly that message and article. The composer
   // keeps what the user was writing. The message goes only once the new chat is the one shown (its session changed).
   const sendStarted = useRef<{ id: string; from: string } | null>(null)
   useEffect(() => {
@@ -526,16 +492,6 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
     followOutput.current = true
     const sentIds = [...draft.articles.map((article) => article.id), ...attachments.pasted.map((item) => item.id)]
     const sentContexts = [...attachments.contexts, ...attachments.given].map((item) => item.id)
-    if (eleven) {
-      // The agent gets the message as Chat would send it: the text, then one attachment block per card.
-      const typed = input
-      void attachments.forSend().then((items) => {
-        elevenLabs.send(withAttachmentBlocks(message, items))
-        useArticleDraftStore.getState().clearSent(draftKey, typed, sentIds)
-        attachments.clearContexts(sentContexts)
-      }, (error: unknown) => composer.setCommandFeedback(error instanceof Error ? error.message : 'Attachments could not be read'))
-      return
-    }
     void sendMessage(message, 'message', undefined, () => {
       useArticleDraftStore.getState().clearSent(draftKey, input, sentIds)
       attachments.clearContexts(sentContexts)
@@ -568,8 +524,8 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
         <button type="button" onClick={() => setMemoryOpen((open) => !open)} aria-pressed={memoryOpen}
           className={cn('inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-100 hover:text-ink dark:text-ink-inverse-muted dark:hover:bg-surface-800 dark:hover:text-ink-inverse', memoryOpen && 'bg-surface-100 text-ink dark:bg-surface-800 dark:text-ink-inverse')}
           title="Memory" aria-label="Memory"><LightBulbIcon className="w-4 h-4" /></button>
-        <ModelSelector value={model} provider={provider} effort={effort} {...pickerCatalogue}
-          disabled={configurationLocked || (eleven && elevenLabs.messages.length > 0)}
+        <ModelSelector value={model} provider={provider} effort={effort} {...modelCatalogue}
+          disabled={configurationLocked}
           onChange={(model, provider, effort) => setSelection({ model, provider, effort })}
           onOpen={refreshModels} className={MODEL_SELECTOR_CLASS} />
       </>} />
@@ -587,16 +543,16 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
                 <div className="flex h-[52px] items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2.5">
                     {destination === 'panel' && currentAgent.kind !== 'ron'
-                      ? <span aria-hidden className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] bg-ink font-display text-[13px] font-medium text-surface-0 dark:bg-ink-inverse dark:text-ink">{currentAgent.name.charAt(0).toUpperCase()}</span>
+                      ? <span aria-hidden className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] bg-ink font-display text-[13px] font-extrabold text-surface-0 dark:bg-ink-inverse dark:text-ink">{currentAgent.name.charAt(0).toUpperCase()}</span>
                       : <OubliMark className="h-7 w-7" />}
                     <div className="min-w-0 leading-none">
-                      <h2 className="truncate font-display text-[15px] font-medium tracking-[-0.015em]"
+                      <h2 className="truncate font-display text-[15px] font-bold tracking-[-0.015em]"
                         title={destination === 'panel' && currentAgent.kind !== 'ron' ? `${currentAgent.name}: ${currentAgent.description}` : undefined}>
                         {destination === 'panel' ? currentAgent.kind !== 'ron' ? currentAgent.name : 'Oubli' : HEADER_TITLES[destination] ?? AGENT_LABELS[destination]}
                       </h2>
                       <p role="status" className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-ink-muted dark:text-ink-inverse-muted">
-                        <span aria-hidden className={cn('h-1.5 w-1.5 shrink-0 rounded-full', eleven ? elevenLabsDotClass(elevenLabs.status) : statusDotClass(chat.connection, status))} />
-                        <span className="truncate">{eleven ? elevenLabsStatusText(elevenLabs.status) : panelStatusText({ connection: chat.connection, status, background: runtimeOptions.background })}</span>
+                        <span aria-hidden className={cn('h-1.5 w-1.5 shrink-0 rounded-full', statusDotClass(chat.connection, status))} />
+                        <span className="truncate">{panelStatusText({ connection: chat.connection, status, background: runtimeOptions.background })}</span>
                       </p>
                     </div>
                     {chat.browser === 'cloud' && <span role="status" title="This thread's work moved to the cloud browser when the app disconnected; it is not driving this window."
@@ -626,7 +582,7 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
                     {!embedded && <button onClick={closePanel} className={iconButton} title="Close" aria-label="Close agent panel"><XMarkIcon className="h-[18px] w-[18px]" /></button>}
                   </div>
                 </div>
-                {voice && !eleven && <p className="-mt-1 pb-2.5 truncate text-[11px] text-ink-muted dark:text-ink-inverse-muted">Live model, voice and effort are chosen below · Chat model unchanged</p>}
+                {voice && <p className="-mt-1 pb-2.5 truncate text-[11px] text-ink-muted dark:text-ink-inverse-muted">Live model, voice and effort are chosen below · Chat model unchanged</p>}
                 {modeNotice && <p role="status" className="-mt-1 pb-2.5 text-xs text-amber-700 dark:text-amber-300">{modeNotice}</p>}
               </header>
               {memoryOpen && <MemoryPanel userId={user} onClose={() => setMemoryOpen(false)} />}
@@ -642,7 +598,7 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
               )}
               {giveBackPromptOpen && !takeoverState.active && (
                 <form
-                  className="mx-4 mt-3 rounded-xl border border-blurple-600/40 bg-surface-50/95 dark:border-blurple-400/40 dark:bg-surface-850/95 p-3 text-xs shadow-sm"
+                  className="mx-4 mt-3 rounded-xl border border-accent/40 bg-surface-50/95 dark:border-accent-light/40 dark:bg-surface-850/95 p-3 text-xs shadow-sm"
                   onSubmit={(event) => {
                     event.preventDefault()
                     handleSendGiveBack()
@@ -692,10 +648,7 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
                 </form>
               )}
 
-              {eleven && <ElevenLabsApproval agents={elevenLabs} />}
-              {voice && eleven && !duplex ? <ElevenLabsVoice agents={elevenLabs} transcript={messages.map((message) =>
-                <MessageBubble key={message.id} message={message} status="completed" onUiAction={onUiAction} superseded={supersededViews} />)} />
-              : voice ? <div className="flex min-h-0 flex-1">
+              {voice ? <div className="flex min-h-0 flex-1">
                 <VoiceAgent key={duplex?.id ?? 'live'} userId={user} agentScope={destination} sessionId={chat.sessionId} owner={`${destination}-panel`}
                   registerHandOff={registerHandOff} duplex={duplex ?? undefined} onDuplexEnd={endDuplex}
                   externalPrompt={duplex ? null : liveExternalPrompt} onExternalPromptConsumed={consumeLiveExternal} />
@@ -713,7 +666,7 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
                 </div> : <>
                 {!messages.length && !active && <div className="flex h-full min-h-40 flex-col justify-center px-1.5 pb-4">
                   <p className="tag-label tag-label-slash">{destination === 'search' ? 'Search' : 'Ask Oubli'}</p>
-                  <h3 className="mt-3 font-display text-[30px] font-medium leading-[1.02] tracking-[-0.035em]">What’s the move?</h3>
+                  <h3 className="mt-3 font-display text-[30px] font-extrabold leading-[1.02] tracking-[-0.035em]">What’s the move?</h3>
                   <p className="mt-2.5 max-w-[36ch] text-[14px] leading-relaxed text-ink-secondary dark:text-ink-inverse-secondary">
                     {destination === 'search' ? 'Ask a question. Oubli searches, reads the sources and cites every claim.' : 'Ask about this page, search the web, or hand Oubli a task. Oubli can drive this browser for you.'}
                   </p>
@@ -726,8 +679,7 @@ function PanelConversation({ destination, embedded = false, onChat, hero, heroFo
                   </div>}
                 </div>}
                 <PanelSteering chat={chat}>
-                  {messages.map((message) => <MessageBubble key={message.id} message={message} status={!eleven && message.runId === chat.runId ? status : 'completed'} onUiAction={onUiAction} onSendMessage={onMcpMessage} superseded={supersededViews} />)}
-                  {eleven && elevenLabs.error && <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">{elevenLabs.error}</p>}
+                  {messages.map((message) => <MessageBubble key={message.id} message={message} status={message.runId === chat.runId ? status : 'completed'} onUiAction={onUiAction} onSendMessage={onMcpMessage} superseded={supersededViews} />)}
                 </PanelSteering>
                 {!hero && (workspaceState.files.length > 0 || workspaceState.output) && <details className="rounded-xl border border-surface-200 dark:border-surface-700 p-3">
                   <summary className="cursor-pointer text-xs font-medium">Workspace · files and terminal</summary>
@@ -929,20 +881,11 @@ export function PanelComposer({ composer, active, label, placeholder, disabled, 
   large?: boolean | undefined
 }) {
   const { input, setInput, inputRef, assist, commandSuggestions, selectedCommand } = composer
-  // The sent words lift off the box as it empties (the brand's one motion: handed over, so forgotten).
-  const [lifted, setLifted] = useState('')
-  useEffect(() => {
-    if (!lifted) return
-    const timer = setTimeout(() => setLifted(''), 620)
-    return () => clearTimeout(timer)
-  }, [lifted])
-  const send = () => { setLifted(input.trim()); onSend() }
-  const textClass = large ? 'text-[16px]' : 'text-[14px]'
   return <>
-    <div className={cn('ron-field oubli-smoke-glass relative rounded-2xl px-3.5 pb-2.5 pt-3 transition-colors duration-200 ease-smooth',
-      'focus-within:border-ink/45 dark:focus-within:border-white/40',
-      !input && 'hover:border-surface-300 dark:hover:border-white/[0.15]')}>
-      <span aria-hidden data-state={active ? 'working' : 'idle'} className="oubli-meridian absolute inset-x-5 top-[-1px]" />
+    <div className={cn('ron-field oubli-smoke-glass relative rounded-2xl px-3.5 pb-2.5 pt-3 transition-all duration-200 ease-smooth',
+      'focus-within:border-ember-500/75 focus-within:ring-[3px] focus-within:ring-ember-500/15 dark:focus-within:border-ember-400/75 dark:focus-within:shadow-[0_18px_48px_-16px_rgba(255,107,26,0.28)] dark:focus-within:ring-ember-400/15',
+      large ? 'shadow-float' : 'shadow-sm',
+      input ? 'border-ember-500/45 dark:border-ember-400/45' : 'hover:border-surface-300 dark:hover:border-white/[0.15]')}>
       {composer.mention && <ContextMentionList query={composer.mention.query} results={composer.mentionResults}
         activeIndex={composer.selectedMention} loading={composer.mentionLoading} selectedIds={composer.mentionSelectedIds}
         onPick={composer.chooseMention} onHover={composer.setMentionIndex} />}
@@ -958,25 +901,22 @@ export function PanelComposer({ composer, active, label, placeholder, disabled, 
         </button>)}
       </div>}
       {before}
-      <div className="relative">
-        <textarea ref={inputRef} value={input} onChange={(event) => composer.change(event.target.value)} onKeyDown={(event) => composer.keyDown(event, send)} onPaste={onPaste}
-          onSelect={composer.trackCaret} aria-expanded={composer.mention ? true : undefined}
-          aria-label={label} placeholder={lifted && !input ? '' : placeholder}
-          disabled={disabled} rows={large ? 3 : 2}
-          className={cn('block w-full min-w-0 resize-none bg-transparent px-0.5 py-1 leading-relaxed caret-ember-500 outline-none placeholder:text-ink-muted/70 focus-visible:ring-0 focus-visible:ring-offset-0 dark:placeholder:text-ink-inverse-muted/70',
-            large ? 'min-h-[84px] max-h-64' : 'min-h-[48px] max-h-40', textClass)} />
-        {lifted && !input && <p aria-hidden className={cn('oubli-forget pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-0.5 py-1 leading-relaxed text-ink dark:text-ink-inverse', textClass)}>{lifted}</p>}
-      </div>
+      <textarea ref={inputRef} value={input} onChange={(event) => composer.change(event.target.value)} onKeyDown={(event) => composer.keyDown(event, onSend)} onPaste={onPaste}
+        onSelect={composer.trackCaret} aria-expanded={composer.mention ? true : undefined}
+        aria-label={label} placeholder={placeholder}
+        disabled={disabled} rows={large ? 3 : 2}
+        className={cn('w-full min-w-0 resize-none bg-transparent px-0.5 py-1 leading-relaxed outline-none placeholder:text-ink-muted/70 focus-visible:ring-0 focus-visible:ring-offset-0 dark:placeholder:text-ink-inverse-muted/70',
+          large ? 'min-h-[84px] max-h-64 text-[16px]' : 'min-h-[48px] max-h-40 text-[14px]')} />
       <div className="mt-1.5 flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-1">{tools}</div>
         <div className="flex shrink-0 items-center gap-1.5">
           {active && onStop && <button type="button" onClick={onStop} disabled={stopDisabled} aria-label="Stop agent run" title="Stop"
             className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-ink text-surface-0 transition-opacity hover:opacity-85 disabled:opacity-40 dark:bg-ink-inverse dark:text-ink"><Square aria-hidden className="h-3 w-3 fill-current" /></button>}
-          <button type="button" onClick={send} disabled={sendDisabled} aria-label={active ? 'Send steering' : 'Send message'} title={active ? 'Steer' : 'Send'}
+          <button type="button" onClick={onSend} disabled={sendDisabled} aria-label={active ? 'Send steering' : 'Send message'} title={active ? 'Steer' : 'Send'}
             className={cn('inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full transition-all duration-200 ease-smooth',
               sendDisabled
                 ? 'bg-surface-200 text-ink-muted dark:bg-white/[0.06] dark:text-ink-inverse-muted'
-                : 'oubli-cta',
+                : 'oubli-cta text-[#101115]',
               active ? 'px-3 text-[12px] font-semibold' : 'w-8')}>
             {active && 'Steer'}<ArrowUp aria-hidden className="h-4 w-4" strokeWidth={2.25} />
           </button>
@@ -991,14 +931,6 @@ export function PanelComposer({ composer, active, label, placeholder, disabled, 
 }
 
 /** The status dot beside the conversation's name: connected (success), working (volt), waiting (signal), failed. */
-/** The header's status while the panel talks to the ElevenLabs agents. */
-export function elevenLabsStatusText(status: string): string {
-  return status === 'connected' ? 'ElevenLabs · connected' : status === 'connecting' ? 'ElevenLabs · connecting…' : status === 'error' ? 'ElevenLabs · error' : 'ElevenLabs · ready'
-}
-function elevenLabsDotClass(status: string): string {
-  return status === 'connected' ? 'bg-volt' : status === 'connecting' ? 'bg-amber-400' : status === 'error' ? 'bg-red-500' : 'bg-emerald-500'
-}
-
 function statusDotClass(connection: PanelChat['connection'], status: RunStatus) {
   if (connection !== 'connected') return connection === 'detached' ? 'bg-red-500' : 'bg-amber-400'
   if (status === 'running') return 'bg-volt'

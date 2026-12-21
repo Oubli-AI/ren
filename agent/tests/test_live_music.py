@@ -274,6 +274,8 @@ class FakeStorage:
     def from_(self, bucket): self._bucket = bucket; return self
     async def upload(self, path, data, file_options=None): self.files[(self._bucket, path)] = (data, file_options)
     async def create_signed_url(self, path, expires_in, options=None): return {"signedURL": f"https://x/{path}?e={expires_in}"}
+    async def create_signed_urls(self, paths, expires_in, options=None):
+        return [{"path": p, "signedURL": f"https://x/{p}?e={expires_in}"} for p in paths]
     async def remove(self, paths):
         for p in paths: self.files.pop((self._bucket, p), None)
 

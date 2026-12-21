@@ -24,7 +24,7 @@ from __future__ import annotations
 import asyncio
 import re
 import shutil
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -152,9 +152,19 @@ def create_lesson_journal(journal_root: Path, on_entry: OnEntry | None = None) -
     return journal
 
 
-def create_copy_tool(workspace: Path, on_entry: OnEntry | None = None) -> Any:
-    """``copy_into_lesson``: copy an existing file into the lesson workspace, never the reverse."""
+_DENIED_PARTS: frozenset[str] = frozenset({".env", ".git"})
+
+
+def _has_denied_part(path: Path) -> bool:
+    return any(part in _DENIED_PARTS or part.startswith(".env.") for part in path.parts)
+
+
+def create_copy_tool(workspace: Path, on_entry: OnEntry | None = None, *, allowed_roots: Sequence[Path]) -> Any:
+    """``copy_into_lesson``: copy an existing file from ``allowed_roots`` into the lesson workspace."""
     workspace = Path(workspace)
+    resolved_roots = tuple(Path(root).expanduser().resolve() for root in allowed_roots)
+    if not resolved_roots:
+        raise ValueError("allowed_roots must not be empty")
 
     def copy(source: Path, destination: Path) -> int:
         workspace.mkdir(parents=True, exist_ok=True)
@@ -179,12 +189,22 @@ def create_copy_tool(workspace: Path, on_entry: OnEntry | None = None) -> Any:
             source_path: Absolute path of the existing file to copy.
             destination: Relative path inside the lesson workspace for the copy.
         """
-        source = Path(source_path).expanduser()
-        target = workspace / destination
-        if not _inside(workspace, target) or Path(destination).is_absolute():
-            raise ValueError("destination must stay inside the lesson workspace")
-        if _inside(workspace, source):
+        raw_source = Path(source_path).expanduser()
+        if _has_denied_part(raw_source) or _has_denied_part(Path(destination)):
+            raise ValueError("copying .env or .git paths is not allowed")
+        source = raw_source.resolve(strict=True)
+        if _has_denied_part(source):
+            raise ValueError("copying .env or .git paths is not allowed")
+        if not any(_inside(root, source) for root in resolved_roots):
+            raise ValueError("source must reside inside an allowed tools or skills root")
+        workspace_resolved = workspace.resolve()
+        if _inside(workspace_resolved, source):
             raise ValueError("source must be an existing file outside the lesson workspace")
+        if Path(destination).is_absolute():
+            raise ValueError("destination must stay inside the lesson workspace")
+        target = (workspace / destination).resolve()
+        if not _inside(workspace_resolved, target):
+            raise ValueError("destination must stay inside the lesson workspace")
         size = await asyncio.to_thread(copy, source, target)
         if on_entry is not None:
             await on_entry("copy", f"Copied {source} to lesson workspace as {destination} ({size} bytes)")

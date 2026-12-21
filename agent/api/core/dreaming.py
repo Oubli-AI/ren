@@ -39,6 +39,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import posixpath
 import re
 import time
@@ -46,7 +47,7 @@ from collections import defaultdict
 from collections.abc import Coroutine, Mapping
 from datetime import UTC, datetime
 from itertools import groupby
-from typing import Final, Literal, NotRequired, TypedDict
+from typing import Any, Final, Literal, NotRequired, TypedDict
 
 from strands import Agent, tool
 from strands.memory import MemoryManager
@@ -73,11 +74,13 @@ from agent.api.core.panel_storage import get_panel_storage, get_user_session_sto
 
 logger = logging.getLogger(__name__)
 
-#: The dream's model: the first of the owner's list (2026-11-15), with no fallback.
-DREAM_MODEL: Final[tuple[Literal["nim"], str]] = ("nim", "minimaxai/minimax-m3.1-flash")
 #: Journal characters per dream call: about 50,000 tokens, inside the 200,000-token window the SDK assumes for a
 #: model whose window it does not know.
 DREAM_BATCH_CHARS: Final = 200_000
+#: Maximum consecutive failed dream attempts before dead-lettering the pending marker.
+MAX_DREAM_RETRIES: Final = 5
+#: O(1) pointer to the current pending dream version under the user's storage scope.
+PENDING_POINTER: Final = "memory/dreams/pending.json"
 #: The most a topic file holds, Managed Agents' cap per memory (https://platform.claude.com/docs/en/managed-agents/memory).
 TOPIC_BYTES: Final = 100_000
 #: Topics the index lists, and the characters it holds: what Claude Code loads of MEMORY.md (200 lines or 25 KB).
@@ -316,29 +319,53 @@ async def log_change(storage: Storage, *events: str) -> None:
     await storage.write(LOG, (old + "".join(f"\n## [{day}] {event}" for event in events)).encode("utf-8"))
 
 
+async def _waiting_state(user_id: str) -> tuple[tuple[str, DreamRecord] | None, dict[str, str | None]]:
+    """The pending dream tuple and its brain-key overlay map, fetched once."""
+    found = await pending_dream(user_id)
+    waiting = {} if found is None else {key.removeprefix("memory/brain/"): change["after"]
+                                        for key, change in found[1]["topics"].items()}
+    return found, waiting
+
+
 async def _waiting(user_id: str) -> dict[str, str | None]:
     """The pages the version waiting for review would change, by brain key, as it would write them."""
-    found = await pending_dream(user_id)
-    return {} if found is None else {key.removeprefix("memory/brain/"): change["after"]
-                                     for key, change in found[1]["topics"].items()}
+    _, waiting = await _waiting_state(user_id)
+    return waiting
 
 
-async def _read(user_id: str, key: str) -> bytes | None:
+async def _read(user_id: str, key: str, *, waiting: dict[str, str | None] | None = None) -> bytes | None:
     """A page as the agent that wrote it sees it: as its change waiting for review writes it, else as it reads."""
-    waiting = await _waiting(user_id)
-    if key in waiting:
-        text = waiting[key]
+    overlay = await _waiting(user_id) if waiting is None else waiting
+    if key in overlay:
+        text = overlay[key]
         return None if text is None else text.encode("utf-8")
     return await _brain(user_id).read(key)
 
 
-async def _wait(user_id: str, agent: str, op: str, key: str, after: bytes | None) -> None:
+async def _write_pending_pointer(storage: Storage, version: str | None) -> None:
+    await storage.write(PENDING_POINTER, json.dumps({"version": version}).encode("utf-8"))
+
+
+async def _delete_pending_pointer(storage: Storage) -> None:
+    await _write_pending_pointer(storage, None)
+
+
+async def _wait(
+    user_id: str,
+    agent: str,
+    op: str,
+    key: str,
+    after: bytes | None,
+    *,
+    found: tuple[str, DreamRecord] | None = None,
+    found_loaded: bool = False,
+) -> tuple[str, DreamRecord] | None:
     """Put an agent's change to one page in the version waiting for review (a new one when none waits), as the page
     reads now and as the agent wrote it. The version is written anew under a new name each time, never changed in
     place, so a review only ever applies what it showed."""
     storage = get_user_session_storage(user_id)
-    found = await pending_dream(user_id)
-    old, record = found if found is not None else (None, DreamRecord(status="pending", topics={}, applied=[], agents=True))
+    current = found if found_loaded else await pending_dream(user_id)
+    old, record = current if current is not None else (None, DreamRecord(status="pending", topics={}, applied=[], agents=True))
     full, text = f"memory/brain/{key}", None if after is None else after.decode("utf-8", "replace")
     if full in record["topics"]:
         before = record["topics"][full]["before"]
@@ -350,10 +377,16 @@ async def _wait(user_id: str, agent: str, op: str, key: str, after: bytes | None
     else:
         record["topics"][full] = TopicChange(before=before, after=text, agent=agent, op=op)
     version = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%f")
+    result: tuple[str, DreamRecord] | None = None
     if record["topics"]:
         await storage.write(f"memory/dreams/{version}.json", json.dumps(record).encode("utf-8"))
+        await _write_pending_pointer(storage, version)
+        result = (version, record)
+    else:
+        await _delete_pending_pointer(storage)
     if old is not None and old != version:
         await storage.delete(f"memory/dreams/{old}.json")
+    return result
 
 
 async def _keep(storage: Storage, key: str) -> None:
@@ -415,7 +448,7 @@ async def memory_command(user_id: str, agent: str, command: str, path: str = "",
             listing = [f"{ROOT}/{name}" for name in folders] + [f"{ROOT}/{topic}" for topic in shown]
             return (f"Here're the files and directories up to 2 levels deep in {path}, excluding hidden items:\n"
                     + "\n".join(sorted(listing)))
-        data = await _read(user_id, key) if key.endswith(".md") else None
+        data = await _read(user_id, key, waiting=waiting) if key.endswith(".md") else None
         if data is None:
             if key.count("/") == 0:
                 return f"Here're the files and directories up to 2 levels deep in {path}, excluding hidden items:\n"
@@ -435,50 +468,52 @@ async def memory_command(user_id: str, agent: str, command: str, path: str = "",
         waits = "\n(Waiting for the user's approval: memory does not hold this yet.)" if key in waiting else ""
         return f"Here's the content of {path} with line numbers:\n{numbered}{versions}{waits}"
     async with _locks[user_id]:
+        found, waiting = await _waiting_state(user_id)
         if command == "create":
             key = _path(path, agent, write=True)
-            if await _read(user_id, key) is not None:
+            if await _read(user_id, key, waiting=waiting) is not None:
                 raise ValueError(f"Error: File {path} already exists")
-            await _wait(user_id, agent, "create", key, _sized(file_text or ""))
+            await _wait(user_id, agent, "create", key, _sized(file_text or ""), found=found, found_loaded=True)
             return f"File created at {path}. It waits for the user's approval before it is in memory."
         if command in ("str_replace", "insert"):
             key = _path(path, agent, write=True)
-            data = await _read(user_id, key)
+            data = await _read(user_id, key, waiting=waiting)
             if data is None:
                 raise ValueError(f"Error: The path {path} does not exist")
             text = data.decode("utf-8", "replace")
             if command == "str_replace":
-                found = text.count(old_str) if old_str else 0
-                if not old_str or found == 0:
+                found_count = text.count(old_str) if old_str else 0
+                if not old_str or found_count == 0:
                     raise ValueError(f"No replacement was performed, old_str `{old_str}` did not appear verbatim in {path}.")
-                if found > 1:
+                if found_count > 1:
                     lines = [str(number) for number, line in enumerate(text.split("\n"), 1) if old_str in line]
                     raise ValueError(f"No replacement was performed. Multiple occurrences of old_str `{old_str}` in "
                                      f"lines: {', '.join(lines)}. Please ensure it is unique")
-                await _wait(user_id, agent, "edit", key, _sized(text.replace(old_str, new_str or "", 1)))
+                await _wait(user_id, agent, "edit", key, _sized(text.replace(old_str, new_str or "", 1)),
+                            found=found, found_loaded=True)
                 return "The memory file has been edited. The edit waits for the user's approval before it is in memory."
             lines = text.split("\n")
             if insert_line is None or not 0 <= insert_line <= len(lines):
                 raise ValueError(f"Error: Invalid `insert_line` parameter: {insert_line}. It should be within the range "
                                  f"of lines of the file: [0, {len(lines)}]")
             lines[insert_line:insert_line] = (insert_text or "").split("\n")
-            await _wait(user_id, agent, "edit", key, _sized("\n".join(lines)))
+            await _wait(user_id, agent, "edit", key, _sized("\n".join(lines)), found=found, found_loaded=True)
             return f"The file {path} has been edited. The edit waits for the user's approval before it is in memory."
         if command == "delete":
             key = _path(path, agent, write=True)
-            if await _read(user_id, key) is None:
+            if await _read(user_id, key, waiting=waiting) is None:
                 raise ValueError(f"Error: The path {path} does not exist")
-            await _wait(user_id, agent, "delete", key, None)
+            await _wait(user_id, agent, "delete", key, None, found=found, found_loaded=True)
             return f"Deleted {path}. The deletion waits for the user's approval."
         if command == "rename":
             old, new = _path(old_path, agent, write=True), _path(new_path, agent, write=True)
-            data = await _read(user_id, old)
+            data = await _read(user_id, old, waiting=waiting)
             if data is None:
                 raise ValueError(f"Error: The path {old_path} does not exist")
-            if await _read(user_id, new) is not None:
+            if await _read(user_id, new, waiting=waiting) is not None:
                 raise ValueError(f"Error: The destination {new_path} already exists")
-            await _wait(user_id, agent, "rename", new, data)
-            await _wait(user_id, agent, "rename", old, None)
+            updated = await _wait(user_id, agent, "rename", new, data, found=found, found_loaded=True)
+            await _wait(user_id, agent, "rename", old, None, found=updated, found_loaded=True)
             return f"Renamed {old_path} to {new_path}. The rename waits for the user's approval."
     raise ValueError(f"Error: unknown command {command!r}.")
 
@@ -626,14 +661,11 @@ class Proposal(FileMemoryStore):
         return f"memory/{self.name}/{key}"
 
     async def search(self, query: str, options: SearchOptions | None = None) -> list[MemoryEntry]:
-        entries: list[MemoryEntry] = []
-        for entry in await super().search(query, options):
-            key = str((entry.metadata or {}).get("path", ""))
-            self._read.add(key)
-            text = self._changes.get(self._full(key), entry.content)
-            if text is not None:
-                entries.append(MemoryEntry(content=text, metadata=entry.metadata))
-        return entries
+        """Nothing: ``BrainOverlayStore`` searches the whole brain with pending changes overlaid once."""
+        return []
+
+    def mark_read(self, key: str) -> None:
+        self._read.add(key)
 
     async def add(self, content: str, metadata: Metadata | None = None) -> str:
         heading, _, body = content.strip().partition("\n")
@@ -650,11 +682,46 @@ class Proposal(FileMemoryStore):
         return key
 
 
-def dream_model() -> Model:
-    """The dream's model, built as the panel builds its own."""
-    from agent.api.core.panel_agent import build_model  # panel_agent imports core.memory
+class BrainOverlayStore(FileMemoryStore):
+    """Read-only view of the entire brain with pending dream changes overlaid in a single scan."""
 
-    return build_model(*DREAM_MODEL)
+    def __init__(self, storage: Storage, changes: dict[str, str | None], proposals: list[Proposal]) -> None:
+        super().__init__(name="brain", description=BRAIN_DESCRIPTION, storage=storage, writable=False)
+        self._changes = changes
+        self._proposals = {proposal.name: proposal for proposal in proposals}
+
+    async def search(self, query: str, options: SearchOptions | None = None) -> list[MemoryEntry]:
+        entries: list[MemoryEntry] = []
+        for entry in await super().search(query, options):
+            rel = str((entry.metadata or {}).get("path", ""))
+            if rel == LOG:
+                continue
+            full = f"memory/brain/{rel}"
+            folder_name, sep, filename = rel.partition("/")
+            if sep and (proposal := self._proposals.get(f"brain/{folder_name}")) is not None:
+                proposal.mark_read(filename)
+            text = self._changes.get(full, entry.content) if full in self._changes else entry.content
+            if text is not None:
+                entries.append(MemoryEntry(content=text, metadata=entry.metadata))
+        return entries
+
+
+def dream_model() -> Model:
+    """The dream's model, from ``RON_DREAM_MODEL`` (``provider/model_id``) or ``panel_agent.default_selection()``."""
+    from agent.api.core.panel_agent import PROVIDERS, build_model, default_selection
+
+    raw = (getattr(config, "RON_DREAM_MODEL", "") or os.getenv("RON_DREAM_MODEL", "")).strip()
+    if raw:
+        provider, sep, model_id = raw.partition("/")
+        if not sep or provider not in PROVIDERS or not model_id:
+            raise ValueError(
+                f"RON_DREAM_MODEL must be <provider>/<model id> with a provider in {PROVIDERS}, got {raw!r}"
+            )
+        return build_model(provider, model_id)  # type: ignore[arg-type]
+    selected = default_selection()
+    if selected is None:
+        raise RuntimeError("No chat model provider is configured for dreaming.")
+    return build_model(*selected)
 
 
 async def _file(user_id: str, head: str, body: str, stores: list[Proposal], prompt: str = DREAM_PROMPT) -> None:
@@ -666,21 +733,26 @@ async def _file(user_id: str, head: str, body: str, stores: list[Proposal], prom
         RuntimeError: When it tried to write and no write succeeded, so the journal is kept.
     """
     brain = _brain(user_id)
+    by_folder: dict[str, list[str]] = defaultdict(list)
+    for key in await brain.list(""):
+        if key.endswith(".md") and not _hidden(key) and "/" in key:
+            by_folder[key.split("/", 1)[0]].append(key)
     listed: list[str] = []
     for store in stores:
         name = store.name.removeprefix("brain/")
-        keys = sorted(key for key in await brain.list(f"{name}/") if key.endswith(".md") and not _hidden(key))
+        keys = sorted(by_folder.get(name, ()))
         sizes = [len(data or b"") for data in await asyncio.gather(*(brain.read(key) for key in keys))]
         listed.append(f"Pages in {store.name}: " + (", ".join(
             f"{key.removeprefix(f'{name}/').removesuffix('.md')} ({size:,} bytes)"
             for key, size in zip(keys, sizes, strict=True)) or "none yet"))
     storage = get_user_session_storage(user_id)
     lessons = [text.decode("utf-8", "replace") for text in await asyncio.gather(
-        *(brain.read(key) for key in sorted(await brain.list(f"{DREAMING}/")) if key.endswith(".md") and not _hidden(key)))
+        *(brain.read(key) for key in sorted(by_folder.get(DREAMING, ()))))
         if text]
     schema = await storage.read(f"memory/brain/{SCHEMA}")
+    changes: dict[str, str | None] = stores[0]._changes if stores else {}
     readable: list[MemoryStore] = [
-        FileMemoryStore(name="brain", description=BRAIN_DESCRIPTION, storage=storage, writable=False),
+        BrainOverlayStore(storage, changes, stores),
         FileMemoryStore(name="transcripts", description="Every earlier conversation of the user's agents.",
                         storage=storage, writable=False),
         FileMemoryStore(name="context", description="What the user saved: pages, files and notes.",
@@ -712,18 +784,52 @@ def _is_rate_limit_error(error: BaseException) -> bool:
 
 async def dream_versions(storage: Storage) -> list[tuple[str, DreamRecord]]:
     """Every dream's version and record, oldest first."""
-    keys = sorted(key for key in await storage.list("memory/dreams/") if key.endswith(".json"))
+    keys = sorted(
+        key for key in await storage.list("memory/dreams/")
+        if key.endswith(".json") and not key.endswith("/pending.json")
+    )
     records = await asyncio.gather(*(storage.read(key) for key in keys))
     return [(key.rsplit("/", 1)[-1].removesuffix(".json"), json.loads(data)) for key, data in zip(keys, records, strict=True) if data]
 
 
 async def pending_dream(user_id: str) -> tuple[str, DreamRecord] | None:
-    """The dream that waits for the user's review, if any."""
-    return next(((version, record) for version, record in await dream_versions(get_user_session_storage(user_id))
-                 if record["status"] == "pending"), None)
+    """The dream that waits for the user's review, if any (O(1) via ``pending.json``, with negative caching)."""
+    storage = get_user_session_storage(user_id)
+    pointer = await storage.read(PENDING_POINTER)
+    if pointer:
+        try:
+            payload = json.loads(pointer)
+            if isinstance(payload, dict) and "version" in payload:
+                version = payload.get("version")
+                if version is None or version == "":
+                    return None
+                if isinstance(version, str):
+                    raw = await storage.read(f"memory/dreams/{version}.json")
+                    if raw:
+                        record: DreamRecord = json.loads(raw)
+                        if record.get("status") == "pending":
+                            return (version, record)
+        except (ValueError, TypeError):
+            logger.debug("Invalid pending dream pointer for %s; falling back to scan", user_id)
+    keys = sorted(
+        (key for key in await storage.list("memory/dreams/")
+         if key.endswith(".json") and not key.endswith("/pending.json")),
+        reverse=True,
+    )
+    for key in keys:
+        raw = await storage.read(key)
+        if not raw:
+            continue
+        record = json.loads(raw)
+        if record.get("status") == "pending":
+            found_version = key.rsplit("/", 1)[-1].removesuffix(".json")
+            await _write_pending_pointer(storage, found_version)
+            return (found_version, record)
+    await _write_pending_pointer(storage, None)
+    return None
 
 
-async def dream(user_id: str) -> str | None:
+async def dream(user_id: str, *, manual: bool = False) -> str | None:
     """File every agent's journal into one pending version. Returns it, or ``None`` if nothing would change or an
     earlier dream still waits for review.
 
@@ -732,6 +838,8 @@ async def dream(user_id: str) -> str | None:
     filed. The first version that changes anything also carries the rule page. Once the user approves a version,
     :func:`checkup` checks the whole wiki in a version of its own.
     """
+    if manual:
+        await _reset_pending_marker_if_present(user_id)
     async with _locks[user_id]:
         storage = get_user_session_storage(user_id)
         if await pending_dream(user_id) is not None:
@@ -812,6 +920,7 @@ async def _propose(storage: Storage, changes: dict[str, str | None], *, checkup:
     if checkup:
         record["checkup"] = True
     await storage.write(f"memory/dreams/{version}.json", json.dumps(record).encode("utf-8"))
+    await _write_pending_pointer(storage, version)
     return version
 
 
@@ -842,6 +951,7 @@ async def apply_dream(user_id: str, version: str, review: list[tuple[str, bool, 
                 record["applied"].append(key)
         record["status"] = "applied" if review else "dismissed"
         await storage.write(path, json.dumps(record).encode("utf-8"))
+        await _delete_pending_pointer(storage)
         if record["applied"]:
             await log_change(_brain(user_id), *(
                 f"{record['topics'][key].get('op') or ('lint' if key.endswith(f'/{WIKI}/checkup.md') else 'ingest')}"
@@ -883,23 +993,71 @@ def _pending_key(user_id: str) -> str:
     return f"{PENDING}/{hashlib.sha256(user_id.encode('utf-8')).hexdigest()}"
 
 
+def _encode_pending_payload(
+    user_id: str,
+    *,
+    attempts: int = 0,
+    next_attempt_at: float | None = None,
+    last_error: str = "",
+    dead_letter: bool = False,
+) -> bytes:
+    return json.dumps({
+        "user_id": user_id,
+        "attempts": attempts,
+        "next_attempt_at": next_attempt_at,
+        "last_error": last_error,
+        "dead_letter": dead_letter,
+    }).encode("utf-8")
+
+
+def _parse_pending_payload(raw: bytes) -> dict[str, Any]:
+    text = raw.decode("utf-8", "replace")
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return {"user_id": text, "attempts": 0, "next_attempt_at": None, "last_error": "", "dead_letter": False}
+    if isinstance(parsed, dict) and isinstance(parsed.get("user_id"), str) and parsed["user_id"]:
+        next_at = parsed.get("next_attempt_at")
+        return {
+            "user_id": parsed["user_id"],
+            "attempts": int(parsed.get("attempts") or 0),
+            "next_attempt_at": float(next_at) if isinstance(next_at, (int, float)) else None,
+            "last_error": str(parsed.get("last_error") or ""),
+            "dead_letter": bool(parsed.get("dead_letter", False)),
+        }
+    return {"user_id": text, "attempts": 0, "next_attempt_at": None, "last_error": "", "dead_letter": False}
+
+
+async def _reset_pending_marker_if_present(user_id: str) -> None:
+    panel = get_panel_storage()
+    key = _pending_key(user_id)
+    if await panel.read(key) is not None:
+        await panel.write(key, _encode_pending_payload(user_id))
+
+
 def _mark_pending(user_id: str) -> None:
     """Mark the user for a dream, at most once per idle period from this process."""
     now, last = time.monotonic(), _marked.get(user_id)
     if last is not None and now - last < config.RON_MEMORY_IDLE_SECONDS:
         return
     _marked[user_id] = now
-    _background(get_panel_storage().write(_pending_key(user_id), user_id.encode("utf-8")))
+    _background(get_panel_storage().write(_pending_key(user_id), _encode_pending_payload(user_id)))
 
 
 async def dream_due() -> None:
     """Dream for every marked user who has journaled nothing for ``RON_MEMORY_IDLE_SECONDS``."""
     panel = get_panel_storage()
     for key in await panel.list(f"{PENDING}/"):
-        user = await panel.read(key)
-        if user is None:
+        raw = await panel.read(key)
+        if raw is None:
             continue
-        user_id = user.decode("utf-8")
+        marker = _parse_pending_payload(raw)
+        if marker["dead_letter"]:
+            continue
+        now_ts = time.time()
+        if marker["next_attempt_at"] is not None and marker["next_attempt_at"] > now_ts:
+            continue
+        user_id = marker["user_id"]
         journal = [name.rsplit("/", 1)[-1] for name in await get_user_session_storage(user_id).list("memory/journal/")
                    if name.endswith(".md")]
         if not journal:
@@ -910,10 +1068,29 @@ async def dream_due() -> None:
             try:
                 await dream(user_id)
             except Exception as error:  # noqa: BLE001 - stop sweep on 429; isolate other errors
+                attempts = marker["attempts"] + 1
+                dead_letter = attempts >= MAX_DREAM_RETRIES
+                next_attempt_at: float | None = None
+                if not dead_letter:
+                    backoff = min(config.RON_MEMORY_IDLE_SECONDS * (2 ** (attempts - 1)), 86400.0)
+                    next_attempt_at = now_ts + backoff
+                await panel.write(
+                    key,
+                    _encode_pending_payload(
+                        user_id,
+                        attempts=attempts,
+                        next_attempt_at=next_attempt_at,
+                        last_error=str(error)[:500],
+                        dead_letter=dead_letter,
+                    ),
+                )
                 if _is_rate_limit_error(error):
                     logger.warning("dream sweep stopped on rate limit (429) at user %s: %s", user_id, error)
                     return
-                logger.warning("dream failed for user %s: %s", user_id, error)
+                logger.warning("dream failed for user %s (attempt %d/%d): %s", user_id, attempts, MAX_DREAM_RETRIES, error)
+            else:
+                if marker["attempts"] > 0 and await panel.read(key) is not None:
+                    await panel.write(key, _encode_pending_payload(user_id))
 
 
 async def run_dreams() -> None:

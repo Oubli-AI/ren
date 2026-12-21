@@ -160,26 +160,42 @@ test('panel-stream reducer and hydration preserve structuredContent and mcpApp',
 })
 
 test('sandbox server enforces two-origin CSP header and 404s non-sandbox routes', async () => {
-  assert.deepEqual(sanitizeCspDomains(['https://cdn.jsdelivr.net', "https://evil.com; script-src 'unsafe-eval'"]), [
-    'https://cdn.jsdelivr.net',
-  ])
-  const header = buildMcpAppCspHeader({
-    resourceDomains: ['https://unpkg.com'],
-    connectDomains: ['https://tiles.openfreemap.org'],
-  })
+  assert.deepEqual(
+    sanitizeCspDomains([
+      'https://cdn.jsdelivr.net',
+      "https://evil.com; script-src 'unsafe-eval'",
+      'https://*.wildcard.com',
+      'http://evil.com',
+      'http://127.0.0.1:8765',
+      'data:text/html,hi',
+    ]),
+    ['https://cdn.jsdelivr.net', 'http://127.0.0.1:8765'],
+  )
+  const header = buildMcpAppCspHeader(
+    {
+      resourceDomains: ['https://unpkg.com'],
+      connectDomains: ['https://tiles.openfreemap.org'],
+    },
+    'http://localhost:5173',
+  )
   assert.match(header, /script-src .*https:\/\/unpkg\.com/)
   assert.match(header, /connect-src .*https:\/\/tiles\.openfreemap\.org/)
   assert.match(header, /worker-src 'self' blob: https:\/\/unpkg\.com/)
   assert.match(header, /object-src 'none'/)
+  assert.match(header, /frame-ancestors http:\/\/localhost:5173/)
 
-  const handle = await startMcpAppSandboxServer({ port: 0, allowFileHost: false })
+  const handle = await startMcpAppSandboxServer({ port: 0, allowedHostOrigin: 'http://localhost:5173' })
   try {
     const cspParam = encodeURIComponent(JSON.stringify({ resourceDomains: ['https://cdn.jsdelivr.net'] }))
     const okRes = await fetch(`${handle.origin}/sandbox.html?csp=${cspParam}`)
     assert.equal(okRes.status, 200)
-    assert.match(okRes.headers.get('content-security-policy') ?? '', /https:\/\/cdn\.jsdelivr\.net/)
+    const csp = okRes.headers.get('content-security-policy') ?? ''
+    assert.match(csp, /https:\/\/cdn\.jsdelivr\.net/)
+    assert.match(csp, /frame-ancestors http:\/\/localhost:5173/)
     const body = await okRes.text()
     assert.match(body, /ui\/notifications\/sandbox-proxy-ready/)
+    assert.match(body, /ALLOWED_SANDBOX_TOKENS/)
+    assert.doesNotMatch(body, /postTargetOrigin = "\*"/)
 
     const notFound = await fetch(`${handle.origin}/other`)
     assert.equal(notFound.status, 404)

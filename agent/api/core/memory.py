@@ -26,7 +26,7 @@ from typing import Any, Final, Literal
 
 from strands import tool
 from strands.memory import MemoryAddToolConfig, MemoryManager, MemoryManagerConfig
-from strands.memory.types import MemoryStore
+from strands.memory.types import MemoryEntry, MemoryStore, SearchOptions
 from strands.storage import Storage
 from strands.types.tools import AgentTool
 from strands.vended_memory_stores.file_memory_store import FileMemoryStore
@@ -100,6 +100,10 @@ class People(FileMemoryStore):
     def __init__(self, user_id: str, storage: Storage | None = None, *, writable: bool = True) -> None:
         super().__init__(name=PEOPLE_STORE, description=PEOPLE_DESCRIPTION,
                          storage=storage or get_user_session_storage(user_id), writable=writable)
+
+    async def search(self, query: str, options: SearchOptions | None = None) -> list[MemoryEntry]:
+        """Nothing: ``Brain`` already searches ``memory/brain/people/*`` on every turn."""
+        return []
 
     async def remember(self, *, name: str, relationship: str = "", contact: str = "",
                        notes: str = "", applies_to: str = "") -> tuple[str, str]:

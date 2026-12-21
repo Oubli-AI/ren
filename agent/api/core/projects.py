@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import inspect
 import json
 import os
 import re
+import time
+from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, cast
@@ -45,21 +48,60 @@ def service_project_identity(user_id: str) -> ProjectIdentity | None:
     return ProjectIdentity(owner, key, url, key, owner_scoped=True)
 
 
-#: The newest verified identity per (user, session), in memory only. The session itself is the app's: supabase-js keeps
-#: it in the app's storage and refreshes it (https://supabase.com/docs/reference/javascript/auth-getsession), and the app
-#: sends its access token on ``/chat`` and whenever it loads, follows or steers a session, which binds it here again.
-_BOUND: dict[tuple[str, str], ProjectIdentity] = {}
+#: The newest verified identity per (user, session), in memory only (LRU-bounded and TTL-expiring).
+_BOUND_MAX = 1024
+_BOUND_TTL_SECONDS = 3600.0
+_BOUND: OrderedDict[tuple[str, str], tuple[ProjectIdentity, float]] = OrderedDict()
+#: Maximum number of IDs sent in one PostgREST ``in.(...)`` filter to avoid HTTP 414 URI Too Long.
+_IN_CHUNK_SIZE = 100
 #: What a project tool says when this chat has never carried the user's sign-in (nothing bound, nothing saved).
 NO_SIGN_IN = "Oubli has no sign-in for this chat, so it can't reach your projects and documents."
 
 
+def _jwt_expiry(token: str) -> float | None:
+    """Decode the ``exp`` claim from a Supabase-verified JWT without verifying signatures again."""
+    parts = token.split(".")
+    if len(parts) != 3:
+        return None
+    try:
+        padded = parts[1] + "=" * (-len(parts[1]) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded))
+    except (ValueError, TypeError):
+        return None
+    exp = payload.get("exp") if isinstance(payload, dict) else None
+    return float(exp) if isinstance(exp, (int, float)) else None
+
+
 def bind_identity(user_id: str, session_id: str, identity: ProjectIdentity) -> None:
     """Called with the identity verified for a request on this session; the newest token wins."""
-    _BOUND[(user_id, session_id)] = identity
+    if identity.guest or identity.owner_scoped:
+        ttl = _BOUND_TTL_SECONDS
+    else:
+        exp = _jwt_expiry(identity.token)
+        ttl = min(max(exp - time.time(), 0.0), _BOUND_TTL_SECONDS) if exp is not None else _BOUND_TTL_SECONDS
+    key = (user_id, session_id)
+    _BOUND[key] = (identity, time.monotonic() + ttl)
+    _BOUND.move_to_end(key)
+    while len(_BOUND) > _BOUND_MAX:
+        _BOUND.popitem(last=False)
 
 
 def bound_identity(user_id: str, session_id: str) -> ProjectIdentity | None:
-    return _BOUND.get((user_id, session_id))
+    key = (user_id, session_id)
+    entry = _BOUND.get(key)
+    if entry is None:
+        return None
+    identity, expires_at = entry
+    if time.monotonic() >= expires_at:
+        _BOUND.pop(key, None)
+        return None
+    _BOUND.move_to_end(key)
+    return identity
+
+
+def unbind_identity(user_id: str, session_id: str) -> None:
+    """Remove any cached project identity for ``(user_id, session_id)``."""
+    _BOUND.pop((user_id, session_id), None)
 
 
 async def project_identity(request: Request) -> ProjectIdentity:
@@ -140,33 +182,68 @@ class ProjectService:
             raise HTTPException(status, detail.get("message", "Project operation failed"))
         return response.json() if response.content else None
 
-    async def _accessible_project_ids(self) -> list[str]:
+    @staticmethod
+    def _chunks(items: list[str], size: int = _IN_CHUNK_SIZE) -> list[list[str]]:
+        return [items[index:index + size] for index in range(0, len(items), size)]
+
+    async def _accessible_project_ids(self, cache: dict[str, list[str]] | None = None) -> list[str]:
+        if cache is not None and "pids" in cache:
+            return cache["pids"]
         owner = self.identity.user_id
         owned, member = await asyncio.gather(
             self._raw_request("GET", "projects", params={"select": "id", "user_id": f"eq.{owner}"}),
             self._raw_request("GET", "project_members", params={"select": "project_id", "user_id": f"eq.{owner}"}),
         )
-        return sorted({*(str(r["id"]) for r in (owned or [])), *(str(r["project_id"]) for r in (member or []))})
+        result = sorted({*(str(r["id"]) for r in (owned or [])), *(str(r["project_id"]) for r in (member or []))})
+        if cache is not None:
+            cache["pids"] = result
+        return result
 
-    async def _owned_project_ids(self) -> list[str]:
+    async def _owned_project_ids(self, cache: dict[str, list[str]] | None = None) -> list[str]:
+        if cache is not None and "owned_pids" in cache:
+            return cache["owned_pids"]
         owner = self.identity.user_id
         owned = await self._raw_request("GET", "projects", params={"select": "id", "user_id": f"eq.{owner}"})
-        return sorted({str(r["id"]) for r in (owned or [])})
+        result = sorted({str(r["id"]) for r in (owned or [])})
+        if cache is not None:
+            cache["owned_pids"] = result
+        return result
 
-    async def _accessible_issue_ids(self, pids: list[str]) -> list[str]:
+    async def _accessible_issue_ids(self, pids: list[str], cache: dict[str, list[str]] | None = None) -> list[str]:
+        if cache is not None and "iids" in cache:
+            return cache["iids"]
         if not pids:
+            if cache is not None:
+                cache["iids"] = []
             return []
-        rows = await self._raw_request("GET", "issues", params={"select": "id", "project_id": f"in.({','.join(pids)})"})
-        return sorted({str(r["id"]) for r in (rows or [])})
-
-    async def _accessible_document_ids(self, pids: list[str]) -> list[str]:
-        owner = self.identity.user_id
-        clause = (
-            f"(and(project_id.is.null,created_by.eq.{owner}),project_id.in.({','.join(pids)}))"
-            if pids else f"(and(project_id.is.null,created_by.eq.{owner}))"
+        batches = await asyncio.gather(
+            *(self._raw_request("GET", "issues", params={"select": "id", "project_id": f"in.({','.join(chunk)})"})
+              for chunk in self._chunks(pids))
         )
-        rows = await self._raw_request("GET", "project_documents", params={"select": "id", "or": clause})
-        return sorted({str(r["id"]) for r in (rows or [])})
+        result = sorted({str(r["id"]) for rows in batches for r in (rows or [])})
+        if cache is not None:
+            cache["iids"] = result
+        return result
+
+    async def _accessible_document_ids(self, pids: list[str], cache: dict[str, list[str]] | None = None) -> list[str]:
+        if cache is not None and "dids" in cache:
+            return cache["dids"]
+        owner = self.identity.user_id
+        if not pids:
+            rows = await self._raw_request(
+                "GET", "project_documents", params={"select": "id", "or": f"(and(project_id.is.null,created_by.eq.{owner}))"}
+            )
+            result = sorted({str(r["id"]) for r in (rows or [])})
+        else:
+            batches = await asyncio.gather(
+                self._raw_request("GET", "project_documents", params={"select": "id", "project_id": "is.null", "created_by": f"eq.{owner}"}),
+                *(self._raw_request("GET", "project_documents", params={"select": "id", "project_id": f"in.({','.join(chunk)})"})
+                  for chunk in self._chunks(pids)),
+            )
+            result = sorted({str(r["id"]) for rows in batches for r in (rows or [])})
+        if cache is not None:
+            cache["dids"] = result
+        return result
 
     @staticmethod
     def _with_and(params: dict[str, Any], clause: str) -> dict[str, Any]:
@@ -178,8 +255,17 @@ class ProjectService:
             return {**params, "and": f"({inner},{clause})"}
         return {**params, "and": f"({clause})"}
 
-    async def _scope_owner_request(self, method: str, resource: str, params: dict[str, Any], body: Any) -> tuple[dict[str, Any], Any] | None:
+    async def _scope_owner_request(
+        self,
+        method: str,
+        resource: str,
+        params: dict[str, Any],
+        body: Any,
+        *,
+        _cache: dict[str, list[str]] | None = None,
+    ) -> tuple[dict[str, Any], Any] | None:
         """Enforce RLS-equivalent owner scoping when operating under ``service_project_identity``."""
+        cache = _cache if _cache is not None else {}
         owner = self.identity.user_id
         if resource == "project_type_schemes":
             if method != "GET":
@@ -190,17 +276,17 @@ class ProjectService:
                 return params, {**cast(dict[str, Any], body), "user_id": owner} if isinstance(body, dict) else body
             if method in ("PATCH", "DELETE"):
                 return self._with_and(params, f"user_id.eq.{owner}"), body
-            pids = await self._accessible_project_ids()
+            pids = await self._accessible_project_ids(cache)
             if not pids:
                 return None
             return self._with_and(params, f"id.in.({','.join(pids)})"), body
-        pids = await self._accessible_project_ids()
+        pids = await self._accessible_project_ids(cache)
         if resource == "project_members":
             if method == "GET":
                 if not pids:
                     return None
                 return self._with_and(params, f"project_id.in.({','.join(pids)})"), body
-            owned_pids = await self._owned_project_ids()
+            owned_pids = await self._owned_project_ids(cache)
             if method == "POST" and isinstance(body, dict):
                 if str(body.get("project_id") or "") not in owned_pids:
                     raise HTTPException(403, "Project not accessible")
@@ -235,8 +321,9 @@ class ProjectService:
             if method == "POST" and isinstance(body, dict):
                 issue_id = str(body.get("issue_id") or "")
                 matches = await self._raw_request(
-                    "GET", "issues", params={"select": "id,project_id", "id": f"eq.{issue_id}", "project_id": f"in.({','.join(pids)})"}
+                    "GET", "issues", params={"select": "id,project_id", "id": f"eq.{issue_id}"}
                 ) if issue_id else []
+                matches = [row for row in (matches or []) if str(row.get("project_id") or "") in pids]
                 if not matches:
                     raise HTTPException(404, "Issue not found or not accessible")
                 return params, {**body, "project_id": matches[0]["project_id"], "author_id": owner}
@@ -255,7 +342,7 @@ class ProjectService:
                 return params, body
             return self._with_and(params, f"project_id.in.({','.join(pids)})"), body
         if resource == "issue_links":
-            iids = await self._accessible_issue_ids(pids)
+            iids = await self._accessible_issue_ids(pids, cache)
             if not iids:
                 if method == "GET":
                     return None
@@ -266,7 +353,10 @@ class ProjectService:
                 return params, body
             return self._with_and(params, f"source_id.in.({','.join(iids)}),target_id.in.({','.join(iids)})"), body
         if resource == "document_issue_links":
-            iids, dids = await asyncio.gather(self._accessible_issue_ids(pids), self._accessible_document_ids(pids))
+            iids, dids = await asyncio.gather(
+                self._accessible_issue_ids(pids, cache),
+                self._accessible_document_ids(pids, cache),
+            )
             if not iids or not dids:
                 if method == "GET":
                     return None
@@ -277,7 +367,7 @@ class ProjectService:
                 return params, body
             return self._with_and(params, f"document_id.in.({','.join(dids)}),issue_id.in.({','.join(iids)})"), body
         if resource == "issue_events":
-            iids = await self._accessible_issue_ids(pids)
+            iids = await self._accessible_issue_ids(pids, cache)
             if not iids:
                 if method == "GET":
                     return None
@@ -289,6 +379,128 @@ class ProjectService:
             return self._with_and(params, f"issue_id.in.({','.join(iids)})"), body
         raise HTTPException(403, f"Resource {resource!r} is not accessible under owner-scoped service access")
 
+    async def _chunked_raw_requests(
+        self,
+        method: str,
+        resource: str,
+        params_list: list[dict[str, Any]],
+        body: Any,
+    ) -> list[Any]:
+        if len(params_list) == 1:
+            result = await self._raw_request(method, resource, params=params_list[0], body=body)
+            return result if isinstance(result, list) else ([] if result is None else [result])
+        responses = await asyncio.gather(
+            *(self._raw_request(method, resource, params=p, body=body) for p in params_list)
+        )
+        merged: list[Any] = []
+        seen_ids: set[str] = set()
+        for rows in responses:
+            for row in rows or []:
+                row_id = str(row["id"]) if isinstance(row, dict) and row.get("id") is not None else None
+                if row_id is not None:
+                    if row_id in seen_ids:
+                        continue
+                    seen_ids.add(row_id)
+                merged.append(row)
+        return merged
+
+    async def _request_owner_scoped(self, method: str, resource: str, params: dict[str, Any], body: Any) -> Any:
+        cache: dict[str, list[str]] = {}
+        if method != "POST":
+            owner = self.identity.user_id
+            if resource == "projects" and method == "GET":
+                pids = await self._accessible_project_ids(cache)
+                if not pids:
+                    return []
+                if len(pids) > _IN_CHUNK_SIZE:
+                    return await self._chunked_raw_requests(
+                        method, resource,
+                        [self._with_and(params, f"id.in.({','.join(c)})") for c in self._chunks(pids)],
+                        body,
+                    )
+            elif resource == "project_members":
+                target_pids = await (self._accessible_project_ids(cache) if method == "GET" else self._owned_project_ids(cache))
+                if not target_pids:
+                    if method == "GET":
+                        return []
+                    raise HTTPException(403, "Project not accessible")
+                if len(target_pids) > _IN_CHUNK_SIZE:
+                    return await self._chunked_raw_requests(
+                        method, resource,
+                        [self._with_and(params, f"project_id.in.({','.join(c)})") for c in self._chunks(target_pids)],
+                        body,
+                    )
+            elif resource == "project_documents":
+                pids = await self._accessible_project_ids(cache)
+                if len(pids) > _IN_CHUNK_SIZE:
+                    param_batches = [
+                        self._with_and(params, f"and(project_id.is.null,created_by.eq.{owner})"),
+                        *(self._with_and(params, f"project_id.in.({','.join(c)})") for c in self._chunks(pids)),
+                    ]
+                    return await self._chunked_raw_requests(method, resource, param_batches, body)
+            elif resource in ("issues", "issue_comments", "activity_log"):
+                pids = await self._accessible_project_ids(cache)
+                if not pids:
+                    if method == "GET":
+                        return []
+                    raise HTTPException(403, "Issue not accessible" if resource == "issue_comments" else "Project not accessible")
+                if len(pids) > _IN_CHUNK_SIZE:
+                    param_batches = []
+                    for c in self._chunks(pids):
+                        scoped = self._with_and(params, f"project_id.in.({','.join(c)})")
+                        if resource == "issue_comments" and method in ("PATCH", "DELETE"):
+                            scoped = self._with_and(scoped, f"author_id.eq.{owner}")
+                        param_batches.append(scoped)
+                    return await self._chunked_raw_requests(method, resource, param_batches, body)
+            elif resource == "issue_events":
+                pids = await self._accessible_project_ids(cache)
+                iids = await self._accessible_issue_ids(pids, cache)
+                if not iids:
+                    if method == "GET":
+                        return []
+                    raise HTTPException(403, "Issue not accessible")
+                if len(iids) > _IN_CHUNK_SIZE:
+                    return await self._chunked_raw_requests(
+                        method, resource,
+                        [self._with_and(params, f"issue_id.in.({','.join(c)})") for c in self._chunks(iids)],
+                        body,
+                    )
+            elif resource == "issue_links":
+                pids = await self._accessible_project_ids(cache)
+                iids = await self._accessible_issue_ids(pids, cache)
+                if not iids:
+                    if method == "GET":
+                        return []
+                    raise HTTPException(403, "Issue not accessible")
+                if len(iids) > _IN_CHUNK_SIZE:
+                    chunks = self._chunks(iids)
+                    pairs = [
+                        self._with_and(params, f"source_id.in.({','.join(sc)}),target_id.in.({','.join(tc)})")
+                        for sc in chunks for tc in chunks
+                    ]
+                    return await self._chunked_raw_requests(method, resource, pairs, body)
+            elif resource == "document_issue_links":
+                pids = await self._accessible_project_ids(cache)
+                iids, dids = await asyncio.gather(
+                    self._accessible_issue_ids(pids, cache),
+                    self._accessible_document_ids(pids, cache),
+                )
+                if not iids or not dids:
+                    if method == "GET":
+                        return []
+                    raise HTTPException(403, "Document or issue not accessible")
+                if len(iids) > _IN_CHUNK_SIZE or len(dids) > _IN_CHUNK_SIZE:
+                    pairs = [
+                        self._with_and(params, f"document_id.in.({','.join(dc)}),issue_id.in.({','.join(ic)})")
+                        for dc in self._chunks(dids) for ic in self._chunks(iids)
+                    ]
+                    return await self._chunked_raw_requests(method, resource, pairs, body)
+        scoped = await self._scope_owner_request(method, resource, params, body, _cache=cache)
+        if scoped is None:
+            return []
+        effective_params, effective_body = scoped
+        return await self._raw_request(method, resource, params=effective_params, body=effective_body)
+
     async def request(self, method: str, resource: str, *, params: Mapping[str, Any] | None = None, body: Any = None) -> Any:
         if self.identity.guest:
             from agent.api.core.guest_projects import request
@@ -298,10 +510,7 @@ class ProjectService:
         effective_params: dict[str, Any] = dict(params or {})
         effective_body: Any = body
         if self.identity.owner_scoped:
-            scoped = await self._scope_owner_request(method, resource, effective_params, effective_body)
-            if scoped is None:
-                return []
-            effective_params, effective_body = scoped
+            return await self._request_owner_scoped(method, resource, effective_params, effective_body)
         return await self._raw_request(method, resource, params=effective_params, body=effective_body)
 
     async def rows(self, table: str, **filters):

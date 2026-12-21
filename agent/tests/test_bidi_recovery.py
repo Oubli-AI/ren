@@ -20,7 +20,7 @@ class FakeLive:
     async def run(self, *, inputs: Any, outputs: Any) -> None:
         self.messages.append({"role": "user", "content": [{"text": "hello"}]})
         if self.fails:
-            raise RuntimeError("Live provider error")
+            raise TimeoutError("Live provider timeout")
 
 
 def test_a_failed_live_run_continues_on_a_fresh_agent_with_the_conversation(monkeypatch) -> None:
@@ -40,6 +40,7 @@ def test_a_failed_live_run_continues_on_a_fresh_agent_with_the_conversation(monk
     monkeypatch.setattr(bidi, "close_live_music", nothing)
     monkeypatch.setattr(bidi, "live_id_of", lambda agent: "live-1")
     monkeypatch.setattr(bidi, "live_model", lambda model, voice: None)
+    monkeypatch.setattr(bidi, "backoff_delay", lambda _attempt: 0.0)
     app = FastAPI()
     app.include_router(bidi.router)
     with TestClient(app).websocket_connect("/bidi") as socket:
@@ -50,7 +51,7 @@ def test_a_failed_live_run_continues_on_a_fresh_agent_with_the_conversation(monk
     assert built[1][1]["messages"] == [{"role": "user", "content": [{"text": "hello"}]}]
     assert built[1][0].messages[-1] == {"role": "user", "content": [{"text": "hello"}]}
     # A BidiAgent takes no plugins: the fresh one reads why the last one stopped in its system prompt.
-    assert built[1][1]["context"].endswith(describe(RuntimeError("Live provider error")))
+    assert built[1][1]["context"].endswith(describe(TimeoutError("Live provider timeout")))
 
 
 def test_a_failed_start_closes_with_its_reason_in_the_close_frame(monkeypatch) -> None:

@@ -44,6 +44,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -139,10 +140,27 @@ class MediaCapability:
         return "image" in self.inputs
 
 
-_catalogues: dict[str, dict[str, frozenset[str]]] = {}
+#: TTL for cached dynamic provider modality catalogues (stale entries serve immediately and refresh in background).
+CATALOGUE_TTL_SECONDS = 3600.0
+_catalogues: dict[str, tuple[float, dict[str, frozenset[str]]]] = {}
 _lock = threading.Lock()
 _logged: set[tuple[str, str]] = set()
 _warm_inflight: set[str] = set()
+
+
+def set_media_capabilities(provider: str, catalogue: dict[str, frozenset[str]]) -> None:
+    """Side-feed modality metadata into the TTL cache (e.g., from ``list_provider_models_async``)."""
+    with _lock:
+        _catalogues[provider] = (time.monotonic(), dict(catalogue))
+
+
+def _fresh_catalogue(provider: str) -> dict[str, frozenset[str]] | None:
+    with _lock:
+        entry = _catalogues.get(provider)
+    if entry is None:
+        return None
+    fetched_at, catalogue = entry
+    return catalogue if (time.monotonic() - fetched_at) < CATALOGUE_TTL_SECONDS else None
 
 
 def _client() -> httpx.Client:
@@ -150,7 +168,11 @@ def _client() -> httpx.Client:
 
 
 def _api_key(provider: str) -> str | None:
-    """The key for a provider whose model listing is read (``_FETCHERS``)."""
+    """The key for a provider whose model listing is read."""
+    if provider == "anthropic":
+        from agent.api.core.panel_agent import provider_api_key
+
+        return provider_api_key("anthropic")
     return {"mistral": app_config.MISTRAL_API_KEY, "xai": app_config.XAI_API_KEY,
             "telnyx": app_config.TELNYX_API_KEY, "deepseek": app_config.DEEPSEEK_API_KEY}.get(provider)
 
@@ -213,8 +235,7 @@ _FETCHERS = {
 
 def _catalogue(provider: str) -> dict[str, frozenset[str]] | None:
     """The provider's model -> inputs map from its own listing; ``None`` when it cannot be read now."""
-    with _lock:
-        cached = _catalogues.get(provider)
+    cached = _fresh_catalogue(provider)
     if cached is not None:
         return cached
     key = _api_key(provider)
@@ -231,7 +252,7 @@ def _catalogue(provider: str) -> dict[str, frozenset[str]] | None:
         logger.warning("provider=<%s>, error=<%s> | model listing failed: input modalities unknown", provider, error)
         return None
     with _lock:
-        _catalogues[provider] = catalogue
+        _catalogues[provider] = (time.monotonic(), catalogue)
     return catalogue
 
 
@@ -241,6 +262,64 @@ def _unknown(provider: str, model_id: str, reason: str) -> MediaCapability:
         logger.warning("provider=<%s>, model=<%s> | media capability unknown (%s): treated as text-only",
                        provider, model_id, reason)
     return MediaCapability(provider, model_id, source=reason, known=False)
+
+
+def _cached_entry_lookup(provider: str) -> tuple[dict[str, frozenset[str]] | None, bool]:
+    with _lock:
+        entry = _catalogues.get(provider)
+    if entry is None:
+        return None, False
+    fetched_at, catalogue = entry
+    return catalogue, (time.monotonic() - fetched_at) >= CATALOGUE_TTL_SECONDS
+
+
+def _capability_from_cache(provider: str, model_id: str) -> MediaCapability:
+    """Resolve capability from cached tables and static fallbacks without any blocking HTTP."""
+    if provider in _FETCHERS:
+        url = _FETCHERS[provider][0]
+        catalogue, stale = _cached_entry_lookup(provider)
+        if stale:
+            _schedule_warm(provider)
+        if catalogue is None:
+            if provider == "deepseek" and model_id in DEEPSEEK_INPUTS:
+                inputs = DEEPSEEK_INPUTS[model_id]
+                return MediaCapability(
+                    provider, model_id, inputs,
+                    tool_result_images=("image" in inputs),
+                    source=f"{url} (documented fallback)",
+                )
+            return _unknown(provider, model_id, f"{url} unavailable")
+        if model_id not in catalogue:
+            if provider == "deepseek" and model_id in DEEPSEEK_INPUTS:
+                inputs = DEEPSEEK_INPUTS[model_id]
+                return MediaCapability(
+                    provider, model_id, inputs,
+                    tool_result_images=("image" in inputs),
+                    source=f"{url} (documented fallback)",
+                )
+            return _unknown(provider, model_id, f"not listed by {url}")
+        inputs = catalogue[model_id]
+        return MediaCapability(
+            provider,
+            model_id,
+            inputs,
+            tool_result_images=(provider in ("telnyx", "deepseek") and "image" in inputs),
+            source=url,
+        )
+    if provider == "anthropic":
+        catalogue, stale = _cached_entry_lookup("anthropic")
+        if stale:
+            _schedule_warm("anthropic")
+        if catalogue is not None and model_id in catalogue:
+            inputs = catalogue[model_id]
+            return MediaCapability(
+                provider, model_id, inputs, tool_result_images=("image" in inputs),
+                source="https://api.anthropic.com/v1/models",
+            )
+        if model_id in ANTHROPIC_VISION_MODELS:
+            return MediaCapability(provider, model_id, frozenset({"image"}), tool_result_images=True, source=ANTHROPIC_VISION_DOCS)
+        return _unknown(provider, model_id, f"not in supportedModels of {ANTHROPIC_VISION_DOCS}")
+    return media_capability(provider, model_id)
 
 
 def media_capability(provider: str, model_id: str) -> MediaCapability:
@@ -284,6 +363,13 @@ def media_capability(provider: str, model_id: str) -> MediaCapability:
         return MediaCapability(provider, model_id, inputs, tool_result_images=native,
                                source=f"{GEMINI_MODEL_DOCS}{model_id}; {GEMINI_MULTIMODAL_FUNCTION_RESPONSES}")
     if provider == "anthropic":
+        catalogue, _ = _cached_entry_lookup("anthropic")
+        if catalogue is not None and model_id in catalogue:
+            inputs = catalogue[model_id]
+            return MediaCapability(
+                provider, model_id, inputs, tool_result_images=("image" in inputs),
+                source="https://api.anthropic.com/v1/models",
+            )
         if model_id not in ANTHROPIC_VISION_MODELS:
             return _unknown(provider, model_id, f"not in supportedModels of {ANTHROPIC_VISION_DOCS}")
         return MediaCapability(provider, model_id, frozenset({"image"}), tool_result_images=True, source=ANTHROPIC_VISION_DOCS)
@@ -321,19 +407,21 @@ def accepted_mime_types(provider: str, model_id: str) -> tuple[str, ...]:
 
 
 def _schedule_warm(provider: str) -> None:
-    """Kick off a non-blocking single-flight warm-up on cache miss if an event loop is running."""
+    """Kick off a non-blocking single-flight warm-up on cache miss or staleness if an event loop is running."""
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return
     with _lock:
-        if provider in _catalogues or provider in _warm_inflight:
+        entry = _catalogues.get(provider)
+        fresh = entry is not None and (time.monotonic() - entry[0]) < CATALOGUE_TTL_SECONDS
+        if fresh or provider in _warm_inflight:
             return
         _warm_inflight.add(provider)
 
     async def _run() -> None:
         try:
-            await warm_media_capabilities(providers=(provider,))
+            await warm_media_capabilities(providers=(provider,), force=True)
         finally:
             with _lock:
                 _warm_inflight.discard(provider)
@@ -344,35 +432,45 @@ def _schedule_warm(provider: str) -> None:
 def cached_accepted_mime_types(provider: str, model_id: str) -> tuple[str, ...] | None:
     """Non-blocking ``accepted_mime_types`` lookup for ``build_model()``.
 
-    Returns immediately from static tables (``nim``, ``gemini``, ``anthropic``, ``openai``) or the already-warmed in-memory catalogue; returns ``None`` if a dynamic
-    provider catalogue has not finished warming yet so ``build_model()`` never blocks on HTTP.
+    Returns immediately from static tables (``nim``, ``gemini``, ``openai``) or the already-warmed in-memory
+    catalogue (refreshing stale entries in the background); returns ``None`` if a dynamic provider catalogue
+    has not finished warming yet so ``build_model()`` never blocks on HTTP.
     """
-    if provider not in _FETCHERS or HTTP_TRANSPORT is not None:
+    if provider not in _FETCHERS and provider != "anthropic":
         return accepted_mime_types(provider, model_id)
-    with _lock:
-        catalogue = _catalogues.get(provider)
+    if HTTP_TRANSPORT is not None and provider != "anthropic":
+        return accepted_mime_types(provider, model_id)
+    catalogue, stale = _cached_entry_lookup(provider)
+    if stale:
+        _schedule_warm(provider)
     if catalogue is None:
         _schedule_warm(provider)
+        if provider == "anthropic":
+            return accepted_mime_types(provider, model_id)
         if provider == "deepseek" and model_id in DEEPSEEK_INPUTS:
             inputs = DEEPSEEK_INPUTS[model_id]
             return tuple(mime for kind in sorted(inputs) for mime in _MIME_FAMILIES.get(kind, ()))
         return None
+    if provider == "anthropic":
+        inputs = catalogue.get(model_id)
+        if inputs is None:
+            return accepted_mime_types(provider, model_id)
+        return tuple(mime for kind in sorted(inputs) for mime in _MIME_FAMILIES.get(kind, ()))
     inputs = catalogue.get(model_id, DEEPSEEK_INPUTS.get(model_id, frozenset()) if provider == "deepseek" else frozenset())
     kinds = sorted(inputs - (set() if provider in ("telnyx", "deepseek") else {"image"}))
     return tuple(mime for kind in kinds for mime in _MIME_FAMILIES.get(kind, ()))
 
 
-async def warm_media_capabilities(*, providers: tuple[str, ...] | None = None) -> None:
-    """Asynchronously populate dynamic provider modality catalogues once at startup."""
+async def warm_media_capabilities(*, providers: tuple[str, ...] | None = None, force: bool = False) -> None:
+    """Asynchronously populate dynamic provider modality catalogues using the shared HTTP pool."""
     from agent.api.core.provider_clients import shared_http_client
 
-    wanted = set(providers) if providers is not None else set(_FETCHERS)
+    wanted = set(providers) if providers is not None else {*set(_FETCHERS), "anthropic"}
     client = shared_http_client()
 
     async def _fetch_one(provider: str, url: str, parse: Any) -> None:
-        with _lock:
-            if provider in _catalogues:
-                return
+        if not force and _fresh_catalogue(provider) is not None:
+            return
         key = _api_key(provider)
         if not key:
             return
@@ -381,11 +479,42 @@ async def warm_media_capabilities(*, providers: tuple[str, ...] | None = None) -
             response.raise_for_status()
             catalogue = parse(response.json())
             with _lock:
-                _catalogues[provider] = catalogue
+                _catalogues[provider] = (time.monotonic(), catalogue)
         except Exception as error:
             logger.debug("provider=<%s>, error=<%s> | startup media-capability warm-up skipped", provider, error)
 
+    async def _fetch_anthropic() -> None:
+        if not force and _fresh_catalogue("anthropic") is not None:
+            return
+        key = _api_key("anthropic")
+        if not key:
+            return
+        try:
+            from anthropic import AsyncAnthropic
+
+            catalogue: dict[str, frozenset[str]] = {}
+            async with AsyncAnthropic(api_key=key) as anthropic_client:
+                async for card in anthropic_client.models.list(limit=100):
+                    model_id = getattr(card, "id", None)
+                    caps = getattr(card, "capabilities", None)
+                    if not isinstance(model_id, str) or caps is None:
+                        continue
+                    inputs: set[str] = set()
+                    img_cap = getattr(caps, "image_input", None)
+                    pdf_cap = getattr(caps, "pdf_input", None)
+                    if img_cap is not None and getattr(img_cap, "supported", False):
+                        inputs.add("image")
+                    if pdf_cap is not None and getattr(pdf_cap, "supported", False):
+                        inputs.add("document")
+                    catalogue[model_id] = frozenset(inputs)
+            with _lock:
+                _catalogues["anthropic"] = (time.monotonic(), catalogue)
+        except Exception as error:
+            logger.debug("provider=<anthropic>, error=<%s> | startup media-capability warm-up skipped", error)
+
     tasks = [_fetch_one(p, url, parse) for p, (url, parse) in _FETCHERS.items() if p in wanted]
+    if "anthropic" in wanted:
+        tasks.append(_fetch_anthropic())
     if tasks:
         await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -395,8 +524,9 @@ def cached_tool_result_images(provider: str, model_id: str) -> bool | None:
     if provider in _FETCHERS:
         if provider not in ("telnyx", "deepseek"):
             return False
-        with _lock:
-            catalogue = _catalogues.get(provider)
+        catalogue, stale = _cached_entry_lookup(provider)
+        if stale:
+            _schedule_warm(provider)
         if catalogue is None:
             if provider == "deepseek" and model_id in DEEPSEEK_INPUTS:
                 return "image" in DEEPSEEK_INPUTS[model_id]
@@ -406,8 +536,14 @@ def cached_tool_result_images(provider: str, model_id: str) -> bool | None:
 
 
 async def load_capability(provider: str, model_id: str) -> MediaCapability:
-    """``media_capability`` off the event loop (the first call per provider may do one HTTP GET)."""
-    return await asyncio.to_thread(media_capability, provider, model_id)
+    """Resolve media capability asynchronously without sync ``httpx.Client`` calls on the event loop."""
+    if HTTP_TRANSPORT is not None:
+        return await asyncio.to_thread(media_capability, provider, model_id)
+    if provider in _FETCHERS or provider == "anthropic":
+        if _fresh_catalogue(provider) is None:
+            await warm_media_capabilities(providers=(provider,))
+        return _capability_from_cache(provider, model_id)
+    return media_capability(provider, model_id)
 
 
 def has_tool_result_images(messages: Any) -> bool:
@@ -415,5 +551,5 @@ def has_tool_result_images(messages: Any) -> bool:
                if "toolResult" in block for item in block["toolResult"].get("content", []))
 
 
-__all__ = ["ANTHROPIC_VISION_MODELS", "DEEPSEEK_INPUTS", "accepted_mime_types", "GEMINI_INPUTS", "NIM_VISION_MODELS", "MediaCapability", "cached_tool_result_images",
-           "has_tool_result_images", "load_capability", "media_capability"]
+__all__ = ["ANTHROPIC_VISION_MODELS", "CATALOGUE_TTL_SECONDS", "DEEPSEEK_INPUTS", "accepted_mime_types", "GEMINI_INPUTS", "NIM_VISION_MODELS", "MediaCapability", "cached_tool_result_images",
+           "has_tool_result_images", "load_capability", "media_capability", "set_media_capabilities", "warm_media_capabilities"]

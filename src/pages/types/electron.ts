@@ -35,32 +35,37 @@ export interface BrowserAPI {
   goForward: () => Promise<{ success: boolean }>
   reload: () => Promise<{ success: boolean }>
   getUrl: () => Promise<string>
-  screenshot: () => Promise<string>
+  screenshot: (options?: { maxEdge?: number; quality?: number }) => Promise<string>
+  screenshotBytes?: (options?: { maxEdge?: number; quality?: number }) => Promise<Uint8Array>
+  startFrameStream?: (options?: { maxEdge?: number; quality?: number; minIntervalMs?: number }) => void
+  stopFrameStream?: () => void
+  onFrame?: (callback: (dataUrl: string) => void) => () => void
+  preconnect?: (url: string) => void
   canGoBack: () => Promise<boolean>
   canGoForward: () => Promise<boolean>
-  setPanelOpen: (isOpen: boolean) => Promise<{ success: boolean }>
-  setSideInset?: (width: number) => Promise<{ success: boolean }>
+  setPanelOpen: (isOpen: boolean) => void
+  setSideInset?: (width: number) => void
   setShellMounted?: (mounted: boolean) => Promise<{ success: boolean }>
-  setAgentCursor: (point: { x: number; y: number } | null) => Promise<void>
+  setAgentCursor: (point: { x: number; y: number } | null) => void
   setTakeover: (active: boolean) => Promise<TakeoverStatePayload>
   getTakeover: () => Promise<TakeoverStatePayload>
   onTakeoverChanged: (callback: (state: TakeoverStatePayload) => void) => () => void
-  setDrawerHeight: (height: number) => Promise<{ success: boolean }>
-  setChromeHeight: (height: number) => Promise<{ success: boolean }>
-  setSidebarWidth: (width: number) => Promise<{ success: boolean }>
+  setDrawerHeight: (height: number) => void
+  setChromeHeight: (height: number) => void
+  setSidebarWidth: (width: number) => void
   /** ⌘J Ask Ron, ⌘K Search, ⌘\\ sidebar, ⌘L address bar — delivered even while a website has focus. */
   onChromeShortcut: (callback: (data: ChromeShortcutEvent) => void) => () => void
-  setInterestMenu: (payload: InterestMenuPayload) => Promise<{ success: boolean }>
-  setInterestInset: (width: number) => Promise<{ success: boolean }>
+  setInterestMenu: (payload: InterestMenuPayload) => void
+  setInterestInset: (width: number) => void
   onInterestAction: (callback: (action: InterestAction) => void) => () => void
   /** "Add to Ron context" chosen in a page's context menu. */
   onContextAdd?: (callback: (payload: ContextAddPayload) => void) => () => void
   /** Native repair surface: mirror the current investigation (`null` hides it). */
-  setRepairSurface: (state: { repair: unknown; notification?: { title: string; body: string } | null }) => Promise<{ success: boolean }>
+  setRepairSurface: (state: { repair: unknown; notification?: { title: string; body: string } | null }) => void
   /** Decisions the user took on the native surface; the shell performs them against the API. */
   onRepairAction: (callback: (action: { type: 'approve' | 'decline' | 'cancel' | 'rollback' | 'open' | 'dismiss'; rev: string }) => void) => () => void
   /** Native ContextSurface: persistent full-shell Context Widget above external websites. */
-  setContextSurface?: (state: unknown) => Promise<{ success: boolean }>
+  setContextSurface?: (state: unknown) => void
   replyContextSurfaceAction?: (requestId: string, result: unknown) => void
   onContextSurfaceAction?: (callback: (envelope: { requestId: string; payload: unknown }) => void) => () => void
   onContextSurfaceSendToIssue?: (callback: (envelope: { requestId: string; payload: unknown }) => void) => () => void
@@ -138,11 +143,6 @@ export interface ElectronWindow {
     // Browser Navigation
     browser: BrowserAPI
 
-    // The ElevenLabs agents' browser_* client tools, run on this window's tabs
-    agentBrowser?: {
-      run: (name: string, parameters: unknown) => Promise<string>
-    }
-
     // Keeps the computer from sleeping while a voice conversation is on
     voiceAwake?: (on: boolean) => void
 
@@ -162,7 +162,7 @@ export interface ElectronWindow {
       getSplit?: () => Promise<SplitState>
       onSplitUpdated?: (callback: (split: SplitState) => void) => () => void
       navigateTab?: (tabId: string, url: string) => Promise<{ success: boolean; url?: string; isExternal?: boolean }>
-      previewSplitDrop?: (zone: SplitDropZone | null) => Promise<{ success: boolean }>
+      previewSplitDrop?: (zone: SplitDropZone | null) => void
       getContext: (tabId: string) => Promise<{ success: boolean; context?: TabContext; error?: string }>
       onUpdated: (callback: (tabs: TabSummary[]) => void) => () => void
     }
@@ -188,6 +188,12 @@ export interface ElectronWindow {
 
     mcpApps?: {
       sandboxOrigin: () => Promise<string>
+    }
+
+    secrets?: {
+      get: (key: string) => Promise<string | null>
+      set: (key: string, value: string) => Promise<boolean>
+      remove: (key: string) => Promise<boolean>
     }
   }
 }

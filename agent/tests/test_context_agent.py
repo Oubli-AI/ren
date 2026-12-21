@@ -135,22 +135,26 @@ def test_prompt_names_the_agent_tools_mcp_server_only_when_configured(monkeypatc
 def test_opencode_and_the_computer_join_only_when_the_computer_is_configured(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ctx.app_config, "COMPUTER_MCP_URL", "")
     monkeypatch.setattr(ctx.app_config, "COMPUTER_MCP_TOKEN", "")
-    assert "opencode run" not in ctx.context_agent_prompt("u1")
-    names = [t.tool_name for t in ctx.context_agent_tools("default")]
-    assert names == ["update_interest_graph", "recommend_agent", "recommend_project", "draft_reply", "schedule_agent"]
-    monkeypatch.setattr(ctx.app_config, "COMPUTER_MCP_URL", "https://computer.example.com/mcp")
-    monkeypatch.setattr(ctx.app_config, "COMPUTER_MCP_TOKEN", "token")
-    assert "REN_USER_ID=u1 opencode run --standalone --auto" in ctx.context_agent_prompt("u1")
-    assert 'Collaborating with OpenCode on "[review]"' in ctx.context_agent_prompt("u1")
-    # Desktop Commander joins as its own unstarted MCPClient, which the panel agent's catalog owns and starts; the panel
-    # refuses tools of a client it doesn't own, which failed every Context Agent turn with 422 once the computer was set.
+    prompt = ctx.context_agent_prompt("u1")
+    assert "opencode run" not in prompt
+    assert 'Collaborating on "[review]"' in prompt
+    assert "review_automation(" in prompt
+    assert "build_software(" in prompt
+    assert "[approve_app <id>]" in prompt
     tools = ctx.context_agent_tools("default")
-    clients = [value for value in tools if isinstance(value, MCPClient)]
-    assert len(clients) == 1 and clients[0]._prefix == "computer"
-    assert not any(isinstance(value, MCPAgentTool) for value in tools)
-    names = [t.tool_name for t in tools if not isinstance(t, MCPClient)]
-    assert "register_application" in names and "recommend_app" in names
-    assert "[approve_app <id>]" in ctx.context_agent_prompt("u1")
+    assert not any(isinstance(value, (MCPClient, MCPAgentTool)) for value in tools)
+    names = [t.tool_name for t in tools]
+    assert names == [
+        "update_interest_graph",
+        "recommend_agent",
+        "recommend_project",
+        "recommend_app",
+        "draft_reply",
+        "schedule_agent",
+        "register_application",
+        "review_automation",
+        "build_software",
+    ]
 
 
 def test_recommend_project_and_draft_reply_return_structured_tool_results() -> None:
@@ -319,6 +323,7 @@ def test_a_pending_dream_shows_before_and_after_and_reaches_memory_only_when_app
     asyncio.run(storage.write(f"memory/dreams/{version}.json", json.dumps({"status": "pending", "applied": [], "topics": {
         "memory/brain/panel/travel.md": {"before": None, "after": "# Travel\nThe user flies from SLC."},
         "memory/brain/panel/old.md": {"before": "# Old", "after": None}}}).encode()))
+    asyncio.run(dreaming._write_pending_pointer(storage, version))
     dream = client.get("/context/dream", params={"user_id": "u1"}).json()["dream"]
     assert dream == {"version": version, "checkup": False, "topics": [
         {"key": "memory/brain/panel/travel.md", "text": "# Travel\nThe user flies from SLC.", "before": None},
