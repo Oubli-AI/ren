@@ -485,10 +485,13 @@ def test_a_failed_fixer_is_respawned_on_the_same_session(library):
     same arguments; it restores the fixer's own Strands session, is told why the last one stopped, and finishes."""
     import httpx
 
+    seen_messages: list[str] = []
+
     class DroppingModel(FixerModel):
         dropped = False
 
         async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+            seen_messages.append(str(messages))
             if not DroppingModel.dropped:
                 DroppingModel.dropped = True
                 raise httpx.ReadError("connection dropped")
@@ -507,7 +510,7 @@ def test_a_failed_fixer_is_respawned_on_the_same_session(library):
         fixer = service._by_key[("alice", "flaky")].fixer
         assert fixer is not None and fixer.session_id == f"tool-fixer-{result['revision']}"
         assert fixer.messages[0]["role"] == "user" and "SOP" in str(fixer.messages[0]["content"])
-        assert "connection dropped" in str(fixer.messages)
+        assert "connection dropped" in " ".join(seen_messages)
 
     asyncio.run(scenario())
 
@@ -1172,8 +1175,11 @@ def test_a_fixer_stopped_by_shutdown_continues_on_its_session_after_the_restart(
     fixer that restores the fixer's own session, is told the server restarted, and finishes the repair."""
     gate = asyncio.Event()
 
+    seen_messages: list[str] = []
+
     class StallingModel(FixerModel):
         async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+            seen_messages.append(str(messages))
             if not gate.is_set():
                 gate.set()
                 await asyncio.Event().wait()  # the process stops while the model is streaming
@@ -1195,12 +1201,13 @@ def test_a_fixer_stopped_by_shutdown_continues_on_its_session_after_the_restart(
 
     async def after():
         assert (await tool_repair.read_manifest("alice", "flaky", revision))["status"] == "investigating"
-        second = _service(_fixer_script())
+        second = _service([])
+        second.build_model = lambda provider, model_id, effort=None, *, hosted_tools=True: StallingModel(_fixer_script())
         assert await second.resume_interrupted("alice") == 1
         assert await second.resume_interrupted("alice") == 0
         result = await second.wait("alice", "flaky")
         assert result["revision"] == revision and result["status"] == "verified"
         fixer = second._by_key[("alice", "flaky")].fixer
-        assert "SOP" in str(fixer.messages[0]["content"]) and "The server restarted" in str(fixer.messages)
+        assert "SOP" in str(fixer.messages[0]["content"]) and "The server restarted" in " ".join(seen_messages)
 
     asyncio.run(after())

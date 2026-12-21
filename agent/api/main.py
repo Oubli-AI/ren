@@ -116,7 +116,7 @@ async def lifespan(app: FastAPI):
                             *hosted_web_clients(),
                             *deep_research_tools(user_id="default"),
                         ],
-                        name="Ren", description="Ren browser agent with core tools",
+                        name="Oubli", description="Oubli browser agent with core tools",
                         system_prompt=chat.AGENT_SYSTEM_PROMPT + MEMORY_PROTOCOL,
                         memory=lambda: agent_memory("default", "ren-a2a"),
                     )
