@@ -20,6 +20,7 @@ def keys(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     for name in ("EXA_API_KEY", "BRIGHTDATA_API_KEY", "APIFY_TOKEN"):
         monkeypatch.setattr(app_config, name, None)
     monkeypatch.setattr(app_config, "APIFY_MCP_URL", "")
+    monkeypatch.setattr(app_config, "QUICKWIT_URL", "")
     monkeypatch.setattr(app_config, "FIRECRAWL_MCP", False)
     return monkeypatch
 
@@ -37,6 +38,8 @@ def test_each_provider_joins_with_its_key(keys: pytest.MonkeyPatch) -> None:
         keys.setattr(app_config, "BRIGHTDATA_API_KEY", "set")
         prefixes = [client._prefix for client in web.hosted_web_clients(brave=False)]
         assert prefixes == [web.EXA_PREFIX, web.BRIGHT_DATA_PREFIX]
+        keys.setattr(app_config, "QUICKWIT_URL", "http://quickwit:7280")
+        assert web.QUICKWIT_PREFIX in [client._prefix for client in web.hosted_web_clients(brave=False)]
         keys.setattr(app_config, "APIFY_TOKEN", "set")
         assert tuple(t.tool_name for t in web.web_tools()) == (*web.EXA_TOOL_NAMES, "places_search")
     finally:
@@ -62,6 +65,7 @@ def test_http_request_is_strands_vended_tool() -> None:
 def test_web_tool_names() -> None:
     assert web.is_web_tool("web_search") and web.is_web_tool("exa_search") and web.is_web_tool("brightdata_scrape")
     assert web.is_web_tool("places_search") and web.is_web_tool("apify_call-actor")
+    assert web.is_web_tool("quickwit_search")
     assert web.is_web_tool("firecrawl_scrape") and not web.is_web_tool("brave_answers")
     assert not web.is_web_tool("tavily_search") and not web.is_web_tool("olostep_answers")
 

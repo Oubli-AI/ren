@@ -6,6 +6,8 @@ from here instead of ``BraveClient``, in the same ``FeedSection`` / ``DiscoverIt
 - ``videos``: Exa ``POST /search`` on YouTube and Vimeo (``includeDomains``);
 - ``places``: Apify's Google Maps Scraper (``compass~crawler-google-places``) through
   ``run-sync-get-dataset-items``, without reviews, images or detail pages, its cost capped by ``maxTotalChargeUsd``;
+- ``scholarly`` and ``entertainment``: Quickwit's index of that name (OpenAlex; Wikipedia's films, television, music,
+  books and games) through its Elasticsearch-compatible ``_search``, ranked by BM25, whether Brave is on or off;
 - the answer: Exa ``POST /answer`` with ``stream: true``, its text deltas and then its citations.
 
 A provider is used only where its key is set (``EXA_API_KEY``, ``APIFY_TOKEN``); a section whose provider has no key
@@ -39,6 +41,11 @@ EXA_ANSWER_URL = "https://api.exa.ai/answer"
 APIFY_RUN_SYNC_URL = "https://api.apify.com/v2/acts/{actor}/run-sync-get-dataset-items"
 #: Exa's ``numResults`` is 1-100.
 EXA_MAX_RESULTS = 100
+#: The sections Quickwit answers, each from these fields of its index of the same name.
+QUICKWIT_SECTIONS = {
+    "scholarly": ["title", "abstract", "authors", "topic"],
+    "entertainment": ["title", "summary", "text"],
+}
 VIDEO_DOMAINS = ("youtube.com", "vimeo.com")
 APIFY_PLACE_FIELDS = (
     "title,address,totalScore,reviewsCount,phone,website,url,categoryName,categories,location,imageUrl,placeId,"
@@ -61,12 +68,14 @@ def section_provider(kind: str) -> tuple[str, str | None]:
         return "Exa", app_config.EXA_API_KEY
     if kind == "places":
         return "Apify", app_config.APIFY_TOKEN
+    if kind in QUICKWIT_SECTIONS:
+        return "Quickwit", app_config.QUICKWIT_URL
     return "Brave", None
 
 
 def configured() -> bool:
     """Any of the providers is set."""
-    return bool(app_config.EXA_API_KEY or app_config.APIFY_TOKEN)
+    return bool(app_config.EXA_API_KEY or app_config.APIFY_TOKEN or app_config.QUICKWIT_URL)
 
 
 async def _post(url: str, headers: dict[str, str], body: dict[str, Any], params: dict[str, str] | None = None) -> Any:
@@ -154,8 +163,35 @@ async def apify_places(q: str, count: int, location: FeedLocation | None) -> lis
     return [_place_item(raw) for raw in data if isinstance(raw, dict)][:count] if isinstance(data, list) else []
 
 
+def _scholarly_item(work: dict[str, Any]) -> DiscoverItem:
+    published = str(work.get("published") or "")[:10]
+    return DiscoverItem(
+        kind="scholarly", id=f"scholarly:{work['url']}", title=work["title"], url=work["url"],
+        source=work.get("venue") or hostname(work["url"]), description=work.get("abstract") or "",
+        published=published or None, author=", ".join(name for name in work.get("authors") or [] if name) or None,
+        language=work.get("language"),
+        work={"type": work.get("type"), "topic": work.get("topic"), "cited_by_count": work.get("cited_by_count"),
+              "pdf_url": work.get("pdf_url")},
+    )
+
+
+def _entertainment_item(work: dict[str, Any]) -> DiscoverItem:
+    return DiscoverItem(
+        kind="entertainment", id=f"entertainment:{work['url']}", title=work["title"], url=work["url"],
+        source="Wikipedia", description=work.get("summary") or "", work={"type": work["kind"]},
+    )
+
+
+async def quickwit_items(index: str, q: str, count: int) -> list[DiscoverItem]:
+    """The best BM25 matches for ``q`` in the index."""
+    body = {"query": {"multi_match": {"query": q, "fields": QUICKWIT_SECTIONS[index]}}, "sort": ["_score"], "size": count}
+    data = await _post(f"{app_config.QUICKWIT_URL}/api/v1/_elastic/{index}/_search", {}, body)
+    item = _scholarly_item if index == "scholarly" else _entertainment_item
+    return [item(hit["_source"]) for hit in data["hits"]["hits"]]
+
+
 async def run_web_section(section: SectionRequest, location: FeedLocation | None, country: str) -> FeedSection:
-    """One section from Exa or Apify; a failure is that section's error, never the page's."""
+    """One section from Exa, Apify or Quickwit; a failure is that section's error, never the page's."""
     try:
         if section.kind == "rich":
             raise WebSearchError("unsupported", "Instant answers come from Brave, which is off", status=501)
@@ -166,6 +202,8 @@ async def run_web_section(section: SectionRequest, location: FeedLocation | None
             raise WebSearchError("not_configured", f"{name} is not set up for {section.kind}", status=503)
         if section.kind == "videos":
             items = await exa_videos(section.q, section.count, country)
+        elif section.kind in QUICKWIT_SECTIONS:
+            items = await quickwit_items(section.kind, section.q, section.count)
         else:
             items = await apify_places(section.q, section.count, location)
         return FeedSection(kind=section.kind, q=section.q, status="ok", items=items)
@@ -177,8 +215,8 @@ async def run_web_section(section: SectionRequest, location: FeedLocation | None
 
 async def run_feed_section(client: BraveClient, section: SectionRequest, location: FeedLocation | None,
                            country: str) -> FeedSection:
-    """Brave while ``RON_BRAVE_TOOLS=1``; Exa and Apify otherwise."""
-    if app_config.brave_tools_enabled():
+    """Quickwit for its sections; for the rest Brave while ``RON_BRAVE_TOOLS=1``, Exa and Apify otherwise."""
+    if app_config.brave_tools_enabled() and section.kind not in QUICKWIT_SECTIONS:
         return await run_section(client, section, location, country)
     return await run_web_section(section, location, country)
 

@@ -8,7 +8,8 @@ bearer) is a Strands ``MCPClient`` each agent owns, its tools prefixed ``apify_`
 ``apify_call-actor``, one tool per Actor in the URL). Firecrawl's hosted MCP server
 (https://mcp.firecrawl.dev/v2/mcp-oauth) signs in with OAuth: FastMCP's ``OAuth`` is the client's ``auth_provider``, its
 tokens kept on disk, and its tools are prefixed ``firecrawl_``. Each provider joins only where its key (for Firecrawl,
-``RON_FIRECRAWL_MCP=1`` and a sign-in) is set.
+``RON_FIRECRAWL_MCP=1`` and a sign-in) is set. Quickwit's own MCP server (quickwit.io/docs/reference/mcp-api), at
+``RON_QUICKWIT_URL``, searches Oubli's indexes: scholarly works, entertainment and places.
 """
 
 from __future__ import annotations
@@ -55,6 +56,7 @@ apify_search-actors finds an Actor, apify_fetch-actor-details gives its input sc
 storage, tasks, schedules, builds, versions, the Apify API) load once with tool_catalog(action="load", name="{APIFY_SERVER}")."""
 
 FIRECRAWL_PREFIX = "firecrawl"
+QUICKWIT_PREFIX = "quickwit"
 
 #: Brave's own MCP server (github.com/brave/brave-search-mcp-server), run over stdio as its README shows.
 BRAVE_MCP_SERVER = "@brave/brave-search-mcp-server@2.2.0"
@@ -64,7 +66,8 @@ def is_web_tool(name: str) -> bool:
     """True for a tool ``web_tools()`` or ``hosted_web_clients()`` gives."""
     return (
         name in EXA_TOOL_NAMES or name in APIFY_TOOL_NAMES
-        or name.startswith((f"{EXA_PREFIX}_", f"{BRIGHT_DATA_PREFIX}_", f"{APIFY_PREFIX}_", f"{FIRECRAWL_PREFIX}_"))
+        or name.startswith((f"{EXA_PREFIX}_", f"{BRIGHT_DATA_PREFIX}_", f"{APIFY_PREFIX}_", f"{FIRECRAWL_PREFIX}_",
+                            f"{QUICKWIT_PREFIX}_"))
     )
 
 
@@ -151,7 +154,7 @@ def close_pooled_web_clients() -> None:
     """Release the lifespan consumer on hosted web ``MCPClient``s during server shutdown."""
     from agent.api.core.provider_clients import evict_mcp_clients
 
-    evict_mcp_clients(lambda key: bool(key) and key[0] in ("apify", "firecrawl", "brave", "exa", "brightdata"))
+    evict_mcp_clients(lambda key: bool(key) and key[0] in ("apify", "firecrawl", "brave", "exa", "brightdata", "quickwit"))
 
 
 def brave_servers() -> dict[str, MCPServerConfig]:
@@ -191,18 +194,20 @@ def brave_clients() -> list[MCPClient]:
 
 
 def hosted_web_mcp_servers() -> dict[str, MCPServerConfig]:
-    """Exa's and Bright Data's hosted MCP server configs, each where its key is set."""
+    """Exa's and Bright Data's hosted MCP server configs, each where its key is set, and Quickwit's own server."""
     servers: dict[str, MCPServerConfig] = {}
     if app_config.EXA_API_KEY:
         servers[EXA_PREFIX] = {"url": "https://mcp.exa.ai/mcp", "headers": {"x-api-key": str(app_config.EXA_API_KEY)}}
     if app_config.BRIGHTDATA_API_KEY:
         servers[BRIGHT_DATA_PREFIX] = {"url": f"https://mcp.brightdata.com/mcp?token={app_config.BRIGHTDATA_API_KEY}"}
+    if app_config.QUICKWIT_URL:
+        servers[QUICKWIT_PREFIX] = {"url": f"{app_config.QUICKWIT_URL}/mcp"}
     return servers
 
 
 def hosted_web_clients(*, brave: bool = True) -> list[MCPClient]:
     """Brave's own server (``brave_clients``, while ``RON_BRAVE_TOOLS=1``; ``brave=False`` leaves it to an agent's Strands
-    MCP router), Exa, Bright Data, Apify's core tools (``APIFY_CORE_TOOLS``) and Firecrawl as lifespan-owned ``MCPClient``s.
+    MCP router), Exa, Bright Data, Quickwit, Apify's core tools (``APIFY_CORE_TOOLS``) and Firecrawl as lifespan-owned ``MCPClient``s.
 
     Uses Strands' native ``auto_reconnect=True``, ``continue_on_error=True``, and ``ToolProvider``
     consumer ref-counting so every agent reuses the already-initialized remote MCP sessions and
