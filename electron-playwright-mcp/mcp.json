@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "electron-playwright-mcp": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "electron-playwright-mcp",
+        "electron-playwright-mcp"
+      ]
+    }
+  }
+}

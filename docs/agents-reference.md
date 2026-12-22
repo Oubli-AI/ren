@@ -6,7 +6,7 @@ Guidance for AI coding agents working in this repository. Assume the reader know
 
 **Oubli** is a local-first, agentic desktop browser (the repository, code, routes and storage keys predate the name and keep the `ron` spelling; see *Brand: Oubli*). It combines:
 
-- an **Electron** main process (`electron/`) that owns native browser tabs (`WebContentsView`) and embeds browser automation via the sibling package `electron-playwright-mcp` (a `file:../electron-playwright-mcp` dependency — `npm install` fails without that checkout);
+- an **Electron** main process (`electron/`) that owns native browser tabs (`WebContentsView`) and embeds browser automation via the package `electron-playwright-mcp`, kept in this repository at `electron-playwright-mcp/` (a `file:./electron-playwright-mcp` dependency; `npm install` builds it through the `prepare` script);
 - a **React 19 + TypeScript renderer** (`src/`) that acts as the browser chrome (tab bar, URL bar, agent panel, projects/issues boards, onboarding);
 - a **Python FastAPI backend** (`agent/api/`, "Ron Browser API" v4.0.0) built on the **commit-pinned Strands Python SDK** (`deploy/prepare-strands.sh`), which owns all agent sessions, tools, providers, and streaming.
 
@@ -93,7 +93,7 @@ pyrightconfig.json      Points at venv/ (Python 3.14 site-packages)
 
 - Use `venv/`, not `.venv/`; npm scripts and Pyright target it. Python dependencies come from `agent/api/requirements.txt`.
 - Before installing Python requirements, run `bash deploy/prepare-strands.sh` from the repo root. It clones GitHub directly into `agent/api/core/harness-sdk` at `7e5722136c5ecb80fd706a0d554a1cd0839f497a` (`python/v1.68.0`, the same commit as `harness-python/v0.6.0`: `strands-py`, `harness-py`, `team`, Bidi docs), unpatched; requirements install both `strands-py` and `harness-py` editable. The clone is ignored and reconstructed idempotently. Never copy files from the sibling BidiAgent checkout or prepend its path to `sys.path`.
-- `npm install` requires the sibling `../electron-playwright-mcp` package (`file:` dependency).
+- `npm install` builds `electron-playwright-mcp/` (the `file:` dependency) through the root `prepare` script; its Python half installs with `pip install --no-deps -e ./electron-playwright-mcp`.
 
 ```bash
 npm run electron:dev   # kills stale dev listeners (never the SSH tunnel), then Electron; agents on VPS :8765 when tunneled; optional local Python on 8766 for Live if VPS lacks /bidi
@@ -111,7 +111,7 @@ shellcheck deploy/*.sh deploy/local/*.sh
 - Manual Electron launches require `unset ELECTRON_RUN_AS_NODE`; the npm scripts handle this.
 - `npm run electron:dev` (`deploy/local/electron-dev.sh`) probes `localhost:8765` and sets **`VITE_API_BASE_URL`**, **`VITE_LIVE_API_BASE_URL`**, and **`VITE_SEARCH_API_URL`** (only when needed). With the SSH tunnel up, **8765 is the VPS** — panel, discover, **search**, projects, memory, and (after deploy) live/teaching all use that origin unless a route is missing and a **8766** sidecar is started. **Do not** pin `VITE_*_URL` in `.env.development.local` (it overrides the script and causes dead-port 404s). Built apps default to `http://localhost:8765`. Guest issue API pinning (`ron-project-api-url-v1`) remains authoritative when set.
 - Pyright is not installed in `venv/`; use `npx -y pyright@latest <files>`. `panel_agent.py`, `panel_tools.py`, and `chat.py` carry pre-existing pyright errors — compare error sets against the previous commit rather than requiring zero.
-- Fresh venvs must pin `fastmcp[apps]==3.4.0` (the `apps` extra brings `prefab-ui`, which `electron_playwright_mcp.server` imports via `fastmcp.apps.approval`; without it every browser-tool load fails with "unhandled errors in a TaskGroup") and `mcp==1.26.0` **before** `pip install --no-deps -e ../electron-playwright-mcp`: its unbounded `fastmcp>=3.2.0` resolves to fastmcp 4 / mcp 2.2, which violates Strands' `mcp<2.2` pin and removes `fastmcp.tools.tool`. `deploy/vps-install.sh` does this and runs `pip check`.
+- Fresh venvs must pin `fastmcp[apps]==3.4.0` (the `apps` extra brings `prefab-ui`, which `electron_playwright_mcp.server` imports via `fastmcp.apps.approval`; without it every browser-tool load fails with "unhandled errors in a TaskGroup") and `mcp==1.26.0` **before** `pip install --no-deps -e ./electron-playwright-mcp`: its unbounded `fastmcp>=3.2.0` resolves to fastmcp 4 / mcp 2.2, which violates Strands' `mcp<2.2` pin and removes `fastmcp.tools.tool`. `deploy/vps-install.sh` does this and runs `pip check`.
 - `strands-agents-tools` stays `>=0.8.5,<0.9`: 0.9.0 removed `strands_tools.editor`, which the panel's core tools and `test_build_workspace.py` import. `pytest` and `pytest-asyncio` are pinned in `agent/api/requirements.txt`.
 - Key Python pins: Strands source SHA above with `a2a,mistral,openai,anthropic,gemini,bidi-google` extras, `supabase==2.31.0`, `strands-harness==0.1.2`, `strands-agents-evals==1.4.0`, `strands-xai==0.6.1`, `mcp==1.26.0`, `openai==2.50.0`, `anthropic==0.76.0`, `google-genai==2.34.0`, `elevenlabs==2.75.0`, `telnyx==4.193.0`, `pydantic==2.12.5`, `huggingface_hub==1.20.1`, `playwright==1.57.0`, `a2a-sdk==0.3.22`.
 
@@ -258,7 +258,7 @@ These boundaries are load-bearing; do not casually cross them. `docs/panel-runti
 `deploy/` holds the 24/7 VPS layout; see `docs/deploy-vps.md`.
 
 ```bash
-RON_VPS_HOST=<host> bash deploy/sync-to-vps.sh            # rsync repo + ../electron-playwright-mcp to /opt/ron (never .env)
+RON_VPS_HOST=<host> bash deploy/sync-to-vps.sh            # rsync repo + ./electron-playwright-mcp to /opt/ron (never .env)
 ssh ron@<host> bash /opt/ron/RonBrowserRebuild/deploy/vps-install.sh   # venv, pins, npm builds, chrome-sandbox bit
 RON_VPS_HOST=<host> bash deploy/local/install-tunnel.sh    # launchd SSH tunnel on this Mac
 SUPABASE_DB_URL=postgresql://... bash deploy/apply-migrations.sh [--dry-run]   # pending supabase/migrations/*.sql, ledger public.ron_migrations

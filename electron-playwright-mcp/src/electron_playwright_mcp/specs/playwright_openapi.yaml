@@ -1,0 +1,840 @@
+openapi: 3.0.0
+info:
+  title: Playwright MCP API
+  version: "1.0.0"
+  description: |
+    This OpenAPI specification describes the Model Context Protocol (MCP) server provided by
+    Playwright for automated browser control. The MCP server exposes HTTP endpoints that
+    allow clients (such as AI agents) to navigate pages, interact with elements (click,
+    type, fill forms), capture screenshots, send keyboard and mouse events, run arbitrary
+    Playwright scripts, manage network requests, and handle storage or cookies. The
+    specification is derived from the official Playwright MCP documentation which
+    explains that Playwright MCP enables navigation, clicking, typing, screenshots,
+    keyboard/mouse actions, dialog handling, and tab management【398544784260707†L127-L139】.
+
+servers:
+  - url: http://127.0.0.1:8931/mcp
+    description: Local Playwright MCP server (HTTP transport)
+
+paths:
+  /navigate:
+    post:
+      operationId: browser_navigate
+      summary: browser_navigate
+      description: |
+        Opens a URL in the current browser tab, goes back/forward, or reloads the page.
+        According to Playwright MCP docs, navigation is one of the core interactions【398544784260707†L127-L132】.
+        When a URL is provided, the browser navigates to the specified address.  When
+        `direction` is provided, the browser performs a history navigation (back,
+        forward) or reload.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url:
+                  type: string
+                  description: URL to navigate to. Required if `direction` is not used.
+                direction:
+                  type: string
+                  description: History navigation action; one of `back`, `forward`, `reload`.
+                  enum: [back, forward, reload]
+              oneOf:
+                - required: [url]
+                - required: [direction]
+      responses:
+        "200":
+          description: Navigation succeeded and returns the page snapshot.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: success
+                  snapshot:
+                    type: object
+                    description: Structured accessibility snapshot of the page after navigation.
+
+  /snapshot:
+    get:
+      operationId: browser_snapshot
+      summary: browser_snapshot
+      description: |
+        Bounded snapshot of the visible host tab: URL, tab identity, up to 8000
+        text characters and 60 interactive elements. No raw HTML or full AX tree.
+        Refs identify DOM elements, remain stable across snapshots, and expire
+        on navigation. Click results already include a snapshot; do not repeat it.
+        Use selector to scope content and offset=nextOffset to page through refs.
+      parameters:
+        - in: query
+          name: selector
+          schema:
+            type: string
+          description: Optional CSS scope, such as main or nav.
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+          description: Offset into the visible interactive elements of this scope.
+        - in: query
+          name: mode
+          schema:
+            type: string
+            enum: [ref, ax, dom]
+            default: ref
+          description: "Snapshot mode: ref (default e-refs), ax (CDP Accessibility.getFullAXTree), or dom (CDP DOMSnapshot.captureSnapshot)."
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 2000
+            default: 400
+          description: Maximum AX nodes returned when mode=ax.
+      responses:
+        "200":
+          description: Current page snapshot.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: success
+                  snapshot:
+                    type: object
+                    description: Structured accessibility snapshot of the current tab.
+
+  /click:
+    post:
+      summary: Click an element.
+      description: |
+        Performs a click on an element referenced in the accessibility snapshot.  Playwright
+        MCP supports clicking elements【398544784260707†L131-L134】.  Provide the reference
+        identifier of the element returned by a previous snapshot.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ref:
+                  type: string
+                  description: Element reference returned in the snapshot (e.g., "e10").
+      responses:
+        "200":
+          description: Element clicked successfully.  Returns the updated page snapshot.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: clicked
+                  snapshot:
+                    type: object
+                    description: Updated accessibility snapshot.
+
+  /type:
+    post:
+      summary: Type text into an element.
+      description: |
+        Types text into a textbox or other input element identified by its reference.
+        Playwright MCP supports typing and filling forms【398544784260707†L131-L134】.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ref:
+                  type: string
+                  description: Element reference returned in the snapshot.
+                text:
+                  type: string
+                  description: The text to type.
+      responses:
+        "200":
+          description: Text typed successfully. Returns the updated page snapshot.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: typed
+                  snapshot:
+                    type: object
+                    description: Updated accessibility snapshot.
+
+  /fill:
+    post:
+      summary: Fill a form field.
+      description: |
+        Fills a text input or textarea with the specified value. Equivalent to selecting
+        the element, clearing existing value, and typing new content.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ref:
+                  type: string
+                  description: Element reference of the input or textarea.
+                value:
+                  type: string
+                  description: Value to set.
+      responses:
+        "200":
+          description: Field filled successfully. Returns updated snapshot.
+
+  /screenshot:
+    post:
+      summary: Capture a screenshot of the page or element.
+      description: |
+        Captures the current page or a specific element for visual verification【398544784260707†L133-L135】.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ref:
+                  type: string
+                  description: Optional element reference to capture. If omitted, captures the current viewport (Playwright default fullPage=false).
+                fullPage:
+                  type: boolean
+                  default: false
+                  description: "Capture the full scrollable page (CDP captureBeyondViewport) instead of the viewport. Ignored when ref is set."
+                format:
+                  type: string
+                  enum: [png, jpeg, webp]
+                  default: png
+                  description: Output image format.
+                quality:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+                  default: 80
+                  description: Compression quality for jpeg/webp formats.
+                includeSnapshot:
+                  type: boolean
+                  default: false
+                  description: Include a DOM ref snapshot alongside the screenshot.
+                includeBase64:
+                  type: boolean
+                  default: false
+                  description: Include base64 image data in the JSON response. Defaults to false so agents can use the saved file path without flooding context.
+      responses:
+        "200":
+          description: Screenshot captured successfully. Returns a saved local PNG path and the current page snapshot.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, mimeType, path, bytes, snapshot]
+                properties:
+                  status:
+                    type: string
+                    enum: [captured]
+                  mimeType:
+                    type: string
+                    enum: [image/png]
+                  path:
+                    type: string
+                    description: Local path to the captured PNG file.
+                  bytes:
+                    type: integer
+                    description: Size of the PNG file in bytes.
+                  data:
+                    type: string
+                    description: Optional base64 PNG data, only present when includeBase64 is true.
+                  snapshot:
+                    type: object
+                    description: Current page snapshot after capture.
+
+  /keypress:
+    post:
+      summary: Send keyboard events.
+      description: |
+        Sends one or more keyboard key presses (e.g., "Enter", "Tab").  Playwright MCP
+        supports keyboard interactions【398544784260707†L136-L137】.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                keys:
+                  type: array
+                  items:
+                    type: string
+                  description: Array of key names to press in sequence.
+      responses:
+        "200":
+          description: Keys pressed successfully. Returns updated snapshot.
+
+  /mouse/move:
+    post:
+      summary: Move the mouse.
+      description: |
+        Moves the mouse to coordinates relative to the page or to an element.  Playwright
+        MCP supports mouse hovering and drag-and-drop【398544784260707†L136-L137】.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                x:
+                  type: number
+                y:
+                  type: number
+                ref:
+                  type: string
+                  description: Optional element reference; if provided, x and y are offsets within the element.
+      responses:
+        "200":
+          description: Mouse moved successfully. Returns updated snapshot.
+
+  /drag:
+    post:
+      summary: Drag an element to a target location.
+      description: |
+        Performs a drag-and-drop operation: presses down on one element reference and
+        releases on another coordinate or element reference【398544784260707†L136-L137】.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sourceRef:
+                  type: string
+                  description: Element to drag.
+                targetRef:
+                  type: string
+                  description: Element to drop onto.  Either targetRef or targetCoordinates must be provided.
+                targetCoordinates:
+                  type: object
+                  properties:
+                    x:
+                      type: number
+                    y:
+                      type: number
+              oneOf:
+                - required: [sourceRef, targetRef]
+                - required: [sourceRef, targetCoordinates]
+      responses:
+        "200":
+          description: Drag operation performed successfully. Returns updated snapshot.
+
+  /run-script:
+    post:
+      summary: Run JavaScript in the current tab.
+      description: |
+        Evaluates an async function in the current host tab. The function receives
+        the DOM `window`, not a Playwright `Page`. Do not call `page.goto` or
+        `getByRole` here — use navigate, browser_snapshot, and click instead.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code:
+                  type: string
+                  description: Async function that receives `window` and returns a JSON-serializable result.
+      responses:
+        "200":
+          description: Script executed successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  result:
+                    description: JSON-serializable value returned by the code (any type, or null).
+                  snapshot:
+                    description: Updated page snapshot.
+                    type: object
+
+  /network/requests:
+    get:
+      summary: List network requests since page load.
+      description: |
+        Returns a list of network requests for the current page【398544784260707†L157-L163】.
+      responses:
+        "200":
+          description: List of network requests.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    url:
+                      type: string
+                    method:
+                      type: string
+                      description: "HTTP request method (from Network.requestWillBeSent)"
+                    status:
+                      type: integer
+                    resourceType:
+                      type: string
+                    error:
+                      type: string
+  /network/body:
+    get:
+      operationId: get_net_body
+      summary: Get response body for a requestId
+      parameters:
+        - in: query
+          name: requestId
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Response body from CDP Network.getResponseBody.
+
+  /console:
+    get:
+      operationId: get_console_logs
+      summary: List console messages and exceptions
+      responses:
+        "200":
+          description: Per-tab console and exception entries.
+
+  /network/mock:
+    post:
+      summary: Mock network routes.
+      description: |
+        Sets up URL pattern matching to return custom responses【398544784260707†L159-L163】.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                pattern:
+                  type: string
+                  description: URL pattern to match (e.g., "/api/users").
+                status:
+                  type: integer
+                  description: HTTP status code to return.
+                body:
+                  type: string
+                  description: Body to return.
+                headers:
+                  type: object
+                  additionalProperties:
+                    type: string
+      responses:
+        "200":
+          description: Mock route created.
+    delete:
+      operationId: clear_net_mocks
+      summary: Clear network mocks
+      responses:
+        "200":
+          description: All network mocks cleared and protocol handlers removed.
+
+  /session/info:
+    get:
+      operationId: get_session_info
+      summary: Get session diagnostics
+      responses:
+        "200":
+          description: Partition persistence, storage path, UA, cache size, and running service workers.
+
+  /find:
+    post:
+      operationId: find_in_page
+      summary: Search text in page
+      description: "Runs Chromium findInPage. Note Electron semantics: findNext=true starts a new search session; findNext=false advances."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text:
+                  type: string
+                forward:
+                  type: boolean
+                  default: true
+                findNext:
+                  type: boolean
+                  default: false
+                matchCase:
+                  type: boolean
+                  default: false
+      responses:
+        "200":
+          description: Match count, activeMatchOrdinal, and selectionArea.
+    delete:
+      operationId: stop_find_in_page
+      summary: Stop page search
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                action:
+                  type: string
+                  enum: [clearSelection, keepSelection, activateSelection]
+      responses:
+        "200":
+          description: Find-in-page stopped.
+
+  /export/pdf:
+    post:
+      operationId: export_pdf
+      summary: Export tab to PDF
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                printBackground:
+                  type: boolean
+                  default: true
+                landscape:
+                  type: boolean
+                  default: false
+                preferCSSPageSize:
+                  type: boolean
+                  default: false
+                tagged:
+                  type: boolean
+                  default: true
+                outline:
+                  type: boolean
+                  default: true
+                pageRanges:
+                  type: string
+      responses:
+        "200":
+          description: Exported PDF metadata and temp path.
+
+  /export/mhtml:
+    post:
+      operationId: export_mhtml
+      summary: Export tab to MHTML
+      responses:
+        "200":
+          description: Exported MHTML metadata and temp path.
+
+  /scroll:
+    post:
+      operationId: scroll_page
+      summary: Scroll via native wheel event
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                x:
+                  type: number
+                y:
+                  type: number
+                deltaX:
+                  type: number
+                deltaY:
+                  type: number
+      responses:
+        "200":
+          description: Scrolled via sendInputEvent mouseWheel.
+
+  /downloads:
+    get:
+      operationId: list_downloads
+      summary: List tracked downloads
+      responses:
+        "200":
+          description: Structured list of tracked DownloadItem records.
+
+  /downloads/arm:
+    post:
+      operationId: arm_downloads
+      summary: Arm download auto-save
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  default: true
+      responses:
+        "200":
+          description: Auto-save arm state updated.
+
+  /downloads/{id}/{action}:
+    post:
+      operationId: control_download
+      summary: Pause, resume, or cancel download
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: action
+          required: true
+          schema:
+            type: string
+            enum: [pause, resume, cancel]
+      responses:
+        "200":
+          description: Updated download record.
+
+  /storage/save:
+    post:
+      summary: Save browser storage state.
+      description: |
+        Saves cookies and localStorage to a file so it can be restored later【398544784260707†L166-L170】.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                path:
+                  type: string
+                  description: File path to save storage state.
+      responses:
+        "200":
+          description: Storage state saved.
+
+  /storage/restore:
+    post:
+      summary: Restore browser storage state.
+      description: |
+        Loads cookies and localStorage from a previously saved state【398544784260707†L166-L170】.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                path:
+                  type: string
+                  description: Path to the saved storage state file.
+      responses:
+        "200":
+          description: Storage state restored.
+
+  /tabs:
+    get:
+      summary: List tabs
+      description: |
+        Lists the host application's tabs (index, url, title, active, visible, inSplit, pane)
+        and the current split-view layout (`single`, `split-2`, `split-3-left`, `split-3-right`, `split-4`).
+        Matches Playwright MCP `browser_tabs` action `list`.
+      responses:
+        "200":
+          description: Current tabs and split state.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tabs:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        index:
+                          type: integer
+                        url:
+                          type: string
+                        title:
+                          type: string
+                        active:
+                          type: boolean
+                        visible:
+                          type: boolean
+                        inSplit:
+                          type: boolean
+                        pane:
+                          type: string
+                          nullable: true
+                  split:
+                    type: object
+                    properties:
+                      mode:
+                        type: string
+                      panes:
+                        type: object
+    post:
+      summary: Manage tabs
+      description: |
+        Playwright MCP `browser_tabs`: `list`, `new`, `close`, `select`, `split`, or `unsplit`.
+        `index` is 0-based for close/select/split/unsplit. Omit `index` on close to close the
+        current tab. `url` is used with `new`.
+        `split` places tabs side-by-side inside the clear window shell:
+        - `layout`: `50-50` (2 panes), `2x1-left` (2 stacked on left, 1 on right), `2x1-right` (1 on left, 2 stacked on right), or `2x2` (4 panes max), optionally passing `tabIds`.
+        - Or pass `id`/`index` + `position` (`left`, `right`, `top-left`, `bottom-left`, `top-right`, `bottom-right`). Horizontal 2-row stacking is never used.
+        `unsplit` returns a split pane (`id`/`index`, or `all: true`) back to the grouped tabs.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [list, new, close, select, split, unsplit]
+                  description: Operation to perform.
+                index:
+                  type: integer
+                  description: Tab index for close, select, split, or unsplit (0-based).
+                id:
+                  type: string
+                  description: Host tab id. Alternative to index.
+                url:
+                  type: string
+                  description: URL to open when action is new.
+                position:
+                  type: string
+                  enum: [left, right, top-left, bottom-left, top-right, bottom-right]
+                  description: Target split pane slot when action is split (never stacked rows).
+                layout:
+                  type: string
+                  enum: [50-50, 2x1-left, 2x1-right, 2x2]
+                  description: Multi-pane split layout preset (up to 4 panes; never stacked rows).
+                tabIds:
+                  type: array
+                  items:
+                    type: string
+                  description: Ordered host tab ids to place into the requested split layout.
+                all:
+                  type: boolean
+                  description: When action is unsplit, true returns all split panes to grouped tabs.
+      responses:
+        "200":
+          description: Tab operation result.
+        "201":
+          description: New tab created.
+
+  /cookies:
+    get:
+      summary: List browser cookies.
+      description: |
+        Lists all cookies in the current browser context【398544784260707†L166-L171】.
+      responses:
+        "200":
+          description: List of cookies.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                    value:
+                      type: string
+                    domain:
+                      type: string
+                    path:
+                      type: string
+                    secure:
+                      type: boolean
+                    httpOnly:
+                      type: boolean
+                    sameSite:
+                      type: string
+                    expirationDate:
+                      type: number
+    post:
+      summary: Set a cookie.
+      description: |
+        Adds a new cookie to the browser context【398544784260707†L166-L171】.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, value]
+              properties:
+                name:
+                  type: string
+                value:
+                  type: string
+                domain:
+                  type: string
+                path:
+                  type: string
+                expires:
+                  type: integer
+                  description: Expiration time in seconds since the UNIX epoch.
+                secure:
+                  type: boolean
+                httpOnly:
+                  type: boolean
+                sameSite:
+                  type: string
+                  enum: [Strict, Lax, None]
+                  description: "Playwright sameSite value; mapped to Electron strict/lax/no_restriction."
+      responses:
+        "200":
+          description: Cookie set.
+
+    delete:
+      summary: Delete a cookie.
+      description: |
+        Deletes a cookie by name【398544784260707†L166-L171】.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+      responses:
+        "200":
+          description: Cookie deleted.

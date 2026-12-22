@@ -4,7 +4,7 @@ disable-search-path-heuristics = true
 site-package-path = [
   "venv/lib/python3.14/site-packages",
   "agent/api/core/harness-sdk/strands-py/src",
-  "../electron-playwright-mcp/src",
+  "electron-playwright-mcp/src",
 ]
 project-includes = ["agent"]
 project-excludes = [
