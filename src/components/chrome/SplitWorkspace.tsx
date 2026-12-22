@@ -15,6 +15,7 @@ import { X } from 'lucide-react'
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -238,6 +239,10 @@ function SplitPaneCell({
     origin?.toLowerCase() !== tab.title.trim().toLowerCase() &&
     (paneWidthPx === 0 || paneWidthPx >= 280)
   const showDockLabel = paneWidthPx >= 410
+  // Watch Oubli: the pane that follows Oubli lists its other tabs, so you can look at any of them.
+  const allTabs = useTabStore((state) => state.tabs)
+  const agentTabs = useMemo(() => (tab.isWatched ? allTabs.filter((t) => t.owner === 'agent' && t.id !== tab.id) : []), [allTabs, tab.id, tab.isWatched])
+  const { watch } = useTabActions()
 
   const dragRef = useRef<HeaderDragSession | null>(null)
   const rearrangeRef = useRef(onRearrange)
@@ -415,6 +420,27 @@ function SplitPaneCell({
             )}
           </div>
 
+          {agentTabs.length > 0 && (
+            <div className="flex min-w-0 flex-shrink items-center gap-1 overflow-hidden" onPointerDown={(e) => e.stopPropagation()}>
+              {agentTabs.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    void watch(t.id)
+                  }}
+                  title={t.title}
+                  aria-label={`Watch Oubli's tab ${t.title}`}
+                  className="oubli-iridescent flex h-[20px] max-w-[120px] flex-shrink-0 items-center gap-1 rounded-[5px] px-1.5 text-[11px] font-medium text-ink-muted hover:text-ink dark:text-ink-inverse-muted dark:hover:text-ink-inverse"
+                >
+                  <TabFavicon tab={t} active={false} />
+                  <span className="truncate">{t.title}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
           <div
             className={cn(
               'flex flex-shrink-0 items-center gap-0.5 transition-opacity duration-150',
@@ -457,6 +483,7 @@ function SplitPaneCell({
       <div
         className={cn(
           'relative flex min-h-0 flex-1 flex-col overflow-hidden transition-shadow duration-150 ease-out',
+          tab.owner === 'agent' && 'oubli-iridescent',
           isActive
             ? 'shadow-[0_0_0_1.5px_rgb(var(--oubli-ember)/0.78),0_10px_28px_-14px_rgb(11_12_23/0.22)] dark:shadow-[0_0_0_1.5px_rgb(var(--oubli-ember)/0.78),0_12px_32px_-14px_rgb(0_0_0/0.65)]'
             : 'shadow-[0_0_0_1px_rgb(11_12_23/0.11),0_4px_16px_-10px_rgb(11_12_23/0.12)] group-hover/pane:shadow-[0_0_0_1px_rgb(11_12_23/0.18)] dark:shadow-[0_0_0_1px_rgb(245_245_245/0.13),0_6px_20px_-10px_rgb(0_0_0/0.45)] dark:group-hover/pane:shadow-[0_0_0_1px_rgb(245_245_245/0.22)]',

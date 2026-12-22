@@ -45,6 +45,8 @@ export interface AutomationTab {
   url: string;
   title: string;
   active: boolean;
+  /** Whose tab it is: the person's ("user") or one an agent opened ("agent"). Omit when the host does not say. */
+  owner?: "user" | "agent";
   /** false when the host has not attached this tab's view to a window (no compositor surface). Omit when unknown. */
   visible?: boolean;
   /** true when this tab is currently displayed in a split-view pane. */
@@ -371,8 +373,9 @@ async function dispatchPlaywrightRoute(ctx: RequestContext, config: RuntimeConfi
     const y = Math.round(asNumber(ctx.body.y) ?? 300);
     const deltaX = Math.round(asNumber(ctx.body.deltaX) ?? 0);
     const deltaY = Math.round(asNumber(ctx.body.deltaY) ?? -480);
-    webContents.focus();
-    webContents.sendInputEvent({ type: "mouseWheel", x, y, deltaX, deltaY, canScroll: true });
+    // Chromium's own input channel, so the page scrolls without taking keyboard focus from the person. The deltas
+    // keep sendInputEvent's sign (negative deltaY scrolls down); the DevTools wheel event uses the opposite one.
+    await cdp(webContents, "Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: -deltaX, deltaY: -deltaY });
     return sendJson(ctx.res, { status: "scrolled", x, y, deltaX, deltaY });
   }
 

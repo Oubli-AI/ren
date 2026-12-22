@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, contentTracing, desktopCapturer, globalShortcut, ipcMain, Menu, NativeImage, nativeImage, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, utilityProcess, WebContentsView } from 'electron'
+import { app, BaseWindow, BrowserWindow, clipboard, contentTracing, desktopCapturer, globalShortcut, ipcMain, Menu, NativeImage, nativeImage, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, utilityProcess, WebContentsView } from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -546,12 +546,46 @@ interface TabRecord {
   title: string
   favicon?: string | undefined
   isExternal: boolean
+  /** Who opened the tab: the person, or an agent (Oubli's own tabs, which never take the person's screen). */
+  owner: 'user' | 'agent'
   view?: WebContentsView | undefined
   allowBackgroundAudio?: boolean | undefined
 }
 
 function defaultInternalTitle(url: string): string {
   return internalTitleForUrl(url)
+}
+
+/** Oubli's own tabs live in this hidden window while they are not on screen: a page in a hidden window keeps
+ *  rendering (CDP input, screenshots, `capturePage`) where a view in no window does not load at all, and it can
+ *  never take the person's focus. Shown views move to the main window and back (a view has one parent). */
+let agentHostWindow: BaseWindow | null = null
+const focusEmulated = new WeakSet<Electron.WebContents>()
+
+function hostAgentView(view: WebContentsView, size: { width: number; height: number }, mute: boolean): void {
+  if (!agentHostWindow || agentHostWindow.isDestroyed()) {
+    agentHostWindow = new BaseWindow({ show: false, focusable: false, skipTaskbar: true, width: size.width, height: size.height })
+  }
+  const [width = 0, height = 0] = agentHostWindow.getContentSize()
+  if (width !== size.width || height !== size.height) agentHostWindow.setContentSize(size.width, size.height)
+  if (!agentHostWindow.contentView.children.includes(view)) agentHostWindow.contentView.addChildView(view)
+  setBoundsIfChanged(view, { x: 0, y: 0, width: size.width, height: size.height })
+  const wc = view.webContents
+  if (wc.isDestroyed()) return
+  if (mute) wc.setAudioMuted(true)
+  wc.setBackgroundThrottling(false)
+  if (focusEmulated.has(wc)) return
+  focusEmulated.add(wc)
+  // The page behaves as the focused one (Playwright's way for pages that are not in front).
+  try {
+    if (!wc.debugger.isAttached()) wc.debugger.attach('1.3')
+    void wc.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => undefined)
+  } catch {}
+}
+
+function closeAgentHost(): void {
+  if (agentHostWindow && !agentHostWindow.isDestroyed()) agentHostWindow.destroy()
+  agentHostWindow = null
 }
 
 class TabsManager {
@@ -565,8 +599,17 @@ class TabsManager {
   private tabsDirty = false
   private lastSplitMode: SplitState['mode'] = 'single'
   private lastExternalSingleMode: boolean | null = null
+  /** The tab agents act on: one of Oubli's own tabs, or one of the person's when an agent is asked to work there. */
+  private agentTabId: string | null = null
+  /** Oubli's tab shown beside the person's while they watch it (Watch Oubli), and the split it replaced. */
+  private watchedTabId: string | null = null
+  private splitBeforeWatch: SplitState | null = null
 
   get activeTabId() { return this._activeTabId }
+  /** Where agents work: their own current tab, or else the person's active tab. */
+  get agentTarget(): TabRecord | undefined {
+    return (this.agentTabId ? this.tabs.get(this.agentTabId) : undefined) ?? this.activeTab
+  }
   get activeTab(): TabRecord | undefined { return this._activeTabId ? this.tabs.get(this._activeTabId) : undefined }
   get split(): SplitState { return this.splitState }
   get(id: string): TabRecord | undefined { return this.tabs.get(id) }
@@ -600,6 +643,10 @@ class TabsManager {
         title: t.title,
         favicon: t.favicon,
         isActive: id === this._activeTabId,
+        owner: t.owner,
+        isAgentCurrent: id === this.agentTabId,
+        isLoading: t.owner === 'agent' && Boolean(t.view && !t.view.webContents.isDestroyed() && t.view.webContents.isLoading()),
+        isWatched: id === this.watchedTabId && isTabInSplit(this.splitState, id),
         isDisplayed: this.isTabDisplayed(id),
         isSplitDetached: isTabSplitDetached(this.splitState, id),
         splitPane,
@@ -619,7 +666,7 @@ class TabsManager {
     if (tab) this.focusVisibleSurface(tab)
   }
 
-  create(clientTabId?: string, url = 'ron://home', allowLocalHtml = false): TabRecord {
+  create(clientTabId?: string, url = 'ron://home', allowLocalHtml = false, owner: TabRecord['owner'] = 'user'): TabRecord {
     const safeUrl = isAllowedTabUrl(url, allowLocalHtml) ? url : 'about:blank'
     const id = clientTabId || `tab-${Date.now()}`
     const isExternal = !safeUrl.startsWith('ron://') && safeUrl !== 'about:blank'
@@ -628,18 +675,89 @@ class TabsManager {
       url: safeUrl,
       title: isExternal ? 'New Tab' : defaultInternalTitle(safeUrl),
       isExternal,
+      owner,
     }
     this.tabs.set(id, record)
     this.order.push(id)
 
     if (record.isExternal) {
       this.ensureView(record)
+      if (owner === 'agent') hostAgentView(record.view!, calculateWebContentsViewBounds(), true)
       record.view!.webContents.loadURL(safeUrl)
     }
 
-    if (!this._activeTabId) this.switch(id)
+    if (!this._activeTabId && owner === 'user') this.switch(id)
     this.emitTabsUpdated()
     return record
+  }
+
+  /** Opens one of Oubli's own tabs, in the background, and makes it the one agents work on. */
+  createAgentTab(url: string): TabRecord {
+    const record = this.create(undefined, url, false, 'agent')
+    if (!record.view) {
+      // An internal or blank address: agents still get a page to attach to.
+      this.ensureView(record)
+      hostAgentView(record.view!, calculateWebContentsViewBounds(), true)
+      void record.view!.webContents.loadURL('about:blank')
+    }
+    this.setAgentTarget(record.id)
+    return record
+  }
+
+  /** Points agents at a tab without changing what the person sees; Watch Oubli follows Oubli's own tabs. */
+  setAgentTarget(id: string): boolean {
+    const tab = this.tabs.get(id)
+    if (!tab) return false
+    this.agentTabId = id
+    if (this.watchedTabId && tab.owner === 'agent' && this.watchedTabId !== id) this.watch(id)
+    else this.syncVisibleViews()
+    this.emitTabsUpdated()
+    return true
+  }
+
+  /** An agent's address: its own tab goes there; one of the person's tabs stays put and Oubli opens its own. */
+  agentNavigate(url: string): TabRecord {
+    const target = this.agentTarget
+    if (!target || target.owner === 'user') return this.createAgentTab(url)
+    this.navigateTab(target.id, url, false)
+    return target
+  }
+
+  /** Back, forward or reload in the agents' tab, never switching the person's. */
+  agentHistory(direction: 'back' | 'forward' | 'reload'): boolean {
+    const wc = this.agentTarget?.view?.webContents
+    if (!wc || wc.isDestroyed()) return false
+    if (direction === 'reload') { wc.reload(); return true }
+    const history = wc.navigationHistory
+    if (direction === 'back' ? !history.canGoBack() : !history.canGoForward()) return false
+    if (direction === 'back') history.goBack()
+    else history.goForward()
+    return true
+  }
+
+  /** Watch Oubli: the person's tab on the left, Oubli's tab on the right; `null` puts the person's layout back. */
+  watch(agentTabId: string | null): boolean {
+    if (agentTabId === null) {
+      if (!this.watchedTabId) return true
+      const previous = this.splitBeforeWatch
+      this.watchedTabId = null
+      this.splitBeforeWatch = null
+      this.splitState = previous && getSplitTabIds(previous).every((id) => this.tabs.has(id)) ? previous : SINGLE_SPLIT_STATE
+    } else {
+      const agentTab = this.tabs.get(agentTabId)
+      const userTabId = this.activeTab?.owner === 'user'
+        ? this.activeTab.id
+        : [...this.order].reverse().find((id) => this.tabs.get(id)?.owner === 'user')
+      if (!agentTab || agentTab.owner !== 'agent' || !userTabId) return false
+      if (!this.watchedTabId) this.splitBeforeWatch = this.splitState
+      this.watchedTabId = agentTabId
+      this.splitState = { mode: 'split-2', panes: { left: userTabId, right: agentTabId }, groupedSlot: 'left' }
+      this._activeTabId = userTabId
+    }
+    this.syncVisibleViews()
+    this.emitTabsUpdated()
+    this.emitSplitUpdated()
+    return true
   }
 
   private clearAgentCursorFrom(tabId: string | null): void {
@@ -663,9 +781,18 @@ class TabsManager {
       visibleIds = new Set(getSplitTabIds(this.splitState))
     }
 
+    const contentArea = calculateWebContentsViewBounds()
     for (const existing of this.tabs.values()) {
       const shouldAttach = visibleIds.has(existing.id) && existing.isExternal
+      // Oubli's tabs, and a tab of the person's that Oubli is working in, keep running off screen.
+      if (existing.view && !shouldAttach && (existing.owner === 'agent' || existing.id === this.agentTabId)) {
+        hostAgentView(existing.view, contentArea, existing.owner === 'agent')
+        continue
+      }
       if (existing.view && !shouldAttach) {
+        if (agentHostWindow && !agentHostWindow.isDestroyed() && agentHostWindow.contentView.children.includes(existing.view)) {
+          agentHostWindow.contentView.removeChildView(existing.view)
+        }
         if (!existing.view.webContents.isDestroyed()) {
           existing.view.webContents.setBackgroundThrottling(true)
           if (!existing.allowBackgroundAudio && !existing.view.webContents.isCurrentlyAudible()) {
@@ -680,7 +807,6 @@ class TabsManager {
       }
     }
 
-    const contentArea = calculateWebContentsViewBounds()
     const zoom = getShellZoomFactor()
 
     if (isShellMounted) {
@@ -816,6 +942,10 @@ class TabsManager {
   }
 
   unsplitTab(tabId?: string, all = false) {
+    if (all || !tabId || tabId === this.watchedTabId) {
+      this.watchedTabId = null
+      this.splitBeforeWatch = null
+    }
     const prevActive = this._activeTabId
     if (all || !tabId) {
       this.splitState = SINGLE_SPLIT_STATE
@@ -859,6 +989,11 @@ class TabsManager {
 
     this.tabs.delete(id)
     this.order.splice(idx, 1)
+    if (this.agentTabId === id) this.agentTabId = null
+    if (this.watchedTabId === id) {
+      this.watchedTabId = null
+      this.splitBeforeWatch = null
+    }
 
     const removed = removeTabFromSplit(this.splitState, id)
     this.splitState = removed.state
@@ -972,7 +1107,7 @@ class TabsManager {
         nodeIntegration: false,
         contextIsolation: true,
         sandbox: true,
-        backgroundThrottling: true,
+        backgroundThrottling: tab.owner === 'user',
         autoplayPolicy: 'document-user-activation-required',
         safeDialogs: true,
         plugins: true,
@@ -1002,6 +1137,11 @@ class TabsManager {
       if (this._activeTabId === tab.id) mainWindow?.webContents.send('browser:url-changed', url)
     }
     tab.view.webContents.on('did-navigate', (_, url) => syncNavigation(url))
+    if (tab.owner === 'agent') {
+      // Oubli's tab group shows when its page is loading.
+      tab.view.webContents.on('did-start-loading', () => this.emitTabsUpdated())
+      tab.view.webContents.on('did-stop-loading', () => this.emitTabsUpdated())
+    }
     tab.view.webContents.on('did-navigate-in-page', (_, url, isMainFrame) => {
       if (isMainFrame) syncNavigation(url)
     })
@@ -1044,8 +1184,12 @@ class TabsManager {
     // tab (chrome-managed), never a detached BrowserWindow.
     tab.view.webContents.setWindowOpenHandler(({ url }) => {
       if (isAllowedTabUrl(url) && /^https?:\/\//i.test(url)) {
-        const created = this.create(undefined, url)
-        this.switch(created.id)
+        if (tab.owner === 'agent') {
+          this.createAgentTab(url)
+        } else {
+          const created = this.create(undefined, url)
+          this.switch(created.id)
+        }
       }
       return { action: 'deny' }
     })
@@ -1145,6 +1289,10 @@ class TabsManager {
     this.tabs.clear()
     this.order = []
     this._activeTabId = null
+    this.agentTabId = null
+    this.watchedTabId = null
+    this.splitBeforeWatch = null
+    closeAgentHost()
     this.splitState = SINGLE_SPLIT_STATE
     this.htmlFullscreenTabId = null
     this.programmaticFocusTargetId = null
@@ -1230,29 +1378,32 @@ const splitDropSurface = new SplitDropSurface({
 // yet), a tab view is materialized on demand so automation navigates *content*
 // exactly like a user navigation, with the chrome persisting above it.
 setActiveWebContentsSupplier(() => {
-  const activeTab = tabsManager.activeTab
-  if (activeTab?.view && !activeTab.view.webContents.isDestroyed()) {
-    return activeTab.view.webContents
+  const target = tabsManager.agentTarget
+  if (target?.view && !target.view.webContents.isDestroyed()) {
+    return target.view.webContents
   }
-  if (activeTab) {
-    const view = tabsManager.materializeView(activeTab.id)
+  if (target?.owner === 'agent') {
+    const view = tabsManager.materializeView(target.id)
     if (view) return view.webContents
   }
-  // No tab at all: create one (browser behavior -- automation opens a tab).
-  const created = tabsManager.create(undefined, 'about:blank')
+  // The person's tab shows one of Oubli's own pages, or there is no tab: the agent opens its own tab.
+  const created = tabsManager.createAgentTab('about:blank')
   const view = tabsManager.materializeView(created.id)
   if (view) return view.webContents
   throw new Error('No active WebContents available for automation')
 })
 
+/** Every tab as agents see it: `active` is the tab they work on, `owner` says whose it is ('user' is the person's). */
 function automationTabs(): AutomationTab[] {
+  const targetId = tabsManager.agentTarget?.id
   return tabsManager.list().map((tab, index) => ({
     id: tab.id,
     index,
     url: tab.url,
     title: tab.title,
-    active: tab.isActive,
-    visible: tabsManager.isVisible(tab.id),
+    owner: tab.owner,
+    active: tab.id === targetId,
+    visible: tab.owner === 'agent' ? Boolean(tabsManager.view(tab.id)) : tabsManager.isVisible(tab.id),
     inSplit: Boolean(tab.splitPane),
     pane: tab.splitPane ?? null,
   }))
@@ -1282,15 +1433,14 @@ function tabByIndexOrId(index?: number, id?: string, fallbackActive = false): Au
 setTabController({
   list: () => automationTabs(),
   create: (url) => {
-    const record = tabsManager.create(undefined, url || 'about:blank')
-    tabsManager.switch(record.id)
+    const record = tabsManager.createAgentTab(url || 'about:blank')
     const created = automationTabs().find((tab) => tab.id === record.id)
     if (!created) throw new Error('Failed to create tab')
     return created
   },
   select: ({ index, id }) => {
     const tab = tabByIndexOrId(index, id)
-    if (!tabsManager.switch(tab.id)) throw new Error('Failed to switch tab')
+    if (!tabsManager.setAgentTarget(tab.id)) throw new Error('Failed to switch tab')
     const selected = automationTabs().find((entry) => entry.id === tab.id)
     if (!selected) throw new Error('Failed to switch tab')
     return selected
@@ -1302,13 +1452,13 @@ setTabController({
   },
   navigate: ({ url, direction }) => {
     if (url) {
-      tabsManager.navigateActive(url)
+      tabsManager.agentNavigate(url)
     } else if (direction === 'back') {
-      if (!tabsManager.goBackActive()) throw new Error('Cannot go back')
+      if (!tabsManager.agentHistory('back')) throw new Error('Cannot go back')
     } else if (direction === 'forward') {
-      if (!tabsManager.goForwardActive()) throw new Error('Cannot go forward')
+      if (!tabsManager.agentHistory('forward')) throw new Error('Cannot go forward')
     } else if (direction === 'reload') {
-      if (!tabsManager.reloadActive()) throw new Error('Cannot reload')
+      if (!tabsManager.agentHistory('reload')) throw new Error('Cannot reload')
     } else {
       throw new Error('Provide url or direction')
     }
@@ -1376,9 +1526,7 @@ app.on('browser-window-created', (_event, win) => {
     adopted = true
     if (!win.isDestroyed()) win.destroy()
     if (!mainWindow || mainWindow.isDestroyed()) return
-    const safeUrl = isAllowedTabUrl(url) ? url : 'about:blank'
-    const created = tabsManager.create(undefined, safeUrl)
-    tabsManager.switch(created.id)
+    tabsManager.createAgentTab(isAllowedTabUrl(url) ? url : 'about:blank')
   }
   // Hide immediately so the stray window never flashes over the app.
   try { win.hide() } catch {}
@@ -2404,20 +2552,23 @@ ipcMain.handle('browser:navigate', (event, url: string) => {
 
 // The ElevenLabs agents' browser_* client tools, answered on this window's tabs.
 const agentBrowserTabs: AgentBrowserTabs = {
-  list: () => tabsManager.list(),
-  open: (url) => {
-    const record = tabsManager.create(undefined, url)
-    tabsManager.switch(record.id)
-    return record.id
+  list: () => {
+    const targetId = tabsManager.agentTarget?.id
+    return tabsManager.list().map((tab) => ({ id: tab.id, url: tab.url, title: tab.title, owner: tab.owner, isActive: tab.id === targetId }))
   },
-  select: (id) => tabsManager.switch(id),
+  open: (url) => tabsManager.createAgentTab(url).id,
+  select: (id) => tabsManager.setAgentTarget(id),
   close: (id) => tabsManager.close(id),
-  navigate: (id, url) => { tabsManager.navigateTab(id, url, true) },
-  back: () => tabsManager.goBackActive(),
-  forward: () => tabsManager.goForwardActive(),
-  reload: () => tabsManager.reloadActive(),
+  navigate: (id, url) => {
+    tabsManager.setAgentTarget(id)
+    return tabsManager.agentNavigate(url).id
+  },
+  back: () => tabsManager.agentHistory('back'),
+  forward: () => tabsManager.agentHistory('forward'),
+  reload: () => tabsManager.agentHistory('reload'),
   view: (id) => tabsManager.view(id),
-  displayed: (id) => tabsManager.isTabDisplayed(id),
+  // A real mouse click only on the person's own tab on screen; Oubli's tabs are clicked in the page.
+  displayed: (id) => tabsManager.isTabDisplayed(id) && tabsManager.get(id)?.owner === 'user',
 }
 
 ipcMain.handle('agent-browser:run', (event, name: string, parameters: unknown) => {
@@ -2572,7 +2723,7 @@ async function clearAgentCursor(wc?: Electron.WebContents): Promise<void> {
 
 ipcMain.on('browser:set-agent-cursor', (event, point: { x?: number; y?: number } | null) => {
   if (!validateIpcSender(event.senderFrame)) return
-  const wc = tabsManager.activeTab?.view?.webContents
+  const wc = tabsManager.agentTarget?.view?.webContents
   if (!wc || wc.isDestroyed()) return
   const x = !userTakeoverActive && typeof point?.x === 'number' && Number.isFinite(point.x) ? point.x - CURSOR_TIP : null
   const y = !userTakeoverActive && typeof point?.y === 'number' && Number.isFinite(point.y) ? point.y - CURSOR_TIP : null
@@ -2747,6 +2898,11 @@ ipcMain.handle('close-tab', (event, tabId: string) => {
 ipcMain.handle('switch-tab', (event, tabId: string) => {
   if (!validateIpcSender(event.senderFrame)) return
   return tabsManager.switch(tabId)
+})
+
+ipcMain.handle('tabs:watch-agent', (event, tabId: string | null) => {
+  if (!validateIpcSender(event.senderFrame)) return false
+  return tabsManager.watch(typeof tabId === 'string' ? tabId : null)
 })
 
 ipcMain.handle('tabs:list', (event) => {

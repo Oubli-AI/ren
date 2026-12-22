@@ -573,7 +573,7 @@ paths:
                   type: number
       responses:
         "200":
-          description: Scrolled via sendInputEvent mouseWheel.
+          description: Scrolled via Chromium's Input.dispatchMouseEvent mouseWheel (no keyboard focus taken).
 
   /downloads:
     get:
