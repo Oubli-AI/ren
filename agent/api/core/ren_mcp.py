@@ -419,17 +419,15 @@ NUMBER: Final = "+17608769757"
 
 
 def workspace_servers() -> dict[str, Any]:
-    """Oubli's own computer on the server (Desktop Commander in the workspace desktop, ``computer_*``) and Oubli's phone
-    line (``telnyx_*``), which a conversation from the phone or a call to Oubli's number has; each only when its settings
-    are set (``RON_COMPUTER_MCP_*``, ``TELNYX_MCP_AUTHORIZATION``)."""
+    """Oubli's own computer on the server (Desktop Commander in the workspace desktop, ``computer_*``), when
+    ``RON_COMPUTER_MCP_*`` are set. Oubli's phone line (OubliTelnyxMCP, ``telnyx_*``) is ``mcp_apps.McpAppRegistry``'s
+    alone: a second client with the same prefix registers the same tool names, which Strands' tool registry refuses."""
     from agent.api.core import config
 
     servers: dict[str, Any] = {}
     if config.COMPUTER_MCP_URL and config.COMPUTER_MCP_TOKEN:
         servers["computer"] = {"url": config.COMPUTER_MCP_URL, "prefix": "computer",
                                "headers": {"Authorization": f"Bearer {config.COMPUTER_MCP_TOKEN}"}}
-    if line := os.getenv("TELNYX_MCP_AUTHORIZATION"):
-        servers["telnyx"] = {"url": LINE_URL, "prefix": "telnyx", "headers": {"Authorization": line}}
     return servers
 
 
@@ -443,13 +441,14 @@ def workspace_clients() -> list[MCPClient]:
 
 
 def workspace_prompt_section() -> str:
-    """``## Oubli's computer and phone line`` for the instructions of an agent that has ``workspace_servers``."""
+    """``## Oubli's computer and phone line`` for the instructions of an agent that has ``workspace_servers`` and Oubli's
+    phone line."""
     servers = workspace_servers()
     parts = []
     if "computer" in servers:
         parts.append("Oubli's own computer on the server, with its desktop (display :1), terminal and files, is `computer_*` "
                      "(Desktop Commander); it is not the user's computer.")
-    if "telnyx" in servers:
+    if os.getenv("TELNYX_MCP_AUTHORIZATION"):
         parts.append(f"Oubli's phone line {NUMBER} is `telnyx_*` (Telnyx's API through CodeMode search/get_schema/execute): "
                      f'texts and MMS with Telnyx `POST /v2/messages` from "{NUMBER}"; texts sent to the number are '
                      "`phone_number_texts`; a live voice call out is Telnyx "
