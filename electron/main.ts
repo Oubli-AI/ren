@@ -784,6 +784,10 @@ class TabsManager {
     const contentArea = calculateWebContentsViewBounds()
     for (const existing of this.tabs.values()) {
       const shouldAttach = visibleIds.has(existing.id) && existing.isExternal
+      // Oubli's tab is heard while the person watches it.
+      if (existing.view && shouldAttach && existing.owner === 'agent' && !existing.view.webContents.isDestroyed()) {
+        existing.view.webContents.setAudioMuted(false)
+      }
       // Oubli's tabs, and a tab of the person's that Oubli is working in, keep running off screen.
       if (existing.view && !shouldAttach && (existing.owner === 'agent' || existing.id === this.agentTabId)) {
         hostAgentView(existing.view, contentArea, existing.owner === 'agent')
@@ -990,7 +994,7 @@ class TabsManager {
     this.tabs.delete(id)
     this.order.splice(idx, 1)
     if (this.agentTabId === id) this.agentTabId = null
-    if (this.watchedTabId === id) {
+    if (this.watchedTabId && (this.watchedTabId === id || tab.owner === 'user' && isTabInSplit(this.splitState, id))) {
       this.watchedTabId = null
       this.splitBeforeWatch = null
     }
@@ -999,16 +1003,21 @@ class TabsManager {
     this.splitState = removed.state
 
     if (this._activeTabId === id) {
+      // The person's screen goes to another of their tabs, never to one of Oubli's.
+      const isUsers = (candidate: string | null | undefined): candidate is string =>
+        Boolean(candidate && this.tabs.get(candidate)?.owner === 'user')
       const nextId =
-        (removed.survivingActiveTabId && this.tabs.has(removed.survivingActiveTabId)
-          ? removed.survivingActiveTabId
-          : null) ||
-        this.order[idx] ||
-        this.order[idx - 1] ||
+        (isUsers(removed.survivingActiveTabId) ? removed.survivingActiveTabId : null) ||
+        this.order.slice(idx).find(isUsers) ||
+        this.order.slice(0, idx).reverse().find(isUsers) ||
         null
       this._activeTabId = null
       if (nextId) {
         this.switch(nextId)
+        return true
+      }
+      if (this.tabs.size > 0) {
+        this.create(undefined, 'ron://home')
         return true
       }
       this.syncVisibleViews()
@@ -1170,6 +1179,8 @@ class TabsManager {
       }
     })
     tab.view.webContents.on('enter-html-full-screen', () => {
+      // One of Oubli's pages fills the window only while the person watches it.
+      if (tab.owner === 'agent' && !this.isTabDisplayed(tab.id)) return
       this.htmlFullscreenTabId = tab.id
       this.syncVisibleViews()
     })
