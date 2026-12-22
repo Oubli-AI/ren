@@ -34,7 +34,7 @@ const electronAPI = {
     return () => ipcRenderer.removeListener('deep-link', handler)
   },
 
-  // The shortcut's prompt window (Option+Space): `send` hands the prompt to the main window's Agent Panel.
+  // The shortcut's prompt window (Control+Shift+Space): `send` hands the prompt to the main window's Agent Panel.
   quickAgent: {
     send: (request: unknown): Promise<void> => ipcRenderer.invoke('quick-agent:send', request),
     hide: () => ipcRenderer.send('quick-agent:hide'),
@@ -86,20 +86,7 @@ const electronAPI = {
     goForward: () => ipcRenderer.invoke('browser:go-forward'),
     reload: () => ipcRenderer.invoke('browser:reload'),
     getUrl: () => ipcRenderer.invoke('browser:get-url'),
-    screenshot: (options?: { maxEdge?: number; quality?: number }) => ipcRenderer.invoke('browser:screenshot', options),
-    screenshotBytes: (options?: { maxEdge?: number; quality?: number }) =>
-      ipcRenderer.invoke('browser:screenshot-bytes', options) as Promise<Uint8Array>,
-    startFrameStream: (options?: { maxEdge?: number; quality?: number; minIntervalMs?: number }) =>
-      ipcRenderer.send('browser:frame-stream-start', options),
-    stopFrameStream: () => ipcRenderer.send('browser:frame-stream-stop'),
-    onFrame: (callback: (dataUrl: string) => void) => {
-      const handler = (_: unknown, dataUrl: string) => callback(dataUrl)
-      ipcRenderer.on('browser:frame', handler)
-      return () => ipcRenderer.removeListener('browser:frame', handler)
-    },
-    preconnect: (url: string) => ipcRenderer.send('browser:preconnect', url),
-    cacheStats: (): Promise<{ httpCacheBytes: number } | null> => ipcRenderer.invoke('browser:cache-stats'),
-    clearCodeCache: (): Promise<boolean> => ipcRenderer.invoke('browser:clear-code-cache'),
+    screenshot: () => ipcRenderer.invoke('browser:screenshot'),
     canGoBack: () => ipcRenderer.invoke('browser:can-go-back'),
     canGoForward: () => ipcRenderer.invoke('browser:can-go-forward'),
     setPanelOpen: (isOpen: boolean) => ipcRenderer.send('browser:set-panel-open', isOpen),
@@ -268,11 +255,6 @@ const electronAPI = {
     get: (key: string): Promise<string | null> => ipcRenderer.invoke('secrets:get', key),
     set: (key: string, value: string): Promise<boolean> => ipcRenderer.invoke('secrets:set', key, value),
     remove: (key: string): Promise<boolean> => ipcRenderer.invoke('secrets:remove', key),
-  },
-
-  perf: {
-    snapshot: () => ipcRenderer.invoke('perf:snapshot'),
-    trace: (action: 'start' | 'stop'): Promise<string | null> => ipcRenderer.invoke('perf:trace', action),
   },
 }
 
