@@ -83,11 +83,14 @@ async def start_repair(body: RepairStart, request: Request) -> dict[str, Any]:
     _require_loopback(request)
     manager = _manager(request)
     session = await manager.get(body.user_id, body.session_id)
-    if session is None or session.agent is None:
+    if session is None:
         raise HTTPException(404, "Unknown session")
     if session.active:
         raise HTTPException(409, "Finish or cancel the current run before starting a repair")
     try:
+        # A session no run has used in this process has no agent yet.
+        await session.ensure_agent()
+        assert session.agent is not None
         return await _service(request).start(
             user_id=body.user_id, session_id=body.session_id, tool_name=body.tool_name,
             session_messages=list(session.agent.messages), agent=session.agent,

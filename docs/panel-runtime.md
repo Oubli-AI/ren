@@ -86,6 +86,9 @@ runtime hooks/plugins are merged. A standalone constructor also uses native
 snapshots but does not supply the runtime journal or reconnect lifecycle.
 
 The manager owns one live agent per user/session and server-side invocation tasks.
+Opening a session (`GET /sessions/{id}`, or the lookup `/chat` makes) reads its journal and builds no agent: the agent is
+built inside the run that first needs it, so a build failure is that run's `error` event with its own reason, never an
+HTTP error.
 Disconnecting SSE does not cancel execution. Native snapshots plus an application
 journal support restoration; event replay is bounded and process-local. The
 session manager saves the native `snapshot_latest` after every message

@@ -275,11 +275,10 @@ def test_message_foreground_progress_results_and_reload(offline, background):
             after = await snapshot(client)
             assert after == before
             restored = await restored_manager.get("alice", "e2e")
-            assert restored.agent is not agent
-            assert restored.agent.messages == agent.messages
-            assert len(script.models) == 2 and not script.models[1].calls  # reload built a fresh root only
+            assert restored.agent is None and len(script.models) == 1  # reload read the session and built nothing
             assert sse(await client.get("/sessions/e2e/events?user_id=alice&after=0")) == events
             second = sse(await client.post("/chat", json=request(message="follow up", options=body["options"])))
+            assert restored.agent is not agent and restored.agent.messages[:len(agent.messages)] == agent.messages
             assert second[0]["sequence"] == events[-1]["sequence"] + 1
             assert second[0]["run_id"] != events[0]["run_id"]
             assert script.executions == ["payload"]
