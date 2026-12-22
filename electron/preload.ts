@@ -86,13 +86,26 @@ const electronAPI = {
     goForward: () => ipcRenderer.invoke('browser:go-forward'),
     reload: () => ipcRenderer.invoke('browser:reload'),
     getUrl: () => ipcRenderer.invoke('browser:get-url'),
-    screenshot: () => ipcRenderer.invoke('browser:screenshot'),
+    screenshot: (options?: { maxEdge?: number; quality?: number }) => ipcRenderer.invoke('browser:screenshot', options),
+    screenshotBytes: (options?: { maxEdge?: number; quality?: number }) =>
+      ipcRenderer.invoke('browser:screenshot-bytes', options) as Promise<Uint8Array>,
+    startFrameStream: (options?: { maxEdge?: number; quality?: number; minIntervalMs?: number }) =>
+      ipcRenderer.send('browser:frame-stream-start', options),
+    stopFrameStream: () => ipcRenderer.send('browser:frame-stream-stop'),
+    onFrame: (callback: (dataUrl: string) => void) => {
+      const handler = (_: unknown, dataUrl: string) => callback(dataUrl)
+      ipcRenderer.on('browser:frame', handler)
+      return () => ipcRenderer.removeListener('browser:frame', handler)
+    },
+    preconnect: (url: string) => ipcRenderer.send('browser:preconnect', url),
+    cacheStats: (): Promise<{ httpCacheBytes: number } | null> => ipcRenderer.invoke('browser:cache-stats'),
+    clearCodeCache: (): Promise<boolean> => ipcRenderer.invoke('browser:clear-code-cache'),
     canGoBack: () => ipcRenderer.invoke('browser:can-go-back'),
     canGoForward: () => ipcRenderer.invoke('browser:can-go-forward'),
-    setPanelOpen: (isOpen: boolean) => ipcRenderer.invoke('browser:set-panel-open', isOpen),
-    setSideInset: (width: number) => ipcRenderer.invoke('browser:set-side-inset', width),
+    setPanelOpen: (isOpen: boolean) => ipcRenderer.send('browser:set-panel-open', isOpen),
+    setSideInset: (width: number) => ipcRenderer.send('browser:set-side-inset', width),
     setShellMounted: (mounted: boolean) => ipcRenderer.invoke('browser:set-shell-mounted', mounted),
-    setAgentCursor: (point: { x: number; y: number } | null) => ipcRenderer.invoke('browser:set-agent-cursor', point),
+    setAgentCursor: (point: { x: number; y: number } | null) => ipcRenderer.send('browser:set-agent-cursor', point),
     setTakeover: (active: boolean): Promise<TakeoverStatePayload> =>
       ipcRenderer.invoke('browser:set-takeover', active),
     getTakeover: (): Promise<TakeoverStatePayload> =>
@@ -102,16 +115,16 @@ const electronAPI = {
       ipcRenderer.on('browser:takeover-changed', handler)
       return () => ipcRenderer.removeListener('browser:takeover-changed', handler)
     },
-    setDrawerHeight: (height: number) => ipcRenderer.invoke('browser:set-drawer-height', height),
-    setChromeHeight: (height: number) => ipcRenderer.invoke('browser:set-chrome-height', height),
-    setSidebarWidth: (width: number) => ipcRenderer.invoke('browser:set-sidebar-width', width),
+    setDrawerHeight: (height: number) => ipcRenderer.send('browser:set-drawer-height', height),
+    setChromeHeight: (height: number) => ipcRenderer.send('browser:set-chrome-height', height),
+    setSidebarWidth: (width: number) => ipcRenderer.send('browser:set-sidebar-width', width),
     onChromeShortcut: (callback: (data: { shortcut: 'ask-ron' | 'search' | 'toggle-sidebar' | 'focus-url' | 'new-tab'; selectionText?: string; sourceUrl?: string }) => void) => {
       const handler = (_: unknown, data: { shortcut: 'ask-ron' | 'search' | 'toggle-sidebar' | 'focus-url'; selectionText?: string; sourceUrl?: string }) => callback(data)
       ipcRenderer.on('chrome:shortcut', handler)
       return () => ipcRenderer.removeListener('chrome:shortcut', handler)
     },
-    setInterestMenu: (payload: unknown) => ipcRenderer.invoke('interests:set-menu', payload),
-    setInterestInset: (width: number) => ipcRenderer.invoke('interests:set-inset', width),
+    setInterestMenu: (payload: unknown) => ipcRenderer.send('interests:set-menu', payload),
+    setInterestInset: (width: number) => ipcRenderer.send('interests:set-inset', width),
     onInterestAction: (callback: (action: unknown) => void) => {
       const handler = (_: unknown, action: unknown) => callback(action)
       ipcRenderer.on('interests:action', handler)
@@ -125,25 +138,36 @@ const electronAPI = {
     },
     // Native repair surface (electron/repair-surface.ts): the shell mirrors the current
     // investigation in; the surface's decisions come back here and the shell calls the API.
-    setRepairSurface: (state: unknown) => ipcRenderer.invoke('repair-surface:update', state),
+    setRepairSurface: (state: unknown) => ipcRenderer.send('repair-surface:update', state),
     onRepairAction: (callback: (action: unknown) => void) => {
       const handler = (_: unknown, action: unknown) => callback(action)
       ipcRenderer.on('repair-surface:action', handler)
       return () => ipcRenderer.removeListener('repair-surface:action', handler)
     },
-    // Native ContextSurface (electron/context-surface.ts): persistent full-shell Context Widget.
-    setContextSurface: (state: unknown) => ipcRenderer.invoke('context-surface:update', state),
-    replyContextSurfaceAction: (requestId: string, result: unknown) =>
-      ipcRenderer.send('context-surface:action-result', { requestId, result }),
+    // Native ContextSurface (electron/context-surface.ts): persistent full-shell Context Widget
+    // bridged directly renderer-to-renderer via MessageChannelMain (main sees only `{ layout }`).
+    setContextSurface: (state: unknown) => {
+      lastSurfaceState = state
+      for (const port of surfacePorts.values()) {
+        port.postMessage({ kind: 'state', state })
+      }
+      if (state && typeof state === 'object' && 'layout' in state) {
+        ipcRenderer.send('context-surface:update', { layout: (state as { layout: unknown }).layout })
+      }
+    },
+    replyContextSurfaceAction: (requestId: string, result: unknown) => {
+      const send = pendingSurfaceReplies.get(requestId)
+      if (!send) return
+      pendingSurfaceReplies.delete(requestId)
+      send(result)
+    },
     onContextSurfaceAction: (callback: (envelope: { requestId: string; payload: unknown }) => void) => {
-      const handler = (_: unknown, envelope: { requestId: string; payload: unknown }) => callback(envelope)
-      ipcRenderer.on('context-surface:action', handler)
-      return () => ipcRenderer.removeListener('context-surface:action', handler)
+      ctxActionCbs.add(callback)
+      return () => { ctxActionCbs.delete(callback) }
     },
     onContextSurfaceSendToIssue: (callback: (envelope: { requestId: string; payload: unknown }) => void) => {
-      const handler = (_: unknown, envelope: { requestId: string; payload: unknown }) => callback(envelope)
-      ipcRenderer.on('context-surface:send-to-issue', handler)
-      return () => ipcRenderer.removeListener('context-surface:send-to-issue', handler)
+      ctxIssueCbs.add(callback)
+      return () => { ctxIssueCbs.delete(callback) }
     },
     onContextSurfaceOpenSignIn: (callback: () => void) => {
       const handler = () => callback()
@@ -220,7 +244,7 @@ const electronAPI = {
       return () => ipcRenderer.removeListener('tabs:split-updated', handler)
     },
     navigateTab: (tabId: string, url: string) => ipcRenderer.invoke('tabs:navigate', tabId, url),
-    previewSplitDrop: (zone: string | null) => ipcRenderer.invoke('tabs:preview-split-drop', zone),
+    previewSplitDrop: (zone: string | null) => ipcRenderer.send('tabs:preview-split-drop', zone),
     getContext: (tabId: string) => ipcRenderer.invoke('tabs:get-context', tabId) as Promise<{ success: boolean; context?: unknown; error?: string }>,
     onUpdated: (callback: (tabs: unknown[]) => void) => {
       const handler = (_: unknown, tabs: unknown[]) => callback(tabs)
@@ -239,7 +263,51 @@ const electronAPI = {
   mcpApps: {
     sandboxOrigin: (): Promise<string> => ipcRenderer.invoke('mcp-apps:sandbox-origin'),
   },
+
+  secrets: {
+    get: (key: string): Promise<string | null> => ipcRenderer.invoke('secrets:get', key),
+    set: (key: string, value: string): Promise<boolean> => ipcRenderer.invoke('secrets:set', key, value),
+    remove: (key: string): Promise<boolean> => ipcRenderer.invoke('secrets:remove', key),
+  },
+
+  perf: {
+    snapshot: () => ipcRenderer.invoke('perf:snapshot'),
+    trace: (action: 'start' | 'stop'): Promise<string | null> => ipcRenderer.invoke('perf:trace', action),
+  },
 }
+
+const surfacePorts = new Map<string, MessagePort>()
+let lastSurfaceState: unknown = null
+let surfaceReplySeq = 0
+const pendingSurfaceReplies = new Map<string, (result: unknown) => void>()
+const ctxActionCbs = new Set<(envelope: { requestId: string; payload: unknown }) => void>()
+const ctxIssueCbs = new Set<(envelope: { requestId: string; payload: unknown }) => void>()
+
+ipcRenderer.on('context-surface:port', (event, meta: { surface?: string }) => {
+  const port = event.ports[0]
+  const surface = meta?.surface
+  if (!port || !surface) return
+  surfacePorts.get(surface)?.close()
+  surfacePorts.set(surface, port)
+  port.onmessage = ({ data }: MessageEvent) => {
+    if (data?.kind !== 'action' && data?.kind !== 'send-to-issue') return
+    const requestId = `port-${++surfaceReplySeq}`
+    pendingSurfaceReplies.set(requestId, (result: unknown) => {
+      port.postMessage({ kind: 'reply', id: data.id, result })
+    })
+    const cbs = data.kind === 'action' ? ctxActionCbs : ctxIssueCbs
+    if (cbs.size === 0) {
+      pendingSurfaceReplies.delete(requestId)
+      port.postMessage({ kind: 'reply', id: data.id, result: null })
+      return
+    }
+    for (const cb of cbs) cb({ requestId, payload: data.payload })
+  }
+  port.start()
+  if (lastSurfaceState !== null) {
+    port.postMessage({ kind: 'state', state: lastSurfaceState })
+  }
+})
 
 if (process.contextIsolated) {
   try {
