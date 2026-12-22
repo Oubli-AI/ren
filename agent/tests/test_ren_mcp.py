@@ -217,8 +217,8 @@ def test_a_phone_conversation_has_rens_own_computer_and_phone_line(monkeypatch: 
     monkeypatch.setenv("TELNYX_MCP_AUTHORIZATION", "Bearer line")
     monkeypatch.setenv("TELNYX_TEXML_APPLICATION", "311")
     servers = ren_mcp.workspace_servers()
-    assert {name: server["prefix"] for name, server in servers.items()} == {"computer": "computer", "telnyx": "telnyx"}
-    assert servers["telnyx"]["headers"] == {"Authorization": "Bearer line"}
+    # The phone line is mcp_apps.McpAppRegistry's alone, so its tool names are registered once.
+    assert {name: server["prefix"] for name, server in servers.items()} == {"computer": "computer"}
     prompt = ren_mcp.workspace_prompt_section()
     assert "`computer_*`" in prompt and "`telnyx_*`" in prompt and "/v2/texml/calls/311" in prompt
     monkeypatch.delenv("TELNYX_MCP_AUTHORIZATION")
