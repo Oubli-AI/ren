@@ -23,14 +23,15 @@ const ALLOWED_SANDBOX_TOKENS = ['allow-scripts', 'allow-same-origin', 'allow-for
 export function sanitizeCspDomains(domains: unknown): string[] {
   if (!Array.isArray(domains)) return []
   return domains.filter((entry): entry is string => {
-    if (typeof entry !== 'string' || entry.length === 0 || entry.includes('*') || /[;\r\n'"\s]/.test(entry)) {
+    if (typeof entry !== 'string' || entry.length === 0 || /[;\r\n'"\s]/.test(entry)) {
       return false
     }
     try {
       const u = new URL(entry)
       return (
         u.protocol === 'https:' ||
-        (u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost'))
+        u.protocol === 'wss:' ||
+        ((u.protocol === 'http:' || u.protocol === 'ws:') && (u.hostname === '127.0.0.1' || u.hostname === 'localhost'))
       )
     } catch {
       return false

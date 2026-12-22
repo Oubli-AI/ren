@@ -51,7 +51,6 @@ import { applyWindowMaterial } from './window-material'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = join(__filename, '..')
 const RENDERER_INDEX_PATH = normalize(join(__dirname, '../renderer/index.html'))
-const QUICK_AGENT_HTML_PATH = normalize(join(__dirname, '../renderer/quick-agent.html'))
 
 const APP_SCHEME = 'ron-app'
 const APP_ORIGIN = `${APP_SCHEME}://shell`
@@ -60,8 +59,7 @@ protocol.registerSchemesAsPrivileged([{
   privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, codeCache: true },
 }])
 
-const IS_CLOUD_BROWSER = process.env['RON_CLOUD_BROWSER'] === '1'
-const DISABLE_GPU = IS_CLOUD_BROWSER || process.env['ELECTRON_DISABLE_GPU'] === '1'
+const DISABLE_GPU = process.env['ELECTRON_DISABLE_GPU'] === '1'
 app.enableSandbox()
 app.commandLine.appendSwitch('disable-features', 'SpareRendererForSitePerProcess')
 app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1')
@@ -72,11 +70,6 @@ if (DISABLE_GPU) {
   app.commandLine.appendSwitch('disable-software-rasterizer')
 } else if (process.platform === 'linux') {
   app.commandLine.appendSwitch('ignore-gpu-blocklist')
-}
-if (IS_CLOUD_BROWSER) {
-  app.commandLine.appendSwitch('mute-audio')
-  app.commandLine.appendSwitch('disable-background-networking')
-  app.commandLine.appendSwitch('js-flags', '--max-old-space-size=512 --optimize-for-size')
 }
 
 // Oubli.app keeps the profile `npm run electron:dev` uses (cookies, tabs, sign-in) and is one app with it.
@@ -180,22 +173,13 @@ const mcpPromise = singleInstance
     })
   : null
 
-function matchesEntry(rawUrl: string, entry: { url?: string; file?: string; pathname?: string }): boolean {
+function matchesEntry(rawUrl: string, entry: { url?: string; file?: string }): boolean {
   if (!rawUrl) return false
   if (entry.url) {
     const base = entry.url.replace(/\/$/, '')
-    if (!entry.pathname) {
-      if (!rawUrl.startsWith(base)) return false
-      const next = rawUrl.charCodeAt(base.length)
-      return Number.isNaN(next) || next === 47 || next === 63 || next === 35
-    }
-    try {
-      const parsed = new URL(rawUrl)
-      const expected = new URL(base)
-      return originOf(parsed) === originOf(expected) && parsed.pathname === entry.pathname
-    } catch {
-      return false
-    }
+    if (!rawUrl.startsWith(base)) return false
+    const next = rawUrl.charCodeAt(base.length)
+    return Number.isNaN(next) || next === 47 || next === 63 || next === 35
   }
   try {
     const parsed = new URL(rawUrl)
@@ -205,13 +189,14 @@ function matchesEntry(rawUrl: string, entry: { url?: string; file?: string; path
   }
 }
 
-function validateIpcSender(frame: Electron.WebFrameMain | null, target: BrowserWindow | null = mainWindow): boolean {
+/** Oubli's own page in the main window or, on the same page and preload, in the shortcut's prompt window. */
+function validateIpcSender(
+  frame: Electron.WebFrameMain | null,
+  target = frame && frame === quickAgentWindow?.webContents.mainFrame ? quickAgentWindow : mainWindow,
+): boolean {
   if (!frame || !target || target.isDestroyed() || target.webContents.isDestroyed()) return false
   if (frame !== target.webContents.mainFrame) return false
   const devUrl = process.env['ELECTRON_RENDERER_URL']
-  if (target === quickAgentWindow) {
-    return matchesEntry(frame.url, devUrl ? { url: devUrl, pathname: '/quick-agent.html' } : { file: QUICK_AGENT_HTML_PATH })
-  }
   return matchesEntry(frame.url, devUrl ? { url: devUrl } : { file: RENDERER_INDEX_PATH })
 }
 
@@ -287,14 +272,9 @@ app.on('web-contents-created', (_event, wc) => {
   wc.on('will-attach-webview', (event) => event.preventDefault())
   wc.on('select-bluetooth-device', (event, _list, cb) => { event.preventDefault(); cb('') })
   wc.on('will-redirect', (event) => {
-    if (wc === mainWindow?.webContents) {
+    if (wc === mainWindow?.webContents || wc === quickAgentWindow?.webContents) {
       const devUrl = process.env['ELECTRON_RENDERER_URL']
       if (!matchesEntry(event.url, devUrl ? { url: devUrl } : { file: RENDERER_INDEX_PATH })) event.preventDefault()
-      return
-    }
-    if (wc === quickAgentWindow?.webContents) {
-      const devUrl = process.env['ELECTRON_RENDERER_URL']
-      if (!matchesEntry(event.url, devUrl ? { url: devUrl, pathname: '/quick-agent.html' } : { file: QUICK_AGENT_HTML_PATH })) event.preventDefault()
       return
     }
     if (wc.session === session.fromPartition(OVERLAY_PARTITION)) {
@@ -568,13 +548,7 @@ interface TabRecord {
   isExternal: boolean
   view?: WebContentsView | undefined
   allowBackgroundAudio?: boolean | undefined
-  lastActiveAt: number
-  savedHistory?: { entries: Electron.NavigationEntry[]; index: number } | undefined
 }
-
-const TAB_DISCARD_IDLE_MS = 10 * 60_000
-const TAB_MEMORY_HIGH_KB = 350 * 1024
-const SYSTEM_FREE_RATIO_LOW = 0.15
 
 function defaultInternalTitle(url: string): string {
   return internalTitleForUrl(url)
@@ -588,7 +562,6 @@ class TabsManager {
   private htmlFullscreenTabId: string | null = null
   private programmaticFocusTargetId: string | null = null
   private programmaticFocusTimer: NodeJS.Timeout | null = null
-  private discardTimer: NodeJS.Timeout | null = null
   private tabsDirty = false
   private lastSplitMode: SplitState['mode'] = 'single'
   private lastExternalSingleMode: boolean | null = null
@@ -598,52 +571,12 @@ class TabsManager {
   get split(): SplitState { return this.splitState }
   get(id: string): TabRecord | undefined { return this.tabs.get(id) }
 
-  startMemoryMonitor(): void {
-    if (this.discardTimer) return
-    this.discardTimer = setInterval(() => this.reclaimIdleTabs(), 60_000)
-    this.discardTimer.unref?.()
-  }
-
   applyPowerPolicy(policy: 'animate' | 'animateOnce' | 'noAnimation'): void {
     for (const tab of this.tabs.values()) {
       if (tab.view && !tab.view.webContents.isDestroyed()) {
         tab.view.webContents.setImageAnimationPolicy(policy)
       }
     }
-  }
-
-  private discardTab(tab: TabRecord): void {
-    const wc = tab.view?.webContents
-    if (!wc || wc.isDestroyed() || wc.isCurrentlyAudible() || wc.isLoading() || wc.isWaitingForResponse()) return
-    const entries = wc.navigationHistory.getAllEntries()
-    tab.savedHistory = entries.length > 0 ? { entries, index: wc.navigationHistory.getActiveIndex() } : undefined
-    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.contentView.children.includes(tab.view!)) {
-      mainWindow.contentView.removeChildView(tab.view!)
-    }
-    wc.close()
-    tab.view = undefined
-  }
-
-  private reclaimIdleTabs(): void {
-    const sys = process.getSystemMemoryInfo()
-    const lowFree = sys.total > 0 && sys.free / sys.total < SYSTEM_FREE_RATIO_LOW
-    const rssByPid = new Map(app.getAppMetrics().map((m) => [m.pid, m.memory.workingSetSize]))
-    const now = Date.now()
-    for (const tab of this.tabs.values()) {
-      if (!tab.isExternal || !tab.view || this.isTabDisplayed(tab.id)) continue
-      const wc = tab.view.webContents
-      if (wc.isDestroyed()) continue
-      const idle = now - tab.lastActiveAt >= TAB_DISCARD_IDLE_MS
-      const rss = rssByPid.get(wc.getOSProcessId()) ?? 0
-      if (idle && (lowFree || rss >= TAB_MEMORY_HIGH_KB)) this.discardTab(tab)
-    }
-  }
-
-  private restoreIfDiscarded(tab: TabRecord): void {
-    if (!tab.savedHistory || !tab.view || tab.view.webContents.isDestroyed()) return
-    const { entries, index } = tab.savedHistory
-    tab.savedHistory = undefined
-    void tab.view.webContents.navigationHistory.restore({ entries, index })
   }
 
   isTabDisplayed(id: string): boolean {
@@ -695,7 +628,6 @@ class TabsManager {
       url: safeUrl,
       title: isExternal ? 'New Tab' : defaultInternalTitle(safeUrl),
       isExternal,
-      lastActiveAt: Date.now(),
     }
     this.tabs.set(id, record)
     this.order.push(id)
@@ -736,7 +668,7 @@ class TabsManager {
       if (existing.view && !shouldAttach) {
         if (!existing.view.webContents.isDestroyed()) {
           existing.view.webContents.setBackgroundThrottling(true)
-          if (IS_CLOUD_BROWSER || (!existing.allowBackgroundAudio && !existing.view.webContents.isCurrentlyAudible())) {
+          if (!existing.allowBackgroundAudio && !existing.view.webContents.isCurrentlyAudible()) {
             existing.view.webContents.setAudioMuted(true)
           } else {
             existing.allowBackgroundAudio = true
@@ -756,10 +688,9 @@ class TabsManager {
         const fsTab = this.tabs.get(this.htmlFullscreenTabId)
         if (fsTab?.isExternal) {
           this.ensureView(fsTab)
-          this.restoreIfDiscarded(fsTab)
           const [windowWidth = 0, windowHeight = 0] = mainWindow.getContentSize()
           if (!fsTab.view!.webContents.isDestroyed()) {
-            if (!IS_CLOUD_BROWSER) fsTab.view!.webContents.setAudioMuted(false)
+            fsTab.view!.webContents.setAudioMuted(false)
             setRadiusIfChanged(fsTab.view!, 0)
             setBoundsIfChanged(fsTab.view!, { x: 0, y: 0, width: windowWidth, height: windowHeight })
           }
@@ -771,9 +702,8 @@ class TabsManager {
         const tab = this.activeTab
         if (tab?.isExternal) {
           this.ensureView(tab)
-          this.restoreIfDiscarded(tab)
           if (!tab.view!.webContents.isDestroyed()) {
-            if (!IS_CLOUD_BROWSER) tab.view!.webContents.setAudioMuted(false)
+            tab.view!.webContents.setAudioMuted(false)
             setRadiusIfChanged(tab.view!, 0)
             setBoundsIfChanged(tab.view!, contentArea)
           }
@@ -795,9 +725,8 @@ class TabsManager {
           const tab = this.tabs.get(pane.tabId)
           if (!tab?.isExternal) continue
           this.ensureView(tab)
-          this.restoreIfDiscarded(tab)
           if (!tab.view!.webContents.isDestroyed()) {
-            if (!IS_CLOUD_BROWSER) tab.view!.webContents.setAudioMuted(false)
+            tab.view!.webContents.setAudioMuted(false)
             setRadiusIfChanged(tab.view!, viewportRadiusDip)
             setBoundsIfChanged(tab.view!, pane.webContentsBounds)
           }
@@ -835,7 +764,6 @@ class TabsManager {
       this.clearAgentCursorFrom(this._activeTabId)
     }
 
-    tab.lastActiveAt = Date.now()
     this.splitState = selectTabInSplit(this.splitState, id)
     this._activeTabId = id
     this.syncVisibleViews({ focusActive: true })
@@ -964,8 +892,6 @@ class TabsManager {
     if (!isAllowedTabUrl(url, allowLocalHtml)) return { success: false, isExternal: false, url }
     const isActive = this._activeTabId === tab.id
     tab.url = url
-    tab.lastActiveAt = Date.now()
-    tab.savedHistory = undefined
     tab.isExternal = !url.startsWith('ron://') && url !== 'about:blank'
 
     if (tab.isExternal) {
@@ -1053,7 +979,6 @@ class TabsManager {
       }
     })
     tab.view.webContents.setImageAnimationPolicy(currentImagePolicy())
-    if (IS_CLOUD_BROWSER) tab.view.webContents.setAudioMuted(true)
     tab.view.webContents.on('audio-state-changed', ({ audible }) => {
       if (!audible && !this.isTabDisplayed(tab.id)) {
         tab.allowBackgroundAudio = false
@@ -1228,10 +1153,6 @@ class TabsManager {
     if (this.programmaticFocusTimer) {
       clearTimeout(this.programmaticFocusTimer)
       this.programmaticFocusTimer = null
-    }
-    if (this.discardTimer) {
-      clearInterval(this.discardTimer)
-      this.discardTimer = null
     }
   }
 
@@ -1440,12 +1361,12 @@ setTabController({
 // with the agent panel untouched.
 // `browser-window-created` fires synchronously inside the BrowserWindow
 // constructor, i.e. before `mainWindow` is reassigned. Without this flag a
-// reopened main window is mistaken for a stray popup, hidden, destroyed, and
-// "adopted" as a tab -- which then sizes itself against a destroyed window.
-let creatingMainWindow = false
+// reopened main window (or the shortcut's prompt window) is mistaken for a stray
+// popup, hidden, destroyed, and "adopted" as a tab.
+let creatingOwnWindow = false
 
 app.on('browser-window-created', (_event, win) => {
-  if (creatingMainWindow || ScreenAccessSurface.creating || !mainWindow || win === mainWindow) return
+  if (creatingOwnWindow || ScreenAccessSurface.creating || !mainWindow || win === mainWindow) return
   const wc = win.webContents
   if ((wc.getType() as string) === 'devtools') return
 
@@ -1470,7 +1391,7 @@ async function createWindow() {
   void mcpPromise?.catch((err) => console.error('MCP server startup error:', err))
 
   let win: BrowserWindow
-  creatingMainWindow = true
+  creatingOwnWindow = true
   try {
     win = new BrowserWindow({
       title: 'Oubli',
@@ -1499,7 +1420,7 @@ async function createWindow() {
       }
     })
   } finally {
-    creatingMainWindow = false
+    creatingOwnWindow = false
   }
   mainWindow = win
   attachChromeShortcuts(win.webContents)
@@ -1573,59 +1494,57 @@ async function createWindow() {
   //    Referer even when the packaged app loads from `file://` (avoids YouTube player Error 153).
   // 2) Rewrite Sec-Fetch-Dest and framing headers ONLY on unprotected third-party subFrames
   //    (never on localhost, 127.0.0.1, Supabase, MCP App sandbox, or OAuth hosts).
-  if (!IS_CLOUD_BROWSER) {
-    const SUBFRAME_FILTER: Electron.WebRequestFilter = {
-      urls: ['*://*/*'],
-      excludeUrls: ['http://localhost/*', 'http://127.0.0.1/*'],
-      types: ['subFrame'],
-    }
-    win.webContents.session.webRequest.onBeforeSendHeaders(
-      SUBFRAME_FILTER,
-      (details, callback) => {
-        const isYouTubeEmbed = isYouTubeEmbedUrl(details.url)
-        const requestHeaders = { ...details.requestHeaders }
-        if (isYouTubeEmbed) {
-          const existing = requestHeaders['Referer'] || requestHeaders['referer'] || ''
-          if (!existing || existing.startsWith('file:')) {
-            delete requestHeaders['referer']
-            requestHeaders['Referer'] = 'https://ren.local/'
-          }
-        }
-        if (!isProtectedFrameOrigin(details.url)) {
-          if (requestHeaders['Sec-Fetch-Dest'] === 'iframe') {
-            requestHeaders['Sec-Fetch-Dest'] = 'document'
-          } else if (requestHeaders['sec-fetch-dest'] === 'iframe') {
-            requestHeaders['sec-fetch-dest'] = 'document'
-          }
-        }
-        callback({ requestHeaders })
-      },
-    )
-
-    win.webContents.session.webRequest.onHeadersReceived(
-      SUBFRAME_FILTER,
-      (details, callback) => {
-        if (!details.responseHeaders || isProtectedFrameOrigin(details.url)) {
-          callback(details.responseHeaders ? { responseHeaders: details.responseHeaders } : {})
-          return
-        }
-        const responseHeaders: Record<string, string[]> = {}
-        for (const [key, value] of Object.entries(details.responseHeaders)) {
-          const lower = key.toLowerCase()
-          if (lower === 'x-frame-options') continue
-          if (lower === 'content-security-policy' && Array.isArray(value)) {
-            const filtered = value
-              .map((policy) => policy.replace(/(?:^|;)\s*frame-ancestors\b[^;]*/gi, '').replace(/^;\s*/, '').trim())
-              .filter(Boolean)
-            if (filtered.length > 0) responseHeaders[key] = filtered
-            continue
-          }
-          if (value !== undefined) responseHeaders[key] = value
-        }
-        callback({ responseHeaders })
-      },
-    )
+  const SUBFRAME_FILTER: Electron.WebRequestFilter = {
+    urls: ['*://*/*'],
+    excludeUrls: ['http://localhost/*', 'http://127.0.0.1/*'],
+    types: ['subFrame'],
   }
+  win.webContents.session.webRequest.onBeforeSendHeaders(
+    SUBFRAME_FILTER,
+    (details, callback) => {
+      const isYouTubeEmbed = isYouTubeEmbedUrl(details.url)
+      const requestHeaders = { ...details.requestHeaders }
+      if (isYouTubeEmbed) {
+        const existing = requestHeaders['Referer'] || requestHeaders['referer'] || ''
+        if (!existing || existing.startsWith('file:')) {
+          delete requestHeaders['referer']
+          requestHeaders['Referer'] = 'https://ren.local/'
+        }
+      }
+      if (!isProtectedFrameOrigin(details.url)) {
+        if (requestHeaders['Sec-Fetch-Dest'] === 'iframe') {
+          requestHeaders['Sec-Fetch-Dest'] = 'document'
+        } else if (requestHeaders['sec-fetch-dest'] === 'iframe') {
+          requestHeaders['sec-fetch-dest'] = 'document'
+        }
+      }
+      callback({ requestHeaders })
+    },
+  )
+
+  win.webContents.session.webRequest.onHeadersReceived(
+    SUBFRAME_FILTER,
+    (details, callback) => {
+      if (!details.responseHeaders || isProtectedFrameOrigin(details.url)) {
+        callback(details.responseHeaders ? { responseHeaders: details.responseHeaders } : {})
+        return
+      }
+      const responseHeaders: Record<string, string[]> = {}
+      for (const [key, value] of Object.entries(details.responseHeaders)) {
+        const lower = key.toLowerCase()
+        if (lower === 'x-frame-options') continue
+        if (lower === 'content-security-policy' && Array.isArray(value)) {
+          const filtered = value
+            .map((policy) => policy.replace(/(?:^|;)\s*frame-ancestors\b[^;]*/gi, '').replace(/^;\s*/, '').trim())
+            .filter(Boolean)
+          if (filtered.length > 0) responseHeaders[key] = filtered
+          continue
+        }
+        if (value !== undefined) responseHeaders[key] = value
+      }
+      callback({ responseHeaders })
+    },
+  )
 
   // Lock down permissions on the untrusted web tab partition (`persist:default`)
   // so external sites cannot auto-grant camera, microphone, geolocation, MIDI, HID, or USB.
@@ -1634,10 +1553,7 @@ async function createWindow() {
     .replace(/\s+Electron\/[^\s]+/g, '')
     .replace(/\s+ronbrowser-rebuilt\/[^\s]+/gi, '')
   tabSession.setUserAgent(cleanUa)
-  if (IS_CLOUD_BROWSER) {
-    tabSession.setSpellCheckerEnabled(false)
-    session.defaultSession.setSpellCheckerEnabled(false)
-  } else if (process.platform !== 'darwin') {
+  if (process.platform !== 'darwin') {
     const locale = app.getLocale()
     const lang = tabSession.availableSpellCheckerLanguages.includes(locale) ? locale : 'en-US'
     tabSession.setSpellCheckerLanguages([lang])
@@ -1714,9 +1630,7 @@ async function createWindow() {
     updateWebContentsViewBounds()
   })
 
-  if (IS_CLOUD_BROWSER) {
-    void mainWindow.loadURL('about:blank')
-  } else if (process.env['ELECTRON_RENDERER_URL']) {
+  if (process.env['ELECTRON_RENDERER_URL']) {
     mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
     mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
@@ -1750,7 +1664,7 @@ function showQuickAgent(win: BrowserWindow): void {
 }
 
 /**
- * The shortcut's prompt window (`src/QuickAgent.tsx`, `quick-agent.html`): the browser's prompt bar with its context,
+ * The shortcut's prompt window (`src/QuickAgent.tsx`, `#quick`): the browser's prompt bar with its context,
  * agent and model pickers, floating above every app (full-screen ones included). A prompt goes to the main window's
  * Agent Panel. The window hides on blur/Escape and destroys after 60 s idle to reclaim its renderer process.
  */
@@ -1761,6 +1675,7 @@ function toggleQuickAgent(): void {
     else showQuickAgent(existing)
     return
   }
+  creatingOwnWindow = true
   const win = new BrowserWindow({
     title: 'Ask Oubli',
     ...QUICK_AGENT_SIZE,
@@ -1777,12 +1692,13 @@ function toggleQuickAgent(): void {
     skipTaskbar: true,
     alwaysOnTop: true,
     webPreferences: {
-      preload: join(__dirname, 'quick-agent-preload.js'),
+      preload: join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
     },
   })
+  creatingOwnWindow = false
   quickAgentWindow = win
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   win.on('blur', () => {
@@ -1799,8 +1715,8 @@ function toggleQuickAgent(): void {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event) => event.preventDefault())
   win.once('ready-to-show', () => showQuickAgent(win))
-  if (process.env['ELECTRON_RENDERER_URL']) void win.loadURL(`${process.env['ELECTRON_RENDERER_URL'].replace(/\/$/, '')}/quick-agent.html`)
-  else void win.loadFile(QUICK_AGENT_HTML_PATH)
+  if (process.env['ELECTRON_RENDERER_URL']) void win.loadURL(`${process.env['ELECTRON_RENDERER_URL']}#quick`)
+  else void win.loadFile(RENDERER_INDEX_PATH, { hash: 'quick' })
 }
 
 ipcMain.on('quick-agent:hide', (event) => {
@@ -1996,7 +1912,7 @@ function registerAppProtocol(): void {
 
 async function migrateLegacyLocalStorage(): Promise<void> {
   const marker = join(app.getPath('userData'), 'ron-app-storage-migrated.json')
-  if (IS_CLOUD_BROWSER || existsSync(marker)) return
+  if (existsSync(marker)) return
   const leveldbDir = join(app.getPath('userData'), 'Local Storage', 'leveldb')
   if (!existsSync(leveldbDir)) {
     await writeFile(marker, JSON.stringify({ migratedAt: new Date().toISOString(), keys: 0 })).catch(() => undefined)
@@ -2317,11 +2233,10 @@ app.whenReady().then(async () => {
   })
   syncPowerPolicy()
   await openMainWindow()
-  tabsManager.startMemoryMonitor()
   void setDockIcon().catch(() => undefined)
   initAgentTray()
   flushLinks()
-  if (!IS_CLOUD_BROWSER && !globalShortcut.register(QUICK_AGENT_SHORTCUT, toggleQuickAgent)) {
+  if (!globalShortcut.register(QUICK_AGENT_SHORTCUT, toggleQuickAgent)) {
     console.error(`Shortcut ${QUICK_AGENT_SHORTCUT} is taken by another app`)
   }
 })
@@ -2714,7 +2629,7 @@ function syncAgentTray(): void {
 }
 
 function initAgentTray(): void {
-  if (IS_CLOUD_BROWSER || agentTray) return
+  if (agentTray) return
   const file = renAppIconFile()
   const rawIcon = file ? nativeImage.createFromPath(file) : nativeImage.createEmpty()
   const icon = rawIcon.isEmpty() ? rawIcon : rawIcon.resize({ width: 16, height: 16 })

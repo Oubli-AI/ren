@@ -165,11 +165,12 @@ test('sandbox server enforces two-origin CSP header and 404s non-sandbox routes'
       'https://cdn.jsdelivr.net',
       "https://evil.com; script-src 'unsafe-eval'",
       'https://*.wildcard.com',
+      'wss://realtime.service.com',
       'http://evil.com',
       'http://127.0.0.1:8765',
       'data:text/html,hi',
     ]),
-    ['https://cdn.jsdelivr.net', 'http://127.0.0.1:8765'],
+    ['https://cdn.jsdelivr.net', 'https://*.wildcard.com', 'wss://realtime.service.com', 'http://127.0.0.1:8765'],
   )
   const header = buildMcpAppCspHeader(
     {
