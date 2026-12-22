@@ -180,7 +180,7 @@ app = FastAPI(title="Ron Browser API", version="4.0.0", lifespan=lifespan, depen
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
-    allow_origin_regex=r"http://(localhost|127\.0\.0\.1)(:\d+)?",
+    allow_origin_regex=r"(http://(localhost|127\.0\.0\.1)(:\d+)?|ron-app://shell)",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
