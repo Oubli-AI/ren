@@ -26,14 +26,17 @@ from strands.multiagent import Status
 from strands.multiagent.base import MultiAgentResult, NodeResult
 from strands.session import SnapshotSessionManager
 from strands.storage import InMemoryStorage
+from strands.tools import ToolProvider
 from strands.types.exceptions import EventLoopException, StorageError
 from strands.types.streaming import StreamEvent
+from strands.types.tools import AgentTool
 from strands.vended_plugins.todos import Todos
 
 from agent.api.core import config as app_config
 from agent.api.core import deep_research, panel_storage
 from agent.api.core.deep_research_tools import deep_research_tools
 from agent.api.core.failure_note import describe
+from agent.api.core.user_steering import Steer, UserSteering
 from agent.api.endpoints import deep_research as deep_research_endpoints
 
 #: The two agents the scripted lead's graph starts, the first running before the second.
@@ -41,6 +44,8 @@ _NODES: list[dict[str, str]] = [
     {"name": "researcher", "instructions": "You are researcher. Research the question."},
     {"name": "writer", "instructions": "You are writer. Write what the researcher found."},
 ]
+#: What Strands' own context manager (``context_manager="auto"``) adds to an agent.
+CONTEXT_TOOLS = {"retrieve_context"}
 _NODE_RE = re.compile(r"^You are (\w+)\.", re.MULTILINE)
 
 
@@ -137,11 +142,24 @@ def computer_start_process(command: str) -> str:
     return command
 
 
+class ComputerTools(ToolProvider):
+    """The workspace computer's tools as an agent gets them from its ``MCPClient``."""
+
+    async def load_tools(self, **kwargs: Any) -> list[AgentTool]:
+        return [computer_start_process]
+
+    def add_consumer(self, consumer_id: Any, **kwargs: Any) -> None:
+        pass
+
+    def remove_consumer(self, consumer_id: Any, **kwargs: Any) -> None:
+        pass
+
+
 @pytest.fixture
 def computer(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(app_config, "COMPUTER_MCP_URL", "http://computer:8080/computer/mcp")
     monkeypatch.setattr(app_config, "COMPUTER_MCP_TOKEN", "token")
-    monkeypatch.setattr(deep_research, "computer_client", lambda: computer_start_process)
+    monkeypatch.setattr(deep_research, "computer_client", ComputerTools)
 
 
 def _lead(outcome: deep_research.Outcome = "report", session_id: str = "dr-lead") -> Agent:
@@ -170,10 +188,10 @@ def test_the_lead_holds_strands_graph_and_swarm_tools_and_the_documented_options
 ) -> None:
     lead = _lead()
     names = set(lead.tool_names)
-    # The lead only forms the team: the work tools are the members' (assigned through the tools field).
-    assert {"graph", "swarm", "subagent", "use_skill", "skills", "todo_write"} <= names
-    assert not {"load_tool", "computer_start_process", "register_application", "handoff_to_agent", "shell", "read",
-                "write", "edit", "programmatic_tool_caller", "render_workflow"} & names
+    # Strands draws an agent's tools from the lead's own (``strands.multiagent.spec``), so the lead holds them all.
+    assert {"graph", "swarm", "subagent", "use_skill", "skills", "todo_write", "shell", "read", "write", "edit",
+            "programmatic_tool_caller", "render_workflow", "http_request"} <= names
+    assert not {"load_tool", "computer_start_process", "register_application", "handoff_to_agent"} & names
     assert deep_research.SQUAD_LEAD_ROLE in (lead.system_prompt or "")
     assert isinstance(lead._session_manager, SnapshotSessionManager)
     assert any(isinstance(plugin, Todos) for plugin in lead._plugin_registry._plugins.values())
@@ -185,31 +203,64 @@ def test_the_lead_holds_strands_graph_and_swarm_tools_and_the_documented_options
     assert "_background_execution" not in graph_spec["inputSchema"]["json"]["properties"]
     assignable = graph_spec["inputSchema"]["json"]["properties"]["nodes"]["items"]["properties"]["tools"]["items"]["enum"]
     assert {"render_workflow", "http_request", "shell", "read", "write", "edit", "programmatic_tool_caller",
-            "graph", "swarm"} <= set(assignable)
+            "subagent", "use_skill", "skills", "todo_write", "swarm"} == set(assignable)
+    # Everything the lead can assign is a tool it owns, which is all the default builder can give.
+    assert set(assignable) <= names
 
 
-def test_a_member_is_a_harness_agent_with_its_assigned_tools_skills_subagent_and_use_skill(
-    isolated: None, scripted: ScriptedModel, monkeypatch: pytest.MonkeyPatch
+class NestingModel(ScriptedModel):
+    """The lead's graph has an agent that opens a skill, then runs a swarm, whose agent answers."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tools: dict[str, set[str]] = {}
+        self.results: dict[str, str] = {}
+
+    @override
+    async def stream(
+        self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None, **kwargs: Any
+    ) -> AsyncIterator[StreamEvent]:
+        match = _NODE_RE.search(system_prompt or "")
+        name = match.group(1) if match else "lead"
+        self.tools[name] = {spec["name"] for spec in tool_specs or ()}
+        self.results[name] = json.dumps(messages)
+        turn = sum(message["role"] == "assistant" for message in messages)
+        calls: dict[str, list[tuple[str, dict[str, Any]]]] = {
+            "lead": [("graph", {"task": "Research.", "edges": [], "nodes": [
+                {"name": "team", "instructions": "You are team.", "tools": ["skills", "swarm", "graph", "read"]},
+                {"name": "solo", "instructions": "You are solo."},
+            ]})],
+            "team": [("skills", {"skill_name": "research"}), ("swarm", {"task": "Check it.", "agents": [
+                {"name": "checker", "instructions": "You are checker.", "tools": ["read", "graph", "shell"]},
+            ]})],
+        }
+        mine = calls.get(name, [])
+        for event in _tool_use(f"{name}-{turn}", *mine[turn]) if turn < len(mine) else _text(f"{name} done."):
+            yield event
+
+
+def test_the_graph_builds_its_agents_from_the_leads_tools_and_nests_a_swarm(
+    isolated: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from strands.multiagent import AgentSpec
-
-    builders: list[Any] = []
-    make_graph = deep_research.make_graph
-
-    def capture(**kwargs: Any) -> Any:
-        builders.append(kwargs["builder"])
-        return make_graph(**kwargs)
-
-    monkeypatch.setattr(deep_research, "make_graph", capture)
-    _lead()
-    member = builders[0](AgentSpec(name="writer", instructions="Write the report.", tools=["write", "swarm"]))
-    try:
-        names = set(member.tool_names)
-        assert {"write", "swarm", "subagent", "use_skill", "skills", "todo_write"} <= names
-        assert not {"shell", "read", "graph", "render_workflow"} & names
-        assert member.name == "writer" and (member.system_prompt or "").endswith("Write the report.")
-    finally:
-        member.cleanup()
+    model = NestingModel()
+    monkeypatch.setattr(deep_research, "build_model", lambda *args, **kwargs: model)
+    steering = UserSteering()
+    lead = deep_research.build_squad_agent(
+        session_id="dr-nest", user_id="u1", model=model, depth="high", steering=steering)
+    steering.root = lead
+    steering.send(Steer("s1", "checker", "Check the dates."))
+    result = lead("Research it.")
+    assert "lead done." in str(result)
+    # Each agent has the tools it was given, less its own kind: a graph's agent never gets ``graph``.
+    assert model.tools["team"] == {"skills", "swarm", "read"} | (model.tools["team"] & CONTEXT_TOOLS)
+    # An agent given no tools list has every tool the lead can assign, so it can hand its work on.
+    assert {"subagent", "use_skill", "skills", "swarm", "shell", "http_request"} <= model.tools["solo"]
+    assert "graph" not in model.tools["solo"]
+    # The swarm's agent only gets what the agent that started it owns.
+    assert "read" in model.tools["checker"] and not {"graph", "swarm", "shell"} & model.tools["checker"]
+    # The skill opened, and the user's message reached the nested agent.
+    assert "not found" not in model.results["team"] and "team-0" in model.results["team"]
+    assert "Check the dates." in model.results["checker"]
 
 
 @pytest.mark.parametrize("outcome", sorted(deep_research.BUILD_OUTCOMES))
@@ -250,7 +301,7 @@ async def test_a_build_outcome_needs_the_computer_a_mobile_app_an_account_and_th
     monkeypatch.setattr(app_config, "COMPUTER_MCP_TOKEN", "token")
     with pytest.raises(ValueError, match="Sign in to Oubli"):
         await deep_research.start_run(user_id="u1", query="A tide-table app", outcome="mobile_app")
-    monkeypatch.setattr(deep_research, "computer_client", lambda: computer_start_process)
+    monkeypatch.setattr(deep_research, "computer_client", ComputerTools)
     listeners: list[Callable[[deep_research.Application], None]] = []
     build = deep_research.build_squad_agent
 
