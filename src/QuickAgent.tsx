@@ -1,5 +1,5 @@
 /**
- * The prompt window Option+Space opens over any app (`electron/main.ts` `toggleQuickAgent`, loaded at `#quick`):
+ * The prompt window Control+Shift+Space opens over any app (`electron/main.ts` `toggleQuickAgent`, loaded at `#quick`):
  * the browser's prompt bar, with the composer's own context picker and attachment cards (`useComposerAttachments`,
  * `ContextPicker`, `ComposerAttachmentTray`), an agent picker (Oubli, the user's specialists, each project's agent) and
  * the panel's model picker, on the ElevenLabs agents by default. Sending hands the prompt to the main window's Agent
