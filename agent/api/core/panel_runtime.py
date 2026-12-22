@@ -352,7 +352,7 @@ class SessionRun:
         self.recoveries += 1
         self._reserve(self.input, restart=True)
 
-    async def _ensure_agent(self, *, restore_checkpoint: bool = True) -> None:
+    async def ensure_agent(self, *, restore_checkpoint: bool = True) -> None:
         if self.agent is not None:
             return
         if self.factory is None:
@@ -420,7 +420,7 @@ class SessionRun:
                 _LOGGER.exception("session_id=<%s> | saving the old instance failed; continuing from the last "
                                   "saved message", self.session_id)
             await self._dispose(old)
-        await self._ensure_agent(restore_checkpoint=False)
+        await self.ensure_agent(restore_checkpoint=False)
         assert self.agent is not None
         if self.messages != pre_run:
             self._run_input = []
@@ -541,8 +541,11 @@ class SessionRun:
         earliest = self._history[0]["sequence"] if self._history else self.sequence + 1
         if after < earliest - 1:
             raise ReplayOverflow(after, earliest, self.sequence)
-        if after > self.sequence or after < 0:
-            raise ValueError("Replay cursor must be between zero and the latest session sequence")
+        if after > self.sequence:
+            # A cursor past the latest saved sequence (a restart lost the unsaved tail): the client resyncs.
+            raise ReplayOverflow(after, earliest, self.sequence)
+        if after < 0:
+            raise ValueError("Replay cursor must not be negative")
 
     def _slice_start(self, after: int) -> int:
         if not self._history:
@@ -990,7 +993,7 @@ class SessionRun:
                 async with self._lock:
                     self.status = "running"
             else:
-                await self._ensure_agent()
+                await self.ensure_agent()
                 assert self.agent is not None
                 async with self._lock:
                     self.messages = _wire(self.agent.messages)
@@ -1268,10 +1271,7 @@ class PanelRuntimeManager:
     async def get(self, user_id: str, session_id: str, *, factory: AgentFactory | None = None) -> SessionRun | None:
         key = self._key(user_id, session_id)
         async with self._locks.setdefault(key, asyncio.Lock()):
-            session = await self._get_locked(key, factory, create=False)
-            if session is not None and not session.active:
-                await session._ensure_agent()
-            return session
+            return await self._get_locked(key, factory, create=False)
 
     async def start(
         self, user_id: str, session_id: str, message: Any = None, action: str = "message",

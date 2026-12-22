@@ -199,12 +199,13 @@ def test_native_checkpoint_restart_resume_and_queued_steering():
         second = PanelRuntimeManager(storage_factory=first.storage_factory)
         restored = await second.get("u", "checkpoint", factory=restore_factory)
         assert restored is not None
-        assert received == [({"model_id": "offline"}, {"checkpointing": True})]
-        assert len(model.calls) == 1  # GET never invokes.
-        assert restored.agent.state.get(STEERING_STATE_KEY)[0]["status"] == "queued"
+        # GET reads the saved session: it builds no agent and invokes nothing.
+        assert received == [] and restored.agent is None and len(model.calls) == 1
+        assert restored.steering[0]["status"] == "queued"
         cursor = restored.sequence
         await second.start("u", "checkpoint", action="resume")
         await finished(restored, cursor)
+        assert received == [({"model_id": "offline"}, {"checkpointing": True})]
         assert restored.checkpoint["position"] == "after_tools"
         assert calls == ["work"]
         assert restored.steering[0]["status"] == "queued"
@@ -738,6 +739,30 @@ def test_factory_failure_is_terminal_and_releases_reservation():
         assert session.status == "completed"
         assert (await manager.snapshot("u", "bad-factory"))["error"] is None
         await manager.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_a_chat_whose_agent_cannot_be_built_still_opens_and_says_why():
+    async def scenario():
+        first = manager_for(factory_for(OfflineModel()))
+        await (await first.start("u", "unbuildable", "first", selection={"model_id": "offline"})).wait()
+        await first.shutdown()
+
+        async def failure(**kwargs):
+            raise ValueError("Tool name 'telnyx_generate_prefab_ui' already exists.")
+
+        second = PanelRuntimeManager(factory=failure, storage_factory=first.storage_factory)
+        # Opening the chat reads the saved session; nothing is built, so nothing can fail.
+        opened = await second.snapshot("u", "unbuildable")
+        assert opened["status"] == "completed" and [m["role"] for m in opened["messages"]] == ["user", "assistant"]
+        # The next message is accepted; its run ends with the build's own reason as an event.
+        session = await second.start("u", "unbuildable", "?")
+        events = await finished(session, session.replay_after)
+        assert [event["type"] for event in events] == ["error", "run_finished"]
+        assert events[0]["error"]["message"] == "Tool name 'telnyx_generate_prefab_ui' already exists."
+        assert session.status == "failed" and [m["role"] for m in session.messages] == ["user", "assistant"]
+        await second.shutdown()
 
     asyncio.run(scenario())
 

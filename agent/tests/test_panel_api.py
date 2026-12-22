@@ -319,7 +319,8 @@ def test_overflow_before_headers_and_native_failure_status(monkeypatch):
             assert response.json()["detail"]["code"] == "replay_overflow"
             snap = (await client.get("/sessions/overflow")).json()
             assert snap["replay_after"] == snap["sequence"]
-            assert (await client.get("/sessions/overflow/events?after=99999")).status_code == 422
+            ahead = await client.get("/sessions/overflow/events?after=99999")
+            assert ahead.status_code == 409 and ahead.json()["detail"]["code"] == "replay_overflow"
         async with offline_api(monkeypatch, model=OfflineModel(fail=True)) as (client, *_):
             result = events(await client.post("/chat", json={"session_id": "failed", "message": "go", "provider": "openai"}))
             assert result[-1]["status"] == "completed"
