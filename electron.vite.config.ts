@@ -28,7 +28,6 @@ export default defineConfig({
           'repair-surface-preload': resolve(__dirname, 'electron/repair-surface-preload.ts'),
           'context-surface-preload': resolve(__dirname, 'electron/context-surface-preload.ts'),
           'screen-access-preload': resolve(__dirname, 'electron/screen-access-preload.ts'),
-          'quick-agent-preload': resolve(__dirname, 'electron/quick-agent-preload.ts'),
         }
       }
     }
@@ -49,7 +48,6 @@ export default defineConfig({
           index: resolve(__dirname, 'index.html'),
           'repair-surface': resolve(__dirname, 'repair-surface.html'),
           'context-surface': resolve(__dirname, 'context-surface.html'),
-          'quick-agent': resolve(__dirname, 'quick-agent.html'),
         },
         output: {
           manualChunks(id) {
