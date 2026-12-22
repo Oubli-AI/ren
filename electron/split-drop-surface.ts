@@ -287,7 +287,6 @@ export class SplitDropSurface {
   private view: WebContentsView | null = null
   private activeZone: SplitDropZone | null = null
   private ready = false
-  private idleTimer: NodeJS.Timeout | null = null
 
   constructor(private readonly host: SplitDropSurfaceHost) {}
 
@@ -296,12 +295,10 @@ export class SplitDropSurface {
   }
 
   preview(zone: SplitDropZone | null): void {
-    if (this.idleTimer) { clearTimeout(this.idleTimer); this.idleTimer = null }
     if (zone === this.activeZone) return
     this.activeZone = zone
     if (!zone) {
       this.detach(false)
-      this.idleTimer = setTimeout(() => { this.idleTimer = null; this.detach(true) }, 10_000)
       return
     }
     this.ensure()
@@ -436,7 +433,6 @@ export class SplitDropSurface {
   }
 
   detach(destroy = false): void {
-    if (destroy && this.idleTimer) { clearTimeout(this.idleTimer); this.idleTimer = null }
     this.activeZone = null
     const win = this.host.window()
     if (!this.view) return

@@ -38,7 +38,7 @@ export function BrowserLayout({ children }: BrowserLayoutProps) {
 
 function BrowserLayoutContent({ children }: BrowserLayoutProps) {
   const { isPanelOpen, startAskRon, startDuplex, openPanel, sendToAgentPanel } = useAgentUi()
-  // The shortcut's prompt window (Option+Space): a new chat with the agent it names, on its model, with its prompt and context.
+  // The shortcut's prompt window (Control+Shift+Space): a new chat with the agent it names, on its model, with its prompt and context.
   useEffect(() => window.electron?.quickAgent?.onSend((value) => {
     const request = parseQuickAgentRequest(value)
     if (!request) return
