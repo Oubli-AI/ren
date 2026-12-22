@@ -1197,7 +1197,9 @@ class TabsManager {
     // WebContentsViews in this window. Ignore late async focus ACKs from detached background
     // views or superseded programmatic switches so they never hijack `_activeTabId`.
     tab.view.webContents.on('focus', () => {
+      // Oubli's pages act as focused (focus emulation), so their focus never moves the person's screen.
       if (
+        tab.owner === 'agent' ||
         !isShellMounted ||
         !this.isTabDisplayed(tab.id) ||
         !mainWindow ||

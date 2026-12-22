@@ -533,24 +533,27 @@ async function dispatchPlaywrightRoute(ctx: RequestContext, config: RuntimeConfi
     const quality = format === "png" ? undefined : Math.max(1, Math.min(100, asNumber(ctx.body.quality) ?? 80));
     const element = typeof ctx.body.ref === "string" ? await refBounds(webContents, ctx.body.ref) : undefined;
     const fullPage = !element && ctx.body.fullPage === true;
-    // A view without a compositor surface never answers this command; bound it so one capture cannot wedge browserQueue.
-    const result = await withTimeout(cdp(webContents, "Page.captureScreenshot", {
-      format,
-      ...(quality !== undefined ? { quality } : {}),
-      fromSurface: true,
-      ...(fullPage ? { captureBeyondViewport: true } : {}),
-      ...(element
-        ? {
-            clip: {
-              x: element.x + element.scrollX,
-              y: element.y + element.scrollY,
-              width: Math.max(1, element.width),
-              height: Math.max(1, element.height),
-              scale: 1,
-            },
-          }
-        : {}),
-    }), config.screenshotTimeoutMs, `Screenshot timed out after ${config.screenshotTimeoutMs}ms: the active tab has no visible page surface (its view is not attached to a window, or it is an internal page). Navigate this tab to a website first; do not reconnect.`);
+    // Electron's capturePage also captures a page kept off screen (the host's own agent tabs) without showing it;
+    // the DevTools command, which waits for a frame such a page doesn't draw, is left for full-page and WebP shots.
+    const result = !fullPage && format !== "webp"
+      ? await captureViewport(webContents, element, format, quality)
+      : await withTimeout(cdp(webContents, "Page.captureScreenshot", {
+        format,
+        ...(quality !== undefined ? { quality } : {}),
+        fromSurface: true,
+        ...(fullPage ? { captureBeyondViewport: true } : {}),
+        ...(element
+          ? {
+              clip: {
+                x: element.x + element.scrollX,
+                y: element.y + element.scrollY,
+                width: Math.max(1, element.width),
+                height: Math.max(1, element.height),
+                scale: 1,
+              },
+            }
+          : {}),
+      }), config.screenshotTimeoutMs, `Screenshot timed out after ${config.screenshotTimeoutMs}ms: the active tab has no visible page surface (its view is not attached to a window, or it is an internal page). Navigate this tab to a website first; do not reconnect.`);
     const image = Buffer.from(String(result.data), "base64");
     const dir = resolve(app.getPath("temp"), "electron-playwright-mcp");
     await mkdir(dir, { recursive: true });
@@ -1018,6 +1021,19 @@ function requireVisibleActiveTab(): void {
   if (tab.url.startsWith("ron://") || tab.visible === false) {
     throw new Error(`Active tab ${tab.id} (${tab.url}) has no visible page surface: it is an internal Ron page or its view is not attached to a window. Navigate this tab to a website with browser_navigate or select an existing website tab first; do not reconnect.`);
   }
+}
+
+async function captureViewport(
+  webContents: Electron.WebContents,
+  element: { x: number; y: number; width: number; height: number } | undefined,
+  format: "png" | "jpeg",
+  quality: number | undefined,
+): Promise<{ data: string }> {
+  const rect = element
+    ? { x: Math.round(element.x), y: Math.round(element.y), width: Math.max(1, Math.round(element.width)), height: Math.max(1, Math.round(element.height)) }
+    : undefined;
+  const image = await webContents.capturePage(rect, { stayHidden: true });
+  return { data: (format === "jpeg" ? image.toJPEG(quality ?? 80) : image.toPNG()).toString("base64") };
 }
 
 async function refBounds(webContents: Electron.WebContents, ref: string): Promise<{ x: number; y: number; width: number; height: number; scrollX: number; scrollY: number }> {
