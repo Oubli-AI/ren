@@ -251,9 +251,11 @@ def live_system_prompt(browser: str) -> str:
     """
     from agent.api.core.memory import MEMORY_DIRECTIVE
     from agent.api.core.panel_agent import SKILLS_AND_SPECIALISTS_DIRECTIVE
+    from agent.api.core.web_tools import QUICKWIT_PROMPT
 
     return (
         _compose(browser, staged=False, live=True)
+        + QUICKWIT_PROMPT
         + SKILLS_AND_SPECIALISTS_DIRECTIVE
         + MEMORY_DIRECTIVE
         + LIVE_ADDENDUM.format(server=server_name(browser))

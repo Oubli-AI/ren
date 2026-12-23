@@ -1013,7 +1013,7 @@ def create_panel_agent(
     local_server = {} if is_document else local_server_config()
     # Apify's tools beyond the core ones every agent has (web_tools.APIFY_CORE_TOOLS), staged on demand like the
     # browser and the phone: their schemas are ~130,000 tokens, too many to send with every model call.
-    from agent.api.core.web_tools import APIFY_SERVER, apify_client_factory, apify_server_config, hosted_web_clients
+    from agent.api.core.web_tools import APIFY_SERVER, QUICKWIT_PROMPT, apify_client_factory, apify_server_config, hosted_web_clients
 
     # Lifespan-owned native MCPClients (Apify core, Firecrawl, connected accounts, MCP Apps, workspace computer)
     # join directly in Agent(tools=[catalog, *shared_mcp_clients]) via Strands' native ToolProvider integration.
@@ -1032,6 +1032,7 @@ def create_panel_agent(
         from agent.api.core.web_tools import APIFY_PROMPT
 
         system_prompt += APIFY_PROMPT
+    system_prompt += QUICKWIT_PROMPT
     catalog = PanelToolCatalog(
         tools=local_tools, managed_mcp=extra_unpooled_mcp,
         mcp_servers={} if is_document else {**browser_server_config(selected_browser), **phone_server, **local_server, **apify_server},
@@ -1082,7 +1083,7 @@ def create_panel_agent(
             return Agent(
                 name=spec.name,
                 model=spec.model or model_factory(spec.name),
-                system_prompt=(spec.instructions or "") + MEMORY_PROTOCOL,
+                system_prompt=(spec.instructions or "") + QUICKWIT_PROMPT + MEMORY_PROTOCOL,
                 tools=child_tools,
                 plugins=ensure_pacific_clock(),
                 memory_manager={"stores": agent_memory(user_id, agent_scope)},

@@ -59,6 +59,11 @@ storage, tasks, schedules, builds, versions, the Apify API) load once with tool_
 FIRECRAWL_PREFIX = "firecrawl"
 QUICKWIT_PREFIX = "quickwit"
 SEMANTIC_SCHOLAR_PREFIX = "semantic_scholar"
+#: Told to every agent that has Quickwit's tools: Quickwit scores by relevance only when a query asks for it
+#: (quickwit.io/docs/overview/concepts/querying#scoring).
+QUICKWIT_PROMPT = """
+
+quickwit_search ranks its results only when its body has "sort": ["_score"].""" if app_config.QUICKWIT_URL else ""
 
 #: Brave's own MCP server (github.com/brave/brave-search-mcp-server), run over stdio as its README shows.
 BRAVE_MCP_SERVER = "@brave/brave-search-mcp-server@2.2.0"

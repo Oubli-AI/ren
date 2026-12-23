@@ -132,6 +132,7 @@ def build_live_tools(
     from agent.api.core.connections import connection_clients
     from agent.api.core.mcp_apps import mcp_app_clients
     from agent.api.core.ren_mcp import local_computer_servers
+    from agent.api.core.web_tools import QUICKWIT_PROMPT, brave_servers, hosted_web_clients
 
     def _live_member(spec: AgentSpec) -> Agent:
         excluded = {
@@ -146,7 +147,7 @@ def build_live_tools(
         return Agent(
             name=spec.name,
             model=spec.model or child_model(spec.name),
-            system_prompt=(spec.instructions or "") + MEMORY_PROTOCOL,
+            system_prompt=(spec.instructions or "") + QUICKWIT_PROMPT + MEMORY_PROTOCOL,
             tools=child_tools,
             plugins=ensure_pacific_clock(),
             memory_manager={"stores": agent_memory(user_id, agent_scope)},
@@ -167,7 +168,6 @@ def build_live_tools(
         make_graph(builder=_live_member),
         make_swarm(builder=_live_member),
     ]
-    from agent.api.core.web_tools import brave_servers, hosted_web_clients
 
     # Brave's server and Desktop Commander on the user's computer through Strands' MCP router: Gemini Live refuses
     # their tools' input schemas when they are declared one by one (strands/bidi/models/google.py, Schema).

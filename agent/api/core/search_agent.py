@@ -197,6 +197,10 @@ def build_harness_from_config(
     if instructions_suffix:
         base_inst = str(merged.get("instructions") or "").rstrip()
         merged["instructions"] = f"{base_inst}\n\n{instructions_suffix.strip()}" if base_inst else instructions_suffix.strip()
+    from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, web_tools
+
+    if QUICKWIT_PROMPT:
+        merged["instructions"] = f"{merged.get('instructions') or ''}{QUICKWIT_PROMPT}"
     if memory:
         merged["instructions"] = f"{merged.get('instructions') or ''}{MEMORY_PROTOCOL}"
     if session_override is not None:
@@ -226,7 +230,6 @@ def build_harness_from_config(
     from strands_harness.tools.programmatic_tool_caller import make_programmatic_tool_caller
 
     from agent.api.core.panel_tools import installed_http_request
-    from agent.api.core.web_tools import hosted_web_clients, web_tools
 
     builtin_cfg = kwargs.get("builtin_tools")
     has_builtin_ptc = (

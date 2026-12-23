@@ -88,7 +88,7 @@ def build_research_specialist(
     """Native ``create_harness`` read-only SDK & Codebase Research Specialist."""
     from strands.vended_plugins.todos import Todos
     from agent.api.core.panel_agent import build_model, default_selection
-    from agent.api.core.web_tools import hosted_web_clients, web_tools
+    from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, web_tools
 
     if model is None:
         selection = default_selection()
@@ -101,7 +101,7 @@ def build_research_specialist(
     merged: dict[str, Any] = {
         "name": RESEARCH_SPECIALIST_NAME,
         "description": RESEARCH_SPECIALIST_DESCRIPTION,
-        "instructions": f"{RESEARCH_SPECIALIST_INSTRUCTIONS}{MEMORY_PROTOCOL}",
+        "instructions": f"{RESEARCH_SPECIALIST_INSTRUCTIONS}{QUICKWIT_PROMPT}{MEMORY_PROTOCOL}",
         "model": model,
         "tools": [*tools, *extra_tools],
         "plugins": merged_plugins,
@@ -173,7 +173,7 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     from agent.api.core.mcp_apps import mcp_app_clients
     from agent.api.core.ren_mcp import local_computer_clients
     from agent.api.core.panel_tools import installed_http_request
-    from agent.api.core.web_tools import hosted_web_clients, web_tools
+    from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, web_tools
     from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, PROVIDERS, build_model
     from agent.api.core.panel_browser import BROWSERS, browser_client_factory, server_name
 
@@ -182,6 +182,8 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     run = {**config, "session": False, "memory": False,
            "mcpServers": {name: value for name, value in servers.items() if name not in browsers} if connect_mcp else {}}
     kwargs = harness_agent_kwargs_from_config(run, base_dir=PROJECT_TOOLS_DIR)
+    if QUICKWIT_PROMPT:
+        kwargs["instructions"] = f"{kwargs.get('instructions') or ''}{QUICKWIT_PROMPT}"
     if config.get("memory") is not False:
         kwargs["memory"] = brain_memory(owner_id, config["name"])
         kwargs["instructions"] = f"{kwargs.get('instructions') or ''}{MEMORY_PROTOCOL}"
