@@ -127,7 +127,7 @@ def test_the_phone_is_in_the_catalog_and_the_prompt_only_when_a_hub_is_set(monke
     client = ren_mcp.hub_client_factory()()
     # The phone's tools carry its prefix; the hub's copy of this desktop's own tools is left out.
     assert client._prefix == "phone"
-    assert client._tool_filters == {"rejected": [ren_mcp._OWN_TOOLS, ren_mcp._LOCAL_TOOLS]}
+    assert client._tool_filters == {"rejected": [ren_mcp._OWN_TOOLS, ren_mcp._LOCAL_TOOLS, *ren_mcp._PHONE_SEARCHES]}
 
 
 def test_a_chat_started_on_the_phone_has_the_phones_tools_from_its_first_message(monkeypatch):
@@ -142,7 +142,7 @@ def test_a_chat_started_on_the_phone_has_the_phones_tools_from_its_first_message
     assert 'tool_catalog(action="load", name="phone")' not in chat._compose("user", phone=True)
     [client] = ren_mcp.phone_clients()
     assert client._prefix == "phone"
-    assert client._tool_filters == {"rejected": [ren_mcp._OWN_TOOLS, ren_mcp._LOCAL_TOOLS]}
+    assert client._tool_filters == {"rejected": [ren_mcp._OWN_TOOLS, ren_mcp._LOCAL_TOOLS, *ren_mcp._PHONE_SEARCHES]}
 
 
 def test_work_mode_points_the_agent_at_the_folder_on_the_users_computer():

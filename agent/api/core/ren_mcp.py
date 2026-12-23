@@ -64,6 +64,10 @@ LOCAL_SERVER: Final[str] = "local"
 #: The hub lists the desktop's own tools under this prefix; the panel agent has those already.
 _OWN_TOOLS: Final[re.Pattern[str]] = re.compile(r"^desktop_")
 _LOCAL_TOOLS: Final[re.Pattern[str]] = re.compile(r"^local_")
+#: The phone's own Brave searches, left out like Brave's other agent tools (no credit); agents have ``web_search``.
+_PHONE_SEARCHES: Final[tuple[str, ...]] = (
+    "web_search", "news_search", "image_search", "video_search", "place_search", "answers", "llm_context",
+)
 _FIRST_RETRY_SECONDS: Final[float] = 2.0
 _LAST_RETRY_SECONDS: Final[float] = 60.0
 
@@ -280,7 +284,7 @@ def hub_client_factory() -> Callable[[], Any]:
             url=str(config["url"]),
             headers=dict(config["headers"]),  # type: ignore[arg-type]
             prefix=PHONE_SERVER,
-            tool_filters={"rejected": [_OWN_TOOLS, _LOCAL_TOOLS]},
+            tool_filters={"rejected": [_OWN_TOOLS, _LOCAL_TOOLS, *_PHONE_SEARCHES]},
             auto_reconnect=True,
         )
 
@@ -385,7 +389,7 @@ def phone_clients(*, wait: bool = True) -> list[MCPClient]:
                 prefix=PHONE_SERVER,
                 continue_on_error=True,
                 auto_reconnect=True,
-                tool_filters={"rejected": [_OWN_TOOLS, _LOCAL_TOOLS]},
+                tool_filters={"rejected": [_OWN_TOOLS, _LOCAL_TOOLS, *_PHONE_SEARCHES]},
             ),
             wait=wait, refresh=True,
         )
