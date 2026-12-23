@@ -11,8 +11,6 @@ export default defineConfig({
         external: ['electron', 'electron-playwright-mcp'],
         input: {
           index: resolve(__dirname, 'electron/main.ts'),
-          'renderer-server': resolve(__dirname, 'electron/renderer-server.ts'),
-          'agent-worker': resolve(__dirname, 'electron/agent-worker.ts'),
         }
       }
     }

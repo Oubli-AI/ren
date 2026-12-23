@@ -35,14 +35,7 @@ export interface BrowserAPI {
   goForward: () => Promise<{ success: boolean }>
   reload: () => Promise<{ success: boolean }>
   getUrl: () => Promise<string>
-  screenshot: (options?: { maxEdge?: number; quality?: number }) => Promise<string>
-  screenshotBytes?: (options?: { maxEdge?: number; quality?: number }) => Promise<Uint8Array>
-  startFrameStream?: (options?: { maxEdge?: number; quality?: number; minIntervalMs?: number }) => void
-  stopFrameStream?: () => void
-  onFrame?: (callback: (dataUrl: string) => void) => () => void
-  preconnect?: (url: string) => void
-  cacheStats?: () => Promise<{ httpCacheBytes: number } | null>
-  clearCodeCache?: () => Promise<boolean>
+  screenshot: () => Promise<string>
   canGoBack: () => Promise<boolean>
   canGoForward: () => Promise<boolean>
   setPanelOpen: (isOpen: boolean) => void
@@ -135,7 +128,7 @@ export interface ElectronWindow {
     // Deep Links
     onDeepLink: (callback: (url: string) => void) => () => void
 
-    // The shortcut's prompt window (Option+Space) and the main window's Agent Panel that answers it
+    // The shortcut's prompt window (Control+Shift+Space) and the main window's Agent Panel that answers it
     quickAgent?: {
       send: (request: QuickAgentRequest) => Promise<void>
       hide: () => void
@@ -209,17 +202,6 @@ export interface ElectronWindow {
       get: (key: string) => Promise<string | null>
       set: (key: string, value: string) => Promise<boolean>
       remove: (key: string) => Promise<boolean>
-    }
-    perf?: {
-      snapshot: () => Promise<Array<{
-        pid: number
-        type: string
-        name: string
-        cpuPercent: number
-        workingSetKB: number
-        tab: { id: string; url: string } | null
-      }> | null>
-      trace: (action: 'start' | 'stop') => Promise<string | null>
     }
   }
 }
