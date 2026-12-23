@@ -200,7 +200,7 @@ async def search_stream(body: SearchRequest, request: Request) -> StreamingRespo
             )
             await queue.put(("section", section.model_dump()))
 
-        await asyncio.gather(*(one(kind, count) for kind, count in sections.items()))
+        _ = await asyncio.gather(*(one(kind, count) for kind, count in sections.items()))
 
     async def run_legacy_agent(prefix: str, request_payload: dict[str, Any]) -> None:
         try:

@@ -32,14 +32,15 @@ import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 from urllib.parse import quote_plus, urlsplit
 
 from strands import Agent
 from strands.memory import MemoryManager
 from strands.memory.types import MemoryStore
 from strands.multiagent.spec import AgentSpec, Choice, Fixed, Preset
-from strands.types.tools import AgentTool
+from strands.types.content import Message
+from strands.types.tools import AgentTool, ToolResult
 from strands.vended_plugins.skills import Skill
 from strands.vended_tools.subagent import make_subagent
 from strands_harness import (
@@ -622,17 +623,24 @@ def extract_markdown_sources(text: str, *, default_kind: Literal["online", "loca
     return results
 
 
-def _quickwit_documents(data: Mapping[str, Any]) -> list[Any]:
+class QuickwitHit(TypedDict):
+    _source: dict[str, Any]
+
+
+class QuickwitHits(TypedDict):
+    hits: list[QuickwitHit]
+
+
+def _quickwit_documents(data: Mapping[str, Any]) -> list[dict[str, Any]]:
     """The documents of a Quickwit ``search`` result (Elasticsearch's ``hits.hits[]._source``)."""
-    hits = data.get("hits")
-    found = hits.get("hits") if isinstance(hits, Mapping) else None
-    return [hit.get("_source") for hit in found if isinstance(hit, Mapping)] if isinstance(found, list) else []
+    found: QuickwitHits | None = data.get("hits")
+    return [hit["_source"] for hit in found["hits"]] if isinstance(found, dict) and "hits" in found else []
 
 
-def _tool_result_step(tool_result: Mapping[str, Any]) -> dict[str, Any]:
+def _tool_result_step(tool_result: ToolResult) -> dict[str, Any]:
     """A tool's result for the answer's chain of thought: its text and JSON, never file bytes."""
-    content = [block for block in tool_result.get("content") or [] if isinstance(block, Mapping) and ("text" in block or "json" in block)]
-    return {"type": "tool_result", "id": tool_result.get("toolUseId"), "status": tool_result.get("status"), "output": content}
+    content = [block for block in tool_result["content"] if "text" in block or "json" in block]
+    return {"type": "tool_result", "id": tool_result["toolUseId"], "status": tool_result["status"], "output": content}
 
 
 def _extract_tool_result_events(tool_result: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -752,20 +760,14 @@ def normalize_strands_chunk(chunk: Mapping[str, Any]) -> list[dict[str, Any]]:
         return events
 
     # 4. Message added event carrying the model's toolUse blocks, or their toolResult blocks
-    msg = chunk.get("message")
-    if isinstance(msg, Mapping) and msg.get("role") == "assistant":
-        for block in msg.get("content") or []:
-            if isinstance(block, Mapping) and isinstance(block.get("toolUse"), Mapping):
-                use = block["toolUse"]
-                events.append({"type": "tool_use", "id": use.get("toolUseId"), "name": use.get("name"), "input": use.get("input")})
-        return events
-    if isinstance(msg, Mapping) and msg.get("role") == "user":
-        for block in msg.get("content") or []:
-            if isinstance(block, Mapping) and isinstance(block.get("toolResult"), Mapping):
-                events.append(_tool_result_step(block["toolResult"]))
-                events.extend(_extract_tool_result_events(block["toolResult"]))
-        return events
-
+    message: Message | None = chunk.get("message")
+    for block in message["content"] if message else []:
+        if "toolUse" in block:
+            use = block["toolUse"]
+            events.append({"type": "tool_use", "id": use["toolUseId"], "name": use["name"], "input": use["input"]})
+        if "toolResult" in block:
+            events.append(_tool_result_step(block["toolResult"]))
+            events.extend(_extract_tool_result_events(block["toolResult"]))
     return events
 
 

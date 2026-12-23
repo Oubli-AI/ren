@@ -20,8 +20,8 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import datetime
-from collections.abc import AsyncIterator
-from typing import Any
+from collections.abc import AsyncIterator, Coroutine
+from typing import Any, NotRequired, TypedDict
 
 import httpx
 
@@ -175,7 +175,65 @@ async def apify_places(q: str, count: int, location: FeedLocation | None) -> lis
     return [_place_item(raw) for raw in data if isinstance(raw, dict)][:count] if isinstance(data, list) else []
 
 
-def _scholarly_item(work: dict[str, Any]) -> DiscoverItem:
+class ScholarlyWork(TypedDict):
+    """A document of Quickwit's ``scholarly`` index, which leaves out the fields a work does not have."""
+
+    url: str
+    title: str
+    abstract: NotRequired[str]
+    authors: NotRequired[list[str | None]]
+    venue: NotRequired[str]
+    published: NotRequired[str]
+    type: NotRequired[str]
+    topic: NotRequired[str]
+    cited_by_count: NotRequired[int]
+    pdf_url: NotRequired[str]
+    language: NotRequired[str]
+
+
+class EntertainmentWork(TypedDict):
+    """A document of Quickwit's ``entertainment`` index."""
+
+    url: str
+    title: str
+    kind: str
+    summary: NotRequired[str]
+
+
+class ExternalIds(TypedDict):
+    DOI: NotRequired[str]
+
+
+class PaperAuthor(TypedDict):
+    name: str
+
+
+class OpenAccessPdf(TypedDict):
+    url: str
+
+
+class SemanticScholarPaper(TypedDict):
+    """The ``SEMANTIC_SCHOLAR_FIELDS`` of a paper (``FullPaper`` in api.semanticscholar.org/graph/v1/swagger.json)."""
+
+    url: str
+    title: str
+    externalIds: NotRequired[ExternalIds | None]
+    abstract: NotRequired[str | None]
+    venue: NotRequired[str | None]
+    year: NotRequired[int | None]
+    publicationDate: NotRequired[str | None]
+    authors: NotRequired[list[PaperAuthor] | None]
+    citationCount: NotRequired[int | None]
+    openAccessPdf: NotRequired[OpenAccessPdf | None]
+    publicationTypes: NotRequired[list[str] | None]
+    fieldsOfStudy: NotRequired[list[str] | None]
+
+
+class SemanticScholarPapers(TypedDict):
+    data: NotRequired[list[SemanticScholarPaper]]
+
+
+def _scholarly_item(work: ScholarlyWork) -> DiscoverItem:
     published = str(work.get("published") or "")[:10]
     return DiscoverItem(
         kind="scholarly", id=f"scholarly:{work['url']}", title=work["title"], url=work["url"],
@@ -187,28 +245,29 @@ def _scholarly_item(work: dict[str, Any]) -> DiscoverItem:
     )
 
 
-def _semantic_scholar_item(paper: dict[str, Any]) -> DiscoverItem:
-    doi = (paper.get("externalIds") or {}).get("DOI")
+def _semantic_scholar_item(paper: SemanticScholarPaper) -> DiscoverItem:
+    ids, pdf, year = paper.get("externalIds"), paper.get("openAccessPdf"), paper.get("year")
+    doi = ids.get("DOI") if ids else None
     url = f"https://doi.org/{doi.lower()}" if doi else paper["url"]
     return DiscoverItem(
         kind="scholarly", id=f"scholarly:{url}", title=paper["title"], url=url,
         source=paper.get("venue") or hostname(url), description=paper.get("abstract") or "",
-        published=paper.get("publicationDate") or (str(paper["year"]) if paper.get("year") else None),
+        published=paper.get("publicationDate") or (str(year) if year else None),
         author=", ".join(author["name"] for author in paper.get("authors") or []) or None,
         work={"type": next(iter(paper.get("publicationTypes") or []), None),
               "topic": next(iter(paper.get("fieldsOfStudy") or []), None), "cited_by_count": paper.get("citationCount"),
-              "pdf_url": (paper.get("openAccessPdf") or {}).get("url") or None, "database": "Semantic Scholar"},
+              "pdf_url": (pdf["url"] or None) if pdf else None, "database": "Semantic Scholar"},
     )
 
 
 async def semantic_scholar_items(key: str, q: str, count: int) -> list[DiscoverItem]:
     """Semantic Scholar's papers for ``q``, in its own relevance order."""
     params = {"query": q, "limit": str(count), "fields": SEMANTIC_SCHOLAR_FIELDS}
-    data = await _request("GET", SEMANTIC_SCHOLAR_SEARCH_URL, {"x-api-key": key}, None, params)
-    return [_semantic_scholar_item(paper) for paper in data.get("data") or []]
+    found: SemanticScholarPapers = await _request("GET", SEMANTIC_SCHOLAR_SEARCH_URL, {"x-api-key": key}, None, params)
+    return [_semantic_scholar_item(paper) for paper in found.get("data", [])]
 
 
-def _entertainment_item(work: dict[str, Any]) -> DiscoverItem:
+def _entertainment_item(work: EntertainmentWork) -> DiscoverItem:
     return DiscoverItem(
         kind="entertainment", id=f"entertainment:{work['url']}", title=work["title"], url=work["url"],
         source="Wikipedia", description=work.get("summary") or "", work={"type": work["kind"]},
@@ -225,7 +284,7 @@ async def quickwit_items(index: str, q: str, count: int) -> list[DiscoverItem]:
 
 async def scholarly_items(q: str, count: int) -> tuple[list[DiscoverItem], WebSearchError | None]:
     """Semantic Scholar's papers, then Quickwit's that are not among them; with one of the two down, the other's and its error."""
-    searches = []
+    searches: list[Coroutine[Any, Any, list[DiscoverItem]]] = []
     if key := app_config.SEMANTIC_SCHOLAR_API_KEY:
         searches.append(semantic_scholar_items(key, q, count))
     if app_config.QUICKWIT_URL:
@@ -239,7 +298,7 @@ async def scholarly_items(q: str, count: int) -> tuple[list[DiscoverItem], WebSe
             raise found
         else:
             for item in found:
-                items.setdefault(item.url, item)
+                _ = items.setdefault(item.url, item)
     if len(errors) == len(searches):
         raise errors[0]
     return list(items.values()), errors[0] if errors else None
