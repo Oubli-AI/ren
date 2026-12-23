@@ -47,6 +47,7 @@ test("xAI's own tool calls: a sentence from their query or page, the page as a b
   assert.equal(step('web_search', { query: 'starship height', num_results: 5 }).label, 'Searching the web for “starship height”')
   assert.equal(step('search_images', { image_description: 'starship' }).label, 'Searching for pictures of “starship”')
   assert.equal(step('x_keyword_search', {}).label, 'Searching X')
+  assert.deepEqual([step('web_fetch', { url: 'https://www.nps.gov/arch', prompt: 'Trail facts' }).label, step('web_fetch', { url: 'https://www.nps.gov/arch', prompt: 'Trail facts' }).description], ['Reading nps.gov', 'Trail facts'])
   assert.deepEqual(step('browse_page', { url: 'https://www.spacex.com/vehicles/', instructions: 'Find the height' }),
     { label: 'Reading spacex.com', description: 'Find the height', pills: [{ label: 'spacex.com/vehicles', url: 'https://www.spacex.com/vehicles/' }], images: [] })
   assert.deepEqual(step('view_image', { image_url: 'https://i.example/1.jpg' }).images, [{ url: 'https://i.example/1.jpg' }])
