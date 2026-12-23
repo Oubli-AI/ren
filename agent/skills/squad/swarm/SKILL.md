@@ -1,7 +1,7 @@
 ---
 name: swarm
-description: How to design a swarm, a team whose agents hand the work to each other. Load it before you put a swarm in a graph.
-allowed-tools: graph
+description: How to design a swarm, a team whose agents hand the work to each other. Load it before you call `swarm` or put a swarm in a graph.
+allowed-tools: graph swarm
 metadata:
   source: https://strandsagents.com/docs/user-guide/sdk/multi-agent/swarm/
 ---
@@ -15,10 +15,11 @@ In a swarm, the agents decide who works next. One agent works at a time. When it
 - You can't draw the order ahead of time, because each finding decides the next step: an investigation, a debate, open-ended research, a build that goes between designer, maker and reviewer.
 - Not when you know the order, or when steps can run at the same time. That is a graph.
 
-## Put it in the graph
+## Run it
 
-- A swarm is a formation of kind `swarm`. Its steps are its agents, and it has no connections.
-- To use it inside another formation, give that formation a step whose `formation` is the swarm's name. Connect that step like any other.
+- When the whole team is one swarm, call `swarm` with its agents.
+- When it is part of a larger team, put it in the `graph` as a formation of kind `swarm`. Its steps are its agents, and it has no connections.
+- To place it in another formation, give that formation a step whose `formation` is the swarm's name. Connect that step like any other.
 - A swarm's steps are agents, not formations. When one of its jobs needs a team, make that team its own step in the graph, before or after the swarm.
 - One swarm can feed another, and a graph can hold several side by side.
 

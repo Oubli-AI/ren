@@ -1,4 +1,4 @@
-"""Squad's ``graph`` tool on the real SDK with a scripted model: nesting, joins, loops, workflow, sign-off, resume."""
+"""Squad's ``graph`` and ``swarm`` tools on the real SDK with a scripted model: nesting, joins, loops, workflow, sign-off, resume."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from strands.storage import InMemoryStorage
 from strands.types.streaming import StreamEvent
 from strands.vended_tools import make_handoff_to_user
 
-from agent.api.core.formation import Formation, JsonDict, SavedTeam, Step, design_problem, make_graph_tool
+from agent.api.core.formation import Formation, JsonDict, SavedTeam, Step, design_problem, make_team_tools
 
 _NAME = re.compile(r"You are (\w+)\.")
 
@@ -95,7 +95,7 @@ class AnyFailure(ModelRetryStrategy):
 
 
 class Bench:
-    """A lead with ``graph`` whose session, unfinished team and events outlive it, as a run's do."""
+    """A lead with ``graph`` and ``swarm`` whose session, unfinished team and events outlive it, as a run's do."""
 
     def __init__(self, model: Scripted, records: Path) -> None:
         self.model, self.records, self.storage, self.closed = model, records, InMemoryStorage(), 0
@@ -123,13 +123,13 @@ class Bench:
                      tools=[tools[name] for name in step.tools], callback_handler=None, retry_strategy=AnyFailure())
 
     def lead(self) -> Agent:
-        graph = make_graph_tool(
+        teams = make_team_tools(
             crew=lambda: self, records=self.records,
             session=lambda: SnapshotSessionManager("run", storage=self.storage),
             load=lambda: self.saved, save=self._save,
             record=lambda _team, event: self.events.append(event), finished=lambda: "Made: everything.",
         )
-        return Agent(model=self.model, system_prompt="You are lead.", tools=[graph],
+        return Agent(model=self.model, system_prompt="You are lead.", tools=[*teams],
                      callback_handler=self._stream,
                      session_manager=SnapshotSessionManager("run", storage=self.storage), agent_id="lead")
 
@@ -355,3 +355,29 @@ def test_a_design_that_cannot_run_says_what_is_wrong() -> None:
     ]
     for design, expected in cases:
         assert expected in (design_problem(design, "main") or ""), expected
+
+
+@pytest.mark.asyncio
+async def test_the_swarm_tool_runs_one_swarm_whose_agents_hand_off(tmp_path: Path) -> None:
+    agents = [step("finder", description="Finds sources."), step("checker", description="Checks them.", sign_off=True)]
+
+    def script(name: str, turn: int, last: str) -> Iterator[StreamEvent]:
+        if name == "lead":
+            return _say("Done.") if "toolResult" in last else _call(
+                "t1", "swarm", {"task": "THE TASK", "name": "desk", "agents": agents})
+        if name == "finder" and "toolResult" not in last:
+            return _call("h1", "handoff_to_agent", {"agent_name": "checker", "message": "Check this."})
+        return _say(f"{name} done.")
+
+    model = Scripted(script)
+    bench = Bench(model, tmp_path)
+    paused = await bench.lead().invoke_async("Go.")
+    assert [item.reason for item in paused.interrupts or ()] == ['Approve "checker"? Checks them.']
+    done = await _answer(bench, (paused.interrupts or [])[0], "yes")
+    assert done.stop_reason == "end_turn" and bench.saved is None
+    assert [name for name in model.order if name != "lead"][-1] == "checker" and model.runs["checker"] == 1
+    assert "ASSIGN-checker" in model.seen["checker"] and "THE TASK" in model.seen["checker"]
+    assert "checker done." in model.seen["lead"] and "Made: everything." in model.seen["lead"]
+    assert [(event["name"], event["kind"]) for event in bench.kinds("formation_planned")][0] == ("desk", "swarm")
+    # An agent of a team hands off; it has no team tool of its own.
+    assert model.tools["finder"] == {"handoff_to_agent"} and {"graph", "swarm"} <= model.tools["lead"]

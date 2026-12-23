@@ -1,8 +1,9 @@
-"""Squad's ``graph`` tool: the team the lead designs, built with Strands' ``GraphBuilder`` and ``Swarm`` and run.
+"""Squad's ``graph`` and ``swarm`` tools: the team the lead designs, built with Strands' ``GraphBuilder`` and ``Swarm``.
 
-Agents as tools, with a tool of our own (https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/,
+Agents as tools, with tools of our own (https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/,
 "Creating custom agent tools"): the lead calls ``graph``, and each step is an agent, a nested formation or a saved
-specialist, as deep as the lead chooses. Strands' vended ``graph`` tool runs one acyclic graph of plain agents and takes
+specialist, as deep as the lead chooses; or it calls ``swarm`` when the whole team is one swarm. Only the lead has them:
+an agent of a team starts no team of its own. Strands' vended ``graph`` tool runs one acyclic graph of plain agents and takes
 "except graph tools" of the caller's; its page sends cycles and conditional edges to this SDK API. All the parts are the
 SDK's:
 
@@ -47,27 +48,34 @@ JsonDict = dict[str, object]
 FormationKind = Literal["workflow", "graph", "swarm"]
 
 GRAPH: Final[str] = "graph"
+SWARM: Final[str] = "swarm"
 _NAME: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
 
-class Step(BaseModel):
-    """One step of a formation: an agent, a nested formation, or a saved specialist."""
+class Member(BaseModel):
+    """One agent of a team."""
 
     name: str = Field(description="Unique in the whole design. Letters, digits, - and _.")
-    description: str = Field("", description="What this step is responsible for, in one sentence.")
+    description: str = Field("", description="What it is responsible for, in one sentence. In a swarm, the others choose "
+                                             "who to hand to by it.")
     system_prompt: str = Field("", description="Who the agent is and how it works.")
     user_prompt: str = Field("", description="The agent's assignment.")
-    tools: list[str] = Field([], description="The tools this agent gets, by name.")
+    tools: list[str] = Field([], description="The tools its role and goal need, by their names in the tool catalog.")
     skill: str = Field("", description="The skill this agent follows, by name. Its instructions, references and scripts "
                                        "come with it.")
     makes: str = Field("", description="The chosen output this agent makes and saves. It gets that output's file "
                                        "format and tools.")
+    sign_off: bool = Field(False, description="The user approves before it starts. A no stops the team there.")
+
+
+class Step(Member):
+    """One step of a formation: an agent, a nested formation, or a saved specialist."""
+
     formation: str = Field("", description="Instead of an agent: the formation that does this step, by name.")
     specialist: str = Field("", description="Instead of an agent: the saved specialist that does this step, by id. It "
                                             "reads the task and the results of the steps before it.")
     starts_after: Literal["all", "any"] = Field(
         "all", description="Start when all the steps connected to it are done, or any one of them.")
-    sign_off: bool = Field(False, description="The user approves before this step starts. A no stops the formation there.")
 
 
 class Connection(BaseModel):
@@ -416,7 +424,7 @@ def is_step_event(event: Mapping[str, object]) -> bool:
     return "type" in event
 
 
-def make_graph_tool(
+def make_team_tools(
     *,
     crew: Callable[[], Crew],
     session: Callable[[], SnapshotSessionManager],
@@ -425,8 +433,8 @@ def make_graph_tool(
     records: Path,
     record: Callable[[str, JsonDict], None],
     finished: Callable[[], str],
-) -> AgentTool:
-    """The lead's ``graph`` tool.
+) -> list[AgentTool]:
+    """The lead's ``graph`` and ``swarm`` tools.
 
     ``crew`` opens what the team's agents are made from. ``load`` and ``save`` keep the unfinished team. ``record``
     keeps each event of the team under the team's id, ``records`` is the folder of the workflows' records, and
@@ -451,9 +459,33 @@ def make_graph_tool(
             start: The outer formation, by name.
             formations: The outer formation and every nested one, each listed once. A step holds one by its name.
         """
+        async for event in _form(tool_context, task, start, formations):
+            yield event
+
+    @tool(name=SWARM, context=True)
+    async def swarm(tool_context: ToolContext, task: str, name: str, agents: list[Member]) -> AsyncIterator[JsonDict]:
+        """Run one swarm to the end and return what each agent reported.
+
+        The agents decide who works next: one works at a time and hands the work to another, until one answers without
+        handing off. Use it when the whole team is a single swarm. When a swarm is only part of the work, put it in a
+        ``graph`` as a formation of kind swarm.
+
+        Args:
+            task: The user's request with what you learned from them. Every agent reads it.
+            name: The swarm's name. Letters, digits, - and _.
+            agents: The one that starts comes first.
+        """
+        steps = [Step.model_validate(Member.model_validate(agent).model_dump()) for agent in agents]
+        async for event in _form(tool_context, task, name, [Formation(name=name, kind="swarm", steps=steps, connections=[])]):
+            yield event
+
+    async def _form(tool_context: ToolContext, task: str, start: str,
+                    formations: list[Formation] | None) -> AsyncIterator[JsonDict]:
         members = await asyncio.to_thread(crew)
         try:
-            saved = _team(tool_context.tool_use["toolUseId"], task, start, formations, load(), members)
+            # The crew looks at each tool it is asked for, and a library tool is imported to be looked at.
+            saved = await asyncio.to_thread(_team, tool_context.tool_use["toolUseId"], task, start, formations, load(),
+                                            members)
             await save(saved)
             async for event in _run(tool_context, saved, members):
                 yield event
@@ -505,7 +537,7 @@ def make_graph_tool(
         steps = "\n\n".join(f"## {name}\n{step}" for name, step in (result.results if result is not None else {}).items())
         yield {"status": "success", "content": [{"text": f"{refusal}{steps}\n\n{finished()}"}]}
 
-    return graph
+    return [graph, swarm]
 
 
 def _team(call: str, task: str, start: str, formations: list[Formation] | None, saved: SavedTeam | None,

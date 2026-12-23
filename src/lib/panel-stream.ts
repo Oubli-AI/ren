@@ -151,10 +151,11 @@ export function runningAgents(message: PanelMessage | undefined): RunningAgent[]
   return agents
 }
 
-/** A team Squad's lead runs with its `graph` tool (`agent/api/core/formation.py`; `form_team` in chats saved before it
- * had that name). Other agents' `graph` is Strands' own, whose input has `nodes`. */
+/** A team Squad's lead runs with its `graph` or `swarm` tool (`agent/api/core/formation.py`; `form_team` in chats saved
+ * before they had those names). Other agents' are Strands' own: their `graph` has `nodes`, and their `swarm` no `name`. */
 export const isTeamCall = (tool: Pick<ToolPart, 'name' | 'input'>): boolean =>
-  tool.name === 'form_team' || (tool.name === 'graph' && !('nodes' in record(tool.input)))
+  tool.name === 'form_team' || (tool.name === 'graph' && !('nodes' in record(tool.input))) ||
+  (tool.name === 'swarm' && 'name' in record(tool.input))
 export interface TeamStep {
   name: string
   state: 'waiting' | 'working' | 'done'
@@ -166,7 +167,8 @@ export interface TeamStep {
 export function teamSteps(tool: ToolPart, parts: readonly PanelPart[]): { name: string; steps: TeamStep[] } {
   const design = record(tool.input)
   const formations = Array.isArray(design["formations"]) ? design["formations"].map(record) : []
-  const outer = formations.find((formation) => formation["name"] === design["start"]) ?? formations[0]
+  const outer = tool.name === 'swarm' ? { name: design["name"], steps: design["agents"] }
+    : formations.find((formation) => formation["name"] === design["start"]) ?? formations[0]
   const steps = new Map<string, TeamStep>()
   const step = (name: string): TeamStep => {
     const known = steps.get(name) ?? { name, state: tool.finished ? 'done' : 'waiting', inside: [] }

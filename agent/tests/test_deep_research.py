@@ -26,6 +26,7 @@ from strands.multiagent import Status
 from strands.multiagent.base import MultiAgentResult, NodeResult
 from strands.storage import InMemoryStorage
 from strands.tools import ToolProvider
+from strands.tools.decorator import DecoratedFunctionTool
 from strands.types.exceptions import StorageError
 from strands.types.streaming import StreamEvent
 from strands.types.tools import AgentTool
@@ -139,11 +140,14 @@ def isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(app_config, "RON_DEEP_RESEARCH_ARTIFACTS_DIR", tmp_path / "artifacts")
     monkeypatch.setattr(app_config, "RON_DEEP_RESEARCH_ENABLED", True)
     monkeypatch.setattr(deep_research, "_RUNS", {})
+    # No tool server, and no browser window.
+    monkeypatch.setattr(squad, "_clients", lambda _user_id: [])
 
 
 def _use(monkeypatch: pytest.MonkeyPatch, model: Model) -> None:
     """Every run's lead and team on ``model``."""
     monkeypatch.setattr(chat_endpoints, "build_model", lambda *args, **kwargs: model)
+    monkeypatch.setattr(squad, "build_model", lambda *args, **kwargs: model)
     monkeypatch.setattr(deep_research, "resolve_selection", lambda *args: ("gemini", "scripted"))
 
 
@@ -227,22 +231,99 @@ async def test_the_lead_can_only_design_and_its_agents_are_harness_agents(
     meta = await deep_research.start_run(user_id="u1", query="Grid storage", depth="high")
     run = await _wait_until_done("u1", meta["session_id"])
     assert run["status"] == "completed", run["error"]
-    # Run a team, its skills, ask the user, its memory, and what Strands' context manager reads offloaded results with.
-    assert {"graph", "skills", "ask_user"} <= scripted.tools["lead"]
-    assert not {"shell", "read", "write", "edit", "subagent", "use_skill", "http_request", "swarm",
+    # Run a team, see the tools there are, its skills, ask the user, and its memory.
+    assert {"graph", "swarm", "tool_catalog", "skills", "ask_user"} <= scripted.tools["lead"]
+    assert not {"shell", "read", "write", "edit", "subagent", "use_skill", "http_request",
                 "programmatic_tool_caller", "todo_write"} & scripted.tools["lead"]
     prompt = scripted.lead_prompts[0]
     assert squad.LEAD_INSTRUCTIONS in prompt and "Research depth: high" in prompt and "- report: " in prompt
-    assert "<name>swarm</name>" in prompt
-    # It reads every tool and skill it can hand out.
-    assert "- shell: " in prompt and "- http_request: " in prompt and "- slidev: " in prompt
-    # Every agent hands its work on and follows skills; it has the tools it was given and no others.
-    harness = {"subagent", "use_skill", "skills", "todo_write"}
-    assert harness | {"http_request"} <= scripted.tools["researcher"]
-    assert not {"shell", "write", "graph", "ask_user"} & scripted.tools["researcher"]
+    assert "<name>swarm</name>" in prompt and "- slidev: " in prompt
+    # Every agent can research, and has the tools it was given and no others.
+    assert scripted.tools["researcher"] == {"subagent", "todo_write", "http_request"}
     # The one that makes the report has the files, its format and its drawing tool.
-    assert harness | {"shell", "read", "write", "edit", "render_workflow"} <= scripted.tools["writer"]
+    assert scripted.tools["writer"] == {"subagent", "todo_write", "shell", "read", "write", "edit", "render_workflow"}
     assert deep_research.OUTCOME_FILES["report"] in scripted.prompts["writer"]
+
+
+@pytest.mark.asyncio
+async def test_every_agents_subagent_is_strands_own_on_grok(
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Researches(ScriptedModel):
+        """The researcher asks its subagent once."""
+
+        @override
+        async def stream(self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None,
+                         **kwargs: Any) -> AsyncIterator[StreamEvent]:
+            if "You are researcher." in (system_prompt or "") and "toolResult" not in json.dumps(messages):
+                self.subagent = next(spec for spec in tool_specs or () if spec["name"] == "subagent")
+                for event in _tool_use("ask-1", "subagent", {"task": "How deep is it?"}):
+                    yield event
+                return
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                yield event
+
+    class Grok(ScriptedModel):
+        """What the subagent runs on."""
+
+    model, grok, asked = Researches(), Grok(), list[tuple[Any, ...]]()
+    _use(monkeypatch, model)
+
+    def build(*args: Any, **kwargs: Any) -> Model:
+        asked.append((*args, kwargs))
+        return grok
+
+    monkeypatch.setattr(squad, "build_model", build)
+    meta = await deep_research.start_run(user_id="u1", query="Grid storage")
+    run = await _wait_until_done("u1", meta["session_id"])
+    assert run["status"] == "completed", run["error"]
+    # xAI's own tools come with the model (``build_model``), which the agent doesn't choose. The rest is Strands' default.
+    assert set(map(str, asked)) == {str(("xai", app_config.RON_SEARCH_AGENT_MODEL, {}))}
+    assert app_config.RON_SEARCH_AGENT_MODEL == "grok-4.7"
+    assert {"http_request", "subagent"} <= grok.tools["agent"] and not {"graph", "swarm"} & grok.tools["agent"]
+    assert "model" not in model.subagent["inputSchema"]["json"]["properties"]
+
+
+@pytest.mark.asyncio
+async def test_a_team_does_not_start_without_the_grok_key(
+    runtime: PanelRuntimeManager, scripted: ScriptedModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*args: Any, **kwargs: Any) -> Model:
+        raise ValueError("XAI_API_KEY is not configured.")
+
+    monkeypatch.setattr(squad, "build_model", refuse)
+    meta = await deep_research.start_run(user_id="u1", query="Grid storage")
+    await _wait_until_done("u1", meta["session_id"])
+    assert "XAI_API_KEY is not configured." in scripted.lead_messages and scripted.nodes == []
+
+
+def test_the_lead_reads_every_tool_it_can_give_and_no_agent_can_get_a_team_tool(isolated: None) -> None:
+    catalog = squad.make_tool_catalog("u1")
+    assert isinstance(catalog, DecoratedFunctionTool)
+    listed = catalog()
+    names = set(re.findall(r"^- (\S+): ", listed, re.MULTILINE))
+    assert {"shell", "use_skill", "http_request", "ask_user", "vibe_create", "publish_to_library", "calculator",
+            "pubmed_search"} <= names
+    assert len(names) > 150 and not names & {*squad.NOT_FOR_AGENTS, "tool_catalog", "form_team"}
+    read = catalog(names=["calculator", "rss", "swarm"])
+    assert "Input: " in read and "## rss\nCan't run now: " in read and "## swarm\nThere is no such tool." in read
+
+
+@pytest.mark.asyncio
+async def test_a_library_tool_and_use_skill_come_only_when_the_lead_gives_them(
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    design = {"task": "t", "start": "a", "formations": [{"name": "a", "kind": "graph", "steps": [
+        _step("counter", tools=["calculator"]), _step("designer", tools=["use_skill"]), _step("writer", makes="report")]}]}
+    model = ScriptedModel(design=design)
+    _use(monkeypatch, model)
+    meta = await deep_research.start_run(user_id="u1", query="EVs")
+    run = await _wait_until_done("u1", meta["session_id"])
+    assert run["status"] == "completed", run["error"]
+    assert model.tools["counter"] == {"subagent", "todo_write", "calculator"}
+    assert model.tools["designer"] == {"subagent", "todo_write", "use_skill", "skills"}
+    # The skills an agent sees are Oubli's library, not the lead's own on swarms.
+    assert "<name>swarm</name>" not in model.prompts["designer"]
 
 
 @pytest.mark.asyncio
@@ -256,7 +337,7 @@ async def test_a_design_that_cannot_be_built_goes_back_to_the_lead(
         """Each design is refused with the reason, until the last."""
 
         designs = [design(tools=["nothing"]), design(skill="nothing"), design(specialist="nothing"),
-                   design(makes="podcast"), design(), _DESIGN]
+                   design(makes="podcast"), design(), design(tools=["swarm", "graph"]), _DESIGN]
 
         @override
         def lead(self, messages: Any, called: bool) -> Iterator[StreamEvent]:
@@ -270,8 +351,9 @@ async def test_a_design_that_cannot_be_built_goes_back_to_the_lead(
     meta = await deep_research.start_run(user_id="u1", query="Grid storage")
     run = await _wait_until_done("u1", meta["session_id"])
     assert run["status"] == "completed" and model.nodes == ["researcher", "writer"]
-    for reason in ("tools that don't exist: nothing", "a skill that doesn't exist", "a specialist that doesn't exist",
-                   "makes podcast, which is not one of", "No step makes report"):
+    for reason in ("tools that aren't in the tool catalog: nothing", "a skill that doesn't exist", "a specialist that doesn't exist",
+                   "makes podcast, which is not one of", "No step makes report",
+                   "tools that aren't in the tool catalog: swarm, graph"):
         assert reason in model.lead_messages
 
 
