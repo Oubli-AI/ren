@@ -238,7 +238,8 @@ export function extractSearchView(params: {
     if (
       (value['structuredContent'] !== undefined && walk(value['structuredContent'])) ||
       (Array.isArray(value['content']) && value['content'].map(walk).some(Boolean)) ||
-      (value['json'] !== undefined && walk(value['json']))
+      (value['json'] !== undefined && walk(value['json'])) ||
+      (value['result'] !== undefined && walk(value['result']))
     ) {
       return true
     }

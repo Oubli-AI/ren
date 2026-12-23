@@ -36,5 +36,8 @@ test('Semantic Scholar tools: one paper per text block, and snippets under their
   assert.deepEqual([search.title, search.queries, search.results.map((result) => result.label)], ['Semantic Scholar', ['graphene'], ['one', 'two']])
   const snippets = extractSearchView({ name: 'semantic_scholar_snippet_search', input: { query: 'band gap' }, finished: true,
     output: [{ text: JSON.stringify({ data: [{ snippet: { text: 'The gap opens.' }, paper: { title: 'Bilayer graphene', corpusId: 1 } }] }) }] })
+  const structured = extractSearchView({ name: 'semantic_scholar_search_papers_by_relevance', input: { keyword: 'graphene' }, finished: true,
+    structuredContent: { result: [{ title: 'three', url: 'https://www.semanticscholar.org/paper/three' }] } })
+  assert.deepEqual(structured.results.map((result) => result.label), ['three'])
   assert.deepEqual(snippets.results, [{ label: 'Bilayer graphene', url: undefined, hint: 'The gap opens.' }])
 })
