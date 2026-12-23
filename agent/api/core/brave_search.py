@@ -42,7 +42,7 @@ from agent.api.core.config import (
     BRAVE_SEARCH_API_KEY, BRAVE_SEARCH_BASE_URL, BRAVE_SEARCH_RPS, BRAVE_SPELLCHECK_API_KEY, BRAVE_SUGGEST_API_KEY,
 )
 
-ItemKind = Literal["article", "video", "image", "place", "discussion", "web", "rich"]
+ItemKind = Literal["article", "video", "image", "place", "discussion", "web", "rich", "scholarly", "entertainment"]
 Freshness = Literal["pd", "pw", "pm", "py"]
 SafeSearch = Literal["off", "moderate", "strict"]
 MAX_POI_IDS = 20
@@ -109,6 +109,7 @@ class DiscoverItem(BaseModel):
     place: dict[str, Any] | None = None
     discussion: dict[str, Any] | None = None
     rich: dict[str, Any] | None = None
+    work: dict[str, Any] | None = None  # scholarly: type, topic, cited_by_count, pdf_url; entertainment: type
     # Everything else Brave sends that a reader can use. ``None`` (not ``[]``/``False``) when absent, because
     # the agent search tools dump items with ``exclude_none``.
     snippets: list[str] | None = None  # ``extra_snippets`` as clean, de-duplicated fragments
@@ -792,7 +793,7 @@ class BraveAnswersClient:
 
 
 class SectionRequest(BaseModel):
-    kind: Literal["news", "videos", "images", "web", "places", "rich"]
+    kind: Literal["news", "videos", "images", "web", "places", "rich", "scholarly", "entertainment"]
     q: str | None = Field(default=None, max_length=400)
     count: int = Field(default=10, ge=1, le=50)
     freshness: Freshness | None = None

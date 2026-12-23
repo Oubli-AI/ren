@@ -65,6 +65,16 @@ def brave_tools_enabled() -> bool:
     return os.getenv("RON_BRAVE_TOOLS", "0") == "1"
 
 
+# Quickwit (quickwit.io), Oubli's search engine over open datasets: the Search page's Scholarly and Entertainment sections and
+# its own MCP server on every agent, on when RON_QUICKWIT_URL is its REST address (e.g. http://quickwit:7280).
+QUICKWIT_URL = os.getenv("RON_QUICKWIT_URL", "").rstrip("/")
+
+# Semantic Scholar (Ai2): its Academic Graph API on the Search page's Scholarly section, and Ai2's own MCP server over the
+# same papers on every agent. Each has a key of its own, free on request (semanticscholar.org/product/api,
+# allenai.org/asta/resources/mcp).
+SEMANTIC_SCHOLAR_API_KEY = os.getenv("SEMANTIC_SCHOLAR_API_KEY")
+ASTA_API_KEY = os.getenv("ASTA_API_KEY")
+
 # Web search and reading tools for every agent (``core/web_tools.py``), each on when its key is set. strands_tools'
 # Exa and Bright Data tools read their keys themselves (Bright Data also ``BRIGHTDATA_ZONE``, default ``web_unlocker1``).
 EXA_API_KEY = os.getenv("EXA_API_KEY")

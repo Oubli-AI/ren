@@ -14,6 +14,9 @@ Shopping Subagent in `agent/api/core/search_agent.py`).
 | Brave `/videos/search` | `count=50` |
 | Brave `/images/search` | `count=50` |
 | Brave `/local/place_search` | `count=20`; query plus optional profile `location` |
+| Semantic Scholar `/graph/v1/paper/search` | `limit=50`, its own relevance order; the `scholarly` section opens with it, then Quickwit's papers it does not have (`SEMANTIC_SCHOLAR_API_KEY`, 1 request a second; when it fails the section keeps Quickwit's and carries the `error`) |
+| Quickwit `scholarly` | `size=50`, BM25 over OpenAlex's works (CC0): authors, year, venue, times cited, open PDF |
+| Quickwit `entertainment` | `size=50`, BM25 over Wikipedia's films, television, music, books and games (CC BY-SA 4.0, credited under the list) |
 | Answer: Brave Answers | The first answer to a query is Brave Answers itself (`BraveAnswersClient.stream`, `POST /chat/completions`, `BRAVE_ANSWERS_API_KEY`), forwarded as `agent.delta` / `agent.citation` / `agent.sources` / `agent.done` (`model: brave/<model>`). No Ron model is involved. |
 | Strands Harness Search Agent (`nim/z-ai/glm-5.3-flash`), follow-ups | Built via the native `strands_harness` configuration system (`define_harness_agent_config` + `harness_agent_kwargs_from_config` -> `create_harness()`) from `agent/api/configs/search/{fast,low,medium,high,xhigh}.json`. Runs on the SDK `OpenAIModel` against NVIDIA NIM (GLM-5.3-Flash) with the level's effort mapped onto `low\|high\|max` (`fast: low`, `low: low`, `medium: high`, `high: high`, `xhigh: max`), Brave tools only (`brave_web_search`, `brave_news_search`, `brave_image_search`, `brave_local_search`, `brave_rich_answer`, `brave_answer`), `web_fetch`, and the `subagent` tool (`make_subagent` with the `"shopping"` preset). Persisted per `session_id` via `create_harness(session={"id": session_id, "dir": SEARCH_SESSIONS_DIR})`; it starts from the answered Brave Answers turn. |
 | Strands Harness Shopping agent (`nim/z-ai/glm-5.3-flash`) | Configured in `agent/api/configs/search/shopping.json` (`create_harness()`, Brave tools only). A new search runs it directly beside the answer; a follow-up reaches it as the Search Agent's native `subagent` tool. Unrestricted across the web (`RON_SEARCH_SHOPPING_DOMAINS=[]` by default) so it finds both **Online Retailers** and **Brick-and-Mortar / Local Stores** (`brave_local_search`). Its events stream into `shopping.*`. |
@@ -37,10 +40,11 @@ search store (`ron-search` localStorage, level only).
 | Event | Data | Meaning |
 |---|---|---|
 | `meta` | `{q, level, model, provider, effort, shopping_model, country, session_id, follow_up}` | First frame; the run's provenance and session id |
-| `section` | `{kind: web\|news\|videos\|images\|places, q, status, items: DiscoverItem[], error?}` | One per Brave call as it completes; failures are isolated per section (`error` = `error_payload`) |
+| `section` | `{kind: web\|news\|videos\|images\|places\|scholarly\|entertainment, q, status, items: DiscoverItem[], error?}` | One per Brave or Quickwit call as it completes; failures are isolated per section (`error` = `error_payload`) |
 | `agent.delta` / `agent.reasoning` | `{text}` | Streamed answer / reasoning text |
 | `agent.citation` | `{url, title}` | Inline or markdown URL citation |
 | `agent.sources` / `agent.images` / `agent.fetched` | `{results: [...]}` | Brave Answers citations (new search) or Brave tool sources and images (follow-up) |
+| `agent.tool_use` / `agent.tool_result` | `{id, name, input}` / `{id, status, output}` | Each tool the Search agent calls, as Strands reports it; the answer's Chain of Thought shows its queries and results as badges, its pictures and video stills as images |
 | `agent.done` | `{usage, model, incomplete}` | Terminal for the main answer turn |
 | `shopping.*` | same shapes as `agent.*` (`shopping.sources` carry `kind: "online" \| "local"` plus optional `address`, `rating`, `review_count`, `price_range`, `hours`, `phone`, `distance`) | The Shopping Subagent's stream |
 | `source_error` | `{source: agent\|shopping\|internal, code, message, status}` | One lane failed; the rest keep streaming |
@@ -55,8 +59,11 @@ search store (`ron-search` localStorage, level only).
 - `src/stores/searchResultsStore.ts` — runs the initial search stream (`start`) and multi-turn conversational follow-ups (`sendFollowUp`).
 - `src/pages/SearchResultsPage.tsx` + `src/components/search/` — the tabbed results site:
   AI Agent (multi-turn conversation history + streamed answer + citations + `PromptInput` follow-up composer from `src/components/ai-elements/prompt-input.tsx`), Web (Consensus → Agent picks → Across the
-  web), Local, News, Images (agent + Brave masonry), Videos, Shopping (buying guide +
+  web), Local (a MapLibre map of OpenFreeMap's tiles, and Google Maps directions to each place), News,
+  Images (agent + Brave masonry), Videos, Scholarly, Entertainment, Shopping (buying guide +
   Brick-and-Mortar & Local Stores section + Online Retailers grouped by merchant).
+- `src/lib/search-view.ts` + `src/components/shared/SearchSteps.tsx` — reads any search tool's input and result for the Chain of Thought
+  components, here and in the agent panel, the voice agent and the Squad.
 - Result clicks open a NEW tab via `window.electron.tabs.create(url)`.
 
 ## Electron
@@ -72,7 +79,7 @@ search store (`ron-search` localStorage, level only).
 `RON_SEARCH_SHOPPING_MODEL` (default `z-ai/glm-5.3-flash`), `RON_SEARCH_DEFAULT_LEVEL` (default `low`),
 `RON_SEARCH_SHOPPING_DOMAINS` (default `[]` — unrestricted across online and brick-and-mortar stores) — see
 `agent/api/core/config.py`. `BRAVE_SEARCH_API_KEY` and `XAI_API_KEY` stay
-server-side; `/search/*` responses never carry them.
+server-side; `RON_QUICKWIT_URL` is Quickwit's REST address (ren-mobile `deploy/vm/quickwit`). `/search/*` responses never carry them.
 
 ## Tests
 

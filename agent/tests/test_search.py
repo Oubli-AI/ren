@@ -70,7 +70,98 @@ def _offline_answers(monkeypatch):
     monkeypatch.setenv("RON_BRAVE_TOOLS", "1")
     monkeypatch.setattr(brave_answers_tool, "_CLIENT", answers(None))
     monkeypatch.setattr(sa.app_config, "MISTRAL_API_KEY", None)
+    monkeypatch.setattr(sa.app_config, "QUICKWIT_URL", "")
     sa.clear_search_sessions()
+
+
+SCHOLARLY_HIT = {
+    "title": "Regenerative braking in electric bicycles", "url": "https://doi.org/10.1/x", "venue": "Applied Energy",
+    "authors": ["A. Rider", "B. Wheel"], "published": "2024-03-01T00:00:00Z", "type": "article", "topic": "Electric Vehicles",
+    "cited_by_count": 12, "abstract": "Energy recovered while braking.", "pdf_url": "https://example.org/x.pdf",
+}
+ENTERTAINMENT_HIT = {"title": "Tons of Money (1924 film)", "url": "https://en.wikipedia.org/wiki/Tons_of_Money_(1924_film)",
+                     "kind": "film", "summary": "A 1924 British silent comedy film.", "text": "…"}
+
+
+@pytest.fixture
+def quickwit(monkeypatch) -> list[tuple[str, dict]]:
+    """Quickwit's Elasticsearch ``_search`` answering one document for each index."""
+    from agent.api.core import web_search
+
+    asked: list[tuple[str, dict]] = []
+
+    async def post(url, headers, body, params=None):
+        asked.append((url, body))
+        source = SCHOLARLY_HIT if "/scholarly/" in url else ENTERTAINMENT_HIT
+        return {"hits": {"total": {"value": 1, "relation": "eq"}, "hits": [{"_index": "x", "_score": 9.1, "_source": source}]}}
+
+    monkeypatch.setattr(sa.app_config, "QUICKWIT_URL", "http://quickwit:7280")
+    monkeypatch.setattr(web_search, "_post", post)
+    return asked
+
+
+def test_quickwit_sections_are_ranked_and_keep_what_the_page_shows(quickwit):
+    from agent.api.core.web_search import run_feed_section
+
+    async def section(kind):
+        return await run_feed_section(brave_client(), bs.SectionRequest(kind=kind, q="electric bikes", count=50), None, "US")
+
+    scholarly, entertainment = asyncio.run(section("scholarly")), asyncio.run(section("entertainment"))
+    assert [url for url, _ in quickwit] == ["http://quickwit:7280/api/v1/_elastic/scholarly/_search",
+                                            "http://quickwit:7280/api/v1/_elastic/entertainment/_search"]
+    assert quickwit[0][1] == {"query": {"multi_match": {"query": "electric bikes", "fields": ["title", "abstract", "authors", "topic"]}},
+                              "sort": ["_score"], "size": 50}
+    [paper], [film] = scholarly.items, entertainment.items
+    assert (paper.kind, paper.source, paper.author, paper.published) == (
+        "scholarly", "Applied Energy", "A. Rider, B. Wheel", "2024-03-01")
+    assert paper.work == {"type": "article", "topic": "Electric Vehicles", "cited_by_count": 12, "pdf_url": "https://example.org/x.pdf",
+                          "database": "OpenAlex"}
+    assert (film.kind, film.description, film.work) == ("entertainment", "A 1924 British silent comedy film.", {"type": "film"})
+
+
+def test_scholarly_puts_semantic_scholar_first_and_says_when_it_fails(monkeypatch, quickwit):
+    from agent.api.core import web_search
+
+    paper = {"paperId": "p1", "title": "Graphene in a field", "url": "https://www.semanticscholar.org/paper/p1", "externalIds": {},
+             "abstract": None, "venue": "", "year": 2021, "publicationDate": None, "authors": [{"authorId": "1", "name": "A. Rider"}],
+             "citationCount": 3, "openAccessPdf": {"url": ""}, "publicationTypes": None, "fieldsOfStudy": ["Physics"]}
+    same = {**paper, "title": "The same paper", "externalIds": {"DOI": SCHOLARLY_HIT["url"].removeprefix("https://doi.org/").upper()}}
+    asked = []
+
+    async def request(method, url, headers, body, params):
+        asked.append((method, url, headers, params["query"], params["limit"]))
+        return {"total": 2, "offset": 0, "data": [paper, same]}
+
+    async def section():
+        return await web_search.run_feed_section(brave_client(), bs.SectionRequest(kind="scholarly", q="graphene", count=50), None, "US")
+
+    monkeypatch.setattr(sa.app_config, "SEMANTIC_SCHOLAR_API_KEY", "key")
+    monkeypatch.setattr(web_search, "_request", request)
+    found = asyncio.run(section())
+    assert asked == [("GET", "https://api.semanticscholar.org/graph/v1/paper/search", {"x-api-key": "key"}, "graphene", "50")]
+    assert [(item.title, item.work["database"]) for item in found.items] == [
+        ("Graphene in a field", "Semantic Scholar"), ("The same paper", "Semantic Scholar")], "one row for a paper both have"
+    assert (found.items[0].published, found.items[0].author, found.items[0].work["pdf_url"], found.error) == ("2021", "A. Rider", None, None)
+
+    async def limited(*_args):
+        raise web_search.WebSearchError("rate_limited", "Too Many Requests", status=429)
+
+    monkeypatch.setattr(web_search, "_request", limited)
+    left = asyncio.run(section())
+    assert left.status == "ok" and [item.work["database"] for item in left.items] == ["OpenAlex"]
+    assert left.error and left.error["code"] == "rate_limited"
+
+
+def test_the_agents_tool_calls_and_quickwit_results_reach_the_page():
+    use = {"toolUseId": "t1", "name": "quickwit_search", "input": {"index": "scholarly", "body": {"query": {"match": {"title": "ebike"}}}}}
+    assert sa.normalize_strands_chunk({"message": {"role": "assistant", "content": [{"text": "Looking."}, {"toolUse": use}]}}) == [
+        {"type": "tool_use", "id": "t1", "name": "quickwit_search", "input": use["input"]}]
+    text = {"text": json.dumps({"hits": {"hits": [{"_source": SCHOLARLY_HIT}]}})}
+    result = {"toolUseId": "t1", "status": "success", "content": [text, {"image": {"format": "png", "source": {"bytes": b"x"}}}]}
+    step, sources = sa.normalize_strands_chunk({"message": {"role": "user", "content": [{"toolResult": result}]}})
+    assert step == {"type": "tool_result", "id": "t1", "status": "success", "output": [text]}
+    assert sources["type"] == "sources" and sources["results"][0]["url"] == SCHOLARLY_HIT["url"]
+    assert sources["results"][0]["snippet"] == "Energy recovered while braking."
 
 
 def parse_sse(text: str) -> list[tuple[str, dict]]:
@@ -176,7 +267,7 @@ def fake_stream_agent(recorded: list[dict], fail_prefix: str | None = None):
     return fake
 
 
-def test_stream_endpoint_fans_out_all_sources(monkeypatch):
+def test_stream_endpoint_fans_out_all_sources(monkeypatch, quickwit):
     recorded: list[dict] = []
     monkeypatch.setattr(sa.app_config, "MISTRAL_API_KEY", "mistral-test")
     monkeypatch.setattr(search_ep, "stream_agent", fake_stream_agent(recorded))
@@ -196,7 +287,7 @@ def test_stream_endpoint_fans_out_all_sources(monkeypatch):
     assert by_name["meta"][0]["level"] == "medium"
     assert by_name["meta"][0]["model"] == sa.RON_SEARCH_AGENT_MODEL
     sections = {s["kind"]: s for s in by_name["section"]}
-    assert set(sections) == {"web", "news", "videos", "images", "places"}
+    assert set(sections) == {"web", "news", "videos", "images", "places", "scholarly", "entertainment"}
     assert all(s["status"] == "ok" for s in sections.values())
     assert sections["web"]["items"][0]["kind"] == "web" and sections["places"]["items"][0]["kind"] == "place"
     assert by_name["agent.delta"][0]["text"] == "answer chunk"
@@ -232,8 +323,10 @@ def test_stream_endpoint_isolates_source_failures(monkeypatch):
     by_name: dict[str, list[dict]] = {}
     for name, data in events:
         by_name.setdefault(name, []).append(data)
-    # Brave rate-limited everywhere, main agent blew up — shopping still streamed.
-    assert all(s["status"] == "error" and s["error"]["code"] == "rate_limited" for s in by_name["section"])
+    # Brave rate-limited everywhere, Quickwit not set up, main agent blew up — shopping still streamed.
+    assert {s["kind"]: s["error"]["code"] for s in by_name["section"]} == {
+        **dict.fromkeys(("web", "news", "videos", "images", "places"), "rate_limited"),
+        **dict.fromkeys(("scholarly", "entertainment"), "not_configured")}
     agent_errors = [e for e in by_name["source_error"] if e["source"] == "agent"]
     assert agent_errors and agent_errors[0]["code"] == "upstream"
     assert by_name["shopping.delta"] and by_name["done"]
@@ -364,7 +457,7 @@ def test_new_search_is_brave_answers_plus_glm_shopping_and_follow_up_is_the_glm_
 
     assert by_initial["meta"][0]["session_id"] == "sess-42"
     assert by_initial["meta"][0]["provider"] == "mistral"
-    assert len(by_initial["section"]) == 5 and "source_error" not in by_initial
+    assert len(by_initial["section"]) == 7 and "source_error" not in by_initial
     # The answer is the Brave Answers stream itself: the documented body, its text and its citation.
     assert asked[0]["messages"] == [{"role": "user", "content": "breville bambino plus"}] and asked[0]["stream"] is True
     assert "".join(e["text"] for e in by_initial["agent.delta"]) == "The Bambino Plus heats in 3 seconds."

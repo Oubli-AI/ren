@@ -316,3 +316,17 @@ test('placesRefreshRequest asks /discover/feed for only the Places section at th
     country: 'US',
   })
 })
+
+test('the agent\'s tool calls keep their results, and a follow-up archives them with its turn', () => {
+  const use = { id: 't1', name: 'quickwit_search', input: { index: 'scholarly' } }
+  const state = run([
+    { event: 'agent.tool_use', data: use },
+    { event: 'agent.tool_use', data: use },
+    { event: 'agent.tool_result', data: { id: 't1', status: 'success', output: [{ text: '{}' }] } },
+    { event: 'agent.delta', data: { text: 'Found it.' } },
+  ])
+  assert.deepEqual(state.agent.tools, [{ ...use, status: 'success', output: [{ text: '{}' }] }])
+  const next = beginFollowUpState(state, 'And since?')
+  assert.deepEqual(next.turns[0]?.tools, state.agent.tools)
+  assert.deepEqual(next.agent.tools, [])
+})
