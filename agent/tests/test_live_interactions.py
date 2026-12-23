@@ -89,7 +89,7 @@ def test_both_models_are_offered_and_built_on_live_interactions() -> None:
 
 @pytest.mark.asyncio
 async def test_start_creates_the_interaction_as_google_documents_it() -> None:
-    built, interactions = model(params={"generation_config": {"thinking_level": "high"}})
+    built, interactions = model(params={"generation_config": {"thinking_level": "high"}, "tools": [{"type": "google_search"}]})
     spec: ToolSpec = {"name": "lookup", "description": "Look it up.", "inputSchema": {"json": {"type": "object", "$schema": "x"}}}
     history: Messages = [
         {"role": "user", "content": [{"text": "hi"}]},
@@ -107,7 +107,7 @@ async def test_start_creates_the_interaction_as_google_documents_it() -> None:
             "thinking_level": "high",
         },
         "system_instruction": "Be brief.",
-        "tools": [{"type": "function", "name": "lookup", "description": "Look it up.", "parameters": spec["inputSchema"]["json"]}],
+        "tools": [{"type": "google_search"}, {"type": "function", "name": "lookup", "description": "Look it up.", "parameters": spec["inputSchema"]["json"]}],
         "input": [
             {"type": "user_input", "content": [{"type": "text", "text": "hi"}]},
             {"type": "model_output", "content": [{"type": "text", "text": "hello"}]},
