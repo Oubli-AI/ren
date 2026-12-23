@@ -1,14 +1,14 @@
-"""Offline tests for Squad: the lead as the harness builds it, the graphs it runs, the kept events and the runs.
+"""Offline tests for Squad's runs: the lead on the panel's runtime, the team it designs, the kept events and the files.
 
-The lead and the agents its graph starts run on ``ScriptedModel``, a Strands ``Model`` that calls Strands' vended
-``graph`` tool where a real lead would, so nothing leaves the machine.
+The lead and its team run on ``ScriptedModel``, a Strands ``Model`` that calls ``form_team`` where a real lead would, so
+nothing leaves the machine. The formations themselves are covered in ``test_formation.py``.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 import io
 import json
 import math
@@ -20,33 +20,39 @@ from fastapi import FastAPI
 import httpx
 from PIL import Image
 import pytest
-from strands import Agent, tool
+import pytest_asyncio
+from strands import tool
 from strands.models.model import Model
 from strands.multiagent import Status
 from strands.multiagent.base import MultiAgentResult, NodeResult
-from strands.session import SnapshotSessionManager
 from strands.storage import InMemoryStorage
 from strands.tools import ToolProvider
-from strands.types.exceptions import EventLoopException, StorageError
+from strands.types.exceptions import StorageError
 from strands.types.streaming import StreamEvent
 from strands.types.tools import AgentTool
-from strands.vended_plugins.todos import Todos
 
 from agent.api.core import config as app_config
-from agent.api.core import deep_research, panel_storage
+from agent.api.core import deep_research, formation, panel_storage, squad
 from agent.api.core.deep_research_tools import deep_research_tools
-from agent.api.core.failure_note import describe
-from agent.api.core.user_steering import Steer, UserSteering
+from agent.api.core.panel_runtime import PanelRuntimeManager
+from agent.api.endpoints import chat as chat_endpoints
 from agent.api.endpoints import deep_research as deep_research_endpoints
 
-#: The two agents the scripted lead's graph starts, the first running before the second.
-_NODES: list[dict[str, str]] = [
-    {"name": "researcher", "instructions": "You are researcher. Research the question."},
-    {"name": "writer", "instructions": "You are writer. Write what the researcher found."},
-]
-#: What Strands' own context manager (``context_manager="auto"``) adds to an agent.
-CONTEXT_TOOLS = {"retrieve_context"}
-_NODE_RE = re.compile(r"^You are (\w+)\.", re.MULTILINE)
+_NODE_RE = re.compile(r"You are (\w+)\.")
+_WORKSPACE_RE = re.compile(r"Every file of this run is in (\S+)\. Save")
+
+
+def _step(name: str, **fields: Any) -> dict[str, Any]:
+    return {"name": name, "description": f"{name}'s job.", "system_prompt": f"You are {name}.",
+            "user_prompt": f"Do {name}'s part.", **fields}
+
+
+#: The scripted lead's design: a researcher, then the writer of the report.
+_DESIGN: dict[str, Any] = {
+    "task": "Research and write.", "start": "report_team", "formations": [
+        {"name": "report_team", "kind": "graph",
+         "steps": [_step("researcher", tools=["http_request"]), _step("writer", makes="report")],
+         "connections": [{"from_step": "researcher", "to_step": "writer"}]}]}
 
 
 def _tool_use(tool_use_id: str, name: str, tool_input: dict[str, Any]) -> Iterator[StreamEvent]:
@@ -67,51 +73,63 @@ def _text(text: str) -> Iterator[StreamEvent]:
 
 
 class ScriptedModel(Model):
-    """The lead (the agent with the ``graph`` tool) runs one graph of ``_NODES``, then answers; each node answers."""
+    """The lead forms one team of ``design``, then answers; the writer writes ``files``; every other agent answers."""
 
-    def __init__(self, gate: asyncio.Event | None = None) -> None:
+    def __init__(self, gate: asyncio.Event | None = None, *, design: dict[str, Any] | None = None,
+                 files: dict[str, str] | None = None) -> None:
         self.gate = gate
+        self.design = _DESIGN if design is None else design
+        self.files = {"report.md": "# Findings\n\nIt works[1].\n"} if files is None else files
         self.nodes: list[str] = []
         self.lead_prompts: list[str] = []
+        self.lead_messages = ""
+        self.tools: dict[str, set[str]] = {}
+        self.prompts: dict[str, str] = {}
 
+    @override
     def update_config(self, **model_config: Any) -> None:
         del model_config
 
+    @override
     def get_config(self) -> dict[str, Any]:
         return {"model_id": "scripted"}
 
+    @override
     async def structured_output(
         self, output_model: Any, prompt: Any, system_prompt: Any = None, **kwargs: Any
     ) -> AsyncGenerator[dict[str, Any], None]:
         raise NotImplementedError
         yield {}
 
+    def lead(self, messages: Any, called: bool) -> Iterator[StreamEvent]:
+        return _text("The run is done.") if called else _tool_use("team-1", "form_team", self.design)
+
+    @override
     async def stream(
-        self,
-        messages: Any,
-        tool_specs: list[Any] | None = None,
-        system_prompt: str | None = None,
-        **kwargs: Any,
+        self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None, **kwargs: Any
     ) -> AsyncIterator[StreamEvent]:
         if self.gate is not None:
             await self.gate.wait()
         names = {spec["name"] for spec in tool_specs or ()}
-        called = any(
-            "toolUse" in block
-            for message in messages
-            if message.get("role") == "assistant"
-            for block in message.get("content") or ()
-        )
-        node = _NODE_RE.search(system_prompt or "")
-        if "graph" in names:
+        calls = [block["toolUse"]["name"] for message in messages if message["role"] == "assistant"
+                 for block in message["content"] if "toolUse" in block]
+        if "form_team" in names:
             self.lead_prompts.append(system_prompt or "")
-            events = _text("The run is done.") if called else _tool_use(
-                "graph-1", "graph", {"task": "Research and write.", "nodes": _NODES,
-                                     "edges": [{"from_node": "researcher", "to_node": "writer"}]}
-            )
+            self.lead_messages = json.dumps(messages)
+            self.tools["lead"] = names
+            events = self.lead(messages, "form_team" in calls)
         else:
-            self.nodes.append(node.group(1) if node else "")
-            events = _text(f"{node.group(1) if node else 'agent'} done.")
+            found = _NODE_RE.search(system_prompt or "")
+            name = found.group(1) if found else "agent"
+            self.tools[name], self.prompts[name] = names, system_prompt or ""
+            workspace = _WORKSPACE_RE.search(system_prompt or "")
+            left = [*self.files.items()][len(calls):] if name == "writer" and workspace is not None else []
+            if left and workspace is not None:
+                events = _tool_use(f"write-{len(calls)}", "write",
+                                   {"path": f"{workspace.group(1)}/{left[0][0]}", "content": left[0][1]})
+            else:
+                self.nodes.append(name)
+                events = _text(f"{name} done.")
         for event in events:
             yield event
 
@@ -124,11 +142,27 @@ def isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(deep_research, "_RUNS", {})
 
 
+def _use(monkeypatch: pytest.MonkeyPatch, model: Model) -> None:
+    """Every run's lead and team on ``model``."""
+    monkeypatch.setattr(chat_endpoints, "build_model", lambda *args, **kwargs: model)
+    monkeypatch.setattr(deep_research, "resolve_selection", lambda *args: ("gemini", "scripted"))
+
+
+@pytest_asyncio.fixture
+async def runtime(isolated: None) -> AsyncIterator[PanelRuntimeManager]:
+    """The panel's runtime, as ``main.lifespan`` gives it to Squad."""
+    manager = chat_endpoints.create_runtime_manager()
+    deep_research.bind_runtime(manager)
+    yield manager
+    await deep_research.shutdown()
+    await manager.shutdown()
+    deep_research.bind_runtime(None)
+
+
 @pytest.fixture
 def scripted(monkeypatch: pytest.MonkeyPatch) -> ScriptedModel:
     model = ScriptedModel()
-    monkeypatch.setattr(deep_research, "build_model", lambda *args, **kwargs: model)
-    monkeypatch.setattr(deep_research, "resolve_selection", lambda *args: ("gemini", "scripted"))
+    _use(monkeypatch, model)
     return model
 
 
@@ -159,121 +193,165 @@ class ComputerTools(ToolProvider):
 def computer(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(app_config, "COMPUTER_MCP_URL", "http://computer:8080/computer/mcp")
     monkeypatch.setattr(app_config, "COMPUTER_MCP_TOKEN", "token")
-    monkeypatch.setattr(deep_research, "computer_client", ComputerTools)
+    monkeypatch.setattr(squad, "computer_client", ComputerTools)
 
 
-def _lead(outcome: deep_research.Outcome = "report", session_id: str = "dr-lead") -> Agent:
-    return deep_research.build_squad_agent(
-        session_id=session_id, user_id="u1", model=deep_research.build_research_model("gemini", "scripted"),
-        depth="high", outcome=outcome,
-    )
+def _configure(monkeypatch: pytest.MonkeyPatch, *, on: bool) -> None:
+    for name in ("COMPUTER_MCP_URL", "COMPUTER_MCP_TOKEN", "DEEPGRAM_API_KEY", "LIVEKIT_URL", "LIVEKIT_API_KEY",
+                 "LIVEKIT_API_SECRET"):
+        monkeypatch.setattr(app_config, name, "set" if on else "")
 
 
-def test_build_outcomes_are_offered_only_with_the_workspace_computer(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(app_config, "COMPUTER_MCP_URL", "")
+def test_an_outcome_that_needs_something_says_what(monkeypatch: pytest.MonkeyPatch) -> None:
+    _configure(monkeypatch, on=False)
     assert deep_research.available_outcomes() == ("report", "deck", "datagrid")
-    assert asyncio.run(deep_research_endpoints.get_deep_research_status())["outcomes"] == ["report", "deck", "datagrid"]
-    monkeypatch.setattr(app_config, "COMPUTER_MCP_URL", "http://computer:8080/computer/mcp")
-    monkeypatch.setattr(app_config, "COMPUTER_MCP_TOKEN", "token")
-    assert deep_research.available_outcomes() == deep_research.VALID_OUTCOMES
     status = asyncio.run(deep_research_endpoints.get_deep_research_status())
-    assert status["outcomes"] == list(deep_research.VALID_OUTCOMES)
+    assert status["outcomes"] == ["report", "deck", "datagrid"]
+    assert status["unavailable"] == {
+        "mobile_app": "Oubli's workspace computer isn't configured.", "web_app": "Oubli's workspace computer isn't configured.",
+        "website": "Oubli's workspace computer isn't configured.", "podcast": "Needs a Deepgram key.",
+        "round_table": "Needs a Deepgram key."}
+    monkeypatch.setattr(app_config, "DEEPGRAM_API_KEY", "key")
+    assert deep_research.unavailable_outcomes()["round_table"] == "Needs a LiveKit account."
+    _configure(monkeypatch, on=True)
+    assert deep_research.available_outcomes() == deep_research.VALID_OUTCOMES
     # The tool Oubli's agents start a run with names every outcome a run can make.
     start = deep_research_tools(user_id="u1")[0]
-    assert tuple(start.tool_spec["inputSchema"]["json"]["properties"]["outcome"]["enum"]) == deep_research.VALID_OUTCOMES
+    listed = json.dumps(start.tool_spec["inputSchema"]["json"]["properties"]["outcomes"])
+    assert all(f'"{outcome}"' in listed for outcome in deep_research.VALID_OUTCOMES)
 
 
-def test_the_lead_holds_strands_graph_and_swarm_tools_and_the_documented_options(
-    isolated: None, scripted: ScriptedModel
+@pytest.mark.asyncio
+async def test_the_lead_can_only_design_and_its_agents_are_harness_agents(
+    runtime: PanelRuntimeManager, scripted: ScriptedModel
 ) -> None:
-    lead = _lead()
-    names = set(lead.tool_names)
-    # Strands draws an agent's tools from the lead's own (``strands.multiagent.spec``), so the lead holds them all.
-    assert {"graph", "swarm", "subagent", "use_skill", "skills", "todo_write", "shell", "read", "write", "edit",
-            "programmatic_tool_caller", "render_workflow", "http_request"} <= names
-    assert not {"load_tool", "computer_start_process", "register_application", "handoff_to_agent"} & names
-    assert deep_research.SQUAD_LEAD_ROLE in (lead.system_prompt or "")
-    assert isinstance(lead._session_manager, SnapshotSessionManager)
-    assert any(isinstance(plugin, Todos) for plugin in lead._plugin_registry._plugins.values())
-    prompt = lead.system_prompt or ""
-    assert deep_research.OUTCOME_FILES["report"] in prompt
-    assert "research depth high" in prompt and str(deep_research.artifacts_dir("dr-lead").resolve()) in prompt
-    graph_spec = next(spec for spec in lead.tool_registry.get_all_tool_specs() if spec["name"] == "graph")
-    # The run page draws each graph and swarm from its stream, so neither is offered the background.
-    assert "_background_execution" not in graph_spec["inputSchema"]["json"]["properties"]
-    assignable = graph_spec["inputSchema"]["json"]["properties"]["nodes"]["items"]["properties"]["tools"]["items"]["enum"]
-    assert {"render_workflow", "http_request", "shell", "read", "write", "edit", "programmatic_tool_caller",
-            "subagent", "use_skill", "skills", "todo_write", "swarm"} == set(assignable)
-    # Everything the lead can assign is a tool it owns, which is all the default builder can give.
-    assert set(assignable) <= names
+    meta = await deep_research.start_run(user_id="u1", query="Grid storage", depth="high")
+    run = await _wait_until_done("u1", meta["session_id"])
+    assert run["status"] == "completed", run["error"]
+    # Form a team, ask the user, its memory, and what Strands' context manager reads offloaded results with.
+    assert {"form_team", "ask_user"} <= scripted.tools["lead"]
+    assert not {"shell", "read", "write", "edit", "subagent", "use_skill", "skills", "http_request", "graph", "swarm",
+                "programmatic_tool_caller", "todo_write"} & scripted.tools["lead"]
+    prompt = scripted.lead_prompts[0]
+    assert squad.LEAD_INSTRUCTIONS in prompt and "Research depth: high" in prompt and "- report: " in prompt
+    # It reads every tool and skill it can hand out.
+    assert "- shell: " in prompt and "- http_request: " in prompt and "- slidev: " in prompt
+    # Every agent hands its work on and follows skills; it has the tools it was given and no others.
+    harness = {"subagent", "use_skill", "skills", "todo_write"}
+    assert harness | {"http_request"} <= scripted.tools["researcher"]
+    assert not {"shell", "write", "form_team", "ask_user"} & scripted.tools["researcher"]
+    # The one that makes the report has the files, its format and its drawing tool.
+    assert harness | {"shell", "read", "write", "edit", "render_workflow"} <= scripted.tools["writer"]
+    assert deep_research.OUTCOME_FILES["report"] in scripted.prompts["writer"]
 
 
-class NestingModel(ScriptedModel):
-    """The lead's graph has an agent that opens a skill, then runs a swarm, whose agent answers."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.tools: dict[str, set[str]] = {}
-        self.results: dict[str, str] = {}
-
-    @override
-    async def stream(
-        self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None, **kwargs: Any
-    ) -> AsyncIterator[StreamEvent]:
-        match = _NODE_RE.search(system_prompt or "")
-        name = match.group(1) if match else "lead"
-        self.tools[name] = {spec["name"] for spec in tool_specs or ()}
-        self.results[name] = json.dumps(messages)
-        turn = sum(message["role"] == "assistant" for message in messages)
-        calls: dict[str, list[tuple[str, dict[str, Any]]]] = {
-            "lead": [("graph", {"task": "Research.", "edges": [], "nodes": [
-                {"name": "team", "instructions": "You are team.", "tools": ["skills", "swarm", "graph", "read"]},
-                {"name": "solo", "instructions": "You are solo."},
-            ]})],
-            "team": [("skills", {"skill_name": "research"}), ("swarm", {"task": "Check it.", "agents": [
-                {"name": "checker", "instructions": "You are checker.", "tools": ["read", "graph", "shell"]},
-            ]})],
-        }
-        mine = calls.get(name, [])
-        for event in _tool_use(f"{name}-{turn}", *mine[turn]) if turn < len(mine) else _text(f"{name} done."):
-            yield event
-
-
-def test_the_graph_builds_its_agents_from_the_leads_tools_and_nests_a_swarm(
-    isolated: None, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.asyncio
+async def test_a_design_that_cannot_be_built_goes_back_to_the_lead(
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    model = NestingModel()
-    monkeypatch.setattr(deep_research, "build_model", lambda *args, **kwargs: model)
-    steering = UserSteering()
-    lead = deep_research.build_squad_agent(
-        session_id="dr-nest", user_id="u1", model=model, depth="high", steering=steering)
-    steering.root = lead
-    steering.send(Steer("s1", "checker", "Check the dates."))
-    result = lead("Research it.")
-    assert "lead done." in str(result)
-    # Each agent has the tools it was given, less its own kind: a graph's agent never gets ``graph``.
-    assert model.tools["team"] == {"skills", "swarm", "read"} | (model.tools["team"] & CONTEXT_TOOLS)
-    # An agent given no tools list has every tool the lead can assign, so it can hand its work on.
-    assert {"subagent", "use_skill", "skills", "swarm", "shell", "http_request"} <= model.tools["solo"]
-    assert "graph" not in model.tools["solo"]
-    # The swarm's agent only gets what the agent that started it owns.
-    assert "read" in model.tools["checker"] and not {"graph", "swarm", "shell"} & model.tools["checker"]
-    # The skill opened, and the user's message reached the nested agent.
-    assert "not found" not in model.results["team"] and "team-0" in model.results["team"]
-    assert "Check the dates." in model.results["checker"]
+    def design(**fields: Any) -> dict[str, Any]:
+        return {"task": "t", "start": "a", "formations": [{"name": "a", "kind": "graph", "steps": [_step("one", **fields)]}]}
+
+    class Corrects(ScriptedModel):
+        """Each design is refused with the reason, until the last."""
+
+        designs = [design(tools=["nothing"]), design(skill="nothing"), design(specialist="nothing"),
+                   design(makes="podcast"), design(), _DESIGN]
+
+        @override
+        def lead(self, messages: Any, called: bool) -> Iterator[StreamEvent]:
+            turn = sum("toolUse" in block for message in messages for block in message["content"])
+            return (_tool_use(f"team-{turn}", "form_team", self.designs[turn]) if turn < len(self.designs)
+                    else _text("Done."))
+
+    monkeypatch.setattr(app_config, "DEEPGRAM_API_KEY", "")
+    model = Corrects()
+    _use(monkeypatch, model)
+    meta = await deep_research.start_run(user_id="u1", query="Grid storage")
+    run = await _wait_until_done("u1", meta["session_id"])
+    assert run["status"] == "completed" and model.nodes == ["researcher", "writer"]
+    for reason in ("tools that don't exist: nothing", "a skill that doesn't exist", "a specialist that doesn't exist",
+                   "makes podcast, which is not one of", "No step makes report"):
+        assert reason in model.lead_messages
 
 
-@pytest.mark.parametrize("outcome", sorted(deep_research.BUILD_OUTCOMES))
-def test_a_build_outcome_has_opencode_build_it(
-    isolated: None, scripted: ScriptedModel, computer: None, outcome: deep_research.Outcome
+@pytest.mark.asyncio
+async def test_any_combination_of_outputs_each_with_its_own_agent(
+    runtime: PanelRuntimeManager, computer: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    lead = _lead(outcome)
-    prompt = lead.system_prompt or ""
-    assert deep_research.BUILD_NOTES[outcome] in prompt
-    assert "REN_USER_ID=u1 opencode run" in prompt and "--continue" in prompt and "report.md" not in prompt
-    graph_spec = next(spec for spec in lead.tool_registry.get_all_tool_specs() if spec["name"] == "graph")
-    assert "register_application" in graph_spec["inputSchema"]["json"]["properties"]["nodes"]["items"]["properties"][
-        "tools"]["items"]["enum"]
+    makers = ("report", "deck", "datagrid", "web_app", "website")
+    design = {"task": "t", "start": "a", "formations": [{"name": "a", "kind": "graph", "steps": [
+        _step("researcher"), *(_step(f"{name}_maker", makes=name) for name in makers)],
+        "connections": [{"from_step": "researcher", "to_step": f"{name}_maker"} for name in makers]}]}
+    model = ScriptedModel(design=design)
+    _use(monkeypatch, model)
+    meta = await deep_research.start_run(user_id="u1", query="EVs", outcomes=[*makers])
+    assert (meta["outcomes"], meta.get("outcome")) == ([*makers], "report")
+    run = await _wait_until_done("u1", meta["session_id"])
+    assert sorted(model.nodes) == sorted(["researcher", *(f"{name}_maker" for name in makers)])
+    for outcome in ("report", "deck", "datagrid"):
+        assert deep_research.OUTCOME_FILES[outcome] in model.prompts[f"{outcome}_maker"]
+    for outcome in ("web_app", "website"):
+        prompt = model.prompts[f"{outcome}_maker"]
+        assert deep_research.BUILD_NOTES[outcome] in prompt
+        assert "REN_USER_ID=u1 opencode run" in prompt and "--continue" in prompt
+        assert {"computer_start_process", "register_application"} <= model.tools[f"{outcome}_maker"]
+    # Nothing was made, so the run isn't finished: it waits for the user or the lead.
+    assert run["status"] == "waiting"
+    assert "Made: nothing yet. Not made yet: report, deck, datagrid, web_app, website." in model.lead_messages
+    live = await deep_research.load_run("u1", meta["session_id"])
+    assert live is not None
+    for outcome in ("web_app", "website"):
+        deep_research.keep_application(live, outcome, deep_research.Application(
+            id=outcome, name="Tides", kind="web", location="http://localhost/tides", description="Tides.", created_at=1.0))
+    workspace = deep_research.artifacts_dir(meta["session_id"])
+    (workspace / "slides").mkdir()
+    for name, text in (("report.md", "# R"), ("slides/index.html", "<html>"), ("grid.json", '{"title": "bad"}')):
+        (workspace / name).write_text(text, encoding="utf-8")
+    assert deep_research.missing_outcomes(live) == ["datagrid"]
+
+
+@pytest.mark.asyncio
+async def test_the_lead_asks_and_the_answer_starts_its_team_and_a_follow_up_goes_on(
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Asks(ScriptedModel):
+        @override
+        def lead(self, messages: Any, called: bool) -> Iterator[StreamEvent]:
+            if not any("toolUse" in block for message in messages for block in message["content"]):
+                return _tool_use("ask-1", "ask_user", {"message": "Which country?"})
+            return super().lead(messages, called)
+
+    model = Asks()
+    _use(monkeypatch, model)
+    meta = await deep_research.start_run(user_id="u1", query="Grid storage")
+    session_id = meta["session_id"]
+    run = await _wait_until_done("u1", session_id)
+    assert run["status"] == "waiting" and model.nodes == []
+    app = FastAPI()
+    app.include_router(chat_endpoints.router)
+    app.state.panel_runtime = runtime
+    monkeypatch.setattr(chat_endpoints, "configured_providers", lambda: ("gemini",))
+    monkeypatch.setattr(chat_endpoints, "chat_providers", lambda: ("gemini",))
+    monkeypatch.setattr(chat_endpoints, "provider_api_key", lambda _provider: "key")
+    transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 52100))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        session = (await client.get(f"/sessions/{session_id}", params={"user_id": "u1"})).json()
+        question = session["interrupts"][0]
+        assert "Which country?" in json.dumps(question)
+        body = {"message": "", "user_id": "u1", "session_id": session_id, "destination": "squad"}
+        answered = await client.post("/chat", json={**body, "action": "interrupt_response", "interrupt_responses": [
+            {"interruptId": question["id"], "response": "Spain"}]})
+        assert answered.status_code == 200, answered.text
+        run = await _wait_until_done("u1", session_id)
+        assert run["status"] == "completed" and model.nodes == ["researcher", "writer"]
+        assert "Spain" in model.lead_messages
+        # The page chat sends its own browser and device; the run keeps the model it was started with.
+        followed = await client.post("/chat", json={**body, "message": "Make it shorter.", "browser": "cloud"})
+        assert followed.status_code == 200 and "The run is done." in followed.text
+        assert "Make it shorter." in model.lead_messages
+        unknown = await client.post("/chat", json={**body, "session_id": "dr-none", "message": "Hello"})
+        assert unknown.status_code == 404
 
 
 def test_the_web_tools_are_the_documented_mcp_servers(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -294,95 +372,77 @@ def test_the_web_tools_are_the_documented_mcp_servers(monkeypatch: pytest.Monkey
 
 @pytest.mark.asyncio
 async def test_a_build_outcome_needs_the_computer_a_mobile_app_an_account_and_the_run_keeps_its_app(
-    isolated: None, scripted: ScriptedModel, monkeypatch: pytest.MonkeyPatch
+    runtime: PanelRuntimeManager, scripted: ScriptedModel, computer: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(app_config, "COMPUTER_MCP_URL", "")
-    with pytest.raises(ValueError, match="workspace computer"):
-        await deep_research.start_run(user_id="u1", query="A tide-table app", outcome="mobile_app")
-    monkeypatch.setattr(app_config, "COMPUTER_MCP_URL", "http://computer:8080/computer/mcp")
-    monkeypatch.setattr(app_config, "COMPUTER_MCP_TOKEN", "token")
     with pytest.raises(ValueError, match="Sign in to Oubli"):
-        await deep_research.start_run(user_id="u1", query="A tide-table app", outcome="mobile_app")
-    monkeypatch.setattr(deep_research, "computer_client", ComputerTools)
-    listeners: list[Callable[[deep_research.Application], None]] = []
-    build = deep_research.build_squad_agent
-
-    def capture(**kwargs: Any) -> Agent:
-        listeners.append(kwargs["on_application"])
-        return build(**kwargs)
-
-    async def hold(run: Any, lead: Agent, task: str, respawn: Any, note: Any) -> None:
-        del run, lead, task, respawn, note
-
-    monkeypatch.setattr(deep_research, "build_squad_agent", capture)
-    monkeypatch.setattr(deep_research, "_execute", hold)
+        await deep_research.start_run(user_id="u1", query="A tide-table app", outcomes=["mobile_app"])
     meta = await deep_research.start_run(user_id="6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5", query="A tide-table app",
-                                         depth="fast", outcome="mobile_app")
+                                         depth="fast", outcomes=["report", "mobile_app"])
+    run = await deep_research.load_run(meta["user_id"], meta["session_id"])
+    assert run is not None
     app = deep_research.Application(id="app-1", name="Tides", kind="android",
                                     location="/config/workspace/tides/app-debug.apk", description="Tide tables.",
                                     created_at=1.0)
-    listeners[0](app)
-    assert meta.get("application") == app.model_dump()
+    deep_research.keep_application(run, "mobile_app", app)
+    assert meta["applications"] == {"mobile_app": app.model_dump()} and meta.get("application") == app.model_dump()
+    assert deep_research.made(run, "mobile_app")
+    await deep_research.cancel_run(user_id=meta["user_id"], session_id=meta["session_id"])
+    monkeypatch.setattr(app_config, "COMPUTER_MCP_URL", "")
+    with pytest.raises(ValueError, match="workspace computer"):
+        await deep_research.start_run(user_id="u1", query="A tide-table app", outcomes=["report", "web_app"])
 
 
 class FailsOnceModel(ScriptedModel):
-    """The lead's first model call after its graph fails, as a provider's 503 would."""
+    """The lead's model calls after its team fail, as a provider's 503 would, until a fresh lead makes one."""
 
-    def __init__(self) -> None:
-        super().__init__()
-        self.failed = False
+    failures = 0
 
+    @override
     async def stream(
-        self,
-        messages: Any,
-        tool_specs: list[Any] | None = None,
-        system_prompt: str | None = None,
-        **kwargs: Any,
+        self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None, **kwargs: Any
     ) -> AsyncIterator[StreamEvent]:
-        if not self.failed and "graph" in {spec["name"] for spec in tool_specs or ()} and self.nodes:
-            self.failed = True
+        told = "stopped" in json.dumps(messages[-1]) or "503" in json.dumps(messages)
+        if "form_team" in {spec["name"] for spec in tool_specs or ()} and self.nodes and not told:
+            self.failures += 1
             raise RuntimeError("503 Service Unavailable")
         async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
             yield event
 
 
+@pytest.fixture
+def quick(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Strands' own waits between tries, without the waiting."""
+    async def no_wait(_delay: float, _cancel_signal: object) -> None:
+        return None
+
+    monkeypatch.setattr("strands.event_loop._retry._wait_for_retry_delay", no_wait)
+
+
 @pytest.mark.asyncio
-async def test_a_model_failure_respawns_the_lead_on_the_same_session(
-    isolated: None, monkeypatch: pytest.MonkeyPatch
+async def test_a_model_failure_restarts_the_lead_on_the_same_conversation(
+    runtime: PanelRuntimeManager, quick: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     model = FailsOnceModel()
-    leads: list[Agent] = []
-    build = deep_research.build_squad_agent
-
-    def capture(**kwargs: Any) -> Agent:
-        leads.append(build(**kwargs))
-        return leads[-1]
-
-    monkeypatch.setattr(deep_research, "build_squad_agent", capture)
-    monkeypatch.setattr(deep_research, "build_model", lambda *args, **kwargs: model)
-    monkeypatch.setattr(deep_research, "resolve_selection", lambda *args: ("gemini", "scripted"))
+    _use(monkeypatch, model)
     meta = await deep_research.start_run(user_id="u1", query="Grid storage", depth="fast")
     run = await _wait_until_done("u1", meta["session_id"])
-    assert run["status"] == "completed" and model.failed and len(leads) == 2
-    # The graph ran once: the fresh lead restored it from the session and went on from there.
-    assert model.nodes == ["researcher", "writer"]
-    assert any("toolResult" in block for message in leads[1].messages for block in message["content"])
-    # The fresh lead was told why the last one stopped.
-    assert describe(EventLoopException(RuntimeError("503 Service Unavailable"))) in json.dumps(leads[1].messages)
+    session = await runtime.get("u1", meta["session_id"])
+    assert session is not None and session.recoveries == 1 and model.failures
+    # The team ran once: the fresh lead restored its result from the session and went on from there.
+    assert run["status"] == "completed" and model.nodes == ["researcher", "writer"]
 
 
 @pytest.mark.asyncio
 async def test_a_spreadsheet_run_gives_its_grid_and_opens_as_a_document(
-    isolated: None, monkeypatch: pytest.MonkeyPatch
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    model = ScriptedModel()
-    monkeypatch.setattr(deep_research, "build_model", lambda *args, **kwargs: model)
-    monkeypatch.setattr(deep_research, "resolve_selection", lambda *args: ("gemini", "scripted"))
-    meta = await deep_research.start_run(user_id="u1", query="EV range by model", depth="fast", outcome="datagrid")
+    design = json.loads(json.dumps(_DESIGN))
+    design["formations"][0]["steps"][1]["makes"] = "datagrid"
+    _use(monkeypatch, ScriptedModel(design=design, files={}))
+    meta = await deep_research.start_run(user_id="u1", query="EV range by model", depth="fast", outcomes=["datagrid"])
     session_id = meta["session_id"]
     run = await _wait_until_done("u1", session_id)
-    assert run["status"] == "completed" and run["grid_json"] == ""
-    assert model.nodes == ["researcher", "writer"]
+    assert run["status"] == "waiting" and run["grid_json"] == ""
     assert await deep_research.report_document(user_id="u1", session_id=session_id) is None
     grid = {"title": "EV range", "sheets": [
         {"name": "Models", "rows": [["Model", "Range (km)", "Price (USD)", "USD per km", "Source"],
@@ -397,17 +457,23 @@ async def test_a_spreadsheet_run_gives_its_grid_and_opens_as_a_document(
     content = str(document["content"])
     assert content.startswith('<grid-block data-grid="{&quot;title&quot;: &quot;EV range&quot;')
     assert "<caption>Models</caption>" in content and "<th>Range (km)</th>" in content and "<td>=C2/B2</td>" in content
+    await deep_research.set_report_document(user_id="u1", session_id=session_id, document_id="d-1", sheet=True)
+    # Beside a report, the spreadsheet is a Document of its own.
+    live = await deep_research.load_run("u1", session_id)
+    assert live is not None and live.meta["document_id"] == "d-1"
+    deep_research.add_outcome(live, "report")
+    (deep_research.artifacts_dir(session_id) / "report.md").write_text("# Range\n\nText.\n", encoding="utf-8")
+    await deep_research.set_report_document(user_id="u1", session_id=session_id, document_id="d-2", sheet=True)
+    both = [await deep_research.report_document(user_id="u1", session_id=session_id, sheet=sheet) for sheet in (False, True)]
+    assert [(one["title"], one["document_id"]) for one in both if one] == [("Range", "d-1"), ("EV range", "d-2")]
     (deep_research.artifacts_dir(session_id) / "grid.json").write_text("{not json", encoding="utf-8")
-    assert await deep_research.report_document(user_id="u1", session_id=session_id) is None
+    assert await deep_research.report_document(user_id="u1", session_id=session_id, sheet=True) is None
 
 
 @pytest.mark.asyncio
 async def test_the_report_becomes_document_html_with_workflow_blocks_and_inline_figures(
-    isolated: None, monkeypatch: pytest.MonkeyPatch
+    runtime: PanelRuntimeManager, scripted: ScriptedModel
 ) -> None:
-    model = ScriptedModel()
-    monkeypatch.setattr(deep_research, "build_model", lambda *args, **kwargs: model)
-    monkeypatch.setattr(deep_research, "resolve_selection", lambda *args: ("gemini", "scripted"))
     meta = await deep_research.start_run(user_id="u1", query="Grid storage", depth="fast")
     session_id = meta["session_id"]
     await _wait_until_done("u1", session_id)
@@ -442,7 +508,7 @@ def test_filter_event_keeps_documented_fields_through_nested_streams() -> None:
         "node_id": "research_swarm",
         "event": {"type": "multiagent_node_stream", "node_id": "researcher", "event": agent_text},
     }
-    assert deep_research.filter_event(nested) == {
+    assert formation.filter_event(nested) == {
         "type": "multiagent_node_stream",
         "node_id": "research_swarm",
         "event": {"type": "multiagent_node_stream", "node_id": "researcher", "event": {"data": "Hello"}},
@@ -453,22 +519,20 @@ def test_filter_event_keeps_documented_fields_through_nested_streams() -> None:
             "data": {"reasoningText": "Hmm", "reasoning": True},
         }
     }
-    assert deep_research.filter_event(sub) == {
-        "tool_stream_event": {
-            "tool_use": {"toolUseId": "t1", "name": "subagent", "input": {"task": "x"}},
-            "data": {"reasoningText": "Hmm"},
-        }
+    # The call's input is in the agent's own message, once, not on every event it streams.
+    assert formation.filter_event(sub) == {
+        "tool_stream_event": {"tool_use": {"toolUseId": "t1", "name": "subagent"}, "data": {"reasoningText": "Hmm"}}
     }
-    stop = {"type": "multiagent_node_stop", "node_id": "n", "node_result": NodeResult(result=Exception("boom"))}
-    kept = deep_research.filter_event(stop)
-    assert kept is not None and kept["node_result"] == NodeResult(result=Exception("boom")).to_dict()
+    stop = {"type": "multiagent_node_stop", "node_id": "n",
+            "node_result": NodeResult(result=Exception("boom"), status=Status.FAILED)}
+    kept = formation.filter_event(stop)
+    assert kept is not None and kept["node_result"] == {
+        "status": "failed", "execution_time": 0, "accumulated_usage": {"inputTokens": 0, "outputTokens": 0, "totalTokens": 0},
+        "result": {"type": "exception", "message": "boom"}}
     result = {"type": "multiagent_result", "result": MultiAgentResult(status=Status.COMPLETED)}
-    assert deep_research.filter_event(result) == {
-        "type": "multiagent_result",
-        "result": MultiAgentResult(status=Status.COMPLETED).to_dict(),
-    }
-    assert deep_research.filter_event({"init_event_loop": True}) is None
-    assert deep_research.filter_event({"event": {"messageStart": {"role": "assistant"}}}) is None
+    assert formation.filter_event(result) is None
+    assert formation.filter_event({"init_event_loop": True}) is None
+    assert formation.filter_event({"event": {"messageStart": {"role": "assistant"}}}) is None
 
 
 def _inner_events(events: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
@@ -479,55 +543,52 @@ def _inner_events(events: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
             current = current.get("event")
 
 
-#: ``asyncio.sleep`` as imported, since a test patches the module's ``sleep`` for Strands' retry backoff.
-_sleep = asyncio.sleep
-
-
 async def _wait_until_done(user_id: str, session_id: str) -> dict[str, object]:
     for _ in range(600):
         run = await deep_research.get_run(user_id=user_id, session_id=session_id)
         assert run is not None
         if not run["active"]:
             return run
-        await _sleep(0.05)
+        await asyncio.sleep(0.05)
     raise AssertionError("the run did not finish")
 
 
 @pytest.mark.asyncio
-async def test_a_run_streams_the_lead_and_its_graph_and_reopens_from_storage(
-    isolated: None, scripted: ScriptedModel, monkeypatch: pytest.MonkeyPatch
+async def test_a_run_keeps_its_teams_events_and_reopens_from_storage(
+    runtime: PanelRuntimeManager, scripted: ScriptedModel, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    meta = await deep_research.start_run(user_id="u1", query="Surface codes vs qLDPC", depth="fast", outcome="deck")
-    assert meta["outcome"] == "deck"
+    meta = await deep_research.start_run(user_id="u1", query="Surface codes vs qLDPC", depth="fast")
     session_id = meta["session_id"]
     run = await _wait_until_done("u1", session_id)
     assert run["status"] == "completed", run["error"]
-    assert scripted.nodes == ["researcher", "writer"]
-    assert deep_research.OUTCOME_FILES["deck"] in scripted.lead_prompts[0]
+    assert run["report_markdown"] == "# Findings\n\nIt works[1].\n" and run["files"] == ["report.md"]
 
     events = run["events"]
     assert isinstance(events, list)
-    graph_events = [
-        event["tool_stream_event"]["data"]
-        for event in events
-        if "tool_stream_event" in event
-        and event["tool_stream_event"]["tool_use"]["name"] == "graph"
-        and isinstance(event["tool_stream_event"]["data"], dict)
-    ]
-    graph_use = next(event["tool_stream_event"]["tool_use"] for event in events if "tool_stream_event" in event)
-    assert graph_use["input"]["nodes"] == _NODES
-    started = [event["node_id"] for event in graph_events if event.get("type") == "multiagent_node_start"]
-    assert started == ["researcher", "writer"]
-    flat = list(_inner_events(graph_events))
-    assert any(event.get("data") == "writer done." for event in flat)
-    # The graph tool keeps the graph's result for its tool result (``_AgentToolStreamer.stream``).
-    assert [event["node_id"] for event in graph_events if event.get("type") == "multiagent_node_stop"] == started
-    assert any(event.get("data") == "The run is done." for event in events)
+    assert {event["tool_stream_event"]["tool_use"]["name"] for event in events} == {"form_team"}
+    team = [event["tool_stream_event"]["data"] for event in events]
+    # The whole planned team first, then each step with its tool calls and their results.
+    assert team[0]["type"] == "formation_planned" and [step["name"] for step in team[0]["steps"]] == ["researcher", "writer"]
+    assert [event["node_id"] for event in team if event["type"] == "multiagent_node_start"] == ["researcher", "writer"]
+    assert [event["node_id"] for event in team if event["type"] == "multiagent_node_stop"] == ["researcher", "writer"]
+    flat = list(_inner_events(team))
+    blocks = [block for event in flat if "message" in event and isinstance(event["message"], dict)
+              for block in event["message"]["content"]]
+    assert [block["toolUse"]["name"] for block in blocks if "toolUse" in block] == ["write"]
+    assert [block["toolResult"]["status"] for block in blocks if "toolResult" in block] == ["success"]
+    # The design is kept once, not with every event.
+    assert sum("Do writer's part." in json.dumps(event) for event in events) == 1
 
     frames = [frame async for frame in deep_research.stream_events(user_id="u1", session_id=session_id, after=0)]
     assert len(frames) == len(events) + 1
     assert frames[0].startswith("id: 1\ndata: ")
     assert frames[-1].startswith("event: run\n")
+    # The conversation is the chat's, in its own session; its stream has the team's steps, not every word of its agents.
+    session = await runtime.get("u1", session_id)
+    assert session is not None
+    chat = [event async for event in session.events(run_id=session.run_id)]
+    assert any(event["type"] == "text_delta" and "The run is done." in str(event["data"]) for event in chat)
+    assert not any("writer done." in json.dumps(event) for event in chat if event["type"] == "text_delta")
 
     monkeypatch.setattr(deep_research, "_RUNS", {})
     reopened = await deep_research.get_run(user_id="u1", session_id=session_id)
@@ -561,41 +622,33 @@ class RefusingStorage(InMemoryStorage):
 
 @pytest.mark.asyncio
 async def test_a_refused_save_neither_holds_the_events_nor_fails_the_run(
-    isolated: None, monkeypatch: pytest.MonkeyPatch
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     storage = RefusingStorage()
     monkeypatch.setattr(panel_storage, "_storage", storage)
     monkeypatch.setattr(deep_research, "_SAVE_INTERVAL_SECONDS", 0.0)
     started = asyncio.Event()
-    model = ScriptedModel(started)
-
-    def scripted(*_args: object, **_kwargs: object) -> ScriptedModel:
-        return model
-
-    def selection(*_args: object) -> tuple[str, str]:
-        return ("gemini", "scripted")
-
-    monkeypatch.setattr(deep_research, "build_model", scripted)
-    monkeypatch.setattr(deep_research, "resolve_selection", selection)
+    _use(monkeypatch, ScriptedModel(started))
 
     meta = await deep_research.start_run(user_id="u1", query="Surface codes vs qLDPC", depth="fast")
     session_id = meta["session_id"]
-    storage.refusing = True
     started.set()
     seen = 0
     async with asyncio.timeout(10):
         async for _frame in deep_research.stream_events(user_id="u1", session_id=session_id):
             seen += 1
-            if seen > 20:
+            # The team is under way: from its first event on, the bucket refuses.
+            storage.refusing = True
+            if seen > 8:
                 break
     assert storage.refused == 0
 
     storage.gate.set()
     run = await _wait_until_done("u1", session_id)
     assert run["status"] == "completed", run["error"]
-    task = deep_research._RUNS[("u1", session_id)].task
-    assert task is not None
-    await task
+    live = await deep_research.load_run("u1", session_id)
+    assert live is not None and live.saving is not None
+    await live.saving
     assert storage.refused == 1
 
     monkeypatch.setattr(deep_research, "_RUNS", {})
@@ -604,30 +657,88 @@ async def test_a_refused_save_neither_holds_the_events_nor_fails_the_run(
 
 
 @pytest.mark.asyncio
-async def test_cancel_stops_the_run_and_a_saved_active_run_reads_as_failed(
-    isolated: None, monkeypatch: pytest.MonkeyPatch
+async def test_stopping_the_run_stops_its_team_and_the_user_can_go_on(
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    gate = asyncio.Event()
-    monkeypatch.setattr(deep_research, "build_model", lambda *args, **kwargs: ScriptedModel(gate))
-    monkeypatch.setattr(deep_research, "resolve_selection", lambda *args: ("gemini", "scripted"))
+    class Holds(ScriptedModel):
+        """The researcher is still working."""
 
+        holding = asyncio.Event()
+
+        @override
+        async def stream(
+            self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None, **kwargs: Any
+        ) -> AsyncIterator[StreamEvent]:
+            if "You are researcher." in (system_prompt or "") and not self.holding.is_set():
+                self.holding.set()
+                await asyncio.Event().wait()
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                yield event
+
+    model = Holds()
+    _use(monkeypatch, model)
     meta = await deep_research.start_run(user_id="u1", query="Battery chemistry")
     session_id = meta["session_id"]
-    await asyncio.sleep(0.2)
+    async with asyncio.timeout(10):
+        await model.holding.wait()
     cancelled = await deep_research.cancel_run(user_id="u1", session_id=session_id)
     assert cancelled is not None and cancelled["status"] == "cancelled" and not cancelled["active"]
+    assert model.nodes == []
+    # The team is kept: the user's next message can have the lead continue it.
+    run = await deep_research.load_run("u1", session_id)
+    assert run is not None and run.team is not None
 
-    storage = panel_storage.get_user_session_storage("u1")
-    saved = {**cancelled, "status": "running", "active": True}
-    await storage.write(f"deep_research/runs/{session_id}/run.json", json.dumps(saved).encode())
+
+@pytest.mark.asyncio
+async def test_a_restart_continues_the_lead_and_its_team_where_they_stopped(
+    isolated: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Stops(ScriptedModel):
+        """The writer is working when the server stops; the restarted lead continues the team."""
+
+        writing = asyncio.Event()
+
+        @override
+        def lead(self, messages: Any, called: bool) -> Iterator[StreamEvent]:
+            interrupted = "Tool was interrupted." in json.dumps(messages[-1])
+            return _tool_use("team-2", "form_team", {}) if interrupted else super().lead(messages, called)
+
+        @override
+        async def stream(
+            self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None, **kwargs: Any
+        ) -> AsyncIterator[StreamEvent]:
+            if "You are writer." in (system_prompt or "") and not self.writing.is_set():
+                self.writing.set()
+                await asyncio.Event().wait()
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                yield event
+
+    model = Stops()
+    _use(monkeypatch, model)
+
+    def start() -> PanelRuntimeManager:
+        manager = PanelRuntimeManager(factory=chat_endpoints._create_runtime_agent, shutdown_timeout=0.5)
+        deep_research.bind_runtime(manager)
+        return manager
+
+    manager = start()
+    meta = await deep_research.start_run(user_id="u1", query="Grid storage")
+    session_id = meta["session_id"]
+    async with asyncio.timeout(10):
+        await model.writing.wait()
+    await deep_research.shutdown()
+    await manager.shutdown()
+
     monkeypatch.setattr(deep_research, "_RUNS", {})
-    reread = await deep_research.get_run(user_id="u1", session_id=session_id)
-    assert reread is not None
-    assert (reread["status"], reread["active"], reread["error"]) == (
-        "failed",
-        False,
-        "The server stopped during this run.",
-    )
+    manager = start()
+    assert [run["status"] for run in await deep_research.list_runs(user_id="u1")] == ["running"]
+    run = await _wait_until_done("u1", session_id)
+    assert run["status"] == "completed" and run["report_markdown"]
+    # The finished step did not run again.
+    assert model.nodes == ["researcher", "writer"]
+    assert "Unfinished team" in model.lead_prompts[-1]
+    await manager.shutdown()
+    deep_research.bind_runtime(None)
 
 
 @pytest.mark.asyncio
@@ -647,7 +758,7 @@ async def test_endpoints_are_loopback_only_and_serve_the_workspace(isolated: Non
     local = httpx.ASGITransport(app=app, client=("127.0.0.1", 52100))
     async with httpx.AsyncClient(transport=local, base_url="http://test") as client:
         status = (await client.get("/deep-research/status")).json()
-        assert set(status) == {"available", "default_selection", "depths", "outcomes"}
+        assert set(status) == {"available", "default_selection", "depths", "outcomes", "unavailable"}
         report = await client.get("/deep-research/runs/dr-files/artifacts/report.md")
         assert report.status_code == 200 and report.text == "# Report\n"
         assert (await client.get("/deep-research/runs/dr-files/artifacts/slides/")).text == "<html></html>"
@@ -680,9 +791,27 @@ async def test_a_run_saved_before_the_levels_is_listed_and_opened(isolated: None
     async with httpx.AsyncClient(transport=local, base_url="http://test") as client:
         listed = await client.get("/deep-research/runs", params={"user_id": "u1"})
         assert listed.status_code == 200
-        assert [(run["depth"], run["document_id"]) for run in listed.json()["runs"]] == [("medium", None)]
+        assert [(run["depth"], run["document_id"], run["outcomes"], run["applications"])
+                for run in listed.json()["runs"]] == [("medium", None, ["report"], {})]
         opened = await client.get("/deep-research/runs/dr-legacy", params={"user_id": "u1"})
         assert opened.status_code == 200 and opened.json()["depth"] == "medium"
+
+
+@pytest.mark.asyncio
+async def test_a_run_active_when_the_server_changed_to_this_version_reads_as_failed(isolated: None) -> None:
+    legacy = {
+        "session_id": "dr-active", "user_id": "u1", "query": "Tides", "context": "", "title": "Tides", "depth": "low",
+        "outcome": "website", "status": "running", "active": True, "created_at": "2026-12-20T11:49:13+00:00",
+        "updated_at": "2026-12-20T12:05:01+00:00", "completed_at": None, "error": None, "document_id": None,
+        "selection": {"provider": "mistral", "model_id": "mistral-5-flash", "reasoning_effort": None},
+        "application": {"id": "a", "name": "Tides"},
+    }
+    storage = panel_storage.get_user_session_storage("u1")
+    await storage.write("deep_research/runs/dr-active/run.json", json.dumps(legacy).encode())
+    run = await deep_research.get_run(user_id="u1", session_id="dr-active")
+    assert run is not None
+    assert (run["status"], run["active"], run["error"]) == ("failed", False, "The server stopped during this run.")
+    assert run["outcomes"] == ["website"] and run["applications"] == {"website": {"id": "a", "name": "Tides"}}
 
 
 class FailingModel(ScriptedModel):
@@ -690,6 +819,7 @@ class FailingModel(ScriptedModel):
 
     calls = 0
 
+    @override
     async def stream(
         self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None, **kwargs: Any
     ) -> AsyncIterator[StreamEvent]:
@@ -700,85 +830,52 @@ class FailingModel(ScriptedModel):
 
 
 @pytest.mark.asyncio
-async def test_a_failing_model_gets_fresh_leads_until_the_run_is_stopped(
-    isolated: None, monkeypatch: pytest.MonkeyPatch
+async def test_a_failing_model_gets_fresh_leads_on_the_chosen_model_until_the_run_is_stopped(
+    runtime: PanelRuntimeManager, quick: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     model = FailingModel()
-    monkeypatch.setattr(deep_research, "build_model", lambda *args, **kwargs: model)
+    built: list[tuple[str, str]] = []
+
+    def build(provider: str, model_id: str, *_args: object, **kwargs: object) -> Model:
+        assert kwargs["hosted_tools"] is False
+        built.append((provider, model_id))
+        return model
+
+    monkeypatch.setattr(chat_endpoints, "build_model", build)
     monkeypatch.setattr(deep_research, "resolve_selection", lambda *args: ("nim", "minimaxai/minimax-m3.1-flash"))
     meta = await deep_research.start_run(user_id="u1", query="Coachella Valley population health")
-    while model.calls < 4:
-        await _sleep(0.05)
-    await deep_research.cancel_run(user_id="u1", session_id=meta["session_id"])
-    run = await _wait_until_done("u1", meta["session_id"])
-    assert run["status"] == "cancelled"
-
-
-class FlakyTimeoutModel(ScriptedModel):
-    """Fails ``fail_times`` calls with an ``httpx.ReadTimeout``-chained ``RuntimeError`` (matching an OpenAI-compatible model)."""
-
-    def __init__(self, fail_times: int) -> None:
-        super().__init__()
-        self.remaining_failures = fail_times
-        self.attempts = 0
-
-    async def stream(
-        self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None, **kwargs: Any
-    ) -> AsyncIterator[StreamEvent]:
-        self.attempts += 1
-        if self.remaining_failures > 0:
-            self.remaining_failures -= 1
-            raise RuntimeError("NVIDIA NIM stream went silent") from httpx.ReadTimeout("timed out")
-        async for event in super().stream(messages, tool_specs=tool_specs, system_prompt=system_prompt, **kwargs):
-            yield event
+    async with asyncio.timeout(30):
+        while len(built) < 3:
+            await asyncio.sleep(0.05)
+    run = await deep_research.cancel_run(user_id="u1", session_id=meta["session_id"])
+    assert run is not None and run["status"] == "cancelled"
+    assert {*built} == {("nim", "minimaxai/minimax-m3.1-flash")}
 
 
 @pytest.mark.asyncio
-async def test_transient_timeout_retries_and_the_chosen_model_is_the_only_model(
-    isolated: None, monkeypatch: pytest.MonkeyPatch
+async def test_a_teammates_failed_model_call_is_tried_again_and_the_team_goes_on(
+    runtime: PanelRuntimeManager, quick: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real_sleep = asyncio.sleep
+    class Flaky(ScriptedModel):
+        failed = False
 
-    async def fast_sleep(_delay: float) -> None:
-        await real_sleep(0)
+        @override
+        async def stream(
+            self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None, **kwargs: Any
+        ) -> AsyncIterator[StreamEvent]:
+            if "You are researcher." in (system_prompt or "") and not self.failed:
+                self.failed = True
+                raise RuntimeError("stream went silent") from httpx.ReadTimeout("timed out")
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                yield event
 
-    monkeypatch.setattr("strands.event_loop._retry.asyncio.sleep", fast_sleep)
-
-    # 1. A transient timeout recovers in place via TimeoutRetryStrategy.
-    flaky = FlakyTimeoutModel(fail_times=1)
-    monkeypatch.setattr(deep_research, "build_model", lambda *args, **kwargs: flaky)
-    monkeypatch.setattr(deep_research, "resolve_selection", lambda *args: ("nim", "minimaxai/minimax-m3.1-flash"))
-    meta_retry = await deep_research.start_run(user_id="u1", query="Retry test")
-    run_retry = await _wait_until_done("u1", meta_retry["session_id"])
-    assert run_retry["status"] == "completed", run_retry["error"]
-    assert flaky.nodes == ["researcher", "writer"]
-
-    # 2. The research model is the chosen model alone, even with other providers configured.
-    dead_nim = FailingModel()
-    built: list[tuple[str, str]] = []
-
-    def fake_build_model(
-        provider: str, model_id: str, reasoning_effort: str | None = None, *, hosted_tools: bool = True,
-    ) -> Model:
-        assert hosted_tools is False
-        built.append((provider, model_id))
-        return dead_nim
-
-    monkeypatch.setattr(deep_research, "build_model", fake_build_model)
-
-    assert deep_research.build_research_model("nim", "minimaxai/minimax-m3.1-flash") is dead_nim
-    assert built == [("nim", "minimaxai/minimax-m3.1-flash")]
-
-    meta_failed = await deep_research.start_run(user_id="u1", query="No fallback test")
-    while dead_nim.calls < 3:
-        await real_sleep(0.05)
-    await deep_research.cancel_run(user_id="u1", session_id=meta_failed["session_id"])
-    await _wait_until_done("u1", meta_failed["session_id"])
-    assert {provider for provider, _model in built} == {"nim"}
+    model = Flaky()
+    _use(monkeypatch, model)
+    meta = await deep_research.start_run(user_id="u1", query="Retry test")
+    run = await _wait_until_done("u1", meta["session_id"])
+    assert run["status"] == "completed" and model.failed and model.nodes == ["researcher", "writer"]
 
 
-def test_squad_defaults_have_no_timeouts(isolated: None, scripted: ScriptedModel) -> None:
-    """The graph and swarm the lead runs and programmatic_tool_caller impose no timeouts."""
+def test_squad_has_no_time_limits() -> None:
     assert math.isinf(app_config.RON_DEEP_RESEARCH_EXECUTION_TIMEOUT)
-    assert app_config.RON_DEEP_RESEARCH_NODE_TIMEOUT == float("inf")
-    assert {"graph", "swarm"} <= set(_lead().tool_names)
+    assert math.isinf(app_config.RON_DEEP_RESEARCH_NODE_TIMEOUT)

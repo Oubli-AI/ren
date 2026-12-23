@@ -76,6 +76,8 @@ class StartDeepResearchRequest(BaseModel):
     user_id: str = "default"
     context: str = ""
     depth: deep_research.ResearchDepth = deep_research.DEFAULT_DEPTH
+    #: What the run makes, in any combination; ``outcome`` is what an app that offers one sends.
+    outcomes: list[deep_research.Outcome] = []
     outcome: deep_research.Outcome = deep_research.DEFAULT_OUTCOME
     provider: str | None = None
     model_id: str | None = None
@@ -98,7 +100,7 @@ class StartDeepResearchRequest(BaseModel):
 
 @router.get("/status")
 async def get_deep_research_status() -> dict[str, object]:
-    """Whether Squad is on, the default model, the depths and the outcomes."""
+    """Whether Squad is on, the default model, the depths, the outcomes and what each of the others needs."""
     selection = deep_research.resolve_selection()
     return {
         "available": app_config.deep_research_enabled(),
@@ -109,6 +111,7 @@ async def get_deep_research_status() -> dict[str, object]:
         },
         "depths": list(deep_research.VALID_DEPTHS),
         "outcomes": list(deep_research.available_outcomes()),
+        "unavailable": deep_research.unavailable_outcomes(),
     }
 
 
@@ -123,7 +126,7 @@ async def start_deep_research_run(body: StartDeepResearchRequest) -> deep_resear
             query=body.query,
             context=body.context.strip(),
             depth=body.depth,
-            outcome=body.outcome,
+            outcomes=body.outcomes or [body.outcome],
             provider=body.provider or None,
             model_id=body.model_id or None,
             reasoning_effort=body.reasoning_effort or None,
@@ -186,9 +189,12 @@ async def stream_deep_research_events(
 
 
 @router.get("/runs/{session_id}/document")
-async def get_deep_research_document(session_id: str, user_id: str = "default") -> dict[str, object]:
-    """report.md as a Document's title and content, and the Document it was saved as (404 without a report)."""
-    document = await deep_research.report_document(user_id=user_id, session_id=session_id)
+async def get_deep_research_document(
+    session_id: str, user_id: str = "default", sheet: bool = False
+) -> dict[str, object]:
+    """The report, or with ``sheet`` the spreadsheet, as a Document's title and content, and the Document it was saved
+    as (404 while there is none)."""
+    document = await deep_research.report_document(user_id=user_id, session_id=session_id, sheet=sheet)
     if document is None:
         raise HTTPException(status_code=404, detail="Deep Research report not found")
     return document
@@ -196,15 +202,16 @@ async def get_deep_research_document(session_id: str, user_id: str = "default") 
 
 class ReportDocument(BaseModel):
     document_id: str
+    sheet: bool = False
 
 
 @router.post("/runs/{session_id}/document")
 async def set_deep_research_document(
     session_id: str, body: ReportDocument, user_id: str = "default"
 ) -> deep_research.RunMeta:
-    """Record the Document the renderer saved the report as."""
+    """Record the Document the renderer saved the report or the spreadsheet as."""
     meta = await deep_research.set_report_document(user_id=user_id, session_id=session_id,
-                                                   document_id=body.document_id)
+                                                   document_id=body.document_id, sheet=body.sheet)
     if meta is None:
         raise HTTPException(status_code=404, detail="Deep Research run not found")
     return meta

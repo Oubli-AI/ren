@@ -61,6 +61,7 @@ async def lifespan(app: FastAPI):
 
     app.state.issue_agents = IssueAgentRuntime()
     app.state.panel_runtime = manager
+    deep_research.bind_runtime(manager)
     app.state.panel_a2a = None
     # Per-user tool repair (CAT-50/51): a tool failure makes RepairService run the create_harness fixer in this
     # process (Agent.stream_async). The live objects are handed over here, never re-imported.
@@ -165,6 +166,7 @@ async def lifespan(app: FastAPI):
                 for route in mounted_routes:
                     app.routes.remove(route)
                 app.state.panel_runtime = None
+                deep_research.bind_runtime(None)
                 app.state.panel_a2a = None
                 from agent.api.core.provider_clients import close_mcp_clients
 

@@ -1,0 +1,2 @@
+Deepgram's agent skills, copied unchanged from https://github.com/deepgram/skills at e807497 (LICENSE), without setup-mcp:
+every agent already has Deepgram's MCP server (core/web_tools.py). Part of every agent's library (core/use_skill.py).

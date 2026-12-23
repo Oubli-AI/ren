@@ -23,6 +23,7 @@ def keys(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     monkeypatch.setattr(app_config, "APIFY_MCP_URL", "")
     monkeypatch.setattr(app_config, "QUICKWIT_URL", "")
     monkeypatch.setattr(app_config, "FIRECRAWL_MCP", False)
+    monkeypatch.setattr(app_config, "DEEPGRAM_API_KEY", "")
     return monkeypatch
 
 
@@ -50,6 +51,20 @@ def test_each_provider_joins_with_its_key(keys: pytest.MonkeyPatch) -> None:
         assert tuple(t.tool_name for t in web.web_tools()) == (*web.EXA_TOOL_NAMES, "places_search")
     finally:
         web.close_pooled_web_clients()
+
+
+def test_deepgrams_server_and_skills_reach_every_agent(keys: pytest.MonkeyPatch) -> None:
+    from agent.api.core import provider_clients
+    from agent.api.core.use_skill import library_skills
+
+    assert web.deepgram_client(wait=False) is None
+    opened: list[object] = []
+    keys.setattr(provider_clients, "get_mcp_client", lambda key, factory, *, wait: opened.append(key) or factory())
+    keys.setattr(app_config, "DEEPGRAM_API_KEY", "set")
+    assert [client._prefix for client in web.hosted_web_clients(brave=False) if client._prefix == web.DEEPGRAM_PREFIX]
+    assert ("deepgram", "set") in opened and web.is_web_tool("deepgram_search")
+    names = {skill.name for skill in library_skills() if skill.path is not None and "deepgram" in skill.path.parts}
+    assert len(names) == 13 and "text-to-speech" in names and "setup-mcp" not in names
 
 
 def test_every_agent_tool_set_carries_them(keys: pytest.MonkeyPatch) -> None:

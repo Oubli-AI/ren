@@ -28,13 +28,13 @@ def is_deep_research_tool(name: str) -> bool:
 
 DEEP_RESEARCH_DIRECTIVE: str = (
     "\n\n## Squad\n"
-    "- For work that needs many sources and fact checks, ending in a cited report (a Document printed to PDF from "
-    "it), a Slidev deck written from that report, a spreadsheet of the researched data, or a web app, website or "
-    "Android app OpenCode builds from the research, call "
-    "`deep_research_start(query, context=\"\", depth=\"medium\", outcome=\"report\")` (`outcome`: `\"report\"`, "
-    "`\"deck\"`, `\"datagrid\"`, `\"web_app\"`, `\"website\"` or `\"mobile_app\"`; `depth`, fastest to most "
-    "complete: "
-    "`\"fast\"`, `\"low\"`, `\"medium\"`, `\"high\"`, `\"xhigh\"` or `\"max\"`). It runs in the background and returns `session_id` and `ron://research/<session_id>` at once.\n"
+    "- For work a team should do, from research to finished outputs, call "
+    "`deep_research_start(query, context=\"\", depth=\"medium\", outcomes=[\"report\"])`. `outcomes` is any "
+    "combination of `\"report\"` (a cited Document), `\"deck\"` (a Slidev deck), `\"datagrid\"` (a spreadsheet), "
+    "`\"web_app\"`, `\"website\"`, `\"mobile_app\"` (Android), `\"podcast\"` (an episode with several hosts) and "
+    "`\"round_table\"` (a live room of AI experts); `depth`, fastest to most complete, is `\"fast\"`, `\"low\"`, "
+    "`\"medium\"`, `\"high\"`, `\"xhigh\"` or `\"max\"`. It runs in the background and returns `session_id` and "
+    "`ron://research/<session_id>` at once.\n"
     "- `deep_research_status(session_id=...)` says how the run stands and lists its workspace files (omit "
     "`session_id` to list recent runs); `deep_research_cancel(session_id=...)` stops it."
 )
@@ -51,28 +51,30 @@ def deep_research_tools(*, user_id: str = "default") -> list[AgentTool]:
         query: str,
         context: str = "",
         depth: str = "medium",
-        outcome: Literal["report", "deck", "datagrid", "web_app", "website", "mobile_app"] = "report",
+        outcomes: list[Literal["report", "deck", "datagrid", "web_app", "website", "mobile_app", "podcast",
+                               "round_table"]] | None = None,
     ) -> dict[str, object]:
-        """Start a Squad run in the background: research, then a report, a deck, a spreadsheet, an app or a website.
+        """Start a Squad run in the background: a lead designs a team that does the work and makes every outcome.
 
         Args:
-            query: The research question.
+            query: What the user asks for.
             context: Background, constraints or prior findings.
             depth: fastest to most complete: "fast", "low", "medium" (default), "high", "xhigh" or "max".
-            outcome: "report" (a Document, printed to PDF from it), "deck" (a Slidev deck written from the report),
-                "datagrid" (a spreadsheet of the researched data with formulas, as a Document that downloads as Excel
-                or CSV), "web_app" or "website" (built and deployed by OpenCode, opened in Oubli's browser from
-                Applications) or "mobile_app" (an Android app OpenCode builds, installed from Applications on the
-                phone).
+            outcomes: any combination of "report" (a Document, printed to PDF from it; the default), "deck" (a Slidev
+                deck), "datagrid" (a spreadsheet with formulas, as a Document that downloads as Excel or CSV),
+                "web_app" or "website" (opened in Oubli's browser from Applications), "mobile_app" (an Android app,
+                installed from Applications on the phone), "podcast" (an episode with several hosts, who answer
+                questions) and "round_table" (a live room where AI experts discuss and people can join).
         """
         from agent.api.core import deep_research
 
-        chosen = next((value for value in deep_research.VALID_DEPTHS if value == depth.strip().lower()), None)
+        chosen: deep_research.ResearchDepth | None = next(
+            (value for value in deep_research.VALID_DEPTHS if value == depth.strip().lower()), None)
         if not query.strip() or chosen is None:
             return {"status": "invalid_argument", "error": f"query is required and depth is one of {list(deep_research.VALID_DEPTHS)}."}
         try:
             meta = await deep_research.start_run(user_id=owner, query=query.strip(), context=context.strip(), depth=chosen,
-                                                   outcome=outcome)
+                                                   outcomes=[*outcomes] if outcomes else None)
         except ValueError as error:
             return {"status": "unavailable", "error": str(error)}
         session_id = meta["session_id"]

@@ -10,7 +10,8 @@ bearer) is a Strands ``MCPClient`` each agent owns, its tools prefixed ``apify_`
 tokens kept on disk, and its tools are prefixed ``firecrawl_``. Each provider joins only where its key (for Firecrawl,
 ``RON_FIRECRAWL_MCP=1`` and a sign-in) is set. Quickwit's own MCP server (quickwit.io/docs/reference/mcp-api), at
 ``RON_QUICKWIT_URL``, searches Oubli's indexes: scholarly works, entertainment and places. Ai2's MCP server over
-Semantic Scholar's papers (allenai.org/asta/resources/mcp) needs no key; ``ASTA_API_KEY`` raises its limit.
+Semantic Scholar's papers (allenai.org/asta/resources/mcp) needs no key; ``ASTA_API_KEY`` raises its limit. Deepgram's
+own MCP server (github.com/deepgram/mcp) runs over stdio, its tools prefixed ``deepgram_``.
 """
 
 from __future__ import annotations
@@ -68,13 +69,18 @@ quickwit_search ranks its results only when its body has "sort": ["_score"].""" 
 #: Brave's own MCP server (github.com/brave/brave-search-mcp-server), run over stdio as its README shows.
 BRAVE_MCP_SERVER = "@brave/brave-search-mcp-server@2.2.0"
 
+DEEPGRAM_PREFIX = "deepgram"
+#: Deepgram's own MCP server, run by uv in its own environment (it needs a newer MCP SDK than Strands does), from its
+#: repository: the release on PyPI (0.1.1) doesn't start with the MCP SDK it installs (checked 2026-12-23).
+DEEPGRAM_MCP_SERVER = "git+https://github.com/deepgram/mcp@561b9872301d9fb0ce67815c69c31b8c831b239d"
+
 
 def is_web_tool(name: str) -> bool:
     """True for a tool ``web_tools()`` or ``hosted_web_clients()`` gives."""
     return (
         name in EXA_TOOL_NAMES or name in APIFY_TOOL_NAMES
         or name.startswith((f"{EXA_PREFIX}_", f"{BRIGHT_DATA_PREFIX}_", f"{APIFY_PREFIX}_", f"{FIRECRAWL_PREFIX}_",
-                            f"{QUICKWIT_PREFIX}_", f"{SEMANTIC_SCHOLAR_PREFIX}_"))
+                            f"{QUICKWIT_PREFIX}_", f"{SEMANTIC_SCHOLAR_PREFIX}_", f"{DEEPGRAM_PREFIX}_"))
     )
 
 
@@ -161,7 +167,7 @@ def close_pooled_web_clients() -> None:
     """Release the lifespan consumer on hosted web ``MCPClient``s during server shutdown."""
     from agent.api.core.provider_clients import evict_mcp_clients
 
-    evict_mcp_clients(lambda key: bool(key) and key[0] in ("apify", "firecrawl", "brave", "exa", "brightdata", "quickwit", "semantic_scholar"))
+    evict_mcp_clients(lambda key: bool(key) and key[0] in ("apify", "firecrawl", "brave", "exa", "brightdata", "quickwit", "semantic_scholar", "deepgram"))
 
 
 def brave_servers() -> dict[str, MCPServerConfig]:
@@ -201,6 +207,24 @@ def brave_clients(*, wait: bool = True) -> list[MCPClient]:
     return [client(config) for config in brave_servers().values()]
 
 
+def deepgram_client(*, wait: bool = True) -> MCPClient | None:
+    """Deepgram's own MCP server as a lifespan-owned ``MCPClient``; none without ``DEEPGRAM_API_KEY``."""
+    from mcp import StdioServerParameters, stdio_client
+
+    from agent.api.core.provider_clients import get_mcp_client
+
+    key = app_config.DEEPGRAM_API_KEY
+    if not key:
+        return None
+    params = StdioServerParameters(command="uvx", args=["--from", DEEPGRAM_MCP_SERVER, "deepgram-mcp"], env={"DEEPGRAM_API_KEY": key})
+    return get_mcp_client(
+        ("deepgram", key),
+        lambda: MCPClient(lambda: stdio_client(params), prefix=DEEPGRAM_PREFIX, continue_on_error=True,
+                          auto_reconnect=True),
+        wait=wait,
+    )
+
+
 def hosted_web_mcp_servers() -> dict[str, MCPServerConfig]:
     """Exa's and Bright Data's MCP server configs, each where its key is set, Quickwit's own, and Semantic Scholar's (Ai2's), key or not."""
     servers: dict[str, MCPServerConfig] = {}
@@ -218,7 +242,8 @@ def hosted_web_mcp_servers() -> dict[str, MCPServerConfig]:
 
 def hosted_web_clients(*, brave: bool = True, wait: bool = True) -> list[MCPClient]:
     """Brave's own server (``brave_clients``, while ``RON_BRAVE_TOOLS=1``; ``brave=False`` leaves it to an agent's Strands
-    MCP router), Exa, Bright Data, Quickwit, Semantic Scholar, Apify's core tools (``APIFY_CORE_TOOLS``) and Firecrawl as lifespan-owned ``MCPClient``s.
+    MCP router), Exa, Bright Data, Quickwit, Semantic Scholar, Deepgram (``deepgram_client``), Apify's core tools (``APIFY_CORE_TOOLS``) and Firecrawl as
+    lifespan-owned ``MCPClient``s.
 
     Uses Strands' native ``auto_reconnect=True``, ``continue_on_error=True``, and ``ToolProvider``
     consumer ref-counting so every agent reuses the already-initialized remote MCP sessions and
@@ -229,6 +254,9 @@ def hosted_web_clients(*, brave: bool = True, wait: bool = True) -> list[MCPClie
     clients: list[MCPClient] = []
     if brave:
         clients.extend(brave_clients(wait=wait))
+    deepgram = deepgram_client(wait=wait)
+    if deepgram is not None:
+        clients.append(deepgram)
     for name, server in hosted_web_mcp_servers().items():
         url = str(server["url"])
         headers = dict(server.get("headers") or {})

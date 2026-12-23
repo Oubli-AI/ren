@@ -41,6 +41,7 @@ if TYPE_CHECKING:
 LIBRARY_DIRS: tuple[Path, ...] = (
     Path(__file__).resolve().parents[2] / "skills" / "deep-research" / ".agents" / "skills",
     Path(__file__).resolve().parents[2] / "skills",
+    Path(__file__).resolve().parents[2] / "skills" / "deepgram",
 )
 
 _DESCRIPTION = (

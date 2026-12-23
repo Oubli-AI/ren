@@ -1,28 +1,17 @@
-"""Squad: one lead agent that builds its own Strands graphs and swarms, run in the background.
+"""Squad's runs: what the user asked for, what the team did, and what it made.
 
-The lead is ``strands_harness.create_harness(...)`` holding Strands' vended ``graph`` and ``swarm`` tools
-(``strands.vended_tools.make_graph`` and ``make_swarm``): for each run it decides which agents the work needs and how
-they connect, and the tool builds and runs that ``Graph`` or ``Swarm`` (Multi-agent tools,
-https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/). Each child is built by the
-tools' default builder from the model's ``AgentSpec``: open instructions, the lead's model and the tools the model
-picks from the lead's own (``strands.multiagent.spec``).
-
-- Session: one ``SnapshotSessionManager`` on the lead
-  (https://strandsagents.com/docs/user-guide/concepts/agents/session-management/).
-- Steering: a message the user sends the lead or any running agent of its graphs, swarms and subagent reaches that
-  agent at its next model call, through Strands' ``Guide`` intervention (``core/user_steering.py``).
-- Streaming: the lead's ``stream_async`` events, each graph and swarm reaching it as its tool's stream, kept with the
-  docs' own filter pattern (Event Serialization, https://strandsagents.com/docs/user-guide/concepts/streaming/).
-
-What the run must leave in its workspace (``OUTCOME_FILES``) is what Oubli reads to show it: report.md as a Document,
-a Slidev deck under slides/, grid.json as a spreadsheet, or an app listed under Applications.
+A run is a conversation with its lead (``core/squad.py``) on the panel's own runtime (``core/panel_runtime.py``), under
+the run's id: ``/chat`` with ``destination="squad"``. This module keeps the rest of the run in the user's storage: its
+record, the events of its teams (``core/formation.py``), the team that has not finished, and its workspace, whose files
+(``OUTCOME_FILES``) are what Oubli shows: report.md as a Document, a Slidev deck under slides/, grid.json as a
+spreadsheet, an app listed under Applications, a podcast's episode, a round table's room.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import html
@@ -32,49 +21,34 @@ import logging
 from pathlib import Path
 import re
 import shutil
-import sys
 import time
-from typing import Final, Literal, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Final, Literal, NotRequired, TypedDict
 import uuid
 
 from PIL import Image
-from strands import Agent
-from strands.models import Model
-from strands.multiagent.base import MultiAgentResult, NodeResult
-from strands.session import SnapshotSessionManager
-from strands.tools.mcp import MCPClient, MCPServerConfig
-from strands.types.content import ContentBlock
-from strands.types.tools import AgentTool
+from strands.agent.agent_result import AgentResult
 from strands.types.exceptions import StorageError
-from strands.types.session import encode_bytes_values
-from strands.vended_plugins.todos import Todos
-from strands.vended_tools.graph import make_graph
-from strands.vended_tools.swarm import make_swarm
-from strands_harness import BuiltinToolsConfig, InterventionsOption, create_harness
 
 from agent.api.core import config as app_config
-from agent.api.core.clock import ensure_pacific_clock
-from agent.api.core.context_agent import OPENCODE_BUILD, Application, computer_client, register_application_tool
-from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
-from agent.api.core.failure_note import FailureNote
+from agent.api.core.context_agent import OPENCODE_BUILD, Application
+from agent.api.core.formation import FORM_TEAM, JsonDict, SavedTeam
 from agent.api.core.grid import GRID_JSON, GRID_MARKDOWN, grid_block_html, grid_from_json
 from agent.api.core.media_understanding import EMBED_TABS_MARKDOWN, markdown_to_html
 from agent.api.core.panel_agent import (
     PROVIDERS,
     ProviderName,
-    TimeoutRetryStrategy,
-    build_model,
     default_selection,
     infer_provider,
     provider_default_model,
 )
 from agent.api.core.panel_storage import get_user_session_storage
-from agent.api.core.panel_tools import installed_http_request
-from agent.api.core.render_ui_tool import render_workflow, workflow_block_html, workflow_graph
-from agent.api.core.ren_mcp import local_computer_clients, local_prompt_section
+from agent.api.core.podcast import EPISODE_AUDIO, PODCAST_NOTE
+from agent.api.core.render_ui_tool import workflow_block_html, workflow_graph
+from agent.api.core.round_table import ROUND_TABLE_NOTE, TABLE_JSON
 from agent.api.core.threads import owner_uuid
-from agent.api.core.user_steering import ROOT, SUBAGENT, Steer, UserSteering, node_changes
-from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, places_search
+
+if TYPE_CHECKING:
+    from agent.api.core.panel_runtime import PanelRuntimeManager
 
 logger = logging.getLogger(__name__)
 
@@ -83,23 +57,24 @@ VALID_DEPTHS: Final[tuple[ResearchDepth, ...]] = ("fast", "low", "medium", "high
 DEFAULT_DEPTH: Final[ResearchDepth] = "medium"
 #: The levels runs were saved with before these: the lowest, the default and the highest.
 LEGACY_DEPTHS: Final[dict[str, ResearchDepth]] = {"standard": "low", "deep": "medium", "exhaustive": "max", "ultra": "max"}
-RunStatus = Literal["running", "completed", "failed", "cancelled"]
-#: What a Squad run ends in: a report is a Document; a deck is a Slidev deck beside the report it is written from; a
-#: datagrid is a spreadsheet, which opens as a Document too.
-Outcome = Literal["report", "deck", "datagrid", "web_app", "website", "mobile_app"]
-VALID_OUTCOMES: Final[tuple[Outcome, ...]] = ("report", "deck", "datagrid", "web_app", "website", "mobile_app")
-#: The outcomes whose run writes report.md.
-REPORT_OUTCOMES: Final[frozenset[Outcome]] = frozenset({"report", "deck"})
+#: ``waiting``: the lead's turn is over and a chosen output isn't made yet; it asked the user something, or told them why.
+RunStatus = Literal["running", "waiting", "completed", "failed", "cancelled"]
+#: What a Squad run makes, in any combination: a report is a Document; a deck is a Slidev deck beside the report it is
+#: written from; a datagrid is a spreadsheet, which opens as a Document too.
+Outcome = Literal["report", "deck", "datagrid", "web_app", "website", "mobile_app", "podcast", "round_table"]
+VALID_OUTCOMES: Final[tuple[Outcome, ...]] = (
+    "report", "deck", "datagrid", "web_app", "website", "mobile_app", "podcast", "round_table")
 #: The outcomes OpenCode builds on Oubli's workspace computer, offered only while it is configured.
 BUILD_OUTCOMES: Final[frozenset[Outcome]] = frozenset({"web_app", "website", "mobile_app"})
 DEFAULT_OUTCOME: Final[Outcome] = "report"
-JsonDict = dict[str, object]
 
 #: The Deep Research skill library, installed by the Skills CLI (``skills-lock.json`` records each source).
 DEEP_RESEARCH_SKILLS_DIR: Final[Path] = (
     Path(__file__).resolve().parents[2] / "skills" / "deep-research" / ".agents" / "skills"
 )
 
+#: A run's id, which is also its conversation's, starts with this.
+RUN_ID_PREFIX: Final[str] = "dr-"
 _RUNS_PREFIX: Final[str] = "deep_research/runs"
 _SAVE_INTERVAL_SECONDS: Final[float] = 5.0
 
@@ -110,17 +85,19 @@ _REPORT_FILE: Final[str] = (
     'fence holding {"title": ..., "steps": [...], "connections": [...]} (`render_workflow` draws one). '
     f"{EMBED_TABS_MARKDOWN} {GRID_MARKDOWN}"
 )
+#: What each outcome's agent writes, and as what.
 OUTCOME_FILES: Final[dict[Outcome, str]] = {
     "report": f"Write {_REPORT_FILE}",
-    "deck": (
-        f"Write {_REPORT_FILE}\nThe deck is a Slidev project in the workspace: slides.md at its root with "
-        "`routerMode: hash` in its headmatter, built with `slidev build --out slides --base ./` (Oubli opens "
-        "slides/index.html) and exported with `slidev export --output slides.pdf`."
-    ),
+    "deck": "Make the deck a Slidev project in the workspace: slides.md at its root with `routerMode: hash` in its "
+    "headmatter, built with `slidev build --out slides --base ./` (Oubli opens slides/index.html) and exported with "
+    "`slidev export --output slides.pdf`.",
     "datagrid": f"Write grid.json, the spreadsheet Oubli opens, with Python (`json.dump`) as {GRID_JSON}",
-    "web_app": "",
-    "website": "",
-    "mobile_app": "",
+    "podcast": PODCAST_NOTE,
+    "round_table": ROUND_TABLE_NOTE,
+}
+#: The file that is there once an outcome is made (a spreadsheet's is read, and an app is one it registered).
+_OUTPUT_FILES: Final[dict[Outcome, str]] = {
+    "report": "report.md", "deck": "slides/index.html", "podcast": EPISODE_AUDIO, "round_table": TABLE_JSON,
 }
 
 #: What a build outcome has OpenCode make.
@@ -136,18 +113,34 @@ BUILD_NOTES: Final[dict[Outcome, str]] = {
 }
 
 
+def unavailable_outcomes() -> dict[Outcome, str]:
+    """The outcomes a run can't have now, each with what it needs."""
+    missing: dict[Outcome, str] = {}
+    if not (app_config.COMPUTER_MCP_URL and app_config.COMPUTER_MCP_TOKEN):
+        missing |= dict.fromkeys(sorted(BUILD_OUTCOMES), "Oubli's workspace computer isn't configured.")
+    if not app_config.DEEPGRAM_API_KEY:
+        missing |= {"podcast": "Needs a Deepgram key.", "round_table": "Needs a Deepgram key."}
+    elif not app_config.livekit_configured():
+        missing["round_table"] = "Needs a LiveKit account."
+    return missing
+
+
 def available_outcomes() -> tuple[Outcome, ...]:
-    """The outcomes a run can have now: the build outcomes only while Oubli's workspace computer is configured."""
-    computer = bool(app_config.COMPUTER_MCP_URL and app_config.COMPUTER_MCP_TOKEN)
-    return tuple(outcome for outcome in VALID_OUTCOMES if computer or outcome not in BUILD_OUTCOMES)
+    """The outcomes a run can have now."""
+    missing = unavailable_outcomes()
+    return tuple(outcome for outcome in VALID_OUTCOMES if outcome not in missing)
 
 
-def build_note(outcome: Outcome, user_id: str) -> str:
-    """A build outcome's instructions: what to make and how OpenCode builds it.
+def outcome_note(outcome: Outcome, user_id: str, outcomes: list[Outcome]) -> str:
+    """The instructions of the agent that makes ``outcome``. A deck without a report in the run writes its report too.
 
     A fix goes to the OpenCode session that built it: ``opencode run --continue`` continues the last session of the
     folder it runs in (https://opencode.ai/docs/cli/commands/).
     """
+    if outcome == "deck" and "report" not in outcomes:
+        return f"Write {_REPORT_FILE}\n{OUTCOME_FILES['deck']}"
+    if outcome not in BUILD_OUTCOMES:
+        return OUTCOME_FILES[outcome]
     return (
         f"{BUILD_NOTES[outcome]}\n"
         "OpenCode can't read this run's workspace: copy the research it needs into the project folder with "
@@ -171,8 +164,9 @@ class RunMeta(TypedDict):
     context: str
     title: str
     depth: ResearchDepth
-    #: Missing on a run saved before outcomes, which made a report.
+    #: The first of ``outcomes``, for an app that shows one; missing on a run saved before outcomes, which made a report.
     outcome: NotRequired[Outcome]
+    outcomes: list[Outcome]
     status: RunStatus
     active: bool
     created_at: str
@@ -181,22 +175,40 @@ class RunMeta(TypedDict):
     selection: Selection
     error: str | None
     document_id: str | None
-    #: The app a build outcome's run listed under Applications (``Application``), once it has.
+    #: The spreadsheet's Document, in a run that makes a report too.
+    sheet_document_id: NotRequired[str]
+    #: The app a build outcome listed under Applications (``Application``), by outcome, once it has; ``application`` is
+    #: the latest one, for an app that shows one.
+    applications: dict[str, JsonDict]
     application: NotRequired[JsonDict]
 
 
 @dataclass
-class _Run:
+class Run:
     meta: RunMeta
     events: list[JsonDict] = field(default_factory=list)
     changed: asyncio.Event = field(default_factory=asyncio.Event)
-    task: asyncio.Task[None] | None = None
-    steering: UserSteering | None = None
-    #: The graph and swarm nodes started and not yet stopped, by node id.
-    running: set[str] = field(default_factory=set)
+    #: The team that has started and not finished, which a new lead continues.
+    team: SavedTeam | None = None
+    saved_at: float = 0.0
+    saving: asyncio.Task[None] | None = None
 
 
-_RUNS: dict[tuple[str, str], _Run] = {}
+_RUNS: dict[tuple[str, str], Run] = {}
+_RUNTIME: PanelRuntimeManager | None = None
+_CLOSING: bool = False
+
+
+def bind_runtime(manager: PanelRuntimeManager | None) -> None:
+    """The panel's runtime, which every lead runs on."""
+    global _RUNTIME, _CLOSING
+    _RUNTIME, _CLOSING = manager, False
+
+
+def _runtime() -> PanelRuntimeManager:
+    if _RUNTIME is None:
+        raise RuntimeError("Panel runtime has not started")
+    return _RUNTIME
 
 
 def _now() -> str:
@@ -224,305 +236,109 @@ def artifacts_dir(session_id: str) -> Path:
     return app_config.RON_DEEP_RESEARCH_ARTIFACTS_DIR / session_id
 
 
-def build_research_model(provider: ProviderName, model_id: str, reasoning_effort: str | None = None) -> Model:
-    """The chosen model, as the panel builds it."""
-    return build_model(provider, model_id, reasoning_effort, hosted_tools=False)
-
-
-#: The lead's harness built-ins, which its agents get when it assigns them.
-SQUAD_BUILTINS: Final[BuiltinToolsConfig] = {
-    "*": False, "subagent": True, "shell": True, "read": True, "write": True, "edit": True,
-    "programmatic_tool_caller": {"timeout": None},
-}
-
-SQUAD_LEAD_ROLE: Final[str] = (
-    "## Your role\n"
-    "You lead this run and do not do its work yourself. Your job is to form the team: decide which agents the "
-    "outcome needs, what each one does, which of your tools each one gets, and how they connect, then run them. "
-    "Your own tools are there to give to your agents.\n"
-    "- graph: use it when the work splits into steps. Steps that don't depend on each other run in parallel, and "
-    "each step gets the results of the steps before it.\n"
-    "- swarm: use it when several specialists should hand the work back and forth.\n"
-    "- subagent: use it for one self-contained task. use_skill: use it for a task one skill covers.\n"
-    "- Nest formations: give a graph's agent the swarm tool, or a swarm's agent the graph tool, when its part of the "
-    "work is a team's job.\n"
-    "- Give each agent the tools its job needs, always with subagent, use_skill and skills, so it can hand off the "
-    "separate parts of its own job.\n"
-    "- Write each agent's instructions as a best-practice prompt: its role and goal, the context it needs, the "
-    "skills to use by name, which parts of its job to hand off and to what, the exact output with its absolute path "
-    "in the workspace, and how to verify its work before it finishes.\n"
-    "- When the team is done, have an agent check the results against what this run makes, and run more agents "
-    "for any gap.\n\n"
-)
-
-
-async def _mcp_tool_names(clients: list[MCPClient]) -> list[str]:
-    """The names of the clients' tools, which each client keeps loaded for the lead (``ToolProvider.load_tools``)."""
-    return [tool.tool_name for client in clients for tool in await client.load_tools()]
-
-
-def build_squad_agent(
-    *,
-    session_id: str,
-    user_id: str,
-    model: Model,
-    depth: ResearchDepth,
-    outcome: Outcome = DEFAULT_OUTCOME,
-    on_application: Callable[[Application], None] | None = None,
-    steering: UserSteering | None = None,
-    failure_note: FailureNote | None = None,
-) -> Agent:
-    """The run's lead: a harness agent holding Strands' ``graph`` and ``swarm`` tools beside the run's own tools.
-
-    The tools build every agent themselves (their default builder): it has the instructions the lead writes, the
-    tools the lead picks from its own (``Choice``), and the lead's model and interventions. A graph's agent can hold
-    ``swarm`` and a swarm's agent ``graph``; Strands takes a tool's own kind from its children.
-    """
-    from strands.multiagent import Choice
-    from strands.vended_plugins.skills import AgentSkills
-
-    from agent.api.core.build_agent import _context_kwargs
-    # The user's connected accounts (Vercel, Netlify, GitHub, GitLab, Supabase, Bitbucket): an app or a site the run
-    # builds is pushed and deployed with them.
-    from agent.api.core.connections import connection_clients
-    from agent.api.core.mcp_apps import mcp_app_clients
-    from agent.api.core.teaching import agent_skills
-    from agent.api.core.use_skill import build_use_skill
-
-    workspace = artifacts_dir(session_id).resolve()
-    workspace.mkdir(parents=True, exist_ok=True)
-    (Path.cwd() / "tools").mkdir(exist_ok=True)
-    named: list[AgentTool] = [*([places_search] if app_config.APIFY_TOKEN else []), installed_http_request()]
-    clients: list[MCPClient] = [
-        *hosted_web_clients(), *connection_clients(user_id), *mcp_app_clients(), *local_computer_clients()]
-    if outcome in REPORT_OUTCOMES:
-        named.append(render_workflow)
-    if outcome in BUILD_OUTCOMES:
-        computer = computer_client()
-        if computer is not None:
-            clients.append(computer)
-        named.append(register_application_tool(user_id, on_application))
-    outcome_note = build_note(outcome, user_id) if outcome in BUILD_OUTCOMES else OUTCOME_FILES[outcome]
-    skills = agent_skills(user_id, "deep-research")
-    interventions: InterventionsOption = None if steering is None else [steering]
-    use_skill = build_use_skill(create_harness, {
-        "model": model, "tools": [*named, *clients], "builtin_tools": SQUAD_BUILTINS, "builtin_plugins": [],
-        "skills": AgentSkills(skills=[*skills]), "plugins": ensure_pacific_clock([Todos()]), "caching": False,
-        "interventions": interventions, "load_tools_from_directory": False, "sort_tools": True,
-        "callback_handler": None, "retry_strategy": TimeoutRetryStrategy(),
-    }, skills)
-    if use_skill is not None:
-        named.append(use_skill)
-
-    assignable = [
-        *(name for name in SQUAD_BUILTINS if name != "*"), "skills", "todo_write",
-        *(tool.tool_name for tool in named), *(asyncio.run(_mcp_tool_names(clients)) if clients else []),
-    ]
-    graph: AgentTool = make_graph(
-        tools=Choice([*assignable, "swarm"], multiple=True),
-        execution_timeout=app_config.RON_DEEP_RESEARCH_EXECUTION_TIMEOUT,
-        node_timeout=app_config.RON_DEEP_RESEARCH_NODE_TIMEOUT,
-    )
-    swarm: AgentTool = make_swarm(
-        tools=Choice([*assignable, "graph"], multiple=True),
-        execution_timeout=app_config.RON_DEEP_RESEARCH_EXECUTION_TIMEOUT,
-        node_timeout=app_config.RON_DEEP_RESEARCH_NODE_TIMEOUT,
-    )
-    return create_harness(
-        name="squad",
-        model=model,
-        instructions=(
-            SQUAD_LEAD_ROLE
-            + f"## What this run makes\n{outcome_note}\n\n"
-            f"The user chose the research depth {depth}, on the scale {', '.join(VALID_DEPTHS)}.\n\n"
-            "## Workspace\n"
-            f"Every file of this run is in {workspace}. Agents save the run's files there under absolute paths.\n"
-            f"- Python: {sys.executable}"
-            + local_prompt_section(staged=False)
-            + QUICKWIT_PROMPT
-            + MEMORY_PROTOCOL
-        ),
-        tools=[graph, swarm, *named, *clients],
-        skills=AgentSkills(skills=[*skills]),
-        plugins=ensure_pacific_clock([Todos()] if failure_note is None else [Todos(), failure_note]),
-        builtin_tools=SQUAD_BUILTINS,
-        builtin_plugins=[],
-        caching=False,
-        # The graph, swarm and subagent children share the lead's handlers, so the user can message any of them.
-        interventions=interventions,
-        session=SnapshotSessionManager(
-            session_id=session_id, storage=get_user_session_storage(user_id)
-        ),
-        memory=brain_memory(user_id, "deep-research"),
-        # A tool streams into ``stream_async`` only in the foreground; a backgrounded call's stream reaches the
-        # callback handler (``ToolExecutor._execute_background``). The page draws the graphs and swarms from it.
-        background_tasks={"agentic": ["*"], "never": [graph, swarm]},
-        **_context_kwargs("auto", lambda _role: model),
-        load_tools_from_directory=False,
-        sort_tools=True,
-        callback_handler=None,
-        retry_strategy=TimeoutRetryStrategy(),
-    )
-
-
-def _tool_use(value: object) -> JsonDict | None:
-    if not isinstance(value, Mapping):
-        return None
-    return {"toolUseId": value.get("toolUseId"), "name": value.get("name"), "input": value.get("input")}
-
-
-def _filter_agent_event(event: Mapping[str, object]) -> JsonDict | None:
-    """An agent event's documented fields: text, reasoning, whole messages, tool streams and stops."""
-    text = event.get("data")
-    if isinstance(text, str):
-        return {"data": text}
-    reasoning = event.get("reasoningText")
-    if isinstance(reasoning, str):
-        return {"reasoningText": reasoning}
-    message = event.get("message")
-    if isinstance(message, Mapping):
-        return {"message": encode_bytes_values(dict(message))}
-    if event.get("force_stop"):
-        return {"force_stop": True, "force_stop_reason": str(event.get("force_stop_reason") or "")}
-    tool_stream = event.get("tool_stream_event")
-    if not isinstance(tool_stream, Mapping):
-        return None
-    streamed = tool_stream.get("data")
-    inner: JsonDict | str | None = streamed if isinstance(streamed, str) else None
-    if isinstance(streamed, Mapping):
-        inner = filter_event(streamed)
-    if inner is None:
-        return None
-    return {"tool_stream_event": {"tool_use": _tool_use(tool_stream.get("tool_use")), "data": inner}}
-
-
-def filter_event(event: Mapping[str, object]) -> JsonDict | None:
-    """Keep what the page draws from one ``stream_async`` event, as the docs' ``filter_event`` does.
-
-    Multi-agent events keep their documented fields, with results through ``to_dict()``; an agent
-    event inside ``multiagent_node_stream`` or a ``subagent`` tool stream is filtered the same way.
-    """
-    kind = event.get("type")
-    node_id = event.get("node_id")
-    if kind == "multiagent_node_stream":
-        inner = event.get("event")
-        nested = filter_event(inner) if isinstance(inner, Mapping) else None
-        return None if nested is None else {"type": kind, "node_id": node_id, "event": nested}
-    if kind == "multiagent_node_start":
-        return {"type": kind, "node_id": node_id, "node_type": event.get("node_type")}
-    if kind == "multiagent_node_stop":
-        node_result = event.get("node_result")
-        return {
-            "type": kind,
-            "node_id": node_id,
-            "node_result": node_result.to_dict() if isinstance(node_result, NodeResult) else None,
-        }
-    if kind == "multiagent_handoff":
-        return {
-            "type": kind,
-            "from_node_ids": event.get("from_node_ids"),
-            "to_node_ids": event.get("to_node_ids"),
-            "message": event.get("message"),
-        }
-    if kind == "multiagent_node_cancel":
-        return {"type": kind, "node_id": node_id, "message": event.get("message")}
-    if kind == "multiagent_result":
-        result = event.get("result")
-        return {"type": kind, "result": result.to_dict() if isinstance(result, MultiAgentResult) else None}
-    return _filter_agent_event(event)
-
-
 def _run_key(session_id: str, name: str) -> str:
     return f"{_RUNS_PREFIX}/{session_id}/{name}"
 
 
-async def _save(run: _Run) -> None:
+async def _save(run: Run) -> None:
     storage = get_user_session_storage(run.meta["user_id"])
     session_id = run.meta["session_id"]
+    run.saved_at = time.monotonic()
     await storage.write(_run_key(session_id, "events.json"), json.dumps(run.events, default=str).encode())
-    await storage.write(_run_key(session_id, "run.json"), json.dumps(run.meta).encode())
+    team = None if run.team is None else run.team.model_dump()
+    await storage.write(_run_key(session_id, "run.json"), json.dumps({**run.meta, "team": team}).encode())
 
 
-def _append(run: _Run, event: JsonDict) -> None:
-    run.events.append(event)
+def _announce(run: Run) -> None:
     run.meta["updated_at"] = _now()
     run.changed.set()
     run.changed = asyncio.Event()
 
 
-def _finish(run: _Run, status: RunStatus, error: str | None) -> None:
-    run.meta.update(status=status, active=False, completed_at=_now(), error=error)
-    run.changed.set()
-
-
-async def _checkpoint(run: _Run) -> None:
+async def _checkpoint(run: Run) -> None:
     """Save the run while it goes on; a refused write (the bucket's 429) is logged and the next save carries it."""
     try:
         await _save(run)
     except StorageError:
-        logger.warning("session_id=<%s> | deep research checkpoint not saved", run.meta["session_id"], exc_info=True)
+        logger.warning("session_id=<%s> | squad checkpoint not saved", run.meta["session_id"], exc_info=True)
 
 
-def _expire(run: _Run, target: str | None = None) -> None:
-    """The messages an agent didn't read before it finished: one agent's, or, as the run ends, every agent's."""
-    if run.steering is None:
+def record_event(run: Run, team_id: str, event: JsonDict) -> None:
+    """Keep one event of a team, as the lead's tool stream carries it."""
+    run.events.append({"tool_stream_event": {"tool_use": {"toolUseId": team_id, "name": FORM_TEAM}, "data": event}})
+    _announce(run)
+    # The save runs beside the team, one at a time, so a slow bucket never holds the run's events.
+    if (run.saving is None or run.saving.done()) and time.monotonic() - run.saved_at > _SAVE_INTERVAL_SECONDS:
+        run.saving = asyncio.create_task(_checkpoint(run))
+
+
+async def save_team(run: Run, team: SavedTeam | None) -> None:
+    """Keep the unfinished team's design and questions; ``None`` once it has finished."""
+    run.team = team
+    if run.saving is not None:
+        await run.saving
+    await _checkpoint(run)
+
+
+def made(run: Run, outcome: Outcome) -> bool:
+    """True once the output exists."""
+    workspace = artifacts_dir(run.meta["session_id"])
+    if outcome in BUILD_OUTCOMES:
+        return outcome in run.meta["applications"]
+    if outcome == "datagrid":
+        sheet = workspace / "grid.json"
+        return sheet.is_file() and grid_from_json(sheet.read_text(encoding="utf-8")) is not None
+    return (workspace / _OUTPUT_FILES[outcome]).is_file()
+
+
+def missing_outcomes(run: Run) -> list[Outcome]:
+    return [outcome for outcome in run.meta["outcomes"] if not made(run, outcome)]
+
+
+def add_outcome(run: Run, outcome: Outcome) -> None:
+    """The user asked the lead for one more output."""
+    if outcome not in run.meta["outcomes"]:
+        run.meta["outcomes"].append(outcome)
+        _announce(run)
+
+
+def keep_application(run: Run, outcome: Outcome, application: Application) -> None:
+    run.meta["applications"][outcome] = application.model_dump()
+    run.meta["application"] = application.model_dump()
+    _announce(run)
+
+
+def lead_started(run: Run) -> None:
+    run.meta.update(status="running", active=True, completed_at=None, error=None)
+    _announce(run)
+
+
+async def lead_stopped(run: Run, result: AgentResult | None) -> None:
+    """The lead's turn is over. Without a result it failed and the runtime is starting a fresh lead; while the server
+    stops, the run stays running and continues after the restart."""
+    if result is None or _CLOSING:
         return
-    for steer in run.steering.take(target):
-        _append(run, {"type": "steering_expired", "id": steer.id, "agent": steer.target, "message": steer.message})
+    status: RunStatus = "completed"
+    if result.stop_reason == "cancelled":
+        status = "cancelled"
+    elif result.stop_reason == "interrupt" or missing_outcomes(run):
+        status = "waiting"
+    await finish(run, status)
 
 
-def _track_nodes(run: _Run, event: Mapping[str, object]) -> None:
-    for kind, node_id in node_changes(event):
-        if kind == "multiagent_node_start":
-            run.running.add(node_id)
-        else:
-            run.running.discard(node_id)
-            _expire(run, node_id)
+async def finish(run: Run, status: RunStatus, error: str | None = None) -> None:
+    run.meta.update(status=status, active=False, completed_at=_now(), error=error)
+    _announce(run)
+    if run.saving is not None:
+        await run.saving
+    await _save(run)
 
 
-async def _execute(run: _Run, lead: Agent, task: str, respawn: Callable[[], Agent], note: FailureNote) -> None:
-    saved_at = time.monotonic()
-    # The save runs beside the stream, one at a time, so a slow bucket never holds the run's events.
-    checkpoint: asyncio.Task[None] | None = None
-    prompt: str | list[ContentBlock] = task
-    recoveries = 0  # fresh leads this run has had, for the log
-    try:
-        while True:
-            try:
-                async with lead:
-                    async for event in lead.stream_async(prompt):
-                        kept = filter_event(event)
-                        if kept is None:
-                            continue
-                        _append(run, kept)
-                        _track_nodes(run, kept)
-                        if (checkpoint is None or checkpoint.done()) and time.monotonic() - saved_at > _SAVE_INTERVAL_SECONDS:
-                            checkpoint = asyncio.create_task(_checkpoint(run))
-                            saved_at = time.monotonic()
-                break
-            except Exception as error:
-                # Strands' retry strategy retries throttling only; any other model failure gets a fresh lead on the
-                # same session, which the SnapshotSessionManager restores on construction, and [] continues it, told
-                # why the last lead stopped, every time, until the run finishes or is cancelled.
-                recoveries += 1
-                logger.warning("session_id=<%s>, recovery=<%d>, error=<%s> | respawning the squad lead",
-                               run.meta["session_id"], recoveries, error)
-                await asyncio.to_thread(lead.cleanup)
-                lead, prompt = await asyncio.to_thread(respawn), []
-                note.arm(error, lead)
-        _finish(run, "completed", None)
-    except asyncio.CancelledError:
-        _finish(run, "cancelled", None)
-    except Exception as error:
-        logger.exception("session_id=<%s> | squad run failed", run.meta["session_id"])
-        _finish(run, "failed", str(error) or type(error).__name__)
-    finally:
-        run.running.clear()
-        _expire(run)
-        await asyncio.to_thread(lead.cleanup)
-        if checkpoint is not None:
-            await checkpoint
-        await _save(run)
+def lead_selection(run: Run) -> dict[str, str | None]:
+    """What the run's conversation is pinned to (``SessionRun.selection``)."""
+    chosen = run.meta["selection"]
+    return {"destination": "squad", "provider": chosen["provider"], "model_id": chosen["model_id"],
+            "reasoning_effort": chosen["reasoning_effort"]}
 
 
 def _task_text(query: str, context: str) -> str:
@@ -535,28 +351,32 @@ async def start_run(
     query: str,
     context: str = "",
     depth: ResearchDepth = DEFAULT_DEPTH,
-    outcome: Outcome = DEFAULT_OUTCOME,
+    outcomes: list[Outcome] | None = None,
     provider: str | None = None,
     model_id: str | None = None,
     reasoning_effort: str | None = None,
 ) -> RunMeta:
-    """Build the run's lead and run it in the background; the returned meta names the run.
+    """Start the run's conversation with its lead in the background; the returned meta names the run.
 
     Raises:
-        ValueError: When no model provider is configured, or the outcome can't be made: an app or a website without
-            the workspace computer, a mobile app for a guest (its APK is served from the account's Applications).
+        ValueError: When no model provider is configured, or an outcome can't be made: one ``unavailable_outcomes``
+            names, or a mobile app for a guest (its APK is served from the account's Applications).
     """
-    if outcome not in available_outcomes():
-        raise ValueError("Oubli's workspace computer isn't configured, so Squad can't build apps or websites.")
-    if outcome == "mobile_app" and owner_uuid(user_id) is None:
+    from agent.api.endpoints.chat import RuntimeOptions
+
+    chosen: list[Outcome] = list(dict.fromkeys(outcomes or [DEFAULT_OUTCOME]))
+    for outcome, reason in unavailable_outcomes().items():
+        if outcome in chosen:
+            raise ValueError(f"Squad can't make {outcome} now. {reason}")
+    if "mobile_app" in chosen and owner_uuid(user_id) is None:
         raise ValueError("Sign in to Oubli to have Squad build a mobile app: it installs from your account's Applications.")
     selection = resolve_selection(provider, model_id)
     if selection is None:
         raise ValueError("No model provider is configured for Squad.")
     chosen_provider, chosen_model = selection
-    session_id = f"dr-{uuid.uuid4().hex[:16]}"
+    session_id = f"{RUN_ID_PREFIX}{uuid.uuid4().hex[:16]}"
     created = _now()
-    run = _Run(
+    run = Run(
         meta={
             "session_id": session_id,
             "user_id": user_id,
@@ -564,7 +384,9 @@ async def start_run(
             "context": context,
             "title": query.splitlines()[0][:96],
             "depth": depth,
-            "outcome": outcome,
+            "outcome": chosen[0],
+            "outcomes": chosen,
+            "applications": {},
             "status": "running",
             "active": True,
             "created_at": created,
@@ -575,58 +397,52 @@ async def start_run(
             "document_id": None,
         }
     )
-    def on_application(application: Application) -> None:
-        run.meta["application"] = application.model_dump()
-
-    loop = asyncio.get_running_loop()
-
-    def on_delivered(target: str, steers: list[Steer]) -> None:
-        # Called on the thread the reading agent runs on; a background subagent runs on Strands' own loop.
-        for steer in steers:
-            event: JsonDict = {"type": "steering_applied", "id": steer.id, "agent": target, "message": steer.message}
-            loop.call_soon_threadsafe(_append, run, event)
-
-    run.steering = UserSteering(on_delivered)
-    note = FailureNote()
-
-    def lead_agent() -> Agent:
-        lead = build_squad_agent(
-            session_id=session_id, user_id=user_id, model=build_research_model(chosen_provider, chosen_model, reasoning_effort),
-            depth=depth, outcome=outcome, on_application=on_application, steering=run.steering, failure_note=note,
-        )
-        run.steering.root = lead
-        return lead
-
-    lead = await asyncio.to_thread(lead_agent)
     _RUNS[(user_id, session_id)] = run
     await _save(run)
-    run.task = asyncio.create_task(_execute(run, lead, _task_text(query, context), lead_agent, note))
+    await _runtime().start(
+        user_id, session_id, _task_text(query, context),
+        selection=lead_selection(run),
+        options=RuntimeOptions().model_dump(),
+    )
     return run.meta
 
 
-async def _load_meta(user_id: str, session_id: str) -> RunMeta | None:
+async def _load(user_id: str, session_id: str) -> Run | None:
+    """The run as it was saved, without its events."""
     raw = await get_user_session_storage(user_id).read(_run_key(session_id, "run.json"))
     if raw is None:
         return None
-    meta: RunMeta = json.loads(raw)
+    saved = json.loads(raw)
+    team = saved.pop("team", None)
+    meta: RunMeta = saved
     # A run saved before the levels and Documents: its depth as the level it matches, and no Document.
     meta["depth"] = LEGACY_DEPTHS.get(meta["depth"], meta["depth"])
     meta.setdefault("document_id", None)
-    if meta["active"]:
-        meta.update(status="failed", active=False, error="The server stopped during this run.")
-    return meta
+    if "outcomes" not in meta:
+        # A run from before its lead was a conversation: one outcome, and nothing continues it after a restart.
+        outcome = meta.get("outcome", DEFAULT_OUTCOME)
+        application = meta.get("application")
+        meta["outcomes"], meta["applications"] = [outcome], {} if application is None else {outcome: application}
+        if meta["active"]:
+            meta.update(status="failed", active=False, error="The server stopped during this run.")
+    return Run(meta=meta, team=None if team is None else SavedTeam.model_validate(team))
 
 
-async def _load(user_id: str, session_id: str) -> _Run | None:
+async def load_run(user_id: str, session_id: str) -> Run | None:
+    """The run, as every reader and its lead share it. One the server stopped in continues."""
     live = _RUNS.get((user_id, session_id))
-    if live is not None:
-        return live
-    meta = await _load_meta(user_id, session_id)
-    if meta is None:
-        return None
-    raw_events = await get_user_session_storage(user_id).read(_run_key(session_id, "events.json"))
-    events: list[JsonDict] = json.loads(raw_events) if raw_events else []
-    return _Run(meta=meta, events=events)
+    if live is None:
+        saved = await _load(user_id, session_id)
+        if saved is None:
+            return None
+        events = await get_user_session_storage(user_id).read(_run_key(session_id, "events.json"))
+        saved.events = json.loads(events) if events else []
+        live = _RUNS.setdefault((user_id, session_id), saved)
+        if live.meta["active"]:
+            session = await _runtime().get(user_id, session_id)
+            if session is None or not session.active:
+                await finish(live, "waiting" if missing_outcomes(live) else "completed")
+    return live
 
 
 def workspace_files(session_id: str) -> list[str]:
@@ -644,7 +460,7 @@ def workspace_files(session_id: str) -> list[str]:
 
 async def get_run(*, user_id: str, session_id: str) -> JsonDict | None:
     """The run's meta, every kept event, its workspace files and the text of report.md, slides.md and grid.json."""
-    run = await _load(user_id, session_id)
+    run = await load_run(user_id, session_id)
     if run is None:
         return None
     workspace = artifacts_dir(session_id)
@@ -694,23 +510,21 @@ def _inline_image(workspace: Path, match: re.Match[str]) -> str:
     return f'<img src="data:{media_type};base64,{base64.b64encode(data).decode()}"'
 
 
-async def report_document(*, user_id: str, session_id: str) -> JsonDict | None:
+async def report_document(*, user_id: str, session_id: str, sheet: bool = False) -> JsonDict | None:
     """report.md as the page editor stores it (``markdown_to_html``, as Oubli's workspace tools save a page): its
     first heading as the title, its workflows as workflow blocks, its ```embeds fences left for the editor's Embed
-    tabs, its figures inline. A spreadsheet's run gives grid.json as the editor's grid block."""
-    run = await _load(user_id, session_id)
+    tabs, its figures inline. With ``sheet``, or in a run without a report, grid.json as the editor's grid block."""
+    run = await load_run(user_id, session_id)
     if run is None:
         return None
     workspace = artifacts_dir(session_id).resolve()
-    if run.meta.get("outcome") == "datagrid":
-        sheet = workspace / "grid.json"
-        grid = grid_from_json(sheet.read_text(encoding="utf-8")) if sheet.is_file() else None
+    report = workspace / "report.md"
+    if sheet or not report.is_file():
+        path = workspace / "grid.json"
+        grid = grid_from_json(path.read_text(encoding="utf-8")) if path.is_file() else None
         if grid is None:
             return None
-        return {"title": grid["title"], "content": grid_block_html(grid), "document_id": run.meta.get("document_id")}
-    report = workspace / "report.md"
-    if not report.is_file():
-        return None
+        return {"title": grid["title"], "content": grid_block_html(grid), "document_id": _document_id(run, sheet=True)}
     content = markdown_to_html(report.read_text(encoding="utf-8"))
     content = _WORKFLOW_BLOCK.sub(_workflow_block, content)
     content = _WORKSPACE_IMAGE.sub(lambda match: _inline_image(workspace, match), content)
@@ -718,15 +532,25 @@ async def report_document(*, user_id: str, session_id: str) -> JsonDict | None:
     title = re.sub(r"<[^>]+>", "", html.unescape(heading.group(1))).strip() if heading else ""
     if title:
         content = content[heading.end():] if heading else content
-    return {"title": title or run.meta["title"], "content": content, "document_id": run.meta.get("document_id")}
+    return {"title": title or run.meta["title"], "content": content, "document_id": _document_id(run, sheet=False)}
 
 
-async def set_report_document(*, user_id: str, session_id: str, document_id: str) -> RunMeta | None:
-    """Record the Document the report was saved as."""
-    run = await _load(user_id, session_id)
+def _document_id(run: Run, *, sheet: bool) -> str | None:
+    """The Document one output was saved as. A run of a spreadsheet alone keeps it where its app reads it."""
+    return run.meta.get("sheet_document_id") if sheet and "report" in run.meta["outcomes"] else run.meta["document_id"]
+
+
+async def set_report_document(
+    *, user_id: str, session_id: str, document_id: str, sheet: bool = False,
+) -> RunMeta | None:
+    """Record the Document the report, or with ``sheet`` the spreadsheet, was saved as."""
+    run = await load_run(user_id, session_id)
     if run is None:
         return None
-    run.meta["document_id"] = document_id
+    if sheet and "report" in run.meta["outcomes"]:
+        run.meta["sheet_document_id"] = document_id
+    else:
+        run.meta["document_id"] = document_id
     await _save(run)
     return run.meta
 
@@ -737,16 +561,17 @@ async def list_runs(*, user_id: str, limit: int = 50) -> list[RunMeta]:
     session_ids = {key.split("/")[-2] for key in keys if key.endswith("/run.json")}
     metas: list[RunMeta] = []
     for session_id in session_ids:
-        live = _RUNS.get((user_id, session_id))
-        meta = live.meta if live is not None else await _load_meta(user_id, session_id)
-        if meta is not None:
-            metas.append(meta)
+        run = _RUNS.get((user_id, session_id)) or await _load(user_id, session_id)
+        if run is not None and run.meta["active"]:
+            run = await load_run(user_id, session_id)
+        if run is not None:
+            metas.append(run.meta)
     return sorted(metas, key=lambda meta: meta["created_at"], reverse=True)[:limit]
 
 
 async def stream_events(*, user_id: str, session_id: str, after: int = 0) -> AsyncIterator[str]:
     """Server-sent events: each kept event after ``after`` (``id`` is its position), then ``run`` with the meta."""
-    run = await _load(user_id, session_id)
+    run = await load_run(user_id, session_id)
     if run is None:
         return
     sent = after
@@ -762,42 +587,47 @@ async def stream_events(*, user_id: str, session_id: str, after: int = 0) -> Asy
 
 
 async def steer_run(*, user_id: str, session_id: str, agent: str, message: str) -> JsonDict | None:
-    """Send ``message`` to one running agent of the run: the lead (``agent`` empty), the ``subagent`` tool's child,
-    or a graph or swarm node by its id. It reads it at its next model call.
+    """Send ``message`` to one running agent of the run: the lead (``agent`` empty) or an agent of its team by its name.
+    It reads it at its next model call.
 
     Raises:
-        ValueError: When the message is empty, or the run or that agent is no longer running.
+        ValueError: When the message is empty, or that agent is no longer running.
     """
+    from agent.api.core.panel_runtime import RuntimeConflict
+
     if not message.strip():
         raise ValueError("The message is empty.")
-    run = await _load(user_id, session_id)
-    if run is None:
+    if await load_run(user_id, session_id) is None:
         return None
-    if not run.meta["active"] or run.steering is None:
-        raise ValueError("This run has finished.")
-    if agent not in (ROOT, SUBAGENT) and agent not in run.running:
-        raise ValueError(f"{agent} has finished.")
-    steer = Steer(uuid.uuid4().hex, agent, message)
-    run.steering.send(steer)
-    event: JsonDict = {"type": "steering_accepted", "id": steer.id, "agent": agent, "message": message}
-    _append(run, event)
-    return event
+    try:
+        record = await _runtime().steer(user_id, session_id, message, agent=agent or None)
+    except (KeyError, RuntimeConflict) as error:
+        raise ValueError(f"{agent or 'The lead'} has finished.") from error
+    return {"type": "steering_accepted", "id": str(record["id"]), "agent": agent, "message": message}
 
 
 async def cancel_run(*, user_id: str, session_id: str) -> RunMeta | None:
-    """Cancel the run's task; a finished run is returned as it is."""
-    run = await _load(user_id, session_id)
+    """Stop the run's lead and its team; a run that isn't running is returned as it is."""
+    run = await load_run(user_id, session_id)
     if run is None:
         return None
-    if run.task is not None and not run.task.done():
-        run.task.cancel()
-        await asyncio.gather(run.task, return_exceptions=True)
+    session = await _runtime().get(user_id, session_id)
+    if session is not None and session.active:
+        await _runtime().cancel(user_id, session_id)
+        # A graph or a swarm has no cancel of its own: stopping the lead's task stops the steps it runs.
+        if session.task is not None:
+            # A task cancelled before its first step would end without the runtime's own cleanup.
+            await asyncio.sleep(0)
+            session.task.cancel()
+        await session.wait()
+    if run.meta["active"]:
+        await finish(run, "cancelled")
     return run.meta
 
 
 async def delete_run(*, user_id: str, session_id: str) -> bool:
     """Delete the run's record, its events and its workspace."""
-    run = await _load(user_id, session_id)
+    run = await load_run(user_id, session_id)
     if run is None:
         return False
     await cancel_run(user_id=user_id, session_id=session_id)
@@ -810,8 +640,8 @@ async def delete_run(*, user_id: str, session_id: str) -> bool:
 
 
 async def shutdown() -> None:
-    """Cancel every active run; each saves itself as cancelled."""
-    tasks = [run.task for run in _RUNS.values() if run.task is not None and not run.task.done()]
-    for task in tasks:
-        task.cancel()
-    await asyncio.gather(*tasks, return_exceptions=True)
+    """Save every running run as it stands; the panel's runtime stops their leads next, and they continue after a
+    restart."""
+    global _CLOSING
+    _CLOSING = True
+    await asyncio.gather(*(_checkpoint(run) for run in _RUNS.values() if run.meta["active"]))
