@@ -18,7 +18,7 @@ from strands.storage import InMemoryStorage
 from strands.types.streaming import StreamEvent
 from strands.vended_tools import make_handoff_to_user
 
-from agent.api.core.formation import Formation, JsonDict, SavedTeam, Step, TeamStore, design_problem, make_form_team
+from agent.api.core.formation import Formation, JsonDict, SavedTeam, Step, design_problem, make_form_team
 
 _NAME = re.compile(r"You are (\w+)\.")
 
@@ -126,9 +126,8 @@ class Bench:
         form_team = make_form_team(
             crew=lambda: self, records=self.records,
             session=lambda: SnapshotSessionManager("run", storage=self.storage),
-            store=TeamStore(lambda: self.saved, self._save),
+            load=lambda: self.saved, save=self._save,
             record=lambda _team, event: self.events.append(event), finished=lambda: "Made: everything.",
-            execution_timeout=float("inf"), node_timeout=float("inf"),
         )
         return Agent(model=self.model, system_prompt="You are lead.", tools=[form_team],
                      callback_handler=self._stream,
@@ -202,9 +201,9 @@ async def test_a_nested_team_joins_loops_hands_off_and_asks_across_a_restart(tmp
     # The question's answer reached the deepest agent, and nothing that had finished ran again for it.
     assert "West." in model.seen["con"]
     assert model.runs["scope"] == 1 and model.runs["report"] == 1 and model.runs["podcast"] == 1 and model.runs["final"] == 1
-    # The check sent the research back once; its agents started from their earlier results.
+    # The check sent the research back once; its agents started anew, as in the docs.
     assert model.runs["check"] == 2 and model.runs["join"] == 2
-    assert "Your earlier result" in model.seen["join"] and "join finding 1." in model.seen["join"]
+    assert "ASSIGN-web" not in model.seen["join"]
     assert "name the source" in model.seen["papers"]
     # Joins wait for every step before them, and each agent reads its assignment and the task.
     assert model.order.index("final") > max(model.order.index("report"), model.order.index("podcast"))
@@ -289,18 +288,29 @@ async def test_a_step_work_comes_back_to_asks_for_its_sign_off_each_time(tmp_pat
 
 
 @pytest.mark.asyncio
-async def test_a_stopped_team_continues_with_the_step_it_was_in(tmp_path: Path) -> None:
-    design = {"task": "T", "start": "main", "formations": [
+@pytest.mark.parametrize(("stops_in", "formations", "runs"), [
+    (("late", 1), [
         {"name": "main", "kind": "graph", "steps": [step("first"), {"name": "inner", "formation": "inner"}, step("last")],
          "connections": [link("first", "inner"), link("inner", "last")]},
-        {"name": "inner", "kind": "graph", "steps": [step("early"), step("late")], "connections": [link("early", "late")]}]}
+        {"name": "inner", "kind": "graph", "steps": [step("early"), step("late")], "connections": [link("early", "late")]},
+    ], {"first": 1, "early": 1, "late": 2, "last": 1}),
+    (("draft", 2), [
+        {"name": "main", "kind": "graph", "steps": [step("plan"), step("draft"), step("check"), step("last")],
+         "connections": [link("plan", "draft"), link("draft", "check"), link("check", "draft", "SEND BACK"),
+                         link("check", "last", "PASSED")]},
+    ], {"plan": 1, "draft": 3, "check": 2, "last": 1}),
+], ids=["nested", "sent back"])
+async def test_a_stopped_team_continues_with_the_step_it_was_in(
+    stops_in: tuple[str, int], formations: list[dict[str, Any]], runs: dict[str, int], tmp_path: Path,
+) -> None:
+    design = {"task": "T", "start": "main", "formations": formations}
     gate = asyncio.Event()
 
     def script(name: str, turn: int, last: str) -> Iterator[StreamEvent]:
         if name == "lead":
             return _say("Done.") if "toolResult" in last else _call(f"t{turn}", "form_team", design if turn == 1 else {})
-        if name == "late" and turn == 1:
-            gate.set()
+        if name == "check":
+            return _say("SEND BACK" if turn == 1 else "PASSED")
         return _say(f"{name} done.")
 
     class Hangs(Scripted):
@@ -308,7 +318,8 @@ async def test_a_stopped_team_continues_with_the_step_it_was_in(tmp_path: Path) 
         async def stream(self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None,
                          **kwargs: Any) -> AsyncIterator[StreamEvent]:
             async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
-                if self.order[-1] == "late" and self.runs["late"] == 1:
+                if (self.order[-1], self.runs[self.order[-1]]) == stops_in:
+                    gate.set()
                     await asyncio.sleep(3600)
                 yield event
 
@@ -321,7 +332,7 @@ async def test_a_stopped_team_continues_with_the_step_it_was_in(tmp_path: Path) 
     assert bench.saved is not None and bench.saved.id == "t1"
     await bench.lead().invoke_async("Continue.")
     assert bench.saved is None
-    assert (model.runs["first"], model.runs["early"], model.runs["late"], model.runs["last"]) == (1, 1, 2, 1)
+    assert {name: model.runs[name] for name in runs} == runs
 
 
 def _design(*steps: dict[str, Any], kind: str = "graph", connections: list[dict[str, str]] | None = None) -> list[Formation]:
@@ -344,12 +355,3 @@ def test_a_design_that_cannot_run_says_what_is_wrong() -> None:
     ]
     for design, expected in cases:
         assert expected in (design_problem(design, "main") or ""), expected
-
-
-def test_the_design_reaches_a_model_without_references(tmp_path: Path) -> None:
-    lead = Bench(Scripted(workflow_script), tmp_path).lead()
-    spec = lead.tool_registry.get_all_tool_specs()[0]
-    text = json.dumps(spec)
-    assert "$ref" not in text and "$defs" not in text
-    steps = spec["inputSchema"]["json"]["properties"]["formations"]["items"]["properties"]["steps"]["items"]
-    assert {"name", "system_prompt", "user_prompt", "tools", "skill", "makes", "sign_off"} <= set(steps["properties"])

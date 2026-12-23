@@ -24,23 +24,24 @@ from agent.api.core.round_table import FOLDER as ROUND_TABLE, TABLE_JSON, read_t
 from agent.rooms.cast import AGENT_NAME, Cast, CastLine, JobMetadata, Kind, RoomModel, Seat, cast_file
 
 FOLDERS: Final[dict[Kind, str]] = {"podcast": PODCAST, "screening": PODCAST, "round_table": ROUND_TABLE}
-#: Each provider's own LiveKit plugin, or its OpenAI-compatible API through OpenAI's. Claude and Telnyx carry the only
-#: output limits Oubli sends.
+#: Each provider's own LiveKit plugin or helper. LiveKit has none for NVIDIA's models, and its Telnyx helper takes no
+#: output limit, so those two go to their OpenAI-compatible addresses through OpenAI's plugin. Claude and Telnyx carry
+#: the only output limits Oubli sends.
 _MODELS: Final[dict[ProviderName, RoomModel]] = {
     "mistral": RoomModel(plugin="mistralai", model="", key_names=["MISTRAL_API_KEY"]),
     "gemini": RoomModel(plugin="google", model="", key_names=["GEMINI_API_KEY", "GOOGLE_API_KEY"]),
     "anthropic": RoomModel(plugin="anthropic", model="", key_names=["ANTHROPIC_API_KEY"], max_tokens=128000),
     "openai": RoomModel(plugin="openai", model="", key_names=["OPENAI_API_KEY"]),
-    "xai": RoomModel(plugin="openai", model="", key_names=["XAI_API_KEY"], base_url="https://api.x.ai/v1"),
+    "xai": RoomModel(plugin="xai", model="", key_names=["XAI_API_KEY"]),
     "nim": RoomModel(plugin="openai", model="", key_names=["NVIDIA_NIM_API_KEY"], base_url=app_config.NVIDIA_NIM_BASE_URL),
-    "deepseek": RoomModel(plugin="openai", model="", key_names=["DEEPSEEK_API_KEY"], base_url=app_config.DEEPSEEK_BASE_URL),
+    "deepseek": RoomModel(plugin="deepseek", model="", key_names=["DEEPSEEK_API_KEY"]),
     "telnyx": RoomModel(plugin="openai", model="", key_names=["TELNYX_API_KEY"],
                         base_url=app_config.TELNYX_INFERENCE_BASE_URL, max_tokens=app_config.TELNYX_MAX_OUTPUT_TOKENS),
 }
 
 _SPOKEN = (
     "Everything you write is spoken aloud in your own voice, so write only the words you say, the way people talk. What "
-    "others say comes to you with their name in front; words in parentheses are stage directions."
+    "others say comes to you with their name in front."
 )
 _EVIDENCE = (
     "When a point rests on a piece of the evidence below, write its id in square brackets right after the point, like "

@@ -90,7 +90,7 @@ def deep_research_tools(*, user_id: str = "default") -> list[AgentTool]:
         from agent.api.core import deep_research
 
         if not session_id.strip():
-            return {"runs": await deep_research.list_runs(user_id=owner, limit=20)}
+            return {"runs": (await deep_research.list_runs(user_id=owner))[:20]}
         run = await deep_research.get_run(user_id=owner, session_id=session_id.strip())
         if run is None:
             return {"status": "not_found", "session_id": session_id}

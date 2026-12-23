@@ -1248,9 +1248,9 @@ export async function startDeepResearchRun(input: StartDeepResearchInput, option
 
 export async function listDeepResearchRuns(
   userId = 'default',
-  options: RequestOptions & { limit?: number } = {},
+  options: RequestOptions = {},
 ): Promise<DeepResearchSnapshot[]> {
-  const params = new URLSearchParams({ user_id: userId || 'default', limit: String(options.limit ?? 50) })
+  const params = new URLSearchParams({ user_id: userId || 'default' })
   const raw = asRecord(await request(`/runs?${params}`, options))
   return asArray(raw["runs"]).map((item) => normalizeDeepResearchSnapshot(item))
 }

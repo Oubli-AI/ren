@@ -19,7 +19,7 @@ import time
 from livekit import rtc
 from livekit.agents import (
     NOT_GIVEN, Agent, AgentServer, AgentSession, ChatContext, ChatMessage, ConversationItemAddedEvent, JobContext,
-    RunContext, SpeechCreatedEvent, ToolError, TurnHandlingOptions, cli, function_tool, room_io,
+    NotGivenOr, RunContext, SpeechCreatedEvent, ToolError, TurnHandlingOptions, cli, function_tool, room_io,
 )
 from livekit.agents.utils.audio import audio_frames_from_file
 from livekit.agents.voice.transcription.text_transforms import replace
@@ -46,11 +46,16 @@ def build_llm(
     if model.plugin == "anthropic":
         return anthropic.LLM(model=model.model, api_key=key,
                              max_tokens=NOT_GIVEN if model.max_tokens is None else model.max_tokens)
+    reasoning_effort = NOT_GIVEN if effort is None else effort
+    if model.plugin == "xai":
+        return openai.LLM.with_x_ai(model=model.model, api_key=key, reasoning_effort=reasoning_effort)
+    if model.plugin == "deepseek":
+        return openai.LLM.with_deepseek(model=model.model, api_key=key, reasoning_effort=reasoning_effort)
     if model.base_url is None:
         # The run's effort, or OpenAI's own default: left out, the plugin turns reasoning down or off.
         return openai.responses.LLM(model=model.model, api_key=key, reasoning=Reasoning(effort=effort))
     return openai.LLM(model=model.model, api_key=key, base_url=model.base_url,
-                      reasoning_effort=NOT_GIVEN if effort is None else effort,
+                      reasoning_effort=reasoning_effort,
                       max_completion_tokens=NOT_GIVEN if model.max_tokens is None else model.max_tokens)
 
 
@@ -110,15 +115,12 @@ class Speaker(Agent):
         await self.update_chat_ctx(self.place.heard_by(self.name))
         self.entered.set()
         if self.opens and self.place.person is None:
-            await self.speak("" if self.place.said else "(The room is open. Begin.)")
+            await self.speak(NOT_GIVEN if self.place.said else "Open the round table.")
 
-    async def speak(self, cue: str = "") -> None:
-        """Take a turn, on a stage direction or on what was said last."""
+    async def speak(self, instructions: NotGivenOr[str] = NOT_GIVEN) -> None:
+        """Take a turn, on what was said last unless ``instructions`` say otherwise."""
         await self.place.show_floor(self.name)
-        if cue:
-            self.session.generate_reply(user_input=cue)
-        else:
-            self.session.generate_reply()
+        self.session.generate_reply(instructions=instructions)
 
     async def on_user_turn_completed(self, turn_ctx: ChatContext, new_message: ChatMessage) -> None:
         """Say who asked, and where in the episode, before this speaker answers."""
@@ -192,7 +194,7 @@ def take_turns(session: AgentSession[None], io: room_io.RoomIO, place: Room) -> 
         place.person = None
         speaker = session.current_agent
         if place.cast.kind == "round_table" and isinstance(speaker, Speaker):
-            await speaker.speak("(Nothing was said. Go on.)")
+            await speaker.speak("Go on.")
         else:
             await rest(session, place)
 

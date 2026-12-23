@@ -157,6 +157,8 @@ async def test_a_room_that_opens_again_goes_on_from_its_transcript(tmp_path: Pat
     MODEL, RoomModel(plugin="google", model="gemini-4-flash", key_names=["K"]),
     RoomModel(plugin="anthropic", model="claude", key_names=["K"], max_tokens=128000),
     RoomModel(plugin="openai", model="gpt-5", key_names=["K"]),
+    RoomModel(plugin="xai", model="grok-4.7", key_names=["K"]),
+    RoomModel(plugin="deepseek", model="deepseek-chat", key_names=["K"]),
     RoomModel(plugin="openai", model="m", key_names=["K"], base_url="https://example.com/v1", max_tokens=64000),
 ])
 def test_every_provider_has_its_model(model: RoomModel, monkeypatch: pytest.MonkeyPatch) -> None:

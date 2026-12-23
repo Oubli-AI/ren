@@ -30,13 +30,12 @@ from strands.vended_plugins.todos import Todos
 from strands.vended_tools import make_handoff_to_user
 from strands_harness import BuiltinToolsConfig, build_system_prompt, create_harness
 
-from agent.api.core import config as app_config
 from agent.api.core import deep_research
 from agent.api.core.clock import ensure_pacific_clock
 from agent.api.core.context_agent import computer_client, register_application_tool
 from agent.api.core.deep_research import BUILD_OUTCOMES, VALID_DEPTHS, VALID_OUTCOMES, Outcome, Run
 from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
-from agent.api.core.formation import Step, TeamStore, make_form_team
+from agent.api.core.formation import SavedTeam, Step, make_form_team
 from agent.api.core.panel_storage import get_user_session_storage
 from agent.api.core.panel_tools import installed_http_request
 from agent.api.core.podcast import record_podcast_tool
@@ -309,7 +308,7 @@ def create_squad_lead(run: Run, *, model: Model, specialists: dict[str, str], ho
     storage = get_user_session_storage(user_id)
     skills = agent_skills(user_id, "deep-research")
 
-    async def save_team(team: Any) -> None:
+    async def save_team(team: SavedTeam | None) -> None:
         await deep_research.save_team(run, team)
 
     def finished() -> str:
@@ -321,12 +320,11 @@ def create_squad_lead(run: Run, *, model: Model, specialists: dict[str, str], ho
         crew=lambda: SquadCrew(run, model, skills, specialists, [*interventions]),
         # Its own session beside the lead's: each formation of a team saves there under its own id.
         session=lambda: SnapshotSessionManager(f"{session_id}-team", storage=storage),
-        store=TeamStore(lambda: run.team, save_team),
+        load=lambda: run.team,
+        save=save_team,
         records=Path(workspace) / "records",
         record=lambda team_id, event: deep_research.record_event(run, team_id, event),
         finished=finished,
-        execution_timeout=app_config.RON_DEEP_RESEARCH_EXECUTION_TIMEOUT,
-        node_timeout=app_config.RON_DEEP_RESEARCH_NODE_TIMEOUT,
     )
     # What is connected now: a conversation never waits for a tool server. A team's agents get every tool.
     tools = BUILTINS | {name: _summary(tool.tool_spec["description"])

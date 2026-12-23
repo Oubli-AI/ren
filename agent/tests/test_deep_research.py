@@ -11,7 +11,6 @@ import base64
 from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 import io
 import json
-import math
 from pathlib import Path
 import re
 from typing import Any, override
@@ -622,7 +621,6 @@ async def test_a_refused_save_neither_holds_the_events_nor_fails_the_run(
 ) -> None:
     storage = RefusingStorage()
     monkeypatch.setattr(panel_storage, "_storage", storage)
-    monkeypatch.setattr(deep_research, "_SAVE_INTERVAL_SECONDS", 0.0)
     started = asyncio.Event()
     _use(monkeypatch, ScriptedModel(started))
 
@@ -870,8 +868,3 @@ async def test_a_teammates_failed_model_call_is_tried_again_and_the_team_goes_on
     meta = await deep_research.start_run(user_id="u1", query="Retry test")
     run = await _wait_until_done("u1", meta["session_id"])
     assert run["status"] == "completed" and model.failed and model.nodes == ["researcher", "writer"]
-
-
-def test_squad_has_no_time_limits() -> None:
-    assert math.isinf(app_config.RON_DEEP_RESEARCH_EXECUTION_TIMEOUT)
-    assert math.isinf(app_config.RON_DEEP_RESEARCH_NODE_TIMEOUT)

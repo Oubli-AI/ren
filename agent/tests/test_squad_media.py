@@ -100,8 +100,3 @@ async def test_the_round_table_is_saved_with_its_positions_and_evidence(tmp_path
                            ({"moderator": {**HOSTS[0], "name": "Mo"}}, "a voice of their own")):
         _, status, text = await _call(tool, {**table, **change})
         assert status == "error" and reason in text
-
-
-def test_the_tools_reach_a_model_without_references(tmp_path: Path) -> None:
-    for tool in (podcast.record_podcast_tool(tmp_path), round_table.prepare_round_table_tool(tmp_path)):
-        assert "$ref" not in json.dumps(tool.tool_spec) and tool.tool_spec["inputSchema"]["json"]["required"]

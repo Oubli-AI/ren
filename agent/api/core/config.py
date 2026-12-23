@@ -308,12 +308,6 @@ RON_DEEP_RESEARCH_ENABLED: bool = _INIT_DEEP_RESEARCH_ENABLED
 RON_DEEP_RESEARCH_PROVIDER: str | None = os.getenv("RON_DEEP_RESEARCH_PROVIDER", "").strip() or None
 #: Optional model id override for Deep Research formations (unset uses the provider's default model).
 RON_DEEP_RESEARCH_MODEL: str | None = os.getenv("RON_DEEP_RESEARCH_MODEL", "").strip() or None
-#: Each Deep Research Swarm's budget (seconds); unbounded (``inf``) unless set explicitly.
-RON_DEEP_RESEARCH_EXECUTION_TIMEOUT: float = float(os.getenv("RON_DEEP_RESEARCH_EXECUTION_TIMEOUT", "").strip() or "inf")
-#: Each agent's budget (seconds) inside a Squad graph or swarm; unbounded (``inf``) unless set explicitly. Not
-#: ``None``: the vended swarm tool drops ``None`` and Swarm then cuts each agent at its 300 s default.
-RON_DEEP_RESEARCH_NODE_TIMEOUT: float = float(os.getenv("RON_DEEP_RESEARCH_NODE_TIMEOUT", "").strip() or "inf")
-#: Seconds a NIM chat-completions stream in Deep Research may go silent before failing over (`0` = unbounded).
 #: Per-run Deep Research artifacts directory (`report.pdf`, `slides.md`, `slides/index.html`, `slides.pdf`).
 RON_DEEP_RESEARCH_ARTIFACTS_DIR: Path = Path(
     os.getenv("RON_DEEP_RESEARCH_ARTIFACTS_DIR", "").strip()

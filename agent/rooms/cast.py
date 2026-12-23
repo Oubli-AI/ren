@@ -21,7 +21,7 @@ NOBODY: Final[str] = "-"
 class RoomModel(BaseModel):
     """The run's model, as its LiveKit plugin takes it."""
 
-    plugin: Literal["mistralai", "anthropic", "google", "openai"]
+    plugin: Literal["mistralai", "anthropic", "google", "openai", "xai", "deepseek"]
     model: str
     #: The environment variables that can hold its key, the first one set wins.
     key_names: list[str]

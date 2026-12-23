@@ -19,7 +19,7 @@ from strands import tool
 from strands.types.tools import AgentTool
 
 from agent.api.core import config as app_config
-from agent.api.core.formation import JsonDict, inline_schema
+from agent.api.core.formation import JsonDict
 
 FOLDER: Final[str] = "podcast"
 EPISODE_JSON: Final[str] = f"{FOLDER}/episode.json"
@@ -72,9 +72,8 @@ class Line(BaseModel):
 class Script(BaseModel):
     title: str = Field(min_length=1)
     hosts: list[Speaker]
-    lines: list[Line] = Field(description="The whole episode, in order.")
-    evidence: list[Evidence] = Field(description="The checked findings the hosts answer the user's questions from: "
-                                                 "those behind the script, and what didn't make it in.")
+    lines: list[Line]
+    evidence: list[Evidence]
 
 
 class RecordedLine(Line):
@@ -111,13 +110,20 @@ def read_episode(workspace: Path) -> Episode | None:
 def record_podcast_tool(workspace: Path) -> AgentTool:
     """``record_podcast``, saving into one run's workspace."""
 
-    @tool(inputSchema=inline_schema(Script))
+    @tool
     async def record_podcast(
         title: str, hosts: list[Speaker], lines: list[Line], evidence: list[Evidence],
     ) -> AsyncIterator[JsonDict]:
         """Record the podcast's script, each host in their own voice, and save the episode.
 
         To change an episode, call it again with the whole script: only the lines that changed are recorded again.
+
+        Args:
+            title: The episode's title.
+            hosts: Two or more people, each with a voice of their own.
+            lines: The whole episode, in order.
+            evidence: The checked findings the hosts answer the user's questions from: those behind the script, and what
+                didn't make it in.
         """
         from deepgram import AsyncDeepgramClient
 
