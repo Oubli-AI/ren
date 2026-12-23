@@ -5,6 +5,7 @@
  */
 import { GlobeIcon, ImageIcon, SearchIcon, SparklesIcon } from 'lucide-react'
 import { ChainOfThoughtImage, ChainOfThoughtSearchResult, ChainOfThoughtSearchResults, ChainOfThoughtStep } from '@/components/ai-elements/chain-of-thought'
+import { Image } from '@/components/ai-elements/image'
 import { Task, TaskContent, TaskItem, TaskTrigger } from '@/components/ai-elements/task'
 import { serverToolStep, type SearchView } from '@/lib/search-view'
 import type { ServerToolCall } from '@/lib/panel-stream'
@@ -25,27 +26,20 @@ export const renderSearchPills = (items: SearchView['results']) => (
   </ChainOfThoughtSearchResults>
 )
 
-export const renderSearchImages = (items: SearchView['images']) =>
-  items.map((img) => {
-    const picture = (
-      <img
-        src={img.url}
-        alt={img.caption ?? 'Search result'}
-        loading="lazy"
-        referrerPolicy="no-referrer"
-        className="max-h-48 max-w-full object-contain"
-      />
-    )
-    return (
-      <ChainOfThoughtImage key={img.url} caption={img.caption}>
-        {img.originUrl ? (
-          <a href={img.originUrl} target="_blank" rel="noopener noreferrer" className="block max-h-full max-w-full">
-            {picture}
-          </a>
-        ) : picture}
+/** Pictures side by side at one height, each whole; more than fit scroll sideways. One opens its page, or itself. */
+export const renderSearchImages = (items: SearchView['images']) => items.length > 0 && (
+  <div className="mt-2 flex snap-x gap-2 overflow-x-auto pb-1 scrollbar-thin">
+    {items.map((img) => (
+      <ChainOfThoughtImage key={img.url} caption={img.caption}
+        className="mt-0 shrink-0 snap-start [&>div]:p-0 [&>p]:w-0 [&>p]:min-w-full [&>p]:truncate">
+        <a href={img.originUrl ?? img.url} target="_blank" rel="noopener noreferrer" title={img.caption}>
+          <Image src={img.url} alt={img.caption ?? 'Search result'} loading="lazy" referrerPolicy="no-referrer"
+            className="h-44 w-auto min-w-24 max-w-80 rounded-none object-cover transition-transform duration-500 ease-smooth motion-safe:hover:scale-[1.03]" />
+        </a>
       </ChainOfThoughtImage>
-    )
-  })
+    ))}
+  </div>
+)
 
 /** One of xAI's own tool calls. */
 export function ServerToolCallStep({ call, active = false }: { call: ServerToolCall; active?: boolean }) {

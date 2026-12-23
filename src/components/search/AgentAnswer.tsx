@@ -36,7 +36,7 @@ const PROSE = [
   '[&_p]:text-[15.5px] [&_p]:leading-[1.75] [&_p]:text-ink dark:[&_p]:text-ink-inverse',
   '[&_h1]:text-2xl [&_h2]:text-xl [&_h3]:text-lg [&_h4]:text-base',
   'marker:text-blurple-600 dark:marker:text-blurple-400',
-  '[&_img]:my-3 [&_img]:max-h-56 [&_img]:w-auto [&_img]:rounded-lg [&_img]:border [&_img]:border-surface-200 [&_img]:bg-surface-0 [&_img]:object-contain dark:[&_img]:border-surface-800',
+  '[&_img]:bg-surface-0',
 ].join(' ')
 
 function Caret() {
