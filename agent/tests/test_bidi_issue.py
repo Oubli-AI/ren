@@ -118,6 +118,19 @@ def test_live_from_the_phone_has_the_phones_tools_and_any_google_voice(live: lis
     assert "## Phone" in live[0]["context"] and "~/code" in live[0]["context"]
 
 
+def test_live_searches_with_googles_own_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bidi.config, "GEMINI_API_KEY", "test")
+    for model_id in bidi.MODELS:
+        assert (bidi.live_model(model_id, "Kore").get_config().get("params") or {})["tools"] == [{"type": "google_search"}]
+
+
+def test_the_phones_computer_leaves_live_its_own_mcp_router(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bidi, "phone_clients", lambda wait: [])
+    monkeypatch.setattr(bidi, "workspace_servers", lambda: {"computer": {"url": "http://127.0.0.1:1/mcp"}})
+    tools, _ = bidi.phone_tools(None)
+    assert [value.tool_name for value in tools] == ["computer_router", "end_conversation"]
+
+
 def test_a_call_to_rens_number_is_heard_and_answered_as_telnyx_media() -> None:
     import audioop
     import base64
