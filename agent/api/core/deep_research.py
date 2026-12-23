@@ -74,7 +74,7 @@ from agent.api.core.render_ui_tool import render_workflow, workflow_block_html, 
 from agent.api.core.ren_mcp import local_computer_clients, local_prompt_section
 from agent.api.core.threads import owner_uuid
 from agent.api.core.user_steering import ROOT, SUBAGENT, Steer, UserSteering, node_changes
-from agent.api.core.web_tools import hosted_web_clients, places_search
+from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, places_search
 
 logger = logging.getLogger(__name__)
 
@@ -339,6 +339,7 @@ def build_squad_agent(
             f"Every file of this run is in {workspace}. Agents save the run's files there under absolute paths.\n"
             f"- Python: {sys.executable}"
             + local_prompt_section(staged=False)
+            + QUICKWIT_PROMPT
             + MEMORY_PROTOCOL
         ),
         tools=[graph, swarm, *named, *clients],

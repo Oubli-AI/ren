@@ -97,7 +97,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
     from strands.vended_plugins.todos import Todos
     from strands_harness import build_system_prompt, create_harness
 
-    from agent.api.core.web_tools import hosted_web_clients, web_tools
+    from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, web_tools
     from agent.api.endpoints.library import library_tools
     from agent.api.core.build_workspace import build_agent_prompt, ensure_workspace
     from agent.api.core.deep_research_tools import deep_research_tools
@@ -129,7 +129,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
         consumer_plugins.append(GoalLoop(goal=goal, judge=JudgeConfig(model=side_model_factory("goal-judge")),
                                          preserve_context=True))
     vibe = destination == "vibe"
-    instructions = build_agent_prompt(workspace).strip() + (VIBE_PROMPT if vibe else "") + MEMORY_PROTOCOL
+    instructions = build_agent_prompt(workspace).strip() + (VIBE_PROMPT if vibe else "") + QUICKWIT_PROMPT + MEMORY_PROTOCOL
     skills = agent_skills(user_id, destination) + (Skill.from_directory(GEMINI_SKILLS) if vibe else [])
     # What the harness subagent and use_skill (core/use_skill.py) rebuild a child from.
     harness: dict[str, Any] = dict(

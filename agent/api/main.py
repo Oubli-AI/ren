@@ -91,7 +91,7 @@ async def lifespan(app: FastAPI):
         if a2a_enabled():
             from agent.api.core.panel_agent import build_model, default_selection
             from agent.api.core.panel_tools import build_core_tools
-            from agent.api.core.web_tools import hosted_web_clients
+            from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients
             from agent.api.core.panel_a2a import create_a2a_agent_factory, create_panel_a2a_server, mount_panel_a2a
 
             selection = default_selection()
@@ -111,7 +111,7 @@ async def lifespan(app: FastAPI):
                             *deep_research_tools(user_id="default"),
                         ],
                         name="Oubli", description="Oubli browser agent with core tools",
-                        system_prompt=chat.AGENT_SYSTEM_PROMPT + MEMORY_PROTOCOL,
+                        system_prompt=chat.AGENT_SYSTEM_PROMPT + QUICKWIT_PROMPT + MEMORY_PROTOCOL,
                         memory=lambda: agent_memory("default", "ren-a2a"),
                     )
                     integration = await asyncio.to_thread(

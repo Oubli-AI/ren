@@ -335,7 +335,7 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
 
     from agent.api.core.a2a_tools import a2a_tools
     from agent.api.core.media_understanding import media_tools
-    from agent.api.core.web_tools import hosted_web_clients, web_tools
+    from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, web_tools
     from agent.api.core.panel_storage import get_user_session_storage
     from agent.api.core.panel_tools import installed_http_request
     from agent.api.core.render_ui_tool import render_ui_tools
@@ -370,7 +370,7 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
     issue_hooks: list[HookProvider] = [
         *(agent_kwargs.pop("hooks", None) or []),
     ]
-    instructions = issue_agent_prompt(issue) + ISSUE_CHAT_ADDENDUM + MEMORY_PROTOCOL
+    instructions = issue_agent_prompt(issue) + ISSUE_CHAT_ADDENDUM + QUICKWIT_PROMPT + MEMORY_PROTOCOL
     from strands.vended_plugins.skills import AgentSkills
 
     from agent.api.core.teaching import agent_skills
@@ -552,7 +552,7 @@ class IssueAgentRuntime:
                 from strands_harness.tools.programmatic_tool_caller import make_programmatic_tool_caller
 
                 from agent.api.core.a2a_tools import a2a_tools
-                from agent.api.core.web_tools import hosted_web_clients, web_tools
+                from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, web_tools
                 from agent.api.core.deep_research_tools import DEEP_RESEARCH_TOOL_NAMES, deep_research_tools
                 from agent.api.core.connections import connection_clients
                 from agent.api.core.mcp_apps import mcp_app_clients
@@ -576,7 +576,7 @@ class IssueAgentRuntime:
                     background_tasks={"agentic": ["*"], "manage_tool_name": "strands_manage_background_task"},
                 )
                 harness["tools"] = with_use_skill(create_harness, harness, skills)
-                agent = create_harness(**harness, name="Task Oubli", system_prompt=prompt + MEMORY_PROTOCOL,
+                agent = create_harness(**harness, name="Task Oubli", system_prompt=prompt + QUICKWIT_PROMPT + MEMORY_PROTOCOL,
                     description="Private canonical issue assistant",
                     memory_manager={"stores": [*agent_memory(service.identity.user_id, agent_scope),
                                                get_teaching_service().get_memory_store(service.identity.user_id, agent_scope)]},
