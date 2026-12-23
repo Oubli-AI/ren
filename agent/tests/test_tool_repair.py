@@ -905,6 +905,8 @@ def test_http_repair_loop_end_to_end(library, monkeypatch):
     manager = PanelRuntimeManager(factory=chat._create_runtime_agent,
                                   storage_factory=lambda user: users.setdefault(user, InMemoryStorage()), shutdown_timeout=0.05)
     monkeypatch.setattr(chat, "create_panel_agent", construct)
+    # These tests count the agents built; the start-up build that loads the code is not one of theirs.
+    monkeypatch.setattr(chat, "warm_chat", lambda: asyncio.sleep(0))
     monkeypatch.setattr(chat, "provider_api_key", lambda _: "offline-key-guard")
     monkeypatch.setattr(chat, "configured_providers", lambda: ["openai"])
     monkeypatch.setattr(chat, "create_runtime_manager", lambda: manager)

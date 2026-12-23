@@ -42,25 +42,26 @@ Common shapes:
 ## Branches
 
 - `when_output_contains` looks for the text anywhere in the step's result, in capitals or not. Choose words that can't turn up by accident: "PASS" is also in "did not pass", so use something like "ROUTE_LEGAL".
-- Tell the deciding agent, in its system prompt, the exact words for each case and to write only the one that applies.
+- Tell the deciding agent, in its system prompt, the exact words for each case and to write only the one that applies. If its result has none of them, nothing after it runs.
 - When branches meet again, set `starts_after` to `any` on the step where they meet. With `all`, it would wait for the branch that never ran. Everywhere else keep `all`: with `any`, the step runs again each time another of them finishes.
 
 ## Loops
 
-- Connect the check back to the step that fixes the work, with the words that send it back, such as "SEND_BACK". Whatever comes after the check waits until its result no longer contains them.
+- Connect the check back to the step that fixes the work, with the words that send it back, such as "SEND_BACK". Whatever comes after the check waits until its result no longer contains them, so the connection onward needs no words of its own.
 - The step that gets the work back starts fresh. It reads the task, the check's result and the steps connected to it, but not what it wrote before. Have it save its work to a file, and have the check name that file and say exactly what to change.
+- When the work that goes back takes more than one step, nest those steps as one graph and send the work back to that. A step keeps its old result until it runs again, so in a flat graph a later step can start on a result from the round before.
 - Nothing limits how many times work goes back. Give the check a clear standard, have it send back only what fails that standard, and tell it what to do when something can't be fixed: pass the work on and say what is still open.
 - Give the check to a different agent from the one that did the work.
 
 ## Nest teams
 
-A step can be a team instead of an agent. Add the team to `formations` and put its name in the step's `formation`. Connect that step like any other. The nested team can hold teams of its own, as deep as the work needs.
+A step can be a team instead of an agent. Add the team to `formations` and put its name in the step's `formation`. Connect that step like any other. Its first agents read the task and the results of the steps connected to it, and the step after it reads the last result of every agent in it, not only the final one. A nested team can hold teams of its own, as deep as the work needs.
 
 - **graph**: a part of the work with its own order, such as one chapter that is researched, written and checked.
 - **swarm**: a part whose agents should decide who works next. Load the swarm skill to design it.
 - **workflow**: a part where every step must happen in the order listed, with nothing skipped and a record kept. It needs no connections except the ones that send work back.
 
-Each formation is used by exactly one step.
+Each nested team belongs to exactly one step.
 
 Steps run in rounds: the next steps start when every step now running is done. When one line of work is quick and another is slow, nest each line as its own graph, so that neither waits for the other between steps.
 

@@ -34,11 +34,14 @@ In a swarm, the agents decide who works next. One agent works at a time. When it
 Besides who the agent is and how it works, say:
 
 - When to hand off, and to whom, by name: "When a claim has no source, hand off to source_checker."
-- What to put in the handoff: the message says what is needed and why, and the context carries the findings, sources and file paths. The next agent reads the request, the message and the context, not this agent's conversation.
+- What to put in the handoff: the message says what is needed and why, and the context carries the findings, sources and file paths. The next agent reads the request, the message and every context handed over so far, not this agent's conversation.
+- That an agent the work comes back to starts fresh. It reads the same things, not what it did before, so long work belongs in a file that the message names.
 - What only this agent may decide.
 
 ## Say how it ends
 
 The swarm ends when an agent answers without handing off. Name the agent that finishes, what must be true before it does, and what its answer contains. Tell every other agent to hand off instead of answering.
 
-A swarm stops after 20 agent turns. Use few agents, and hand off only for something the agent can't do itself.
+What comes after the swarm, you or the next step of a graph, reads the last answer of every agent that worked, not only the final one.
+
+A swarm stops after 20 agent turns, finished or not. In a graph, the steps that wait for it then don't run. Use few agents, and hand off only for something the agent can't do itself.

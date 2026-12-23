@@ -50,6 +50,7 @@ from agent.api.core.panel_browser import default_browser, live_browser_client
 from agent.api.core.panel_storage import get_user_session_storage
 from agent.api.core.panel_tools import UNFUNDED_TOOL_NAMES, installed_http_request, load_library_tool
 from agent.api.core.podcast import record_podcast_tool
+from agent.api.core.provider_clients import mcp_client_connected
 from agent.api.core.ren_mcp import local_computer_clients, local_prompt_section
 from agent.api.core.render_ui_tool import render_workflow
 from agent.api.core.round_table import prepare_round_table_tool
@@ -159,8 +160,10 @@ def _clients(user_id: str) -> list[MCPClient]:
     from agent.api.core.connections import connection_clients
     from agent.api.core.mcp_apps import mcp_app_clients
 
-    return [*hosted_web_clients(wait=True), *connection_clients(user_id, wait=True), *mcp_app_clients(wait=True),
-            *local_computer_clients(wait=True), live_browser_client(default_browser())]
+    # Never waits on a tool server still connecting (Tim, 2026-12-23): what is connected now.
+    clients = [*hosted_web_clients(wait=False), *connection_clients(user_id, wait=False), *mcp_app_clients(wait=False),
+               *local_computer_clients(wait=False), live_browser_client(default_browser())]
+    return [client for client in clients if mcp_client_connected(client)]
 
 
 def _tools(user_id: str, clients: Sequence[MCPClient]) -> dict[str, AgentTool]:
@@ -289,8 +292,8 @@ class SquadCrew:
         self._id = f"squad-{uuid4().hex}"
         self._subagent = grok_subagent()
         self._held = _clients(self._user_id)
-        computer = computer_client()
-        self._computer = [computer] if computer is not None else []
+        computer = computer_client(wait=False)
+        self._computer = [computer] if computer is not None and mcp_client_connected(computer) else []
         # A pooled client can be replaced while the team works; it stays open for the agents that have its tools.
         for client in [*self._held, *self._computer]:
             client.add_consumer(self._id)

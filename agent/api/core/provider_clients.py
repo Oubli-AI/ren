@@ -14,7 +14,7 @@ import asyncio
 import logging
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent import futures
 from typing import Any
 from weakref import WeakKeyDictionary
@@ -173,6 +173,14 @@ def get_mcp_client(key: tuple[Any, ...], factory: Callable[[], Any], *, wait: bo
 def is_lifespan_mcp_client(client: Any) -> bool:
     """True when ``client`` is owned by the process lifespan MCP pool."""
     return client in _mcp_loads
+
+
+def connected_mcp_clients(clients: Iterable[Any]) -> list[Any]:
+    """``clients`` without the pooled ones whose first connection is still under way (or failed): what an agent built
+    for a message takes, called with each getter's ``wait=False``, so a message never waits on a tool server. Strands'
+    ``MCPClient`` start waits up to its ``startup_timeout`` (30 s by default); such a server joins the agents built after
+    it connects."""
+    return [client for client in clients if not is_lifespan_mcp_client(client) or mcp_client_connected(client)]
 
 
 def evict_mcp_clients(predicate: Callable[[tuple[Any, ...]], bool]) -> list[futures.Future[None]]:

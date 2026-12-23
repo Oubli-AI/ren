@@ -145,6 +145,8 @@ def offline(monkeypatch, tmp_path):
         return native_create(**kwargs)
 
     monkeypatch.setattr(chat, "create_panel_agent", create_with_offline_tool)
+    # The server's start builds no agent here, so the counts below are the chats' own.
+    monkeypatch.setattr(chat, "warm_chat", lambda: asyncio.sleep(0))
 
     @asynccontextmanager
     async def connect():

@@ -89,13 +89,14 @@ def build_research_specialist(
     from strands.vended_plugins.todos import Todos
     from agent.api.core.panel_agent import build_model, default_selection
     from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, web_tools
+    from agent.api.core.provider_clients import connected_mcp_clients
 
     if model is None:
         selection = default_selection()
         if selection is None:
             raise RuntimeError("No AI model provider is configured for SDK & Codebase Research Specialist")
         model = build_model(selection[0], selection[1])
-    tools: list[Any] = [*web_tools(), *(hosted_web_clients() if connect_mcp else [])]
+    tools: list[Any] = [*web_tools(), *(connected_mcp_clients(hosted_web_clients(wait=False)) if connect_mcp else [])]
     extra_tools = list(agent_kwargs.pop("tools", ()))
     merged_plugins = ensure_pacific_clock([Todos(), *(plugins or ())])
     merged: dict[str, Any] = {
@@ -174,6 +175,7 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     from agent.api.core.ren_mcp import local_computer_clients
     from agent.api.core.panel_tools import installed_http_request
     from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, web_tools
+    from agent.api.core.provider_clients import connected_mcp_clients
     from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, PROVIDERS, build_model
     from agent.api.core.panel_browser import BROWSERS, browser_client_factory, server_name
 
@@ -198,9 +200,10 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     extra_web = [t for t in [*web_tools(), installed_http_request()] if t.tool_name not in seen_names]
     seen_names.update(t.tool_name for t in extra_web)
     extra_research = [t for t in deep_research_tools(user_id=owner_id) if t.tool_name not in seen_names]
-    kwargs["tools"] = [*existing, *clients, *extra_web, *hosted_web_clients(), *extra_research, *a2a_tools(),
-                       *context_search_tools(owner_id), *connection_clients(owner_id), *mcp_app_clients(),
-                       *local_computer_clients()]
+    kwargs["tools"] = [*existing, *clients, *extra_web, *connected_mcp_clients(hosted_web_clients(wait=False)),
+                       *extra_research, *a2a_tools(), *context_search_tools(owner_id),
+                       *connected_mcp_clients([*connection_clients(owner_id, wait=False), *mcp_app_clients(wait=False),
+                                               *local_computer_clients(wait=False)])]
     # Never the harness's "environment" plugin: it reads `pwd` and AGENTS.md from this server's working directory.
     # Convert deprecated harness builtin_plugins=["todos"] to Strands' native Todos() plugin (avoids UserWarning).
     from strands.vended_plugins.todos import Todos

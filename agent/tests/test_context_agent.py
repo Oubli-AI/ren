@@ -140,6 +140,10 @@ def test_opencode_and_the_computer_join_only_when_the_computer_is_configured(mon
     assert names == ["update_interest_graph", "recommend_agent", "recommend_project", "draft_reply", "schedule_agent"]
     monkeypatch.setattr(ctx.app_config, "COMPUTER_MCP_URL", "https://computer.example.com/mcp")
     monkeypatch.setattr(ctx.app_config, "COMPUTER_MCP_TOKEN", "token")
+    # The computer joins once connected: the agent never waits on it (Tim, 2026-12-23).
+    from agent.api.core import provider_clients
+    assert [t.tool_name for t in ctx.context_agent_tools("default")] == names
+    monkeypatch.setattr(provider_clients, "mcp_client_connected", lambda client: True)
     assert "REN_USER_ID=u1 opencode run --standalone --auto" in ctx.context_agent_prompt("u1")
     assert 'Collaborating with OpenCode on "[review]"' in ctx.context_agent_prompt("u1")
     # Desktop Commander joins as its own unstarted MCPClient, which the panel agent's catalog owns and starts; the panel

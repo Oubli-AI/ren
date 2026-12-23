@@ -988,7 +988,7 @@ def create_panel_agent(
         raise ValueError("goal must be text or an application validator")
     # Every provider: the SDK's backoff defaults, timeouts retried as the retry-strategies doc shows.
     retry = TimeoutRetryStrategy()
-    from agent.api.core.provider_clients import is_lifespan_mcp_client
+    from agent.api.core.provider_clients import connected_mcp_clients, is_lifespan_mcp_client
 
     extra_mcp = [value for value in extra_tools if isinstance(value, MCPClient)]
     if any(isinstance(value, MCPAgentTool) for value in extra_tools):
@@ -1023,11 +1023,11 @@ def create_panel_agent(
     from agent.api.core.connections import connection_clients
     from agent.api.core.mcp_apps import mcp_app_clients
 
-    shared_mcp_clients = list(dict.fromkeys([
+    shared_mcp_clients = connected_mcp_clients(dict.fromkeys([
         *extra_lifespan_mcp,
-        *hosted_web_clients(),
-        *(() if is_document else (*connection_clients(user_id), *mcp_app_clients())),
-        *((*phone_clients(), *workspace_clients()) if phone and not is_document else ()),
+        *hosted_web_clients(wait=False),
+        *(() if is_document else (*connection_clients(user_id, wait=False), *mcp_app_clients(wait=False))),
+        *((*phone_clients(wait=False), *workspace_clients(wait=False)) if phone and not is_document else ()),
     ]))
 
     system_prompt += QUICKWIT_PROMPT
@@ -1083,7 +1083,7 @@ def create_panel_agent(
                 system_prompt=(spec.instructions or "") + QUICKWIT_PROMPT + MEMORY_PROTOCOL,
                 tools=child_tools,
                 plugins=ensure_pacific_clock(),
-                memory_manager={"stores": agent_memory(user_id, agent_scope)},
+                memory_manager={"stores": agent_memory(user_id, agent_scope), "injection": False},
                 callback_handler=None,
                 load_tools_from_directory=False,
                 sort_tools=True,
@@ -1139,7 +1139,7 @@ def create_panel_agent(
             from agent.api.core.mcp_apps import mcp_apps_directive
 
             system_prompt += SKILLS_AND_SPECIALISTS_DIRECTIVE + mcp_apps_directive()
-            # Native MemoryManager (core/memory.py): search_memory, add_memory, remember_person, userTurn injection,
+            # Native MemoryManager (core/memory.py): search_memory, add_memory, remember_person, no injection,
             # the second brain and this agent's journal (core/dreaming.py).
             memory = user_memory_config(user_id, agent_scope)
             system_prompt += MEMORY_DIRECTIVE

@@ -534,6 +534,9 @@ def make_team_tools(
         for step_event in keep(team.drain()):
             yield step_event
         await save(None)
+        if result is not None and result.status != Status.COMPLETED:
+            # A swarm at the SDK's 20 agent turns, or a step that failed: Strands ends the team there without raising.
+            refusal = "The team stopped before it was finished: a swarm reached 20 agent turns, or a step failed.\n\n"
         steps = "\n\n".join(f"## {name}\n{step}" for name, step in (result.results if result is not None else {}).items())
         yield {"status": "success", "content": [{"text": f"{refusal}{steps}\n\n{finished()}"}]}
 

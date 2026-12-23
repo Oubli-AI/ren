@@ -336,6 +336,7 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
     from agent.api.core.a2a_tools import a2a_tools
     from agent.api.core.media_understanding import media_tools
     from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, web_tools
+    from agent.api.core.provider_clients import connected_mcp_clients
     from agent.api.core.panel_storage import get_user_session_storage
     from agent.api.core.panel_tools import installed_http_request
     from agent.api.core.render_ui_tool import render_ui_tools
@@ -385,10 +386,9 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
             installed_http_request(),
             *media,
             *web_tools(),
-            *hosted_web_clients(),
+            *connected_mcp_clients(hosted_web_clients(wait=False)),
             *deep_research_tools(user_id=user_id),
-            *connection_clients(user_id),
-            *mcp_app_clients(),
+            *connected_mcp_clients([*connection_clients(user_id, wait=False), *mcp_app_clients(wait=False)]),
             *render_ui_tools(),
             *learned,
             *a2a_tools(),
@@ -553,6 +553,7 @@ class IssueAgentRuntime:
 
                 from agent.api.core.a2a_tools import a2a_tools
                 from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, web_tools
+                from agent.api.core.provider_clients import connected_mcp_clients
                 from agent.api.core.deep_research_tools import DEEP_RESEARCH_TOOL_NAMES, deep_research_tools
                 from agent.api.core.connections import connection_clients
                 from agent.api.core.mcp_apps import mcp_app_clients
@@ -568,7 +569,10 @@ class IssueAgentRuntime:
                 # Built by the harness: its own subagent, and use_skill (core/use_skill.py) rebuilt from these arguments.
                 harness: dict[str, Any] = dict(
                     model=model,
-                    tools=[*base_issue_tools, *hosted_web_clients(), *deep_research_tools(user_id=service.identity.user_id), *connection_clients(service.identity.user_id), *mcp_app_clients(), *a2a_tools()],
+                    tools=[*base_issue_tools, *connected_mcp_clients(hosted_web_clients(wait=False)),
+                           *deep_research_tools(user_id=service.identity.user_id),
+                           *connected_mcp_clients([*connection_clients(service.identity.user_id, wait=False),
+                                                   *mcp_app_clients(wait=False)]), *a2a_tools()],
                     plugins=ensure_pacific_clock(plugins), hooks=[activity], skills=AgentSkills(skills=[*skills]),
                     builtin_tools={"*": False, "subagent": True}, builtin_plugins=[], caching=False,
                     context_manager=False, session=False,
@@ -579,7 +583,8 @@ class IssueAgentRuntime:
                 agent = create_harness(**harness, name="Task Oubli", system_prompt=prompt + QUICKWIT_PROMPT + MEMORY_PROTOCOL,
                     description="Private canonical issue assistant",
                     memory_manager={"stores": [*agent_memory(service.identity.user_id, agent_scope),
-                                               get_teaching_service().get_memory_store(service.identity.user_id, agent_scope)]},
+                                               get_teaching_service().get_memory_store(service.identity.user_id, agent_scope)],
+                                    "injection": False},
                     agent_id=agent_record["id"], session_manager=session, callback_handler=None,
                     checkpointing=False, load_tools_from_directory=False, sort_tools=True)
                 agents.append(agent)

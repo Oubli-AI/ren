@@ -88,7 +88,8 @@ def test_stores_are_native_file_stores_the_brain_first_then_people_and_tasks() -
     assert [store.name for store in config["stores"] if store.extraction] == ["journal/panel"]
     # The Context widget fills `context` and `remember_person` fills `people`; add_memory writes only tasks.
     assert config["add_tool_config"] == {"stores": ["tasks"]}
-    assert "injection" not in config  # the SDK's default injection
+    # No memory search before the model call: the message goes straight to the model (Tim, 2026-12-23).
+    assert config["injection"] is False
 
 
 def test_project_and_issue_stores_attach_only_when_scoped() -> None:
@@ -121,7 +122,7 @@ def test_live_tools_are_the_native_search_and_add_plus_the_memory_tool() -> None
     assert mem.people_store("u1", writable=False).get_tools() == []
 
 
-def test_remember_person_merges_by_heading_and_is_injected_and_shared_over_mcp() -> None:
+def test_remember_person_merges_by_heading_and_is_searchable_and_shared_over_mcp() -> None:
     import httpx
     from fastmcp import Client
     from fastmcp.client.transports import StreamableHttpTransport
@@ -139,12 +140,12 @@ def test_remember_person_merges_by_heading_and_is_injected_and_shared_over_mcp()
         assert "- contact: +1 801-555-0100" in found[0].content
         assert "- applies to: Running, Austin trip" in found[0].content
 
-        # A person is a page of the brain, so it arrives with a turn that names them.
+        # The turn goes to the model as typed; the agent finds the person with search_memory.
         model = Scripted()
         agent = Agent(model=model, memory_manager=mem.memory_manager_config("u1"), callback_handler=None)
         await agent.invoke_async("Plan a Saturday run with Dana")
-        sent = _first_user_text(model.seen[0])
-        assert "<memory>" in sent and "# Dana Kim" in sent
+        assert _first_user_text(model.seen[0]) == "Plan a Saturday run with Dana"
+        assert "# Dana Kim" in (await MemoryManager(**mem.memory_manager_config("u1")).search("Dana"))[0].content
 
         # Outside agents (OpenCode, ElevenLabs) read and write the same people store over /memory/mcp.
         app = memory_mcp.server.http_app(path="/mcp")
@@ -179,7 +180,7 @@ def test_add_memory_writes_the_store_the_model_names() -> None:
     asyncio.run(run())
 
 
-def test_injection_brings_the_best_matching_pages_brain_first_with_no_embedding() -> None:
+def test_search_brings_the_best_matching_pages_brain_first_with_no_embedding() -> None:
     async def seed() -> None:
         await dreaming.memory_command("u1", "panel", "create", "/memories/panel/flights.md",
                                       file_text="# Flights\nPrefers aisle seats on flights")
@@ -189,12 +190,14 @@ def test_injection_brings_the_best_matching_pages_brain_first_with_no_embedding(
         await manager.add("# Flights todo\nBook flights to Lisbon", MemoryAddOptions(stores=["tasks"]))
 
     asyncio.run(seed())
+    found = asyncio.run(MemoryManager(**mem.memory_manager_config("u1")).search("flights"))
+    text = "\n".join(entry.content for entry in found)
+    assert text.index("Prefers aisle seats") < text.index("Book flights to Lisbon")
     model = Scripted()
     agent = Agent(model=model, memory_manager=mem.memory_manager_config("u1"), callback_handler=None)
     asyncio.run(agent.invoke_async("Find me flights"))
-    sent = _first_user_text(model.seen[0])
-    assert sent.index("Prefers aisle seats") < sent.index("Book flights to Lisbon")
-    # Injection is ephemeral: nothing is written into the durable conversation.
+    # Nothing is searched before the model call: the message goes as typed.
+    assert _first_user_text(model.seen[0]) == "Find me flights"
     assert "<memory>" not in json.dumps(agent.messages)
 
 

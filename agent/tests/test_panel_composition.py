@@ -640,7 +640,9 @@ def test_lifespan_mcp_clients_attach_directly_to_agent_across_sessions(offline, 
     shared.load_tools = AsyncMock(return_value=[tool_obj])
     # Simulate an already-running background thread (the exact state on Session 2+ that crashed PanelToolCatalog._watch).
     shared._background_thread = object()
-    monkeypatch.setattr(web_tools, "hosted_web_clients", lambda: [shared])
+    monkeypatch.setattr(web_tools, "hosted_web_clients", lambda *, wait=True: [shared])
+    # Its tools are loaded, so agents take it without waiting.
+    monkeypatch.setattr(provider_clients, "mcp_client_connected", lambda client: client is shared)
     try:
         first = build()
         assert shared in constructed[-1][1]["tools"]

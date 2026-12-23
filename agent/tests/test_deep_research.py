@@ -197,7 +197,9 @@ class ComputerTools(ToolProvider):
 def computer(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(app_config, "COMPUTER_MCP_URL", "http://computer:8080/computer/mcp")
     monkeypatch.setattr(app_config, "COMPUTER_MCP_TOKEN", "token")
-    monkeypatch.setattr(squad, "computer_client", ComputerTools)
+    monkeypatch.setattr(squad, "computer_client", lambda *, wait=True: ComputerTools())
+    # Connected, as the server's tool servers are once it has started: a team never waits on one.
+    monkeypatch.setattr(squad, "mcp_client_connected", lambda client: True)
 
 
 def _configure(monkeypatch: pytest.MonkeyPatch, *, on: bool) -> None:

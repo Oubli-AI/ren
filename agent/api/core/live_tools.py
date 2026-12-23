@@ -152,7 +152,7 @@ def build_live_tools(
             system_prompt=(spec.instructions or "") + QUICKWIT_PROMPT + MEMORY_PROTOCOL,
             tools=child_tools,
             plugins=ensure_pacific_clock(),
-            memory_manager={"stores": agent_memory(user_id, agent_scope)},
+            memory_manager={"stores": agent_memory(user_id, agent_scope), "injection": False},
             callback_handler=None,
             load_tools_from_directory=False,
             sort_tools=True,

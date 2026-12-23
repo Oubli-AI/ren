@@ -932,6 +932,57 @@ def test_simultaneous_same_session_start_has_one_constructor():
     asyncio.run(scenario())
 
 
+def test_opening_a_chat_builds_its_agent_before_the_first_message():
+    async def scenario():
+        agents, selections = [], []
+        built = factory_for(OfflineModel(), constructed=agents)
+        fail_next = [True]
+
+        async def factory(**kwargs):
+            selections.append(kwargs["selection"])
+            if fail_next.pop() if fail_next else False:
+                raise ValueError("tool server refused")
+            return await built(**kwargs)
+
+        manager = manager_for(factory)
+        # A build that fails as the chat opens is only logged; the message builds again.
+        await manager.prepare("u", "open", selection={"model_id": "a"}, options={})
+        session = await manager.get("u", "open")
+        assert session is not None
+        await asyncio.gather(session._startup, return_exceptions=True)
+        assert session.agent is None and not agents
+        # Opening it again builds the agent; the first message goes to the model on that same agent.
+        await manager.prepare("u", "open", selection={"model_id": "a"}, options={})
+        await session._startup
+        assert len(agents) == 1 and session.agent is agents[0]
+        await manager.start("u", "open", "first", selection={"model_id": "a"}, options={})
+        await finished(session)
+        assert len(agents) == 1 and session.status == "completed"
+
+        # Another model picked before the first message: the chat's opening builds for it, and the message uses it.
+        await manager.prepare("u", "switch", selection={"model_id": "a"}, options={})
+        switch = await manager.get("u", "switch")
+        assert switch is not None
+        await switch._startup
+        await manager.prepare("u", "switch", selection={"model_id": "b"}, options={})
+        await switch._startup
+        assert len(agents) == 3 and switch.agent is agents[2]
+        await manager.start("u", "switch", "first", selection={"model_id": "b"}, options={})
+        await finished(switch)
+        assert len(agents) == 3 and selections[-1] == {"model_id": "b"}
+        # Sent with a model other than the one it was opened with: the message builds for its own model.
+        await manager.prepare("u", "late", selection={"model_id": "a"}, options={})
+        late = await manager.get("u", "late")
+        assert late is not None
+        await late._startup
+        await manager.start("u", "late", "first", selection={"model_id": "b"}, options={})
+        await finished(late)
+        assert len(agents) == 5 and late.agent is agents[4] and selections[-1] == {"model_id": "b"}
+        await manager.shutdown()
+
+    asyncio.run(scenario())
+
+
 def test_token_stream_never_writes_storage_and_baseline_precedes_model():
     async def scenario():
         entered, release = asyncio.Event(), asyncio.Event()
