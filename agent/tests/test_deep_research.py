@@ -30,6 +30,7 @@ from strands.tools.decorator import DecoratedFunctionTool
 from strands.types.exceptions import StorageError
 from strands.types.streaming import StreamEvent
 from strands.types.tools import AgentTool
+from strands.vended_tools.subagent import subagent
 
 from agent.api.core import config as app_config
 from agent.api.core import deep_research, formation, panel_storage, squad
@@ -236,6 +237,7 @@ async def test_the_lead_can_only_design_and_its_agents_are_harness_agents(
     assert not {"shell", "read", "write", "edit", "subagent", "use_skill", "http_request",
                 "programmatic_tool_caller", "todo_write"} & scripted.tools["lead"]
     prompt = scripted.lead_prompts[0]
+    assert "<name>graph</name>" in prompt and "<name>swarm</name>" in prompt
     assert squad.LEAD_INSTRUCTIONS in prompt and "Research depth: high" in prompt and "- report: " in prompt
     assert "<name>swarm</name>" in prompt and "- slidev: " in prompt
     # Every agent can research, and has the tools it was given and no others.
@@ -277,11 +279,15 @@ async def test_every_agents_subagent_is_strands_own_on_grok(
     meta = await deep_research.start_run(user_id="u1", query="Grid storage")
     run = await _wait_until_done("u1", meta["session_id"])
     assert run["status"] == "completed", run["error"]
-    # xAI's own tools come with the model (``build_model``), which the agent doesn't choose. The rest is Strands' default.
-    assert set(map(str, asked)) == {str(("xai", app_config.RON_SEARCH_AGENT_MODEL, {}))}
+    # xAI's own tools come with the model (``build_model``). The agent chooses only how hard it thinks.
+    assert [call[-1]["reasoning_effort"] for call in asked] == ["low", "medium", "high", "xhigh", None]
+    assert {call[:-1] for call in asked} == {("xai", app_config.RON_SEARCH_AGENT_MODEL)}
     assert app_config.RON_SEARCH_AGENT_MODEL == "grok-4.7"
     assert {"http_request", "subagent"} <= grok.tools["agent"] and not {"graph", "swarm"} & grok.tools["agent"]
-    assert "model" not in model.subagent["inputSchema"]["json"]["properties"]
+    assert model.subagent["description"] == subagent.tool_spec["description"]
+    properties = model.subagent["inputSchema"]["json"]["properties"]
+    assert set(properties) == {"task", "agent_type", "instructions"}
+    assert properties["agent_type"]["enum"] == ["generalist", "low_effort", "medium_effort", "high_effort", "xhigh_effort"]
 
 
 @pytest.mark.asyncio

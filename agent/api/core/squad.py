@@ -1,7 +1,7 @@
 """Squad's agents: the lead, which only designs the team, and the agents it designs.
 
 The lead is a ``create_harness`` agent on the panel's runtime, like the Build Agent: the user talks with it, and it
-keeps ``graph`` and ``swarm`` (``core/formation.py``), the ``swarm`` skill, ``tool_catalog``, which shows it every tool
+keeps ``graph`` and ``swarm`` (``core/formation.py``) with a skill for each, ``tool_catalog``, which shows it every tool
 it can give an agent, Strands' ``handoff_to_user`` as ``ask_user``, and its memory. Each agent of a team is a
 ``create_harness`` agent too, or a saved specialist over A2A (``strands.agent.a2a_agent.A2AAgent``). It has Strands'
 ``subagent`` on Grok with xAI's own tools, for research, and otherwise the tools the lead chose for its role; never a tool that starts
@@ -14,6 +14,7 @@ import asyncio
 from collections.abc import Container, Sequence
 import json
 import logging
+from dataclasses import replace
 from pathlib import Path
 import sys
 from typing import Any, Final, override
@@ -32,7 +33,7 @@ from strands.vended_plugins.skills import AgentSkills, Skill
 from strands.vended_plugins.todos import Todos
 from strands.vended_tools import make_handoff_to_user
 from strands.vended_tools.subagent import make_subagent
-from strands.vended_tools.subagent.types import DEFAULT_SUBAGENT_DESCRIPTION
+from strands.vended_tools.subagent.types import GENERALIST
 from strands_harness import BuiltinToolsConfig, build_system_prompt, create_harness
 
 from agent.api.core import deep_research
@@ -44,7 +45,7 @@ from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
 from agent.api.core.document_skills import _library_tools
 from agent.api.core.formation import SavedTeam, Step, make_team_tools
 from agent.api.core.music_generation import music_generation_tools
-from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, build_model
+from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, build_model, xai_reasoning_efforts
 from agent.api.core.panel_browser import default_browser, live_browser_client
 from agent.api.core.panel_storage import get_user_session_storage
 from agent.api.core.panel_tools import UNFUNDED_TOOL_NAMES, installed_http_request, load_library_tool
@@ -58,7 +59,7 @@ from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients
 
 logger = logging.getLogger(__name__)
 
-#: The lead's own skills, which teach it to design: `swarm`.
+#: The lead's own skills, which teach it to design: `graph` and `swarm`.
 LEAD_SKILLS_DIR: Final[Path] = Path(__file__).resolve().parents[2] / "skills" / "squad"
 
 #: The lead's instructions, in Tim's review since 2026-12-23.
@@ -69,7 +70,7 @@ LEAD_INSTRUCTIONS: Final[str] = """You are Squad's lead. The user tells you what
 - `tool_catalog` shows every tool you can give an agent. You can read about them, but only the agents can use them.
 - `graph` runs a team you design. Each step is an agent, a saved specialist, or a team of its own: a graph, a workflow or a swarm, nested as deep as the work needs.
 - `swarm` runs a single team whose agents hand the work to each other.
-- The swarm skill explains how to design a swarm. Load it before you design one.
+- The graph skill and the swarm skill explain how to design each. Load the one you need before you design, or both when you put a swarm in a graph.
 - `ask_user` asks the user a question and waits for the answer.
 - Your memory holds what you have learned about this user.
 
@@ -124,6 +125,10 @@ BUILTINS: Final[dict[str, str]] = {
 }
 #: The ones an agent that makes an output, or follows a skill with scripts, always has.
 FILE_TOOLS: Final[frozenset[str]] = frozenset({"shell", "read", "write", "edit"})
+#: Grok 4.7's own maximum: xAI publishes no output maximum, only this window ("Context window: 500,000 tokens",
+#: https://docs.x.ai/developers/models/grok-4.7). Left out, xAI stops an answer at 128,000 ("set a larger value to allow longer
+#: generations", https://docs.x.ai/developers/rest-api-reference/inference/chat-completions).
+GROK_MAX_TOKENS: Final = 500_000
 #: Library tools no agent of a team gets: they start agents or teams, load such a tool by path, or (`handoff_to_user`)
 #: wait for a terminal the server doesn't have; `ask_user` is the one that reaches the user.
 NOT_FOR_AGENTS: Final[frozenset[str]] = frozenset({
@@ -231,15 +236,21 @@ def _full(item: AgentTool) -> str:
     return f"{item.tool_spec['description']}\n\nInput: {json.dumps(item.tool_spec['inputSchema'])}"
 
 
+def _grok(effort: str | None = None) -> Model:
+    """Grok with xAI's own tools (https://docs.x.ai/developers/tools/overview), which ``build_model`` gives it."""
+    model = build_model("xai", RON_SEARCH_AGENT_MODEL, reasoning_effort=effort)
+    model.update_config(params={"max_tokens": GROK_MAX_TOKENS})
+    return model
+
+
 def grok_subagent() -> AgentTool:
-    """Strands' own ``subagent`` with its model set: Grok, whose own tools (web, X, code and pictures,
-    https://docs.x.ai/developers/tools/overview) come with it from ``build_model``. The harness's switch for this tool
-    takes only a depth; its documentation gives this way, with the switch off, to set the model
-    (``create_harness``, ``builtin_tools``). The rest is the tool's defaults: the child has the agent's own tools too."""
-    return make_subagent(
-        model=Fixed(build_model("xai", RON_SEARCH_AGENT_MODEL)),
-        description=f"{DEFAULT_SUBAGENT_DESCRIPTION} It is Grok, which also searches the web and X, reads pages, pictures "
-                    "and videos, and runs code by itself: use it for research.")
+    """Strands' own ``subagent`` with only its model set. The harness's switch for this tool takes only a depth; its
+    documentation gives this way, with the switch off, to set the model (``create_harness``, ``builtin_tools``).
+    The agent chooses the reasoning effort with the tool's own ``agent_type``: the SDK's generalist, once as it is
+    (xAI's default effort) and once for each effort Grok takes."""
+    efforts = {f"{effort}_effort": replace(GENERALIST, model=_grok(effort))
+               for effort in xai_reasoning_efforts(RON_SEARCH_AGENT_MODEL)}
+    return make_subagent(model=Fixed(_grok()), presets={"generalist": GENERALIST, **efforts})
 
 
 def _summary(description: str) -> str:

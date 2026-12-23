@@ -42,7 +42,7 @@ agent/                  Python backend and agent stack
       panel_runtime.py  PanelRuntimeManager: server-owned sessions/runs, versioned SSE envelopes
       panel_agent.py    Composition root: create_panel_agent() via strands_harness create_harness + overrides
       use_skill.py      The use_skill agent tool every agent carries: a copy of the harness subagent, one preset per skill
-      squad.py / formation.py   Squad's lead (designs only), its graph and swarm tools on GraphBuilder/Swarm, its tool catalog and its swarm skill (agent/skills/squad); deep_research.py keeps the runs
+      squad.py / formation.py   Squad's lead (designs only), its graph and swarm tools on GraphBuilder/Swarm, its tool catalog and its graph and swarm skills (agent/skills/squad); deep_research.py keeps the runs
       podcast.py / round_table.py / rooms.py   Squad's podcast (Deepgram), round table and the passes to its live rooms (LiveKit)
       panel_browser.py  Browser targets (user/cloud) and browser_client_factory (native MCPClient)
       panel_tools.py    PanelToolCatalog, ManagedMCP, core native strands.vended_tools (read/write/edit/shell/http_request), vendored tool loading
