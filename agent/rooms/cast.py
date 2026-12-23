@@ -7,12 +7,11 @@ from typing import Final, Literal
 
 from pydantic import BaseModel
 
-#: A round table talks by itself until someone speaks; a podcast's hosts only answer.
-Kind = Literal["podcast", "round_table"]
+#: A round table talks by itself until someone speaks. A podcast's hosts only answer the listener whose own player
+#: stopped; in a screening they play the episode in the room, for everyone there, and answer whoever stops them.
+Kind = Literal["podcast", "screening", "round_table"]
 #: The worker's name in LiveKit, which a room's token asks for.
 AGENT_NAME: Final[str] = "oubli-rooms"
-CAST_FILE: Final[str] = "room.json"
-TRANSCRIPT_FILE: Final[str] = "transcript.json"
 #: The worker's participant attribute that names who has the floor: a seat's name, or empty when it's open.
 FLOOR: Final[str] = "oubli.floor"
 
@@ -36,6 +35,13 @@ class Seat(BaseModel):
     instructions: str
 
 
+class CastLine(BaseModel):
+    host: str
+    text: str
+    #: The recorded line, beside the cast.
+    file: str
+
+
 class Cast(BaseModel):
     kind: Kind
     model: RoomModel
@@ -43,8 +49,8 @@ class Cast(BaseModel):
     seats: list[Seat]
     #: The ids of the evidence a speaker can point to, written ``[id]``: shown, never spoken.
     evidence: list[str]
-    #: Who says each of the episode's lines, so the host the user stopped is the one who answers.
-    lines: list[str] = []
+    #: The episode, so the host the listener stopped is the one who answers.
+    lines: list[CastLine] = []
 
 
 class Said(BaseModel):
@@ -58,8 +64,17 @@ class Said(BaseModel):
 
 class JobMetadata(BaseModel):
     run: str
-    #: The cast's folder in the run's workspace.
+    #: The room's folder in the run's workspace.
     folder: str
+    kind: Kind
+
+
+def cast_file(kind: Kind) -> str:
+    return f"{kind}.room.json"
+
+
+def transcript_file(kind: Kind) -> str:
+    return f"{kind}.transcript.json"
 
 
 class Stopped(BaseModel):

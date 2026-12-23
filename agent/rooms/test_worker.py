@@ -10,11 +10,13 @@ from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
+from livekit import rtc
 from livekit.agents import AgentSession, TurnHandlingOptions, llm
 from livekit.agents.types import APIConnectOptions
 import pytest
 
-from agent.rooms.cast import FLOOR, Cast, RoomModel, Said, Seat, Transcript
+from agent.rooms import worker
+from agent.rooms.cast import FLOOR, Cast, CastLine, RoomModel, Said, Seat, Transcript
 from agent.rooms.worker import Room, Speaker, attach, build_llm
 
 MODEL = RoomModel(plugin="mistralai", model="mistral-5-flash", key_names=["MISTRAL_API_KEY"])
@@ -92,7 +94,7 @@ async def test_the_table_hands_the_floor_round_and_the_moderator_takes_it_back(t
     assert model.asked[1] == [("system", "You are Ana."), ("user", "Mo: Welcome.")]
     assert model.asked[3] == [("system", "You are Mo."), ("assistant", "Welcome."), ("user", "Ana: Costs fall [e1]."),
                               ("user", "Ben: I doubt it.")]
-    assert Transcript.model_validate_json((tmp_path / "transcript.json").read_text()).said == place.said
+    assert Transcript.model_validate_json((tmp_path / "round_table.transcript.json").read_text()).said == place.said
 
 
 async def test_a_person_is_answered_and_a_host_can_pass_the_question_on(tmp_path: Path) -> None:
@@ -115,8 +117,29 @@ async def test_a_person_is_answered_and_a_host_can_pass_the_question_on(tmp_path
     assert model.asked[1][1:] == [("user", "Dana: How many?"), ("user", "Ana: Ben knows that.")]
 
 
+async def test_a_screening_goes_on_from_the_line_it_stopped_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    played: list[str] = []
+
+    def frames(path: str) -> AsyncIterator[rtc.AudioFrame]:
+        async def one() -> AsyncIterator[rtc.AudioFrame]:
+            played.append(Path(path).name)
+            yield rtc.AudioFrame.create(24000, 1, 240)
+        return one()
+
+    monkeypatch.setattr(worker, "audio_frames_from_file", frames)
+    show = cast("screening", "Ana", "Ben")
+    show.lines = [CastLine(host=host, text=host, file=f"{number}.mp3") for number, host in enumerate(["Ana", "Ben", "Ana"])]
+    place, floor = place_for(show, tmp_path)
+    place.line = 1
+    async for session in open_session(place, Scripted(("Twelve.", None)), Speaker(show.seats[0], place, opens=False)):
+        session.generate_reply(user_input="How many?")
+        await until(lambda: floor[-1:] == [""])
+    assert floor == ["Ben", "Ana", ""] and place.line == 3
+    assert [said.text for said in place.said] == ["Twelve."]
+
+
 async def test_a_room_that_opens_again_goes_on_from_its_transcript(tmp_path: Path) -> None:
-    (tmp_path / "transcript.json").write_text(
+    (tmp_path / "round_table.transcript.json").write_text(
         Transcript(said=[Said(speaker="Mo", text="Welcome.", at=1.0), Said(speaker="Dana", text="Hi", at=2.0, person=True)])
         .model_dump_json())
     place, floor = place_for(cast("round_table", "Mo", "Ana"), tmp_path)

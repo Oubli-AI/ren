@@ -9,7 +9,7 @@ from __future__ import annotations
 import mimetypes
 import re
 from pathlib import Path, PurePosixPath
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
@@ -240,7 +240,7 @@ class JoinRoom(BaseModel):
 async def join_deep_research_room(
     session_id: str, kind: Kind, body: JoinRoom, user_id: str = "default"
 ) -> rooms.RoomPass:
-    """The owner's pass to the round table, or to the podcast's hosts."""
+    """The owner's pass to one of the run's rooms."""
     return _room_pass(await deep_research.join_room(
         user_id=user_id, session_id=session_id, kind=kind, identity=user_id, name=body.name.strip() or "You"))
 
@@ -261,7 +261,7 @@ class Guest(BaseModel):
 
 @router.post("/runs/{session_id}/guests")
 async def invite_deep_research_guest(session_id: str, body: Guest, user_id: str = "default") -> deep_research.RunMeta:
-    """Invite an Oubli user to the round table: it shows in their Squad when they are signed in with that address."""
+    """Invite an Oubli user to the run's rooms: they show in their Squad when they are signed in with that address."""
     meta = await deep_research.set_guest(user_id=user_id, session_id=session_id, email=body.email,
                                          invited_by=body.invited_by.strip() or "Someone")
     if meta is None:
@@ -280,26 +280,28 @@ async def remove_deep_research_guest(session_id: str, email: str, user_id: str =
 
 async def _account(identity: Annotated[ProjectIdentity, Depends(project_identity)]) -> ProjectIdentity:
     if identity.guest or not identity.email:
-        raise HTTPException(status_code=401, detail="Sign in to Oubli to join a round table")
+        raise HTTPException(status_code=401, detail="Sign in to Oubli to join a room")
     return identity
 
 
 @router.get("/invitations")
 async def list_deep_research_invitations(
     account: Annotated[ProjectIdentity, Depends(_account)],
-) -> dict[str, list[rooms.Invitation]]:
-    """The round tables the signed-in account was invited to."""
-    return {"invitations": await rooms.invitations(account.email)}
+) -> dict[str, list[rooms.OpenInvitation]]:
+    """The runs the signed-in account was invited to, each with the rooms it has."""
+    return {"invitations": [
+        {**invitation, "rooms": rooms.shared_rooms(deep_research.artifacts_dir(invitation["session_id"]))}
+        for invitation in await rooms.invitations(account.email)]}
 
 
-@router.post("/invitations/{session_id}/join", dependencies=[Depends(_live_rooms)])
-async def join_invited_round_table(
-    session_id: str, body: JoinRoom, account: Annotated[ProjectIdentity, Depends(_account)]
+@router.post("/invitations/{session_id}/rooms/{kind}", dependencies=[Depends(_live_rooms)])
+async def join_invited_room(
+    session_id: str, kind: Literal["screening", "round_table"], body: JoinRoom, account: Annotated[ProjectIdentity, Depends(_account)]
 ) -> rooms.RoomPass:
-    """An invited account's pass to the round table (404 without an invitation)."""
+    """An invited account's pass to one of the run's rooms (404 without an invitation)."""
     invitation = next((item for item in await rooms.invitations(account.email) if item["session_id"] == session_id), None)
     return _room_pass(None if invitation is None else await deep_research.join_room(
-        user_id=invitation["owner"], session_id=session_id, kind="round_table", identity=account.user_id,
+        user_id=invitation["owner"], session_id=session_id, kind=kind, identity=account.user_id,
         name=body.name.strip() or account.email.split("@")[0]))
 
 

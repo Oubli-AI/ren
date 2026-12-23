@@ -54,7 +54,7 @@ def _signed_out() -> object:
 
 
 @pytest.mark.parametrize(("kind", "folder", "names"), [
-    ("podcast", "podcast", ["Ana", "Ben"]), ("round_table", "round_table", ["Mo", "Ana", "Ben"])])
+    ("podcast", "podcast", ["Ana", "Ben"]), ("screening", "podcast", ["Ana", "Ben"]), ("round_table", "round_table", ["Mo", "Ana", "Ben"])])
 def test_the_owner_opens_a_room_with_its_speakers(
     client: TestClient, tmp_path: Path, kind: str, folder: str, names: list[str]
 ) -> None:
@@ -65,13 +65,13 @@ def test_the_owner_opens_a_room_with_its_speakers(
     assert claims.room_config is not None
     dispatch = claims.room_config.agents[0]
     assert dispatch.agent_name == "oubli-rooms"
-    assert JobMetadata.model_validate_json(dispatch.metadata) == JobMetadata(run="dr-1", folder=folder)
-    cast = Cast.model_validate_json((tmp_path / "dr-1" / folder / "room.json").read_text())
+    assert JobMetadata.model_validate_json(dispatch.metadata) == JobMetadata.model_validate({"run": "dr-1", "folder": folder, "kind": kind})
+    cast = Cast.model_validate_json((tmp_path / "dr-1" / folder / f"{kind}.room.json").read_text())
     assert [seat.name for seat in cast.seats] == names and cast.evidence == ["e1"]
     assert cast.model.model == "mistral-5-flash" and cast.model.plugin == "mistralai"
     assert all("[e1] The Moon pulls. (NOAA)" in seat.instructions for seat in cast.seats)
-    assert cast.lines == (["Ana"] if kind == "podcast" else [])
-    if kind == "podcast":
+    assert [line.host for line in cast.lines] == ([] if kind == "round_table" else ["Ana"])
+    if kind != "round_table":
         assert "1. Ana: Why twice?" in cast.seats[1].instructions
     else:
         assert "Your position: Too costly." in cast.seats[2].instructions
@@ -90,14 +90,15 @@ def test_only_a_signed_in_user_who_was_invited_joins(client: TestClient) -> None
 
     _sign_in("other@example.com")
     assert client.get("/deep-research/invitations").json() == {"invitations": []}
-    assert client.post("/deep-research/invitations/dr-1/join", json={"name": "Eve"}).status_code == 404
+    assert client.post("/deep-research/invitations/dr-1/rooms/round_table", json={"name": "Eve"}).status_code == 404
     _sign_in("", guest=True)
     assert client.get("/deep-research/invitations").status_code == 401
 
     _sign_in("dana@example.com")
     assert client.get("/deep-research/invitations").json() == {"invitations": [
-        {"session_id": "dr-1", "owner": "tim", "invited_by": "Tim", "title": "Tides"}]}
-    answer = client.post("/deep-research/invitations/dr-1/join", json={"name": "Dana"})
+        {"session_id": "dr-1", "owner": "tim", "invited_by": "Tim", "title": "Tides",
+         "rooms": ["screening", "round_table"]}]}
+    answer = client.post("/deep-research/invitations/dr-1/rooms/round_table", json={"name": "Dana"})
     claims = api.TokenVerifier("key", SECRET).verify(answer.json()["token"])
     assert (claims.identity, claims.name, claims.video and claims.video.room) == ("u2", "Dana", "dr-1-round_table")
 

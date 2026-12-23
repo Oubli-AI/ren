@@ -1,4 +1,5 @@
-"""The voices in Squad's live rooms: a round table's moderator and experts, and a podcast's hosts answering questions.
+"""The voices in Squad's live rooms: a round table's moderator and experts, and a podcast's hosts, who
+answer questions and can play their episode in the room.
 
 LiveKit Agents, as its docs write it (https://docs.livekit.io/agents/logic/agents-handoffs/): one ``AgentSession`` for the
 room, one ``Agent`` with its own voice for each speaker, a tool that hands the floor to another speaker, and manual turns
@@ -20,6 +21,7 @@ from livekit.agents import (
     NOT_GIVEN, Agent, AgentServer, AgentSession, ChatContext, ChatMessage, ConversationItemAddedEvent, JobContext,
     RunContext, SpeechCreatedEvent, ToolError, TurnHandlingOptions, cli, function_tool, room_io,
 )
+from livekit.agents.utils.audio import audio_frames_from_file
 from livekit.agents.voice.transcription.text_transforms import replace
 from livekit.agents.voice.speech_handle import SpeechHandle
 from livekit.plugins import anthropic, deepgram, google, mistralai, openai
@@ -27,7 +29,7 @@ from openai.types import Reasoning, ReasoningEffort
 from pydantic import TypeAdapter
 
 from agent.rooms.cast import (
-    AGENT_NAME, CAST_FILE, FLOOR, TRANSCRIPT_FILE, Cast, JobMetadata, RoomModel, Said, Seat, Stopped, Transcript,
+    AGENT_NAME, FLOOR, Cast, JobMetadata, RoomModel, Said, Seat, Stopped, Transcript, cast_file, transcript_file,
 )
 
 
@@ -59,12 +61,14 @@ class Room:
         self.room = room
         self.cast = cast
         self.seats = {seat.name: seat for seat in cast.seats}
-        self.file = folder / TRANSCRIPT_FILE
+        self.file = folder / transcript_file(cast.kind)
         self.said: list[Said] = (Transcript.model_validate_json(self.file.read_text(encoding="utf-8")).said
                                  if self.file.is_file() else [])
         #: The person who pressed the button, until a speaker answers.
         self.person: rtc.RemoteParticipant | None = None
         self.stopped = Stopped()
+        #: A screening's next line.
+        self.line = 0
         self.tasks: set[asyncio.Task[None]] = set()
 
     def keep(self, speaker: str, text: str, *, person: bool = False) -> None:
@@ -155,16 +159,29 @@ def attach(session: AgentSession[None], place: Room) -> None:
         speaker = session.current_agent
 
         def done(handle: SpeechHandle) -> None:
-            if handle.interrupted or handle.exception() is not None or place.person is not None:
+            if event.source == "say" or handle.interrupted or handle.exception() is not None or place.person is not None:
                 return
             if not isinstance(speaker, Speaker) or speaker.passed:
                 return
             if place.cast.kind == "round_table" and speaker.name != lead.name:
                 session.update_agent(Speaker(lead, place))
             else:
-                place.later(place.show_floor(""))
+                place.later(rest(session, place))
 
         event.speech_handle.add_done_callback(done)
+
+
+async def rest(session: AgentSession[None], place: Room) -> None:
+    """Nobody has the floor: a screening's episode goes on, from the start of the line it stopped in."""
+    if place.cast.kind == "screening":
+        for line in place.cast.lines[place.line:]:
+            await place.show_floor(line.host)
+            said = await session.say(line.text, audio=audio_frames_from_file(str(place.file.parent / line.file)),
+                                     add_to_chat_ctx=False)
+            if said.interrupted:
+                return
+            place.line += 1
+    await place.show_floor("")
 
 
 def take_turns(session: AgentSession[None], io: room_io.RoomIO, place: Room) -> None:
@@ -177,17 +194,19 @@ def take_turns(session: AgentSession[None], io: room_io.RoomIO, place: Room) -> 
         if place.cast.kind == "round_table" and isinstance(speaker, Speaker):
             await speaker.speak("(Nothing was said. Go on.)")
         else:
-            await place.show_floor("")
+            await rest(session, place)
 
     async def start_turn(data: rtc.RpcInvocationData) -> str:
         person = place.room.remote_participants.get(data.caller_identity)
         if person is None or place.person is not None:
             raise rtc.RpcError(1, "Someone else is speaking.")
         place.person, place.stopped = person, Stopped.model_validate_json(data.payload)
+        if place.cast.kind == "screening" and place.line < len(place.cast.lines):
+            place.stopped = Stopped(line=place.line)
         await session.interrupt()
         await place.show_floor(person.identity)
         line, speaker = place.stopped.line, session.current_agent
-        host = place.cast.lines[line] if line is not None and line < len(place.cast.lines) else None
+        host = place.cast.lines[line].host if line is not None and line < len(place.cast.lines) else None
         if host is not None and isinstance(speaker, Speaker) and speaker.name != host:
             answers = Speaker(place.seats[host], place, opens=False)
             session.update_agent(answers)
@@ -225,7 +244,7 @@ async def hold(ctx: JobContext) -> None:
     """Hold one room, until everyone has left it."""
     job = JobMetadata.model_validate_json(ctx.job.metadata)
     folder = Path(os.environ["RON_DEEP_RESEARCH_ARTIFACTS_DIR"]) / job.run / job.folder
-    cast = Cast.model_validate_json((folder / CAST_FILE).read_text(encoding="utf-8"))
+    cast = Cast.model_validate_json((folder / cast_file(job.kind)).read_text(encoding="utf-8"))
     place = Room(ctx.room, cast, folder)
     session: AgentSession[None] = AgentSession(
         llm=build_llm(cast.model),
@@ -245,8 +264,8 @@ async def hold(ctx: JobContext) -> None:
     )
     session.input.set_audio_enabled(False)
     take_turns(session, session.room_io, place)
-    if cast.kind == "podcast":
-        await place.show_floor("")
+    if cast.kind != "round_table":
+        await rest(session, place)
 
 
 if __name__ == "__main__":

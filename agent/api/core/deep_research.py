@@ -179,7 +179,7 @@ class RunMeta(TypedDict):
     document_id: str | None
     #: The spreadsheet's Document, in a run that makes a report too.
     sheet_document_id: NotRequired[str]
-    #: The addresses of the Oubli users invited to the round table.
+    #: The addresses of the Oubli users invited to the run's round table and screening.
     guests: NotRequired[list[str]]
     #: The app a build outcome listed under Applications (``Application``), by outcome, once it has; ``application`` is
     #: the latest one, for an app that shows one.
@@ -573,7 +573,7 @@ async def join_room(*, user_id: str, session_id: str, kind: Kind, identity: str,
 
 
 async def set_guest(*, user_id: str, session_id: str, email: str, invited_by: str | None) -> RunMeta | None:
-    """Invite an Oubli user to the run's round table by email, or with no ``invited_by`` take the invitation back."""
+    """Invite an Oubli user to the run's rooms by email, or with no ``invited_by`` take the invitation back."""
     run = await load_run(user_id, session_id)
     if run is None:
         return None

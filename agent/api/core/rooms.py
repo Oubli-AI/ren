@@ -19,11 +19,11 @@ from pydantic import TypeAdapter
 from agent.api.core import config as app_config
 from agent.api.core.panel_agent import ProviderName
 from agent.api.core.panel_storage import get_panel_storage
-from agent.api.core.podcast import FOLDER as PODCAST, Evidence, read_episode
-from agent.api.core.round_table import FOLDER as ROUND_TABLE, read_table
-from agent.rooms.cast import AGENT_NAME, CAST_FILE, Cast, JobMetadata, Kind, RoomModel, Seat
+from agent.api.core.podcast import EPISODE_JSON, FOLDER as PODCAST, Evidence, read_episode
+from agent.api.core.round_table import FOLDER as ROUND_TABLE, TABLE_JSON, read_table
+from agent.rooms.cast import AGENT_NAME, Cast, CastLine, JobMetadata, Kind, RoomModel, Seat, cast_file
 
-FOLDERS: Final[dict[Kind, str]] = {"podcast": PODCAST, "round_table": ROUND_TABLE}
+FOLDERS: Final[dict[Kind, str]] = {"podcast": PODCAST, "screening": PODCAST, "round_table": ROUND_TABLE}
 #: Each provider's own LiveKit plugin, or its OpenAI-compatible API through OpenAI's. Claude and Telnyx carry the only
 #: output limits Oubli sends.
 _MODELS: Final[dict[ProviderName, RoomModel]] = {
@@ -63,6 +63,17 @@ class Invitation(TypedDict):
     title: str
 
 
+class OpenInvitation(Invitation):
+    #: What the run has to join, now.
+    rooms: list[Kind]
+
+
+def shared_rooms(workspace: Path) -> list[Kind]:
+    """The rooms the owner and the people they invite share."""
+    screening: list[Kind] = ["screening"] if (workspace / EPISODE_JSON).is_file() else []
+    return [*screening, "round_table"] if (workspace / TABLE_JSON).is_file() else screening
+
+
 def _evidence(evidence: list[Evidence]) -> str:
     if not evidence:
         return ""
@@ -70,7 +81,7 @@ def _evidence(evidence: list[Evidence]) -> str:
     return f"{_EVIDENCE.format(example=evidence[0].id)}\n\nThe evidence:\n{listed}"
 
 
-def _hosts(workspace: Path, model: RoomModel) -> Cast | None:
+def _hosts(workspace: Path, model: RoomModel, kind: Kind) -> Cast | None:
     episode = read_episode(workspace)
     if episode is None:
         return None
@@ -87,8 +98,8 @@ def _hosts(workspace: Path, model: RoomModel) -> Cast | None:
         ])))
         for host in episode.hosts
     ]
-    return Cast(kind="podcast", model=model, seats=seats, evidence=[item.id for item in episode.evidence],
-                lines=[line.host for line in episode.lines])
+    return Cast(kind=kind, model=model, seats=seats, evidence=[item.id for item in episode.evidence],
+                lines=[CastLine(host=line.host, text=line.text, file=line.file) for line in episode.lines])
 
 
 def _table(workspace: Path, model: RoomModel) -> Cast | None:
@@ -127,18 +138,18 @@ def join(*, session_id: str, workspace: Path, kind: Kind, identity: str, name: s
          model_id: str, reasoning_effort: str | None) -> RoomPass | None:
     """A pass to the run's room, or None while the run has no episode or table."""
     model = _MODELS[provider].model_copy(update={"model": model_id, "reasoning_effort": reasoning_effort})
-    cast = _hosts(workspace, model) if kind == "podcast" else _table(workspace, model)
+    cast = _table(workspace, model) if kind == "round_table" else _hosts(workspace, model, kind)
     if cast is None:
         return None
     folder = FOLDERS[kind]
-    (workspace / folder / CAST_FILE).write_text(cast.model_dump_json(indent=1), encoding="utf-8")
+    (workspace / folder / cast_file(kind)).write_text(cast.model_dump_json(indent=1), encoding="utf-8")
     room = f"{session_id}-{kind}"
     token = (
         api.AccessToken(app_config.LIVEKIT_API_KEY, app_config.LIVEKIT_API_SECRET)
         .with_identity(identity).with_name(name)
         .with_grants(api.VideoGrants(room_join=True, room=room))
         .with_room_config(api.RoomConfiguration(agents=[api.RoomAgentDispatch(
-            agent_name=AGENT_NAME, metadata=JobMetadata(run=session_id, folder=folder).model_dump_json())]))
+            agent_name=AGENT_NAME, metadata=JobMetadata(run=session_id, folder=folder, kind=kind).model_dump_json())]))
         .to_jwt()
     )
     return {"url": app_config.LIVEKIT_URL, "token": token}
@@ -152,7 +163,7 @@ def _invitations_key(email: str) -> str:
 
 
 async def invitations(email: str) -> list[Invitation]:
-    """The round tables this account was invited to, newest first."""
+    """The runs this account was invited to, newest first."""
     raw = await get_panel_storage().read(_invitations_key(email))
     return [] if raw is None else _INVITATIONS.validate_json(raw)
 
