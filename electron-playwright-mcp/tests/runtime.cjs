@@ -105,7 +105,14 @@ with MCPClient(lambda: stdio_client(params)) as client:
 `], { timeout: 30000 });
       console.log(stdout.trim());
     }
+    // A follow-up search on a page with no search still answers, the outline is whole, and requests are listed.
+    assert.equal((await call('/find', { text: 'Button 14', findNext: false })).matches, 11);
+    assert.equal((await call('/find', { text: 'Button 14', findNext: false })).activeMatchOrdinal, 2);
+    assert.equal((await call('/find', { text: 'not on this page' })).matches, 0);
+    const outline = (await call('/snapshot?mode=ax')).snapshot.nodes;
+    assert.ok(outline.length > 150 && outline.some(n => n.name.length > 160), `outline is not cut: ${outline.length} items, longest ${Math.max(...outline.map(n => n.name.length))}`);
     const clicked = await call('/click', { ref });
+    assert.ok((await call('/network/requests')).some(r => r.url === `${url}/next`), 'the page load itself is listed');
     assert.equal(clicked.snapshot.url, `${url}/next`);
     assert.equal(clicked.snapshot.tab.url, clicked.snapshot.url);
     assert.equal(clicked.snapshot.title, 'Next page');
@@ -137,15 +144,17 @@ with MCPClient(lambda: stdio_client(params)) as client:
     assert.match((await hidden.json()).error, /no visible page surface/);
     setTabController(controller);
     assert.equal((await fetch('http://127.0.0.1:19301/mcp/tabs')).ok, true, 'queue must not be wedged after refusal');
-    // S3: a WebContentsView never attached to a window has no compositor surface; Page.captureScreenshot never settles.
-    // The host did not report `visible`, so only the bounded capture can fail this request.
+    // S3: a WebContentsView never attached to a window has no compositor surface; a full page's Page.captureScreenshot
+    // never settles or refuses. The host did not report `visible`, so only the bounded capture can fail this request.
     const detached = new WebContentsView({ webPreferences: { sandbox: true } });
     await detached.webContents.loadURL('about:blank');
     setActiveWebContentsSupplier(() => detached.webContents);
+    const empty = await fetch('http://127.0.0.1:19301/mcp/screenshot', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    assert.match((await empty.json()).error, /no visible page surface/);
     const started = Date.now();
-    const hung = await fetch('http://127.0.0.1:19301/mcp/screenshot', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    const hung = await fetch('http://127.0.0.1:19301/mcp/screenshot', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"fullPage":true}' });
     assert.equal(hung.ok, false, 'screenshot on a surfaceless view must fail, not hang');
-    assert.match((await hung.json()).error, /timed out/);
+    assert.match((await hung.json()).error, /timed out|Cannot take screenshot/);
     assert.ok(Date.now() - started < 5000, 'capture must be bounded');
     setActiveWebContentsSupplier(() => active.webContents);
     assert.equal((await fetch('http://127.0.0.1:19301/mcp/tabs')).ok, true, 'queue must not be wedged after a timed-out capture');

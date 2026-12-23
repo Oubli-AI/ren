@@ -89,14 +89,6 @@ paths:
             enum: [ref, ax, dom]
             default: ref
           description: "Snapshot mode: ref (default e-refs), ax (CDP Accessibility.getFullAXTree), or dom (CDP DOMSnapshot.captureSnapshot)."
-        - in: query
-          name: limit
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 2000
-            default: 400
-          description: Maximum AX nodes returned when mode=ax.
       responses:
         "200":
           description: Current page snapshot.
@@ -229,8 +221,7 @@ paths:
                   type: integer
                   minimum: 1
                   maximum: 100
-                  default: 80
-                  description: Compression quality for jpeg/webp formats.
+                  description: Compression quality for jpeg/webp formats (full quality when omitted).
                 includeSnapshot:
                   type: boolean
                   default: false
@@ -472,7 +463,7 @@ paths:
     post:
       operationId: find_in_page
       summary: Search text in page
-      description: "Runs Chromium findInPage. Note Electron semantics: findNext=true starts a new search session; findNext=false advances."
+      description: "Runs Chromium findInPage. Note Electron semantics: findNext=true starts a new search session; findNext=false advances to the next match of the same text."
       requestBody:
         required: true
         content:
@@ -488,7 +479,7 @@ paths:
                   default: true
                 findNext:
                   type: boolean
-                  default: false
+                  default: true
                 matchCase:
                   type: boolean
                   default: false
