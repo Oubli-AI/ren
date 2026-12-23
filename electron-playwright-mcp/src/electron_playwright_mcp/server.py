@@ -156,15 +156,15 @@ def create_mcp(
     async def screenshot(
         ref: str | None = None,
         full_page: bool = False,
-        format: str = "jpeg",
-        quality: int = 80,
+        format: str = "png",
+        quality: int | None = None,
     ) -> ToolResult:
         """See the active tab's viewport (or a snapshot ref / full page) as an actual image.
 
-        Returns JPEG/PNG/WebP image content plus URL/tab metadata, never base64 text.
+        Returns PNG (or JPEG/WebP when asked) image content plus URL/tab metadata, never base64 text.
         Use after navigation or when a click is obscured to verify the visible UI.
         """
-        fmt = format if format in ("png", "jpeg", "webp") else "jpeg"
+        fmt = format if format in ("png", "jpeg", "webp") else "png"
         mime = f"image/{fmt}"
         client = _screenshot_client()
         try:
@@ -174,7 +174,7 @@ def create_mcp(
                     "ref": ref,
                     "fullPage": full_page,
                     "format": fmt,
-                    "quality": quality,
+                    **({} if quality is None else {"quality": quality}),
                     "includeBase64": True,
                 },
             )

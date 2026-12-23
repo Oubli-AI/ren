@@ -166,6 +166,8 @@ let downloadsHookInstalled = false;
 let downloadAutoSaveArmed = false;
 const downloads = new Map<string, DownloadRecord>();
 const dlJson = ({ item: _item, ...rest }: DownloadRecord) => rest;
+/** The text each page is being searched for; a follow-up request on a page with no search never answers. */
+const searches = new WeakMap<Electron.WebContents, string>();
 let userTakeover = false;
 
 function pushCapped<T>(arr: T[], item: T, max = 500): void {
@@ -416,21 +418,20 @@ async function dispatchPlaywrightRoute(ctx: RequestContext, config: RuntimeConfi
     await approve(`Browser automation ${relative}`, config);
     const query = requireString(ctx.body.text, "text");
     let onFound: ((_e: Electron.Event, res: Electron.Result) => void) | undefined;
-    const result = await withTimeout(
-      new Promise<Electron.Result>((resolveFind) => {
-        const reqId = webContents.findInPage(query, {
-          forward: ctx.body.forward !== false,
-          findNext: ctx.body.findNext === true,
-          matchCase: ctx.body.matchCase === true,
-        });
-        onFound = (_e, res) => {
-          if (res.requestId === reqId && res.finalUpdate) resolveFind(res);
-        };
-        webContents.on("found-in-page", onFound);
-      }),
-      5000,
-      "findInPage timed out",
-    ).finally(() => {
+    const starts = ctx.body.findNext !== false || searches.get(webContents) !== query;
+    if (!searches.has(webContents)) webContents.once("did-navigate", () => searches.delete(webContents));
+    searches.set(webContents, query);
+    const result = await new Promise<Electron.Result>((resolveFind) => {
+      const reqId = webContents.findInPage(query, {
+        forward: ctx.body.forward !== false,
+        findNext: starts,
+        matchCase: ctx.body.matchCase === true,
+      });
+      onFound = (_e, res) => {
+        if (res.requestId === reqId && res.finalUpdate) resolveFind(res);
+      };
+      webContents.on("found-in-page", onFound);
+    }).finally(() => {
       if (onFound) webContents.removeListener("found-in-page", onFound);
     });
     return sendJson(ctx.res, {
@@ -447,6 +448,7 @@ async function dispatchPlaywrightRoute(ctx: RequestContext, config: RuntimeConfi
         ? ctx.body.action
         : "clearSelection";
     webContents.stopFindInPage(action);
+    if (searches.has(webContents)) searches.set(webContents, "");
     return sendJson(ctx.res, { status: "stopped", action });
   }
 
@@ -492,7 +494,7 @@ async function dispatchPlaywrightRoute(ctx: RequestContext, config: RuntimeConfi
     if (mode === "ax") {
       return sendJson(ctx.res, {
         status: "success",
-        snapshot: await axSnapshot(webContents, asNumber(ctx.url.searchParams.get("limit")) ?? 400),
+        snapshot: await axSnapshot(webContents),
       });
     }
     if (mode === "dom") {
@@ -530,7 +532,7 @@ async function dispatchPlaywrightRoute(ctx: RequestContext, config: RuntimeConfi
   if (ctx.req.method === "POST" && relative === "/screenshot") {
     requireVisibleActiveTab();
     const format = ctx.body.format === "jpeg" || ctx.body.format === "webp" ? ctx.body.format : "png";
-    const quality = format === "png" ? undefined : Math.max(1, Math.min(100, asNumber(ctx.body.quality) ?? 80));
+    const quality = format === "png" ? undefined : asNumber(ctx.body.quality) ?? 100;
     const element = typeof ctx.body.ref === "string" ? await refBounds(webContents, ctx.body.ref) : undefined;
     const fullPage = !element && ctx.body.fullPage === true;
     // Electron's capturePage also captures a page kept off screen (the host's own agent tabs) without showing it;
@@ -812,6 +814,7 @@ async function handleHostTabs(ctx: RequestContext, config: RuntimeConfig): Promi
 
   if (action === "new") {
     const created = tabs.create(asString(ctx.body.url));
+    await ensureCdp(activeWebContents());
     return sendJson(ctx.res, { status: "created", index: created.index, tab: created, tabs: tabs.list(), ...splitExtra() }, 201);
   }
   if (action === "select") {
@@ -859,6 +862,7 @@ async function ensureCdp(webContents: Electron.WebContents): Promise<void> {
   await Promise.all([
     cdp(webContents, "Page.enable").catch(() => undefined),
     cdp(webContents, "Runtime.enable").catch(() => undefined),
+    ensureCdpNetwork(webContents),
   ]);
 }
 
@@ -897,7 +901,7 @@ async function ensureCdpNetwork(webContents: Electron.WebContents): Promise<void
       const d = params.exceptionDetails;
       pushCapped(logs, {
         level: "exception",
-        text: String(d.exception?.description || d.text || "").slice(0, 2000),
+        text: String(d.exception?.description || d.text || ""),
         url: asString(d.url),
         line: asNumber(d.lineNumber),
       });
@@ -906,7 +910,7 @@ async function ensureCdpNetwork(webContents: Electron.WebContents): Promise<void
   const log = (details: Electron.Event<Electron.WebContentsConsoleMessageEventParams>) => {
     pushCapped(logs, {
       level: details.level,
-      text: details.message.slice(0, 2000),
+      text: details.message,
       url: details.sourceId,
       line: details.lineNumber,
       frame: details.frame?.url,
@@ -924,14 +928,13 @@ async function ensureCdpNetwork(webContents: Electron.WebContents): Promise<void
   await cdp(webContents, "Network.enable");
 }
 
-async function axSnapshot(wc: Electron.WebContents, maxNodes = 400): Promise<Record<string, unknown>> {
+async function axSnapshot(wc: Electron.WebContents): Promise<Record<string, unknown>> {
   await cdp(wc, "Accessibility.enable").catch(() => undefined);
   const { nodes = [] } = await cdp(wc, "Accessibility.getFullAXTree");
   const filtered = nodes.filter(
     (n: any) => !n.ignored && n.role?.value && n.role.value !== "none" && n.role.value !== "InlineTextBox",
   );
-  const cap = Math.max(1, Math.min(2000, Math.round(maxNodes)));
-  const compact = filtered.slice(0, cap).map((n: any) => {
+  const compact = filtered.map((n: any) => {
     const props = Object.fromEntries(
       (n.properties ?? [])
         .filter((p: any) => p.value?.value !== undefined)
@@ -941,12 +944,12 @@ async function axSnapshot(wc: Electron.WebContents, maxNodes = 400): Promise<Rec
       nodeId: n.nodeId,
       backendDOMNodeId: n.backendDOMNodeId,
       role: n.role.value,
-      name: String(n.name?.value ?? "").slice(0, 160),
-      ...(n.value?.value !== undefined ? { value: String(n.value.value).slice(0, 160) } : {}),
+      name: String(n.name?.value ?? ""),
+      ...(n.value?.value !== undefined ? { value: String(n.value.value) } : {}),
       ...(Object.keys(props).length ? { props } : {}),
     };
   });
-  return { url: wc.getURL(), title: wc.getTitle(), mode: "ax", truncated: filtered.length > cap, nodes: compact };
+  return { url: wc.getURL(), title: wc.getTitle(), mode: "ax", nodes: compact };
 }
 
 async function domSnapshot(wc: Electron.WebContents): Promise<Record<string, unknown>> {
@@ -1033,7 +1036,8 @@ async function captureViewport(
     ? { x: Math.round(element.x), y: Math.round(element.y), width: Math.max(1, Math.round(element.width)), height: Math.max(1, Math.round(element.height)) }
     : undefined;
   const image = await webContents.capturePage(rect, { stayHidden: true });
-  return { data: (format === "jpeg" ? image.toJPEG(quality ?? 80) : image.toPNG()).toString("base64") };
+  if (image.isEmpty()) throw new Error("The active tab has no visible page surface. Navigate this tab to a website first; do not reconnect.");
+  return { data: (format === "jpeg" ? image.toJPEG(quality ?? 100) : image.toPNG()).toString("base64") };
 }
 
 async function refBounds(webContents: Electron.WebContents, ref: string): Promise<{ x: number; y: number; width: number; height: number; scrollX: number; scrollY: number }> {
@@ -1065,24 +1069,11 @@ async function cdpPointFor(webContents: Electron.WebContents, body: Record<strin
   };
 }
 
-function nativeClick(wc: Electron.WebContents, x: number, y: number, button: "left" | "right" | "middle" = "left"): void {
-  wc.focus();
-  wc.sendInputEvent({ type: "mouseMove", x, y });
-  wc.sendInputEvent({ type: "mouseDown", x, y, button, clickCount: 1 });
-  wc.sendInputEvent({ type: "mouseUp", x, y, button, clickCount: 1 });
-}
-
 async function cdpClick(webContents: Electron.WebContents, body: Record<string, unknown>): Promise<void> {
   const point = await cdpPointFor(webContents, body);
-  try {
-    await cdp(webContents, "Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y });
-    await cdp(webContents, "Input.dispatchMouseEvent", { type: "mousePressed", x: point.x, y: point.y, button: "left", clickCount: 1 });
-    await cdp(webContents, "Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x, y: point.y, button: "left", clickCount: 1 });
-  } catch (error) {
-    const win = BrowserWindow.getFocusedWindow();
-    if (!win || win.isDestroyed()) throw error;
-    nativeClick(webContents, Math.round(point.x), Math.round(point.y));
-  }
+  await cdp(webContents, "Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y });
+  await cdp(webContents, "Input.dispatchMouseEvent", { type: "mousePressed", x: point.x, y: point.y, button: "left", clickCount: 1 });
+  await cdp(webContents, "Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x, y: point.y, button: "left", clickCount: 1 });
 }
 
 async function cdpType(webContents: Electron.WebContents, text: string): Promise<void> {
@@ -1232,10 +1223,6 @@ function hookDownloads(config: RuntimeConfig): void {
     downloads.set(id, rec);
     item.on("updated", (_ev, state) => sync(state));
     item.once("done", (_ev, state) => sync(state));
-    if (downloads.size > 100) {
-      const oldest = downloads.keys().next().value;
-      if (oldest !== undefined) downloads.delete(oldest);
-    }
   });
 }
 

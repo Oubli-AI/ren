@@ -113,16 +113,16 @@ def _fastmcp_tags(tool) -> set[str]:
 async def test_screenshot_is_image_content_not_base64_text(client, monkeypatch):
     import electron_playwright_mcp.server as server
 
-    data = base64.b64encode(b"\xff\xd8\xff\xe0fixture").decode()
+    data = base64.b64encode(b"\x89PNG\r\n\x1a\nfixture").decode()
     real_client = httpx.AsyncClient
 
     def respond(request):
         body = json.loads(request.content)
         assert body["includeBase64"] is True
-        assert body["format"] == "jpeg"
-        assert body["quality"] == 80
+        assert body["format"] == "png"
+        assert "quality" not in body
         assert body["fullPage"] is False
-        return httpx.Response(200, json={"status": "captured", "data": data, "mimeType": "image/jpeg"})
+        return httpx.Response(200, json={"status": "captured", "data": data, "mimeType": "image/png"})
 
     monkeypatch.setattr(server.httpx, "AsyncClient", lambda **kwargs: real_client(
         **kwargs, transport=httpx.MockTransport(respond)))
@@ -130,14 +130,14 @@ async def test_screenshot_is_image_content_not_base64_text(client, monkeypatch):
     assert [block.type for block in result.content] == ["text", "image"]
     assert data not in result.content[0].text
     assert result.content[1].data == data
-    assert result.content[1].mimeType == "image/jpeg"
+    assert result.content[1].mimeType == "image/png"
 
 
 @pytest.mark.parametrize(("fmt", "payload_bytes", "mime"), [
-    ("png", b"\x89PNG\r\n\x1a\nfixture", "image/png"),
+    ("jpeg", b"\xff\xd8\xff\xe0fixture", "image/jpeg"),
     ("webp", b"RIFF\x00\x00\x00\x00WEBP", "image/webp"),
 ])
-async def test_screenshot_supports_png_webp_and_full_page(client, monkeypatch, fmt, payload_bytes, mime):
+async def test_screenshot_supports_jpeg_webp_and_full_page(client, monkeypatch, fmt, payload_bytes, mime):
     import electron_playwright_mcp.server as server
 
     data = base64.b64encode(payload_bytes).decode()
@@ -168,7 +168,7 @@ async def test_screenshot_does_not_claim_success_without_image(client, monkeypat
 
 @pytest.mark.parametrize(("data", "message"), [
     ("not valid base64!", "invalid screenshot data"),
-    (base64.b64encode(b"not a JPEG").decode(), "invalid image/jpeg screenshot"),
+    (base64.b64encode(b"not a PNG").decode(), "invalid image/png screenshot"),
 ])
 async def test_screenshot_rejects_invalid_image_data(client, monkeypatch, data, message):
     import electron_playwright_mcp.server as server
