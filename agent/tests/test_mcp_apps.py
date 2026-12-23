@@ -97,6 +97,7 @@ def test_registry_filter_describe_and_snapshot_enrichment(monkeypatch: pytest.Mo
 
 def test_mcp_apps_endpoints_validate_uri_and_server(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(app_config, "STRANDS_TOOLS_MCP_URL", "")
+    monkeypatch.setattr(app_config, "GLOBE_MCP_URL", "")
     monkeypatch.setattr(app_config, "TELNYX_MCP_AUTHORIZATION", "")
     client = TestClient(app)
 
@@ -131,3 +132,15 @@ def test_server_config_headers_and_telnyx_directive(monkeypatch: pytest.MonkeyPa
     assert "OubliTelnyxMCP" in reg.directive()
     assert app_config.TELNYX_FROM_NUMBER in reg.directive()
     assert len(reg.clients()) == 1
+
+
+def test_globe_server_joins_when_its_url_is_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(app_config, "TELNYX_MCP_AUTHORIZATION", "")
+    monkeypatch.setattr(app_config, "STRANDS_TOOLS_MCP_URL", "")
+    monkeypatch.setattr(app_config, "GLOBE_MCP_URL", "")
+    assert McpAppRegistry().get_server("globe") is None
+
+    monkeypatch.setattr(app_config, "GLOBE_MCP_URL", "http://localhost:4173/mcp")
+    cfg = McpAppRegistry().get_server("globe")
+    assert cfg == McpAppServerConfig(server_id="globe", url="http://localhost:4173/mcp", prefix="globe")
+    assert cfg.headers() is None

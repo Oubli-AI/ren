@@ -1,7 +1,7 @@
 """Native MCP Apps host bridge for Oubli.
 
-Connects to configured MCP App servers (such as OubliTelnyxMCP, and optional
-``strands-tools`` when ``RON_STRANDS_TOOLS_MCP_URL`` is set) using native
+Connects to configured MCP App servers (such as OubliTelnyxMCP, God's Eye View's globe when ``RON_GLOBE_MCP_URL`` is
+set, and optional ``strands-tools`` when ``RON_STRANDS_TOOLS_MCP_URL`` is set) using native
 Strands ``MCPClient`` instances with ``tool_filters`` for model-visible tools
 and native ``fastmcp.Client`` for ``ui://`` resource reads and iframe tool calls.
 """
@@ -30,6 +30,8 @@ STRANDS_TOOLS_SERVER_ID = "strands-tools"
 STRANDS_TOOLS_PREFIX = "strands"
 TELNYX_SERVER_ID = "telnyx"
 TELNYX_PREFIX = "telnyx"
+GLOBE_SERVER_ID = "globe"
+GLOBE_PREFIX = "globe"
 PREFAB_GENERATIVE_URI = "ui://prefab/generative.html"
 
 
@@ -143,6 +145,12 @@ class McpAppRegistry:
                 url=app_config.TELNYX_MCP_URL,
                 prefix=TELNYX_PREFIX,
                 token=app_config.TELNYX_MCP_AUTHORIZATION,
+            )
+        if app_config.GLOBE_MCP_URL:
+            servers[GLOBE_SERVER_ID] = McpAppServerConfig(
+                server_id=GLOBE_SERVER_ID,
+                url=app_config.GLOBE_MCP_URL,
+                prefix=GLOBE_PREFIX,
             )
         if app_config.STRANDS_TOOLS_MCP_URL:
             servers[STRANDS_TOOLS_SERVER_ID] = McpAppServerConfig(
