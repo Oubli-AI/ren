@@ -582,14 +582,18 @@ def grok(monkeypatch, tmp_path):
             requests.append(request)
             if self.refuse:
                 await context.abort(grpc.StatusCode.PERMISSION_DENIED, "Your team has no credits")
-            follow_up = len(requests) > 1
-            deltas = [{"content": "Yes, it does."}] if follow_up else [
+            tabs = "SearchPage" in {t.function.name for t in request.tools}
+            follow_up = len(requests) > 2
+            deltas = [
+                {"content": "Filling the tabs."},
+                call("s3", "search_images", {"query": "e-bikes"}, chat_pb2.TOOL_CALL_TYPE_WEB_SEARCH_TOOL),
+                call("c1", "SearchPage", PAGE, chat_pb2.TOOL_CALL_TYPE_CLIENT_SIDE_TOOL),
+            ] if tabs else [{"content": "Yes, it does."}] if follow_up else [
                 {"reasoning_content": "Look it up."},
                 call("s1", "web_search", {"query": "best e-bikes"}, chat_pb2.TOOL_CALL_TYPE_WEB_SEARCH_TOOL),
                 call("s2", "x_keyword_search", {"query": "e-bikes"}, chat_pb2.TOOL_CALL_TYPE_X_SEARCH_TOOL),
                 {"content": "The Verve+ is best.[[1]](https://trek.com/verve)",
                  "citations": [{"id": "1", "web_citation": {"url": "https://trek.com/verve"}}]},
-                call("c1", "SearchPage", PAGE, chat_pb2.TOOL_CALL_TYPE_CLIENT_SIDE_TOOL),
             ]
             for delta in deltas:
                 yield chat_pb2.GetChatCompletionChunk(
@@ -643,7 +647,9 @@ def test_grok_runs_the_search_with_its_own_tools_and_fills_the_tabs(grok, quickw
     # The answer is Grok's text; its tool calls are steps in the chain of thought, never text.
     assert "".join(e["text"] for e in first["agent.delta"]) == "The Verve+ is best.[[1]](https://trek.com/verve)"
     assert [(s["name"], json.loads(s["input"])) for s in first["agent.tool_use"]] == [
-        ("web_search", {"query": "best e-bikes"}), ("x_keyword_search", {"query": "e-bikes"})]
+        ("web_search", {"query": "best e-bikes"}), ("x_keyword_search", {"query": "e-bikes"}),
+        ("search_images", {"query": "e-bikes"})]
+    assert first["agent.done"][0]["usage"] == {"input_tokens": 20, "output_tokens": 10, "total_tokens": 30}
     assert first["agent.citation"] == [{"url": "https://trek.com/verve", "title": "trek.com"}]
     # Its structured output fills the five tabs; Quickwit fills its two; Brave is never asked.
     sections = {s["kind"]: s for s in first["section"]}
@@ -663,14 +669,16 @@ def test_grok_runs_the_search_with_its_own_tools_and_fills_the_tabs(grok, quickw
     assert (web.user_location.country, web.user_location.city) == ("US", "Salt Lake City")
     assert hosted == {"web_search", "x_search", "code_execution", "image_generation"}
     names = {t.function.name for t in request.tools if t.HasField("function")}
-    assert {"SearchPage", "subagent"} <= names
+    # The answer is asked for without the tabs' schema, which would end the call before it is written.
+    assert "subagent" in names and "SearchPage" not in names
+    assert "SearchPage" in {t.function.name for t in grok.requests[1].tools}
     assert not names & {"web_search", "places_search"} and not any(n.startswith(("brave", "quickwit")) for n in names)
     assert "Salt Lake City" in request.messages[0].content[0].text
 
     # The follow-up is the same conversation, answered as text alone.
     assert follow["agent.delta"] == [{"text": "Yes, it does."}] and "section" not in follow
-    assert "SearchPage" not in {t.function.name for t in grok.requests[1].tools}
-    assert len(grok.requests) == 2 and len(grok.requests[1].messages) > len(request.messages)
+    assert "SearchPage" not in {t.function.name for t in grok.requests[2].tools}
+    assert len(grok.requests) == 3 and len(grok.requests[2].messages) > len(request.messages)
 
 
 def test_a_refused_grok_search_says_why_on_every_tab_it_fills(grok, quickwit):

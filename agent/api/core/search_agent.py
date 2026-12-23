@@ -8,7 +8,9 @@ Built exclusively on the native ``strands_harness`` configuration system:
   ``create_harness()``.
 - The Search Agent runs every search on xAI's ``grok-4.7`` (``strands_xai.xAIModel``) with xAI's own server-side tools
   (``xai_tools``: web and image search, X search, code execution, image generation). It writes the answer, then
-  returns the page's tabs as Strands structured output (``SearchPage``).
+  a second call on the same conversation returns the page's tabs as Strands structured output (``SearchPage``): a call
+  that has a schema ends as soon as the model returns the object, so the answer needs one without
+  (https://strandsagents.com/docs/user-guide/sdk/agents/structured-output/index.md).
 - On another ``RON_SEARCH_PROVIDER`` the Search Agent searches with ``web_tools()`` and answers follow-ups, and a new
   search is Exa's streamed answer (``web_search.exa_answer``), or Brave Answers (``BraveAnswersClient.stream``) while
   ``RON_BRAVE_TOOLS=1``, beside the Shopping agent.
@@ -140,9 +142,8 @@ class PlaceResult(BaseModel):
 
 
 class SearchPage(BaseModel):
-    """The results page's tabs. Write the full answer as text first, then call this once with every relevant result your
-    searches found, best first. Only results a search returned, with their URLs as returned; leave a list empty when the
-    query has no such results."""
+    """The results page's tabs: every relevant result your searches found, best first. Only results a search
+    returned, with their URLs as returned; leave a list empty when the query has no such results."""
 
     web: list[WebResult]
     news: list[NewsResult]
@@ -171,6 +172,11 @@ class SearchPage(BaseModel):
                        for r in self.places],
         }
         return [FeedSection(kind=kind, q=q, status="ok", items=found) for kind, found in items.items()]
+
+
+#: Asks for the tabs once the answer is written.
+TABS_PROMPT = ("Fill the results page's tabs for my question. Search first for the news, pictures, videos and places "
+               "you haven't looked for yet.")
 
 
 def agentic(provider: str | None = None) -> bool:
@@ -920,6 +926,9 @@ async def stream_search_session(
     agent_text_parts: list[str] = []
     shopping_text_parts: list[str] = []
     shopping_streamed_any = False
+    results: list[AgentResult] = []
+    calls = 0
+    spoken: dict[str, int] = {}
 
     from agent.api.core.prompt_attachments import message_content
 
@@ -953,9 +962,10 @@ async def stream_search_session(
 
     async def _drive_stream() -> None:
         try:
-            tabs = {"structured_output_model": SearchPage} if agentic(resolved_provider) and not follow_up else {}
-            async for item in agent.stream_async(prompt, **tabs):
-                if isinstance(item, Mapping):
+            async for item in agent.stream_async(prompt):
+                await event_queue.put(item)
+            if agentic(resolved_provider) and not follow_up:
+                async for item in agent.stream_async(TABS_PROMPT, structured_output_model=SearchPage):
                     await event_queue.put(item)
         except BaseException as exc:
             await event_queue.put(exc)
@@ -990,12 +1000,23 @@ async def stream_search_session(
                         yield f"shopping.{ev_type}", {k: v for k, v in sub_ev.items() if k != "type"}
                 continue
 
+            if raw_event.get("start_event_loop"):
+                calls += 1
             result: AgentResult | None = raw_event.get("result")
-            if result is not None and isinstance(result.structured_output, SearchPage):
-                for section in result.structured_output.sections(q):
-                    yield "section", section.model_dump()
+            if result is not None:
+                results.append(result)
+                if isinstance(result.structured_output, SearchPage):
+                    for section in result.structured_output.sections(q):
+                        yield "section", section.model_dump()
             for ev in normalize_strands_chunk(raw_event):
                 ev_type = ev["type"]
+                if ev_type in ("delta", "reasoning"):
+                    if results:  # What it says while it fills the tabs is not the answer.
+                        continue
+                    # Each model call's text and reasoning is a paragraph of its own.
+                    if ev_type in spoken and spoken[ev_type] != calls:
+                        ev["text"] = f"\n\n{ev['text']}"
+                    spoken[ev_type] = calls
                 if ev_type == "delta":
                     agent_text_parts.append(ev["text"])
                 yield f"agent.{ev_type}", {k: v for k, v in ev.items() if k != "type"}
@@ -1007,9 +1028,13 @@ async def stream_search_session(
             for src in md_agent_sources:
                 yield "agent.citation", {"url": src["url"], "title": src["title"]}
 
+        usage = [run.usage for run in results[-1].metrics.agent_invocations[-len(results):]] if results else []
         yield "agent.done", {
             "model": f"{resolved_provider}/{resolved_model_id}",
             "effort": resolve_search_effort(resolved_provider, resolved_model_id, level),
+            "usage": {"input_tokens": sum(run["inputTokens"] for run in usage),
+                      "output_tokens": sum(run["outputTokens"] for run in usage),
+                      "total_tokens": sum(run["totalTokens"] for run in usage)},
             "incomplete": False,
         }
     except SearchAgentError:
