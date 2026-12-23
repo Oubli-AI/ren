@@ -11,7 +11,8 @@ from here instead of ``BraveClient``, in the same ``FeedSection`` / ``DiscoverIt
   books and games) through its Elasticsearch-compatible ``_search``, ranked by BM25, whether Brave is on or off;
 - the answer: Exa ``POST /answer`` with ``stream: true``, its text deltas and then its citations.
 
-A provider is used only where its key is set (``EXA_API_KEY``, ``APIFY_TOKEN``, ``SEMANTIC_SCHOLAR_API_KEY``); a section whose provider has no key
+Semantic Scholar needs no key (``SEMANTIC_SCHOLAR_API_KEY`` raises its limit). Exa and Apify are used only where their key
+is set (``EXA_API_KEY``, ``APIFY_TOKEN``); a section whose provider has no key
 reports ``not_configured``, as Brave's do without ``BRAVE_SEARCH_API_KEY``. ``web``, ``news`` and ``images`` come from
 Brave alone and report ``not_configured`` here; Brave's ``rich`` vertical has no counterpart here.
 """
@@ -73,16 +74,14 @@ def section_provider(kind: str) -> tuple[str, str | None]:
         return "Exa", app_config.EXA_API_KEY
     if kind == "places":
         return "Apify", app_config.APIFY_TOKEN
-    if kind == "scholarly":
-        return "Semantic Scholar or Quickwit", app_config.SEMANTIC_SCHOLAR_API_KEY or app_config.QUICKWIT_URL
-    if kind in QUICKWIT_SECTIONS:
+    if kind == "entertainment":
         return "Quickwit", app_config.QUICKWIT_URL
     return "Brave", None
 
 
 def configured() -> bool:
-    """Any of the providers is set."""
-    return bool(app_config.EXA_API_KEY or app_config.APIFY_TOKEN or app_config.QUICKWIT_URL or app_config.SEMANTIC_SCHOLAR_API_KEY)
+    """Any of the providers that need setting up is."""
+    return bool(app_config.EXA_API_KEY or app_config.APIFY_TOKEN or app_config.QUICKWIT_URL)
 
 
 async def _request(method: str, url: str, headers: dict[str, str], body: dict[str, Any] | None,
@@ -260,10 +259,12 @@ def _semantic_scholar_item(paper: SemanticScholarPaper) -> DiscoverItem:
     )
 
 
-async def semantic_scholar_items(key: str, q: str, count: int) -> list[DiscoverItem]:
+async def semantic_scholar_items(q: str, count: int) -> list[DiscoverItem]:
     """Semantic Scholar's papers for ``q``, in its own relevance order."""
+    key = app_config.SEMANTIC_SCHOLAR_API_KEY
     params = {"query": q, "limit": str(count), "fields": SEMANTIC_SCHOLAR_FIELDS}
-    found: SemanticScholarPapers = await _request("GET", SEMANTIC_SCHOLAR_SEARCH_URL, {"x-api-key": key}, None, params)
+    found: SemanticScholarPapers = await _request("GET", SEMANTIC_SCHOLAR_SEARCH_URL,
+                                                  {"x-api-key": key} if key else {}, None, params)
     return [_semantic_scholar_item(paper) for paper in found.get("data", [])]
 
 
@@ -284,9 +285,7 @@ async def quickwit_items(index: str, q: str, count: int) -> list[DiscoverItem]:
 
 async def scholarly_items(q: str, count: int) -> tuple[list[DiscoverItem], WebSearchError | None]:
     """Semantic Scholar's papers, then Quickwit's that are not among them; with one of the two down, the other's and its error."""
-    searches: list[Coroutine[Any, Any, list[DiscoverItem]]] = []
-    if key := app_config.SEMANTIC_SCHOLAR_API_KEY:
-        searches.append(semantic_scholar_items(key, q, count))
+    searches: list[Coroutine[Any, Any, list[DiscoverItem]]] = [semantic_scholar_items(q, count)]
     if app_config.QUICKWIT_URL:
         searches.append(quickwit_items("scholarly", q, count))
     items: dict[str, DiscoverItem] = {}
@@ -315,16 +314,16 @@ async def run_web_section(section: SectionRequest, location: FeedLocation | None
             raise WebSearchError("unsupported", "Instant answers come from Brave, which is off", status=501)
         if not section.q:
             raise WebSearchError("invalid_request", f"{section.kind} needs a query", status=422)
-        name, key = section_provider(section.kind)
-        if not key:
-            raise WebSearchError("not_configured", f"{name} is not set up for {section.kind}", status=503)
         if section.kind == "scholarly":
             items, error = await scholarly_items(section.q, section.count)
             return FeedSection(kind=section.kind, q=section.q, status="ok", items=items,
                                error=_error_payload(error) if error else None)
+        name, key = section_provider(section.kind)
+        if not key:
+            raise WebSearchError("not_configured", f"{name} is not set up for {section.kind}", status=503)
         if section.kind == "videos":
             items = await exa_videos(section.q, section.count, country)
-        elif section.kind in QUICKWIT_SECTIONS:
+        elif section.kind == "entertainment":
             items = await quickwit_items(section.kind, section.q, section.count)
         else:
             items = await apify_places(section.q, section.count, location)
