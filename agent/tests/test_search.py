@@ -224,8 +224,7 @@ def test_native_strands_harness_configs_and_progressive_efforts(monkeypatch, tmp
 
     monkeypatch.setattr(sa.app_config, "MISTRAL_API_KEY", "mistral-test-key")
     monkeypatch.setenv("RON_BRAVE_TOOLS", "0")
-    for key in ("EXA_API_KEY", "APIFY_TOKEN"):
-        monkeypatch.setattr(sa.app_config, key, "set")
+    monkeypatch.setattr(sa.app_config, "XAI_API_KEY", "set")
 
     expected_efforts = {"fast": "low", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh"}
     for level, config_effort in expected_efforts.items():
@@ -246,7 +245,7 @@ def test_native_strands_harness_configs_and_progressive_efforts(monkeypatch, tmp
         assert not any(name.startswith("x_") for name in agent.tool_names)
         assert {"subagent", "use_skill"} <= set(agent.tool_names)
         assert "manage_background_task" in set(agent.tool_names)
-        assert {"web_search", "places_search", "http_request", "web_fetch"} <= set(agent.tool_names)
+        assert {"web_search", "http_request", "web_fetch"} <= set(agent.tool_names)
         assert not any(name.startswith("brave_") for name in agent.tool_names)
         assert "brave_" not in cfg["instructions"]
         assert agent._session_manager is not None
@@ -259,7 +258,7 @@ def test_native_strands_harness_configs_and_progressive_efforts(monkeypatch, tmp
     shop_agent = sa.build_shopping_harness(location={"location": "Seattle, WA"}, country="US")
     assert type(shop_agent.model) is OpenAIResponsesModel
     assert shop_agent.model.config["model_id"] == "mistral-5-flash"
-    assert {"web_search", "places_search"} <= set(shop_agent.tool_names)
+    assert "web_search" in shop_agent.tool_names
     assert "Seattle, WA" in (shop_agent.system_prompt or "")
 
 
@@ -672,13 +671,28 @@ def test_grok_runs_the_search_with_its_own_tools_and_fills_the_tabs(grok, quickw
     # The answer is asked for without the tabs' schema, which would end the call before it is written.
     assert "subagent" in names and "SearchPage" not in names
     assert "SearchPage" in {t.function.name for t in grok.requests[1].tools}
-    assert not names & {"web_search", "places_search"} and not any(n.startswith(("brave", "quickwit")) for n in names)
+    assert "web_search" not in names and not any(n.startswith(("brave", "quickwit")) for n in names)
     assert "Salt Lake City" in request.messages[0].content[0].text
 
     # The follow-up is the same conversation, answered as text alone.
     assert follow["agent.delta"] == [{"text": "Yes, it does."}] and "section" not in follow
     assert "SearchPage" not in {t.function.name for t in grok.requests[2].tools}
     assert len(grok.requests) == 3 and len(grok.requests[2].messages) > len(request.messages)
+
+
+def test_every_agents_web_search_is_a_grok_agent_with_xais_own_tools(grok):
+    from agent.api.core.web_tools import web_search
+
+    async def two_at_once():
+        async with grok():
+            return await asyncio.gather(web_search("best e-bikes?"), web_search("e-bike rules in Utah?"))
+
+    for answer in asyncio.run(two_at_once()):
+        assert "The Verve+ is best.[[1]](https://trek.com/verve)" in answer
+    assert len(grok.requests) == 2
+    for request in grok.requests:
+        assert request.model == "grok-4.7"
+        assert {t.WhichOneof("tool") for t in request.tools} == {"web_search", "x_search", "code_execution", "image_generation"}
 
 
 def test_a_refused_grok_search_says_why_on_every_tab_it_fills(grok, quickwit):

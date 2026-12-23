@@ -236,11 +236,11 @@ def test_thread_markdown_keeps_the_conversation_and_names_tools() -> None:
     markdown = ctx.thread_markdown([
         {"role": "user", "content": [{"text": "Find espresso grinders"}]},
         {"role": "assistant", "content": [{"reasoningContent": {"reasoningText": {"text": "hidden"}}},
-                                          {"toolUse": {"name": "brave_web_search", "input": {}, "toolUseId": "1"}}]},
+                                          {"toolUse": {"name": "web_search", "input": {}, "toolUseId": "1"}}]},
         {"role": "user", "content": [{"toolResult": {"toolUseId": "1", "content": [{"text": "raw"}]}}]},
         {"role": "assistant", "content": [{"text": "The Niche Zero is quiet."}]},
     ])
-    assert markdown == ("**User:** Find espresso grinders\n\n**Oubli:** _Used tool `brave_web_search`._\n\n"
+    assert markdown == ("**User:** Find espresso grinders\n\n**Oubli:** _Used tool `web_search`._\n\n"
                         "**Oubli:** The Niche Zero is quiet.")
 
 

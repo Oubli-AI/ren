@@ -1,7 +1,7 @@
 ---
 name: methodology-design
 description: "Design targeted search queries, branch assignments, and extraction plans across web, news/quantitative, and adversarial research tracks."
-allowed-tools: search_saved_context brave_web_search exa_search
+allowed-tools: search_saved_context web_search
 license: Proprietary
 compatibility: "Oubli Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
 metadata:

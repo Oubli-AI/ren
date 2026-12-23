@@ -279,15 +279,11 @@ def test_a_build_outcome_has_opencode_build_it(
 def test_the_web_tools_are_the_documented_mcp_servers(monkeypatch: pytest.MonkeyPatch) -> None:
     from agent.api.core import web_tools
 
-    for name in ("EXA_API_KEY", "BRIGHTDATA_API_KEY", "QUICKWIT_URL"):
+    for name in ("QUICKWIT_URL", "ASTA_MCP_URL"):
         monkeypatch.setattr(app_config, name, "")
     assert web_tools.hosted_web_mcp_servers() == {}
-    monkeypatch.setattr(app_config, "EXA_API_KEY", "ex")
-    monkeypatch.setattr(app_config, "BRIGHTDATA_API_KEY", "bd")
     monkeypatch.setattr(app_config, "QUICKWIT_URL", "http://quickwit:7280")
     assert web_tools.hosted_web_mcp_servers() == {
-        "exa": {"url": "https://mcp.exa.ai/mcp", "headers": {"x-api-key": "ex"}},
-        "brightdata": {"url": "https://mcp.brightdata.com/mcp?token=bd"},
         "quickwit": {"url": "http://quickwit:7280/mcp"},
     }
 

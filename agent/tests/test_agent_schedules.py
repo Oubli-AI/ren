@@ -69,7 +69,7 @@ def test_labels_and_the_trigger_message():
 def test_run_summary_is_the_last_assistant_text():
     messages = [
         {"role": "user", "content": [{"text": "go"}]},
-        {"role": "assistant", "content": [{"text": "Looking."}, {"toolUse": {"name": "brave_web_search"}}]},
+        {"role": "assistant", "content": [{"text": "Looking."}, {"toolUse": {"name": "web_search"}}]},
         {"role": "user", "content": [{"toolResult": {"content": []}}]},
         {"role": "assistant", "content": [{"reasoningContent": {}}, {"text": "  Found **3** deals.  "}]},
     ]
