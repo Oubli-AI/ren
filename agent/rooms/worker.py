@@ -29,7 +29,7 @@ from openai.types import Reasoning, ReasoningEffort
 from pydantic import TypeAdapter
 
 from agent.rooms.cast import (
-    AGENT_NAME, FLOOR, Cast, JobMetadata, RoomModel, Said, Seat, Stopped, Transcript, cast_file, transcript_file,
+    AGENT_NAME, FLOOR, NOBODY, Cast, JobMetadata, RoomModel, Said, Seat, Stopped, Transcript, cast_file, transcript_file,
 )
 
 
@@ -181,7 +181,7 @@ async def rest(session: AgentSession[None], place: Room) -> None:
             if said.interrupted:
                 return
             place.line += 1
-    await place.show_floor("")
+    await place.show_floor(NOBODY)
 
 
 def take_turns(session: AgentSession[None], io: room_io.RoomIO, place: Room) -> None:
@@ -255,6 +255,8 @@ async def hold(ctx: JobContext) -> None:
         tts_text_transforms=["filter_markdown", "filter_emoji", replace({f"[{name}]": "" for name in cast.evidence})],
     )
     attach(session, place)
+    # Connected first: a speaker shows that they have the floor as soon as the session starts.
+    await ctx.connect()
     await session.start(
         Speaker(cast.seats[0], place, opens=cast.kind == "round_table"),
         room=ctx.room,

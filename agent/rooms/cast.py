@@ -12,8 +12,10 @@ from pydantic import BaseModel
 Kind = Literal["podcast", "screening", "round_table"]
 #: The worker's name in LiveKit, which a room's token asks for.
 AGENT_NAME: Final[str] = "oubli-rooms"
-#: The worker's participant attribute that names who has the floor: a seat's name, or empty when it's open.
+#: The worker's participant attribute that names who has the floor: a seat's name, a person's identity or ``NOBODY``.
 FLOOR: Final[str] = "oubli.floor"
+#: Its value when nobody has the floor: LiveKit deletes an attribute that is set to "".
+NOBODY: Final[str] = "-"
 
 
 class RoomModel(BaseModel):

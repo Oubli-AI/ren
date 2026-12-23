@@ -76,7 +76,7 @@ export function Turns({ turns, evidence, names, className }: {
           </div>
         )
       })}
-      <div ref={end} />
+      <div ref={end} className="scroll-mb-24" />
     </div>
   )
 }

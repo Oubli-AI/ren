@@ -16,7 +16,7 @@ from livekit.agents.types import APIConnectOptions
 import pytest
 
 from agent.rooms import worker
-from agent.rooms.cast import FLOOR, Cast, CastLine, RoomModel, Said, Seat, Transcript
+from agent.rooms.cast import FLOOR, NOBODY, Cast, CastLine, RoomModel, Said, Seat, Transcript
 from agent.rooms.worker import Room, Speaker, attach, build_llm
 
 MODEL = RoomModel(plugin="mistralai", model="mistral-5-flash", key_names=["MISTRAL_API_KEY"])
@@ -86,10 +86,10 @@ async def test_the_table_hands_the_floor_round_and_the_moderator_takes_it_back(t
     place, floor = place_for(cast("round_table", "Mo", "Ana", "Ben"), tmp_path)
     model = Scripted(("Welcome.", "Ana"), ("Costs fall [e1].", "Ben"), ("I doubt it.", None), ("Any questions?", None))
     async for _ in open_session(place, model, Speaker(place.cast.seats[0], place)):
-        await until(lambda: floor[-1:] == [""])
+        await until(lambda: floor[-1:] == [NOBODY])
     assert [(said.speaker, said.text) for said in place.said] == [
         ("Mo", "Welcome."), ("Ana", "Costs fall [e1]."), ("Ben", "I doubt it."), ("Mo", "Any questions?")]
-    assert floor == ["Mo", "Ana", "Ben", "Mo", ""]
+    assert floor == ["Mo", "Ana", "Ben", "Mo", NOBODY]
     # Each speaker has the conversation as they took part in it, by name.
     assert model.asked[1] == [("system", "You are Ana."), ("user", "Mo: Welcome.")]
     assert model.asked[3] == [("system", "You are Mo."), ("assistant", "Welcome."), ("user", "Ana: Costs fall [e1]."),
@@ -110,9 +110,9 @@ async def test_a_person_is_answered_and_a_host_can_pass_the_question_on(tmp_path
         words = llm.ChatMessage(role="user", content=["How many?"])
         await session.current_agent.on_user_turn_completed(llm.ChatContext.empty(), words)
         session.generate_reply(user_input=words)
-        await until(lambda: floor[-1:] == [""])
+        await until(lambda: floor[-1:] == [NOBODY])
     assert [(said.speaker, said.person) for said in place.said] == [("Dana", True), ("Ana", False), ("Ben", False)]
-    assert floor == ["Ana", "Ben", ""]
+    assert floor == ["Ana", "Ben", NOBODY]
     assert model.asked[0][-1] == ("user", "Dana (stopped the episode at line 5): How many?")
     assert model.asked[1][1:] == [("user", "Dana: How many?"), ("user", "Ana: Ben knows that.")]
 
@@ -133,8 +133,8 @@ async def test_a_screening_goes_on_from_the_line_it_stopped_in(tmp_path: Path, m
     place.line = 1
     async for session in open_session(place, Scripted(("Twelve.", None)), Speaker(show.seats[0], place, opens=False)):
         session.generate_reply(user_input="How many?")
-        await until(lambda: floor[-1:] == [""])
-    assert floor == ["Ben", "Ana", ""] and place.line == 3
+        await until(lambda: floor[-1:] == [NOBODY])
+    assert floor == ["Ben", "Ana", NOBODY] and place.line == 3
     assert [said.text for said in place.said] == ["Twelve."]
 
 
@@ -145,7 +145,7 @@ async def test_a_room_that_opens_again_goes_on_from_its_transcript(tmp_path: Pat
     place, floor = place_for(cast("round_table", "Mo", "Ana"), tmp_path)
     model = Scripted(("Hello Dana.", None))
     async for _ in open_session(place, model, Speaker(place.cast.seats[0], place)):
-        await until(lambda: floor[-1:] == [""])
+        await until(lambda: floor[-1:] == [NOBODY])
     assert model.asked[0] == [("system", "You are Mo."), ("assistant", "Welcome."), ("user", "Dana: Hi")]
 
 

@@ -9,6 +9,8 @@ import { ConnectionState, Room, RoomEvent, type RemoteParticipant } from 'liveki
 import type { Heard, RoomPass } from '@/lib/squad-rooms'
 
 const FLOOR = 'oubli.floor'
+/** Its value when nobody has the floor (`NOBODY` in `agent/rooms/cast.py`). */
+const NOBODY = '-'
 
 const speakersOf = (room: Room): RemoteParticipant | undefined =>
   [...room.remoteParticipants.values()].find((participant) => participant.isAgent && participant.attributes[FLOOR] !== undefined)
@@ -107,6 +109,8 @@ export function useLiveRoom(join: () => Promise<RoomPass>): LiveRoom {
 
   const endTurn = useCallback(async () => {
     setTurn('sending')
+    // Their voices may only play after a press, which this is (LiveKit's `startAudio`).
+    void room.startAudio()
     try {
       const speakers = await speakersReady(room)
       return await room.localParticipant.performRpc({ destinationIdentity: speakers.identity, method: 'end_turn', payload: '' })
@@ -126,7 +130,8 @@ export function useLiveRoom(join: () => Promise<RoomPass>): LiveRoom {
 export function useFloor(): string | undefined {
   const speakers = useRemoteParticipants().find((participant) => participant.isAgent)
   const { attributes } = useParticipantAttributes(speakers ? { participant: speakers } : {})
-  return speakers ? attributes?.[FLOOR] : undefined
+  const floor = speakers ? attributes?.[FLOOR] : undefined
+  return floor === NOBODY ? '' : floor
 }
 
 /** Everything heard since joining, inside a `RoomContext`. The speakers share a participant, so each segment keeps who had the floor when it began. */
