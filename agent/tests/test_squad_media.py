@@ -51,7 +51,8 @@ async def test_each_host_speaks_in_their_own_voice_and_only_changed_lines_are_re
 ) -> None:
     tool = podcast.record_podcast_tool(tmp_path)
     script = {"title": "Tides", "hosts": HOSTS, "lines": [
-        {"host": "Ana", "text": "Why twice a day?"}, {"host": "Ben", "text": "Two bulges."}]}
+        {"host": "Ana", "text": "Why twice a day?"}, {"host": "Ben", "text": "Two bulges."}],
+        "evidence": [{"id": "e1", "claim": "The Moon pulls.", "source": "NOAA"}]}
     progress, status, text = await _call(tool, script)
     assert status == "success" and "Tides is recorded: 2 lines" in text and len(progress) >= 2
     assert spoken == [("flux-sienna-en", "Why twice a day?"), ("flux-cole-en", "Two bulges.")]
@@ -78,7 +79,7 @@ async def test_each_host_speaks_in_their_own_voice_and_only_changed_lines_are_re
 async def test_a_script_that_cannot_be_recorded_says_why(
     tmp_path: Path, spoken: list[tuple[str, str]], change: dict[str, Any], reason: str
 ) -> None:
-    script = {"title": "Tides", "hosts": HOSTS, "lines": [{"host": "Ana", "text": "Hi."}], **change}
+    script = {"title": "Tides", "hosts": HOSTS, "lines": [{"host": "Ana", "text": "Hi."}], "evidence": [], **change}
     _, status, text = await _call(podcast.record_podcast_tool(tmp_path), script)
     assert status == "error" and reason in text and spoken == []
 

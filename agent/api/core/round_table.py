@@ -14,11 +14,10 @@ from strands import tool
 from strands.types.tools import AgentTool
 
 from agent.api.core.formation import JsonDict, inline_schema
-from agent.api.core.podcast import Speaker, speakers_problem
+from agent.api.core.podcast import Evidence, Speaker, cast_problem
 
 FOLDER: Final[str] = "round_table"
 TABLE_JSON: Final[str] = f"{FOLDER}/table.json"
-TRANSCRIPT: Final[str] = f"{FOLDER}/transcript.json"
 
 ROUND_TABLE_NOTE: Final[str] = (
     "Prepare a round table from the checked research with `prepare_round_table`: a moderator and two or more experts who "
@@ -31,21 +30,12 @@ class Expert(Speaker):
     position: str = Field(description="Where they stand on the topic, and why.")
 
 
-class Evidence(BaseModel):
-    """One checked finding anyone at the table can point to."""
-
-    id: str = Field(description="A short name, unique at this table.")
-    claim: str = Field(description="What the source shows.")
-    source: str = Field(description="The source's title.")
-    url: str = Field("", description="The source's address.")
-
-
 class RoundTable(BaseModel):
     topic: str = Field(min_length=1)
     moderator: Speaker
     experts: list[Expert]
     questions: list[str] = Field(description="What the table takes up, in order.")
-    evidence: list[Evidence]
+    evidence: list[Evidence] = Field(description="The checked findings anyone at the table can point to.")
 
 
 def read_table(workspace: Path) -> RoundTable | None:
@@ -63,11 +53,9 @@ def prepare_round_table_tool(workspace: Path) -> AgentTool:
         """Save the round table: its moderator, its experts and their positions, its questions and its evidence."""
         table = RoundTable.model_validate({"topic": topic, "moderator": moderator, "experts": experts,
                                            "questions": questions, "evidence": evidence})
-        problem = speakers_problem([table.moderator, *table.experts])
+        problem = cast_problem([table.moderator, *table.experts], table.evidence)
         if problem is None and len(table.experts) < 2:
             problem = "There are two or more experts."
-        if problem is None and len({item.id for item in table.evidence}) != len(table.evidence):
-            problem = "Every piece of evidence needs its own id."
         if problem is not None:
             raise ValueError(problem)
         (workspace / FOLDER).mkdir(parents=True, exist_ok=True)

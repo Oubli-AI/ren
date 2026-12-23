@@ -55,6 +55,15 @@ class Speaker(BaseModel):
                                    "this person.")
 
 
+class Evidence(BaseModel):
+    """One checked finding a speaker can point to."""
+
+    id: str = Field(pattern=r"^[A-Za-z0-9_-]+$", description="A short name no other finding here has.")
+    claim: str = Field(description="What the source shows.")
+    source: str = Field(description="The source's title.")
+    url: str = Field("", description="The source's address.")
+
+
 class Line(BaseModel):
     host: str = Field(description="The host who says it, by name.")
     text: str = Field(min_length=1, max_length=LINE_MAX, description="The words, as spoken.")
@@ -64,6 +73,8 @@ class Script(BaseModel):
     title: str = Field(min_length=1)
     hosts: list[Speaker]
     lines: list[Line] = Field(description="The whole episode, in order.")
+    evidence: list[Evidence] = Field(description="The checked findings the hosts answer the user's questions from: "
+                                                 "those behind the script, and what didn't make it in.")
 
 
 class RecordedLine(Line):
@@ -75,9 +86,10 @@ class Episode(BaseModel):
     title: str
     hosts: list[Speaker]
     lines: list[RecordedLine]
+    evidence: list[Evidence]
 
 
-def speakers_problem(speakers: list[Speaker]) -> str | None:
+def cast_problem(speakers: list[Speaker], evidence: list[Evidence]) -> str | None:
     """Why these people can't talk with each other, in words the agent can act on."""
     unknown = next((speaker.voice for speaker in speakers if speaker.voice not in VOICES), None)
     if unknown is not None:
@@ -86,6 +98,8 @@ def speakers_problem(speakers: list[Speaker]) -> str | None:
         return "There are two or more people, each with their own name."
     if len({speaker.voice for speaker in speakers}) != len(speakers):
         return "Everyone needs a voice of their own."
+    if len({item.id for item in evidence}) != len(evidence):
+        return "Every piece of evidence needs its own id."
     return None
 
 
@@ -98,16 +112,18 @@ def record_podcast_tool(workspace: Path) -> AgentTool:
     """``record_podcast``, saving into one run's workspace."""
 
     @tool(inputSchema=inline_schema(Script))
-    async def record_podcast(title: str, hosts: list[Speaker], lines: list[Line]) -> AsyncIterator[JsonDict]:
+    async def record_podcast(
+        title: str, hosts: list[Speaker], lines: list[Line], evidence: list[Evidence],
+    ) -> AsyncIterator[JsonDict]:
         """Record the podcast's script, each host in their own voice, and save the episode.
 
         To change an episode, call it again with the whole script: only the lines that changed are recorded again.
         """
         from deepgram import AsyncDeepgramClient
 
-        script = Script.model_validate({"title": title, "hosts": hosts, "lines": lines})
+        script = Script.model_validate({"title": title, "hosts": hosts, "lines": lines, "evidence": evidence})
         voices = {host.name: host.voice for host in script.hosts}
-        problem = speakers_problem(script.hosts)
+        problem = cast_problem(script.hosts, script.evidence)
         stranger = next((line.host for line in script.lines if line.host not in voices), None)
         if problem is None and stranger is not None:
             problem = f"{stranger!r} has a line but is not one of the hosts."
@@ -127,7 +143,7 @@ def record_podcast_tool(workspace: Path) -> AgentTool:
                 audio = b"".join([chunk async for chunk in client.speak.v2.audio.generate(model=voice, text=line.text)])
                 (folder / name).write_bytes(audio)
             recorded.append(RecordedLine(host=line.host, text=line.text, file=name))
-        episode = Episode(title=script.title, hosts=script.hosts, lines=recorded)
+        episode = Episode(title=script.title, hosts=script.hosts, lines=recorded, evidence=script.evidence)
         (workspace / EPISODE_JSON).write_text(episode.model_dump_json(indent=1), encoding="utf-8")
         # MP3 is a stream of frames, so the lines in a row are one MP3.
         (workspace / EPISODE_AUDIO).write_bytes(b"".join((folder / line.file).read_bytes() for line in recorded))

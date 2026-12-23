@@ -43,8 +43,10 @@ from agent.api.core.panel_agent import (
 )
 from agent.api.core.panel_storage import get_user_session_storage
 from agent.api.core.podcast import EPISODE_AUDIO, PODCAST_NOTE
+from agent.api.core import rooms
 from agent.api.core.render_ui_tool import workflow_block_html, workflow_graph
 from agent.api.core.round_table import ROUND_TABLE_NOTE, TABLE_JSON
+from agent.rooms.cast import Kind
 from agent.api.core.threads import owner_uuid
 
 if TYPE_CHECKING:
@@ -177,6 +179,8 @@ class RunMeta(TypedDict):
     document_id: str | None
     #: The spreadsheet's Document, in a run that makes a report too.
     sheet_document_id: NotRequired[str]
+    #: The addresses of the Oubli users invited to the round table.
+    guests: NotRequired[list[str]]
     #: The app a build outcome listed under Applications (``Application``), by outcome, once it has; ``application`` is
     #: the latest one, for an app that shows one.
     applications: dict[str, JsonDict]
@@ -555,6 +559,37 @@ async def set_report_document(
     return run.meta
 
 
+async def join_room(*, user_id: str, session_id: str, kind: Kind, identity: str, name: str) -> rooms.RoomPass | None:
+    """A pass to a run's live room; None without the run, its episode or its table."""
+    run = await load_run(user_id, session_id)
+    if run is None:
+        return None
+    selection = run.meta["selection"]
+    chosen = resolve_selection(selection["provider"], selection["model_id"])
+    if chosen is None:
+        raise ValueError("No model provider is configured for Squad.")
+    return rooms.join(session_id=session_id, workspace=artifacts_dir(session_id), kind=kind, identity=identity, name=name,
+                      provider=chosen[0], model_id=chosen[1], reasoning_effort=selection["reasoning_effort"])
+
+
+async def set_guest(*, user_id: str, session_id: str, email: str, invited_by: str | None) -> RunMeta | None:
+    """Invite an Oubli user to the run's round table by email, or with no ``invited_by`` take the invitation back."""
+    run = await load_run(user_id, session_id)
+    if run is None:
+        return None
+    guests = [guest for guest in run.meta.get("guests", []) if guest != email]
+    if invited_by is None:
+        await rooms.uninvite(email, session_id)
+    else:
+        await rooms.invite(email, {"session_id": session_id, "owner": user_id, "invited_by": invited_by,
+                                   "title": run.meta["title"]})
+        guests.append(email)
+    run.meta["guests"] = guests
+    _announce(run)
+    await _save(run)
+    return run.meta
+
+
 async def list_runs(*, user_id: str, limit: int = 50) -> list[RunMeta]:
     """The user's runs, newest first."""
     keys = await get_user_session_storage(user_id).list(f"{_RUNS_PREFIX}/")
@@ -631,6 +666,8 @@ async def delete_run(*, user_id: str, session_id: str) -> bool:
     if run is None:
         return False
     await cancel_run(user_id=user_id, session_id=session_id)
+    for guest in run.meta.get("guests", []):
+        await rooms.uninvite(guest, session_id)
     _RUNS.pop((user_id, session_id), None)
     storage = get_user_session_storage(user_id)
     for name in ("run.json", "events.json"):
