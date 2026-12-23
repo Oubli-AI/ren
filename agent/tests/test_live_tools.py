@@ -79,3 +79,43 @@ def test_brave_reaches_live_through_the_mcp_router(monkeypatch):
     assert "brave" in routers[0].tool_spec["description"]
     model = GoogleGeminiLiveModel(model_id="gemini-live-1", client_args={"api_key": "test"})
     assert model._format_tools_for_live_api([routers[0].tool_spec])
+
+
+def test_no_tool_server_holds_up_the_live_agent(monkeypatch):
+    """A voice agent is built with the MCP servers that are connected; one that hangs is left out, not waited for."""
+    import threading
+    import time
+
+    from strands.bidi.models.google import GoogleGeminiLiveModel
+
+    from strands.vended_tools import read
+
+    from agent.api.core import live_tools, provider_clients
+
+    answer = threading.Event()
+
+    class Server(MCPClient):
+        """A pooled MCP server whose connection doesn't answer until the event is set."""
+
+        async def load_tools(self, **kwargs):
+            answer.wait()
+            return [read]
+
+    def client(wait: bool = False) -> MCPClient:
+        return provider_clients.get_mcp_client(("test-hanging",), lambda: Server(lambda: None), wait=wait)
+
+    monkeypatch.setattr(live_tools, "live_browser_client", lambda browser: client())
+    monkeypatch.setattr(live_tools, "build_live_tools", lambda *args, **kwargs: [])
+    model = GoogleGeminiLiveModel(model_id="gemini-live-1", client_args={"api_key": "test"})
+    try:
+        started = time.monotonic()
+        agent, _ = live_tools.create_live_agent(model, "live-test-user", "panel", "cloud")
+        assert time.monotonic() - started < 5
+        assert agent.tool_registry._tool_providers == []
+        answer.set()
+        hanging = client(wait=True)
+        agent, _ = live_tools.create_live_agent(model, "live-test-user", "panel", "cloud")
+        assert agent.tool_registry._tool_providers == [hanging]
+    finally:
+        answer.set()
+        provider_clients.evict_mcp_clients(lambda key: key == ("test-hanging",))

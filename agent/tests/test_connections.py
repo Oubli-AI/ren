@@ -103,8 +103,7 @@ def test_sign_in_proxy_and_approval(world: tuple[str, list[tuple[str, str]]]) ->
 
         clients = connections.connection_clients("u1")
         assert len(clients) == 1
-        with clients[0] as client:
-            assert sorted(tool.tool_name for tool in client.list_tools_sync()) == ["netlify_deploy", "netlify_list_sites"]
+        assert sorted(tool.tool_name for tool in clients[0].list_tools_sync()) == ["netlify_deploy", "netlify_list_sites"]
         assert connections.connection_clients("u2") == []
         assert http.get(f"{base}/connections/client.json").json()["client_id"] == "https://ren.example/connections/client.json"
 

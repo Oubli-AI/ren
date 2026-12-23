@@ -181,7 +181,7 @@ class McpAppRegistry:
 
         return reject
 
-    def clients(self) -> list[MCPClient]:
+    def clients(self, *, wait: bool = True) -> list[MCPClient]:
         """Lifespan-owned native Strands ``MCPClient`` instances for every configured MCP App server."""
         from agent.api.core.provider_clients import get_mcp_client
 
@@ -199,6 +199,7 @@ class McpAppRegistry:
                         auto_reconnect=True,
                         tool_filters=cast(ToolFilters, {"rejected": [self.filter_tool(cfg.server_id)]}),
                     ),
+                    wait=wait,
                 )
             )
         return result
@@ -360,8 +361,8 @@ def get_mcp_app_registry() -> McpAppRegistry:
     return _registry
 
 
-def mcp_app_clients() -> list[MCPClient]:
-    return _registry.clients()
+def mcp_app_clients(*, wait: bool = True) -> list[MCPClient]:
+    return _registry.clients(wait=wait)
 
 
 def mcp_apps_directive() -> str:

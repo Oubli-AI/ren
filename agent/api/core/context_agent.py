@@ -551,7 +551,7 @@ def register_application_tool(
     return register_application
 
 
-def computer_client() -> MCPClient | None:
+def computer_client(*, wait: bool = True) -> MCPClient | None:
     """Desktop Commander on Oubli's workspace computer as a lifespan-owned ``MCPClient`` (tools ``computer_*``) for an
     agent's ``tools`` (Strands manages per-agent consumers and ``continue_on_error`` leaves its tools out when
     unreachable). None unless both RON_COMPUTER_MCP_* are set."""
@@ -571,6 +571,7 @@ def computer_client() -> MCPClient | None:
             continue_on_error=True,
             auto_reconnect=True,
         ),
+        wait=wait,
     )
 
 

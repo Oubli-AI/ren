@@ -348,13 +348,23 @@ def test_config_endpoint_reports_only_panel_providers(monkeypatch):
 def test_run_binds_api_host_and_port(monkeypatch):
     """main.run() must bind uvicorn to API_HOST/API_PORT from config (systemd sets 127.0.0.1:8765)."""
     import importlib
+    from socket import create_connection
 
     import uvicorn
 
     import agent.api.main as main_module
 
     calls = []
-    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: calls.append((app, kwargs)))
+
+    def serve(server, sockets):
+        [socket] = sockets
+        # Already listening, so the tool connections opened at start queue instead of being refused.
+        with create_connection(socket.getsockname()):
+            calls.append((server.config.app, socket.getsockname()))
+        socket.close()
+        server.started = True
+
+    monkeypatch.setattr(uvicorn.Server, "run", serve)
     monkeypatch.setenv("API_HOST", "127.0.0.1")
     monkeypatch.setenv("API_PORT", "18765")
     try:
@@ -364,4 +374,4 @@ def test_run_binds_api_host_and_port(monkeypatch):
         monkeypatch.undo()
         importlib.reload(app_config)
 
-    assert calls == [(main_module.app, {"host": "127.0.0.1", "port": 18765})]
+    assert calls == [(main_module.app, ("127.0.0.1", 18765))]

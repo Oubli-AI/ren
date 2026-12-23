@@ -106,7 +106,7 @@ def test_the_deployments_page_origin_may_open_live(monkeypatch: pytest.MonkeyPat
 
 def test_live_from_the_phone_has_the_phones_tools_and_any_google_voice(live: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
     phone = SimpleNamespace(tool_name="phone")
-    monkeypatch.setattr(bidi, "phone_clients", lambda: [phone])
+    monkeypatch.setattr(bidi, "phone_clients", lambda wait: [phone])
     monkeypatch.setattr(bidi, "phone_prompt_section", lambda staged: "\n\n## Phone")
     app = FastAPI()
     app.include_router(bidi.router)

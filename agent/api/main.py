@@ -15,7 +15,7 @@ from agent.api.core import public_tunnel
 from agent.api.core.config import CORS_ORIGINS, RON_MEMORY_DREAMING, SESSION_STORAGE_DIR
 from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory, run_dreams
 from agent.api.core.panel_storage import flush_panel_storage, get_panel_storage
-from agent.api.core.provider_clients import close_all_clients, init_provider_clients
+from agent.api.core.provider_clients import close_all_clients, init_provider_clients, open_mcp_clients
 from agent.api.core.server_pass import require_pass
 from agent.api.core.tool_observation import setup_evals_exporter
 from agent.api.endpoints import chat
@@ -83,6 +83,8 @@ async def lifespan(app: FastAPI):
                                also_due=(start_due,))
     app.state.agent_scheduler = schedules
     bind_scheduler(schedules)
+    # Every shared tool server connects now, so no conversation or call waits for one.
+    await asyncio.to_thread(open_mcp_clients)
     schedules.start()
     mounted_routes = []
     try:
@@ -269,7 +271,17 @@ def run() -> None:
 
     from agent.api.core.config import API_HOST, API_PORT
 
-    uvicorn.run(app, host=API_HOST, port=API_PORT)
+    # Listening before the lifespan runs lets the tool connections it opens to this server's own MCP endpoints
+    # (/mcp, /connections/mcp) queue until it serves, instead of being refused.
+    server = uvicorn.Server(uvicorn.Config(app, host=API_HOST, port=API_PORT))
+    socket = server.config.bind_socket()
+    socket.listen(server.config.backlog)
+    try:
+        server.run(sockets=[socket])
+    except KeyboardInterrupt:
+        return
+    if not server.started:
+        raise SystemExit(3)
 
 
 if __name__ == "__main__":
