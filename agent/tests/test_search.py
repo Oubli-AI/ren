@@ -658,6 +658,9 @@ def test_grok_runs_the_search_with_its_own_tools_and_fills_the_tabs(grok, quickw
     request = grok.requests[0]
     assert request.model == "grok-4.7"
     hosted = {t.WhichOneof("tool") for t in request.tools} - {"function"}
+    web = next(t.web_search for t in request.tools if t.HasField("web_search"))
+    assert web.enable_image_search and web.enable_image_understanding and not web.allowed_domains and not web.excluded_domains
+    assert (web.user_location.country, web.user_location.city) == ("US", "Salt Lake City")
     assert hosted == {"web_search", "x_search", "code_execution", "image_generation"}
     names = {t.function.name for t in request.tools if t.HasField("function")}
     assert {"SearchPage", "subagent"} <= names

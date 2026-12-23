@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-const { extractSearchView, isSearchToolCall } = await import('./search-view.ts')
+const { answerImages, extractSearchView, inlineCitations, isSearchToolCall, serverToolStep, splitServerToolCalls } = await import('./search-view.ts')
 
 test('a Quickwit search shows the words it searched for and its documents', () => {
   const input = { index: 'scholarly', body: { query: { bool: { must: [{ multi_match: { query: 'regenerative braking', fields: ['title', 'abstract'], type: 'best_fields' } }] } }, sort: ['_score'] } }
@@ -40,4 +40,27 @@ test('Semantic Scholar tools: one paper per text block, and snippets under their
     structuredContent: { result: [{ title: 'three', url: 'https://www.semanticscholar.org/paper/three' }] } })
   assert.deepEqual(structured.results.map((result) => result.label), ['three'])
   assert.deepEqual(snippets.results, [{ label: 'Bilayer graphene', url: undefined, hint: 'The gap opens.' }])
+})
+
+test("xAI's own tool calls: their query, handle or page as badges, a viewed picture as an image", () => {
+  const step = (name: string, args: object) => serverToolStep({ id: 'c', name, arguments: JSON.stringify(args) })
+  assert.deepEqual([step('search_images', { query: 'starship' }).label, step('search_images', { query: 'starship' }).pills], ['Image search', ['starship']])
+  assert.deepEqual(step('browse_page', { url: 'https://www.spacex.com/vehicles', instructions: 'Find the height' }),
+    { id: 'c', label: 'Read page', description: 'Find the height', pills: ['spacex.com'], images: [] })
+  assert.deepEqual(step('view_image', { image_url: 'https://i.example/1.jpg' }).images, [{ url: 'https://i.example/1.jpg' }])
+})
+
+test("strands_xai's tool lines leave the answer's text and become its calls", () => {
+  const text = '\n[xAI Tool: web_search({"query":"f(x) [draft]"})]\n\n[xAI Tool: code_execution({"code":"print(1)\\nprint(2)"})]\nIt is **tall**.'
+  assert.deepEqual(splitServerToolCalls(text), { text: 'It is **tall**.', calls: [
+    { id: 'call-0', name: 'web_search', arguments: '{"query":"f(x) [draft]"}' },
+    { id: 'call-1', name: 'code_execution', arguments: '{"code":"print(1)\\nprint(2)"}' },
+  ] })
+})
+
+test("an answer's Markdown pictures and inline citations", () => {
+  const text = '![Starship on the pad](https://a.example/ship_(1).jpg) Tall.[[1]](https://spacex.com/s)[[2]](https://en.wikipedia.org/wiki/XAI_(company)) [[1]](https://spacex.com/s)'
+  assert.deepEqual(answerImages(text), [{ url: 'https://a.example/ship_(1).jpg', caption: 'Starship on the pad' }])
+  assert.deepEqual(inlineCitations(text), [
+    { label: 'spacex.com', url: 'https://spacex.com/s' }, { label: 'en.wikipedia.org', url: 'https://en.wikipedia.org/wiki/XAI_(company)' }])
 })
