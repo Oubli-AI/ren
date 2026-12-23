@@ -79,6 +79,8 @@ search store (`ron-search` localStorage, level only).
   components, here and in the agent panel, the voice agent and the Squad. It also reads xAI's own tool calls
   (`serverToolStep`; `splitServerToolCalls` for the `[xAI Tool: …]` lines `strands_xai` writes into the text), the inline
   citations and the pictures in an answer.
+- A step's pictures are AI Elements `Image`s in `ChainOfThoughtImage`, side by side at one height, scrolling when more than fit.
+  Pictures in the answer's text stay Streamdown's own (with its download button), laid out by `src/index.css`.
 - Result clicks open a NEW tab via `window.electron.tabs.create(url)`.
 
 ## Electron
