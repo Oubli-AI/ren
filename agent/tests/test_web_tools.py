@@ -40,9 +40,11 @@ def test_each_provider_joins_with_its_key(keys: pytest.MonkeyPatch) -> None:
         assert prefixes == [web.EXA_PREFIX, web.BRIGHT_DATA_PREFIX]
         keys.setattr(app_config, "QUICKWIT_URL", "http://quickwit:7280")
         assert web.QUICKWIT_PREFIX in [client._prefix for client in web.hosted_web_clients(brave=False)]
-        keys.setattr(app_config, "ASTA_API_KEY", "set")
+        keys.setattr(app_config, "ASTA_MCP_URL", "https://asta-tools.allen.ai/mcp/v1")
         assert web.hosted_web_mcp_servers()[web.SEMANTIC_SCHOLAR_PREFIX] == {
-            "url": "https://asta-tools.allen.ai/mcp/v1", "headers": {"x-api-key": "set"}}
+            "url": "https://asta-tools.allen.ai/mcp/v1", "headers": {}}, "it needs no key"
+        keys.setattr(app_config, "ASTA_API_KEY", "set")
+        assert web.hosted_web_mcp_servers()[web.SEMANTIC_SCHOLAR_PREFIX]["headers"] == {"x-api-key": "set"}
         keys.setattr(app_config, "APIFY_TOKEN", "set")
         assert tuple(t.tool_name for t in web.web_tools()) == (*web.EXA_TOOL_NAMES, "places_search")
     finally:
