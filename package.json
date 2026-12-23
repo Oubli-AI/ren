@@ -10,10 +10,11 @@
     "build": "electron-vite build",
     "start": "bash -c 'unset ELECTRON_RUN_AS_NODE; electron .'",
     "app": "electron-vite build && electron-builder --config electron-builder.config.js",
-    "typecheck": "tsc -b tsconfig.elevenlabs.json && tsc --noEmit"
+    "typecheck": "tsc -b tsconfig.elevenlabs.json && tsc --noEmit",
+    "prepare": "tsc -p electron-playwright-mcp/tsconfig.json"
   },
   "dependencies": {
-    "electron-playwright-mcp": "file:../electron-playwright-mcp"
+    "electron-playwright-mcp": "file:./electron-playwright-mcp"
   },
   "devDependencies": {
     "@ai-sdk/react": "^3.0.93",

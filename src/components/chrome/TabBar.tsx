@@ -28,6 +28,10 @@ type TabSummary = {
   title: string
   favicon?: string
   isActive: boolean
+  owner?: 'user' | 'agent'
+  isAgentCurrent?: boolean
+  isWatched?: boolean
+  isLoading?: boolean
   isDisplayed?: boolean
   isSplitDetached?: boolean
   splitPane?: SplitPaneSlot | null
@@ -38,11 +42,14 @@ const toTab = (t: TabSummary): Tab => ({
   url: t.url,
   title: t.title,
   ...(t.favicon !== undefined ? { favicon: t.favicon } : {}),
-  isLoading: false,
+  isLoading: t.isLoading ?? false,
   canGoBack: false,
   canGoForward: false,
   createdAt: Date.now(),
   lastAccessed: Date.now(),
+  ...(t.owner !== undefined ? { owner: t.owner } : {}),
+  ...(t.isAgentCurrent !== undefined ? { isAgentCurrent: t.isAgentCurrent } : {}),
+  ...(t.isWatched !== undefined ? { isWatched: t.isWatched } : {}),
   ...(t.isDisplayed !== undefined ? { isDisplayed: t.isDisplayed } : {}),
   ...(t.isSplitDetached !== undefined ? { isSplitDetached: t.isSplitDetached } : {}),
   splitPane: t.splitPane ?? null,
@@ -210,7 +217,44 @@ export function useTabActions() {
     unsplitTabLocal(id, all)
   }
 
-  return { create, select, close, splitTab, unsplitTab }
+  /** Watch Oubli: Oubli's tab `id` beside the person's, or `null` to stop watching. */
+  const watch = async (id: string | null) => {
+    try {
+      await window.electron?.tabs.watchAgent?.(id)
+    } catch (e) {
+      console.error('Failed to watch Oubli', e)
+    }
+  }
+
+  return { create, select, close, splitTab, unsplitTab, watch }
+}
+
+/** Oubli's own tabs, kept out of the person's: one glowing group that opens Watch Oubli (and closes it). */
+function AgentTabsGroup({ tabs, vertical = false }: { tabs: Tab[]; vertical?: boolean }) {
+  const { watch } = useTabActions()
+  if (tabs.length === 0) return null
+  const watching = tabs.some((t) => t.isWatched)
+  const current = tabs.find((t) => t.isAgentCurrent) ?? tabs[tabs.length - 1]
+  const loading = tabs.some((t) => t.isLoading)
+  const label = watching ? 'Stop watching Oubli' : 'Watch Oubli'
+  return (
+    <button
+      type="button"
+      onClick={() => void watch(watching ? null : current?.id ?? null)}
+      aria-pressed={watching}
+      aria-label={`${label} (${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'})`}
+      title={`${label}: ${tabs.map((t) => t.title).join(', ')}`}
+      className={cn(
+        'oubli-iridescent flex flex-shrink-0 items-center gap-2 rounded-lg px-2.5 text-[13px] font-medium text-ink dark:text-ink-inverse',
+        vertical ? 'h-8 w-full' : 'h-7',
+        watching ? 'bg-surface-0 dark:bg-surface-850/90' : CHROME_HOVER,
+      )}
+    >
+      <OubliMark className="h-3.5 w-3.5" />
+      <span className={cn(vertical && 'flex-1 text-left')}>Oubli · {tabs.length}</span>
+      {loading && <span aria-hidden className="h-1.5 w-1.5 animate-pulse rounded-full bg-ink dark:bg-ink-inverse" />}
+    </button>
+  )
 }
 
 /** The icon of one of Oubli's own pages (`ron://<page>`), matching the sidebar's destinations; null when unknown. */
@@ -562,7 +606,8 @@ export function TabBar() {
   const { tabs, activeTabId, split } = useTabStore()
   const { create, select, close, splitTab } = useTabActions()
   const reduced = useReducedMotion()
-  const groupedTabs = useMemo(() => tabs.filter((t) => !t.isSplitDetached), [tabs])
+  const groupedTabs = useMemo(() => tabs.filter((t) => !t.isSplitDetached && t.owner !== 'agent'), [tabs])
+  const agentTabs = useMemo(() => tabs.filter((t) => t.owner === 'agent'), [tabs])
   const groupedSlotTabId = getGroupedSlotTabId(split)
   const drag = useTabStripSplitDrag((tabId, zone) => {
     void splitTab(tabId, zone, 'strip')
@@ -648,6 +693,7 @@ export function TabBar() {
           })}
         </AnimatePresence>
       </div>
+      <AgentTabsGroup tabs={agentTabs} />
       <button
         type="button"
         onClick={() => void create()}
@@ -670,7 +716,8 @@ export function VerticalTabList() {
   const { tabs, activeTabId, split } = useTabStore()
   const { create, select, close, splitTab } = useTabActions()
   const reduced = useReducedMotion()
-  const groupedTabs = useMemo(() => tabs.filter((t) => !t.isSplitDetached), [tabs])
+  const groupedTabs = useMemo(() => tabs.filter((t) => !t.isSplitDetached && t.owner !== 'agent'), [tabs])
+  const agentTabs = useMemo(() => tabs.filter((t) => t.owner === 'agent'), [tabs])
   const groupedSlotTabId = getGroupedSlotTabId(split)
   const drag = useTabStripSplitDrag((tabId, zone) => {
     void splitTab(tabId, zone, 'strip')
@@ -731,6 +778,7 @@ export function VerticalTabList() {
           )
         })}
       </AnimatePresence>
+      <AgentTabsGroup tabs={agentTabs} vertical />
       <button
         type="button"
         onClick={() => void create()}

@@ -1,0 +1,297 @@
+openapi: 3.0.0
+info:
+  title: Electron Remote Control API
+  version: "1.0.0"
+  description: |
+    This OpenAPI specification exposes a hypothetical HTTP interface to control an Electron
+    application. It is derived from the official Electron API documentation. The spec maps
+    core Electron functionality—application lifecycle control and BrowserWindow operations—
+    to REST endpoints. The Electron docs show how to create a `BrowserWindow`, load
+    remote URLs or local files, and control window properties such as showing/hiding and
+    background color【722120267235024†L93-L114】.  Using this interface, a client can launch or
+    quit the app, create windows, load content, and manage windows at runtime.
+
+servers:
+  - url: http://127.0.0.1:3000/electron
+    description: Example Electron control server
+
+paths:
+  /app/quit:
+    post:
+      summary: Quit the Electron application.
+      description: |
+        Sends a request to gracefully quit the application. Equivalent to calling
+        `app.quit()` in Electron.
+      responses:
+        "200":
+          description: Application is quitting.
+
+  /app/isReady:
+    get:
+      summary: Check if the Electron app is ready.
+      description: |
+        Returns a boolean indicating whether the `ready` event has been emitted. The
+        Electron docs explain that you can call `app.isReady()` to check this state【454334348324955†L121-L136】.
+      responses:
+        "200":
+          description: Ready state returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ready:
+                    type: boolean
+
+  /app/version:
+    get:
+      summary: Retrieve versions.
+      description: |
+        Returns versions of Node.js, Chrome and Electron.  The quick start example shows
+        displaying these versions in the DOM【739805885346178†L95-L161】.
+      responses:
+        "200":
+          description: Version information.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  node:
+                    type: string
+                  chrome:
+                    type: string
+                  electron:
+                    type: string
+
+  /window/create:
+    post:
+      summary: Create a new BrowserWindow.
+      description: |
+        Creates a new BrowserWindow with optional configuration.  The Electron docs show
+        that you create a window by instantiating `BrowserWindow` with width and height
+        options【722120267235024†L93-L114】.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                width:
+                  type: integer
+                  description: Window width in pixels.
+                height:
+                  type: integer
+                  description: Window height in pixels.
+                url:
+                  type: string
+                  description: URL to load in the new window.
+                file:
+                  type: string
+                  description: Local HTML file to load instead of `url`.
+                show:
+                  type: boolean
+                  description: Whether to show the window immediately.
+                backgroundColor:
+                  type: string
+                  description: Background color (e.g., "#2e2c29")【722120267235024†L155-L166】.
+                parentId:
+                  type: integer
+                  description: Identifier of a parent window to create a child window【722120267235024†L183-L197】.
+                modal:
+                  type: boolean
+                  description: Whether the window is modal【722120267235024†L199-L204】.
+      responses:
+        "201":
+          description: Window created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                    description: Identifier for the new window.
+
+  /window/{id}/loadURL:
+    post:
+      summary: Load a remote URL in a window.
+      description: |
+        Loads the specified URL into the existing BrowserWindow【722120267235024†L102-L110】.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url:
+                  type: string
+      responses:
+        "200":
+          description: URL loaded.
+
+  /window/{id}/loadFile:
+    post:
+      summary: Load a local HTML file in a window.
+      description: |
+        Loads a local HTML file into the existing BrowserWindow【722120267235024†L112-L115】.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  description: Path to the HTML file.
+      responses:
+        "200":
+          description: File loaded.
+
+  /window/{id}/show:
+    post:
+      summary: Show a hidden window.
+      description: |
+        Shows a BrowserWindow that was created with `show: false`. The docs describe
+        using the `ready-to-show` event to show the window【722120267235024†L129-L143】.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Window shown.
+
+  /window/{id}/hide:
+    post:
+      summary: Hide a window.
+      description: |
+        Hides a BrowserWindow.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Window hidden.
+
+  /window/{id}/close:
+    post:
+      summary: Close a window.
+      description: |
+        Closes the specified BrowserWindow.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Window closed.
+
+  /window/{id}/setBackgroundColor:
+    post:
+      summary: Set the background color of a window.
+      description: |
+        Sets the background color of a BrowserWindow.  Examples in the docs show using
+        `setBackgroundColor` with CSS color values【722120267235024†L159-L178】.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                color:
+                  type: string
+                  description: Color value (hex, rgb, or named)【722120267235024†L159-L178】.
+      responses:
+        "200":
+          description: Background color set.
+
+  /window/{id}/bounds:
+    get:
+      summary: Get a window's bounds.
+      description: |
+        Retrieves the size and position of the BrowserWindow.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Window bounds returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  x:
+                    type: integer
+                  y:
+                    type: integer
+                  width:
+                    type: integer
+                  height:
+                    type: integer
+
+    post:
+      summary: Set a window's bounds.
+      description: |
+        Sets the size and position of the BrowserWindow.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                x:
+                  type: integer
+                  description: New x coordinate.
+                y:
+                  type: integer
+                  description: New y coordinate.
+                width:
+                  type: integer
+                  description: New width.
+                height:
+                  type: integer
+                  description: New height.
+      responses:
+        "200":
+          description: Bounds updated.

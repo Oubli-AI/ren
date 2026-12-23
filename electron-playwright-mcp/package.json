@@ -1,0 +1,36 @@
+{
+  "name": "electron-playwright-mcp",
+  "version": "0.1.0",
+  "description": "Native Electron runtime for the electron-playwright-mcp FastMCP OpenAPI tools.",
+  "main": "dist/electron/index.js",
+  "types": "dist/electron/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/electron/index.d.ts",
+      "default": "./dist/electron/index.js"
+    },
+    "./electron": {
+      "types": "./dist/electron/index.d.ts",
+      "default": "./dist/electron/index.js"
+    },
+    "./register": {
+      "types": "./dist/electron/register.d.ts",
+      "default": "./dist/electron/register.js"
+    }
+  },
+  "files": [
+    "dist/electron"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "peerDependencies": {
+    "electron": ">=28"
+  },
+  "devDependencies": {
+    "@types/node": ">=20",
+    "electron": ">=28",
+    "typescript": ">=5.4"
+  }
+}
