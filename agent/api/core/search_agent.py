@@ -657,7 +657,7 @@ def _extract_tool_result_events(tool_result: Mapping[str, Any]) -> list[dict[str
 
     out: list[dict[str, Any]] = []
     for data in payloads:
-        raw_results = data.get("results") or _quickwit_documents(data)
+        raw_results = data.get("results") or _quickwit_documents(data) or ([data] if data.get("url") and data.get("title") else [])
         if not isinstance(raw_results, list) or not raw_results:
             continue
         first = raw_results[0] if isinstance(raw_results[0], Mapping) else {}

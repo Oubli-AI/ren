@@ -114,8 +114,42 @@ def test_quickwit_sections_are_ranked_and_keep_what_the_page_shows(quickwit):
     [paper], [film] = scholarly.items, entertainment.items
     assert (paper.kind, paper.source, paper.author, paper.published) == (
         "scholarly", "Applied Energy", "A. Rider, B. Wheel", "2024-03-01")
-    assert paper.work == {"type": "article", "topic": "Electric Vehicles", "cited_by_count": 12, "pdf_url": "https://example.org/x.pdf"}
+    assert paper.work == {"type": "article", "topic": "Electric Vehicles", "cited_by_count": 12, "pdf_url": "https://example.org/x.pdf",
+                          "database": "OpenAlex"}
     assert (film.kind, film.description, film.work) == ("entertainment", "A 1924 British silent comedy film.", {"type": "film"})
+
+
+def test_scholarly_puts_semantic_scholar_first_and_says_when_it_fails(monkeypatch, quickwit):
+    from agent.api.core import web_search
+
+    paper = {"paperId": "p1", "title": "Graphene in a field", "url": "https://www.semanticscholar.org/paper/p1", "externalIds": {},
+             "abstract": None, "venue": "", "year": 2021, "publicationDate": None, "authors": [{"authorId": "1", "name": "A. Rider"}],
+             "citationCount": 3, "openAccessPdf": {"url": ""}, "publicationTypes": None, "fieldsOfStudy": ["Physics"]}
+    same = {**paper, "title": "The same paper", "externalIds": {"DOI": SCHOLARLY_HIT["url"].removeprefix("https://doi.org/").upper()}}
+    asked = []
+
+    async def request(method, url, headers, body, params):
+        asked.append((method, url, headers, params["query"], params["limit"]))
+        return {"total": 2, "offset": 0, "data": [paper, same]}
+
+    async def section():
+        return await web_search.run_feed_section(brave_client(), bs.SectionRequest(kind="scholarly", q="graphene", count=50), None, "US")
+
+    monkeypatch.setattr(sa.app_config, "SEMANTIC_SCHOLAR_API_KEY", "key")
+    monkeypatch.setattr(web_search, "_request", request)
+    found = asyncio.run(section())
+    assert asked == [("GET", "https://api.semanticscholar.org/graph/v1/paper/search", {"x-api-key": "key"}, "graphene", "50")]
+    assert [(item.title, item.work["database"]) for item in found.items] == [
+        ("Graphene in a field", "Semantic Scholar"), ("The same paper", "Semantic Scholar")], "one row for a paper both have"
+    assert (found.items[0].published, found.items[0].author, found.items[0].work["pdf_url"], found.error) == ("2021", "A. Rider", None, None)
+
+    async def limited(*_args):
+        raise web_search.WebSearchError("rate_limited", "Too Many Requests", status=429)
+
+    monkeypatch.setattr(web_search, "_request", limited)
+    left = asyncio.run(section())
+    assert left.status == "ok" and [item.work["database"] for item in left.items] == ["OpenAlex"]
+    assert left.error and left.error["code"] == "rate_limited"
 
 
 def test_the_agents_tool_calls_and_quickwit_results_reach_the_page():

@@ -22,6 +22,9 @@ const SEARCH_TOOLS: Record<string, string> = {
   search_engine: 'Bright Data Search',
   places_search: 'Places Search',
   quickwit_search: 'Quickwit Search',
+  semantic_scholar_search_papers_by_relevance: 'Semantic Scholar',
+  semantic_scholar_search_paper_by_title: 'Semantic Scholar',
+  semantic_scholar_snippet_search: 'Semantic Scholar',
   web_search: 'Web Search',
 }
 
@@ -172,7 +175,7 @@ export function extractSearchView(params: {
   const addQuery = (value?: string) => {
     if (value && !queries.includes(value)) queries.push(value)
   }
-  const queryKeys = ['query', 'q', 'search_query', 'location', ...(canonical === 'brave_summarizer' ? ['key'] : [])]
+  const queryKeys = ['query', 'q', 'search_query', 'keyword', 'title', 'location', ...(canonical === 'brave_summarizer' ? ['key'] : [])]
   for (const key of queryKeys) addQuery(trimStr(args[key]))
   if (Array.isArray(args['queries'])) {
     for (const q of args['queries']) addQuery(trimStr(q))
@@ -265,7 +268,7 @@ export function extractSearchView(params: {
       return true
     }
     let hit = false
-    for (const key of ['items', 'results', 'organic', 'cities', 'regions', 'countries', 'neighborhoods', 'addresses', 'streets', 'sources', 'citations']) {
+    for (const key of ['items', 'results', 'organic', 'cities', 'regions', 'countries', 'neighborhoods', 'addresses', 'streets', 'sources', 'citations', 'data']) {
       if (Array.isArray(value[key])) {
         hit = true
         for (const entry of value[key]) walk(entry)
@@ -288,6 +291,7 @@ export function extractSearchView(params: {
       summary = summary ?? value['answer'].trim()
       return true
     }
+    if (isSearchRec(value['paper'])) return walk({ ...value['paper'], snippet: asSearchRec(value['snippet'])['text'] })
     const img = pickHttpUrl(asSearchRec(value['properties'])['url'], value['thumbnail_url'], value['thumbnail'], value['image_url'], value['image'])
     const url = pickHttpUrl(value['url'], value['link'], value['origin_url'], value['provider_url'], asSearchRec(value['place'])['maps_url'])
     const itemTitle = trimStr(value['title']) ?? trimStr(value['name']) ?? trimStr(value['question'])

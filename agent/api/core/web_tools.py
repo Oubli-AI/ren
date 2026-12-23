@@ -57,6 +57,7 @@ storage, tasks, schedules, builds, versions, the Apify API) load once with tool_
 
 FIRECRAWL_PREFIX = "firecrawl"
 QUICKWIT_PREFIX = "quickwit"
+SEMANTIC_SCHOLAR_PREFIX = "semantic_scholar"
 
 #: Brave's own MCP server (github.com/brave/brave-search-mcp-server), run over stdio as its README shows.
 BRAVE_MCP_SERVER = "@brave/brave-search-mcp-server@2.2.0"
@@ -67,7 +68,7 @@ def is_web_tool(name: str) -> bool:
     return (
         name in EXA_TOOL_NAMES or name in APIFY_TOOL_NAMES
         or name.startswith((f"{EXA_PREFIX}_", f"{BRIGHT_DATA_PREFIX}_", f"{APIFY_PREFIX}_", f"{FIRECRAWL_PREFIX}_",
-                            f"{QUICKWIT_PREFIX}_"))
+                            f"{QUICKWIT_PREFIX}_", f"{SEMANTIC_SCHOLAR_PREFIX}_"))
     )
 
 
@@ -154,7 +155,7 @@ def close_pooled_web_clients() -> None:
     """Release the lifespan consumer on hosted web ``MCPClient``s during server shutdown."""
     from agent.api.core.provider_clients import evict_mcp_clients
 
-    evict_mcp_clients(lambda key: bool(key) and key[0] in ("apify", "firecrawl", "brave", "exa", "brightdata", "quickwit"))
+    evict_mcp_clients(lambda key: bool(key) and key[0] in ("apify", "firecrawl", "brave", "exa", "brightdata", "quickwit", "semantic_scholar"))
 
 
 def brave_servers() -> dict[str, MCPServerConfig]:
@@ -194,7 +195,7 @@ def brave_clients() -> list[MCPClient]:
 
 
 def hosted_web_mcp_servers() -> dict[str, MCPServerConfig]:
-    """Exa's and Bright Data's hosted MCP server configs, each where its key is set, and Quickwit's own server."""
+    """Exa's, Bright Data's and Semantic Scholar's (Ai2's) MCP server configs, each where its key is set, and Quickwit's own."""
     servers: dict[str, MCPServerConfig] = {}
     if app_config.EXA_API_KEY:
         servers[EXA_PREFIX] = {"url": "https://mcp.exa.ai/mcp", "headers": {"x-api-key": str(app_config.EXA_API_KEY)}}
@@ -202,12 +203,14 @@ def hosted_web_mcp_servers() -> dict[str, MCPServerConfig]:
         servers[BRIGHT_DATA_PREFIX] = {"url": f"https://mcp.brightdata.com/mcp?token={app_config.BRIGHTDATA_API_KEY}"}
     if app_config.QUICKWIT_URL:
         servers[QUICKWIT_PREFIX] = {"url": f"{app_config.QUICKWIT_URL}/mcp"}
+    if app_config.ASTA_API_KEY:
+        servers[SEMANTIC_SCHOLAR_PREFIX] = {"url": "https://asta-tools.allen.ai/mcp/v1", "headers": {"x-api-key": app_config.ASTA_API_KEY}}
     return servers
 
 
 def hosted_web_clients(*, brave: bool = True) -> list[MCPClient]:
     """Brave's own server (``brave_clients``, while ``RON_BRAVE_TOOLS=1``; ``brave=False`` leaves it to an agent's Strands
-    MCP router), Exa, Bright Data, Quickwit, Apify's core tools (``APIFY_CORE_TOOLS``) and Firecrawl as lifespan-owned ``MCPClient``s.
+    MCP router), Exa, Bright Data, Quickwit, Semantic Scholar, Apify's core tools (``APIFY_CORE_TOOLS``) and Firecrawl as lifespan-owned ``MCPClient``s.
 
     Uses Strands' native ``auto_reconnect=True``, ``continue_on_error=True``, and ``ToolProvider``
     consumer ref-counting so every agent reuses the already-initialized remote MCP sessions and

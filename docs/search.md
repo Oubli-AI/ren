@@ -14,6 +14,7 @@ Shopping Subagent in `agent/api/core/search_agent.py`).
 | Brave `/videos/search` | `count=50` |
 | Brave `/images/search` | `count=50` |
 | Brave `/local/place_search` | `count=20`; query plus optional profile `location` |
+| Semantic Scholar `/graph/v1/paper/search` | `limit=50`, its own relevance order; the `scholarly` section opens with it, then Quickwit's papers it does not have (`SEMANTIC_SCHOLAR_API_KEY`, 1 request a second; when it fails the section keeps Quickwit's and carries the `error`) |
 | Quickwit `scholarly` | `size=50`, BM25 over OpenAlex's works (CC0): authors, year, venue, times cited, open PDF |
 | Quickwit `entertainment` | `size=50`, BM25 over Wikipedia's films, television, music, books and games (CC BY-SA 4.0, credited under the list) |
 | Answer: Brave Answers | The first answer to a query is Brave Answers itself (`BraveAnswersClient.stream`, `POST /chat/completions`, `BRAVE_ANSWERS_API_KEY`), forwarded as `agent.delta` / `agent.citation` / `agent.sources` / `agent.done` (`model: brave/<model>`). No Ron model is involved. |

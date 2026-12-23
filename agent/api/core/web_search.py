@@ -6,11 +6,12 @@ from here instead of ``BraveClient``, in the same ``FeedSection`` / ``DiscoverIt
 - ``videos``: Exa ``POST /search`` on YouTube and Vimeo (``includeDomains``);
 - ``places``: Apify's Google Maps Scraper (``compass~crawler-google-places``) through
   ``run-sync-get-dataset-items``, without reviews, images or detail pages, its cost capped by ``maxTotalChargeUsd``;
+- ``scholarly``: Semantic Scholar's relevance search (``GET /graph/v1/paper/search``), then the rest of what Quickwit finds;
 - ``scholarly`` and ``entertainment``: Quickwit's index of that name (OpenAlex; Wikipedia's films, television, music,
   books and games) through its Elasticsearch-compatible ``_search``, ranked by BM25, whether Brave is on or off;
 - the answer: Exa ``POST /answer`` with ``stream: true``, its text deltas and then its citations.
 
-A provider is used only where its key is set (``EXA_API_KEY``, ``APIFY_TOKEN``); a section whose provider has no key
+A provider is used only where its key is set (``EXA_API_KEY``, ``APIFY_TOKEN``, ``SEMANTIC_SCHOLAR_API_KEY``); a section whose provider has no key
 reports ``not_configured``, as Brave's do without ``BRAVE_SEARCH_API_KEY``. ``web``, ``news`` and ``images`` come from
 Brave alone and report ``not_configured`` here; Brave's ``rich`` vertical has no counterpart here.
 """
@@ -37,6 +38,10 @@ from agent.api.core.brave_search import (
 )
 
 EXA_SEARCH_URL = "https://api.exa.ai/search"
+SEMANTIC_SCHOLAR_SEARCH_URL = "https://api.semanticscholar.org/graph/v1/paper/search"
+SEMANTIC_SCHOLAR_FIELDS = (
+    "title,url,externalIds,abstract,venue,year,publicationDate,authors,citationCount,openAccessPdf,publicationTypes,fieldsOfStudy"
+)
 EXA_ANSWER_URL = "https://api.exa.ai/answer"
 APIFY_RUN_SYNC_URL = "https://api.apify.com/v2/acts/{actor}/run-sync-get-dataset-items"
 #: Exa's ``numResults`` is 1-100.
@@ -68,6 +73,8 @@ def section_provider(kind: str) -> tuple[str, str | None]:
         return "Exa", app_config.EXA_API_KEY
     if kind == "places":
         return "Apify", app_config.APIFY_TOKEN
+    if kind == "scholarly":
+        return "Semantic Scholar or Quickwit", app_config.SEMANTIC_SCHOLAR_API_KEY or app_config.QUICKWIT_URL
     if kind in QUICKWIT_SECTIONS:
         return "Quickwit", app_config.QUICKWIT_URL
     return "Brave", None
@@ -75,14 +82,15 @@ def section_provider(kind: str) -> tuple[str, str | None]:
 
 def configured() -> bool:
     """Any of the providers is set."""
-    return bool(app_config.EXA_API_KEY or app_config.APIFY_TOKEN or app_config.QUICKWIT_URL)
+    return bool(app_config.EXA_API_KEY or app_config.APIFY_TOKEN or app_config.QUICKWIT_URL or app_config.SEMANTIC_SCHOLAR_API_KEY)
 
 
-async def _post(url: str, headers: dict[str, str], body: dict[str, Any], params: dict[str, str] | None = None) -> Any:
+async def _request(method: str, url: str, headers: dict[str, str], body: dict[str, Any] | None,
+                   params: dict[str, str] | None) -> Any:
     from agent.api.core.provider_clients import shared_http_client
 
     try:
-        response = await shared_http_client().post(url, headers=headers, json=body, params=params)
+        response = await shared_http_client().request(method, url, headers=headers, json=body, params=params)
     except httpx.HTTPError as error:
         raise WebSearchError("upstream", f"{hostname(url)}: {error}", status=502) from error
     if response.status_code >= 400:
@@ -90,6 +98,10 @@ async def _post(url: str, headers: dict[str, str], body: dict[str, Any], params:
         raise WebSearchError(code, f"{hostname(url)} answered {response.status_code}: {response.text[:300]}",
                              status=response.status_code)
     return response.json()
+
+
+async def _post(url: str, headers: dict[str, str], body: dict[str, Any], params: dict[str, str] | None = None) -> Any:
+    return await _request("POST", url, headers, body, params)
 
 
 async def exa_videos(q: str, count: int, country: str) -> list[DiscoverItem]:
@@ -171,8 +183,29 @@ def _scholarly_item(work: dict[str, Any]) -> DiscoverItem:
         published=published or None, author=", ".join(name for name in work.get("authors") or [] if name) or None,
         language=work.get("language"),
         work={"type": work.get("type"), "topic": work.get("topic"), "cited_by_count": work.get("cited_by_count"),
-              "pdf_url": work.get("pdf_url")},
+              "pdf_url": work.get("pdf_url"), "database": "OpenAlex"},
     )
+
+
+def _semantic_scholar_item(paper: dict[str, Any]) -> DiscoverItem:
+    doi = (paper.get("externalIds") or {}).get("DOI")
+    url = f"https://doi.org/{doi.lower()}" if doi else paper["url"]
+    return DiscoverItem(
+        kind="scholarly", id=f"scholarly:{url}", title=paper["title"], url=url,
+        source=paper.get("venue") or hostname(url), description=paper.get("abstract") or "",
+        published=paper.get("publicationDate") or (str(paper["year"]) if paper.get("year") else None),
+        author=", ".join(author["name"] for author in paper.get("authors") or []) or None,
+        work={"type": next(iter(paper.get("publicationTypes") or []), None),
+              "topic": next(iter(paper.get("fieldsOfStudy") or []), None), "cited_by_count": paper.get("citationCount"),
+              "pdf_url": (paper.get("openAccessPdf") or {}).get("url") or None, "database": "Semantic Scholar"},
+    )
+
+
+async def semantic_scholar_items(key: str, q: str, count: int) -> list[DiscoverItem]:
+    """Semantic Scholar's papers for ``q``, in its own relevance order."""
+    params = {"query": q, "limit": str(count), "fields": SEMANTIC_SCHOLAR_FIELDS}
+    data = await _request("GET", SEMANTIC_SCHOLAR_SEARCH_URL, {"x-api-key": key}, None, params)
+    return [_semantic_scholar_item(paper) for paper in data.get("data") or []]
 
 
 def _entertainment_item(work: dict[str, Any]) -> DiscoverItem:
@@ -190,8 +223,34 @@ async def quickwit_items(index: str, q: str, count: int) -> list[DiscoverItem]:
     return [item(hit["_source"]) for hit in data["hits"]["hits"]]
 
 
+async def scholarly_items(q: str, count: int) -> tuple[list[DiscoverItem], WebSearchError | None]:
+    """Semantic Scholar's papers, then Quickwit's that are not among them; with one of the two down, the other's and its error."""
+    searches = []
+    if key := app_config.SEMANTIC_SCHOLAR_API_KEY:
+        searches.append(semantic_scholar_items(key, q, count))
+    if app_config.QUICKWIT_URL:
+        searches.append(quickwit_items("scholarly", q, count))
+    items: dict[str, DiscoverItem] = {}
+    errors: list[WebSearchError] = []
+    for found in await asyncio.gather(*searches, return_exceptions=True):
+        if isinstance(found, WebSearchError):
+            errors.append(found)
+        elif isinstance(found, BaseException):
+            raise found
+        else:
+            for item in found:
+                items.setdefault(item.url, item)
+    if len(errors) == len(searches):
+        raise errors[0]
+    return list(items.values()), errors[0] if errors else None
+
+
+def _error_payload(error: WebSearchError) -> dict[str, Any]:
+    return {"code": error.code, "message": str(error), "status": error.status, "retry_after": None}
+
+
 async def run_web_section(section: SectionRequest, location: FeedLocation | None, country: str) -> FeedSection:
-    """One section from Exa, Apify or Quickwit; a failure is that section's error, never the page's."""
+    """One section from Exa, Apify, Semantic Scholar or Quickwit; a failure is that section's error, never the page's."""
     try:
         if section.kind == "rich":
             raise WebSearchError("unsupported", "Instant answers come from Brave, which is off", status=501)
@@ -200,6 +259,10 @@ async def run_web_section(section: SectionRequest, location: FeedLocation | None
         name, key = section_provider(section.kind)
         if not key:
             raise WebSearchError("not_configured", f"{name} is not set up for {section.kind}", status=503)
+        if section.kind == "scholarly":
+            items, error = await scholarly_items(section.q, section.count)
+            return FeedSection(kind=section.kind, q=section.q, status="ok", items=items,
+                               error=_error_payload(error) if error else None)
         if section.kind == "videos":
             items = await exa_videos(section.q, section.count, country)
         elif section.kind in QUICKWIT_SECTIONS:
@@ -208,9 +271,7 @@ async def run_web_section(section: SectionRequest, location: FeedLocation | None
             items = await apify_places(section.q, section.count, location)
         return FeedSection(kind=section.kind, q=section.q, status="ok", items=items)
     except WebSearchError as error:
-        return FeedSection(kind=section.kind, q=section.q, status="error",
-                           error={"code": error.code, "message": str(error), "status": error.status,
-                                  "retry_after": None})
+        return FeedSection(kind=section.kind, q=section.q, status="error", error=_error_payload(error))
 
 
 async def run_feed_section(client: BraveClient, section: SectionRequest, location: FeedLocation | None,

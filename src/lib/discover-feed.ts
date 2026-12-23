@@ -30,7 +30,7 @@ export interface DiscoverItem {
   discussion?: { forum?: string | null; answers?: number | null; score?: string | number | null; question?: string | null; top_comment?: string | null } | null
   rich?: RichAnswer | null
   /** From Quickwit's indexes. Scholarly: all four; entertainment: `type` (film, album, novel, video game…). */
-  work?: { type?: string | null; topic?: string | null; cited_by_count?: number | null; pdf_url?: string | null } | null
+  work?: { type?: string | null; topic?: string | null; cited_by_count?: number | null; pdf_url?: string | null; database?: string | null } | null
   /** Brave's `extra_snippets`, `article`, `faq`/`qa`, `is_live`/`breaking`, `thumbnail.original` (see core/brave_search.py). */
   snippets?: string[] | null
   author?: string | null

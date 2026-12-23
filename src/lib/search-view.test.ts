@@ -29,3 +29,12 @@ test('image and video results carry their pictures', () => {
     assert.deepEqual(extractSearchView({ name, output }).images, [{ url: 'https://i.example/1.jpg', caption: 'A clip', originUrl: 'https://v.example/1' }])
   }
 })
+
+test('Semantic Scholar tools: one paper per text block, and snippets under their paper', () => {
+  const paper = (title: string) => ({ text: JSON.stringify({ title, url: `https://www.semanticscholar.org/paper/${title}`, abstract: 'A field.' }) })
+  const search = extractSearchView({ name: 'semantic_scholar_search_papers_by_relevance', input: { keyword: 'graphene' }, output: [paper('one'), paper('two')], finished: true })
+  assert.deepEqual([search.title, search.queries, search.results.map((result) => result.label)], ['Semantic Scholar', ['graphene'], ['one', 'two']])
+  const snippets = extractSearchView({ name: 'semantic_scholar_snippet_search', input: { query: 'band gap' }, finished: true,
+    output: [{ text: JSON.stringify({ data: [{ snippet: { text: 'The gap opens.' }, paper: { title: 'Bilayer graphene', corpusId: 1 } }] }) }] })
+  assert.deepEqual(snippets.results, [{ label: 'Bilayer graphene', url: undefined, hint: 'The gap opens.' }])
+})
