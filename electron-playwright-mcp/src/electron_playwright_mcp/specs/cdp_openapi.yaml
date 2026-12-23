@@ -1,0 +1,340 @@
+openapi: 3.0.3
+info:
+  title: Chrome DevTools Protocol (CDP) HTTP Endpoints
+  description: |
+    This OpenAPI specification defines a convenient HTTP interface for the
+    Chrome DevTools Protocol (CDP) endpoints that are exposed when Chrome is
+    started with the `--remote-debugging-port` flag. CDP is primarily a
+    bidirectional WebSocket‑based protocol for controlling and inspecting
+    Chromium‑based browsers, but the browser also exposes a handful of
+    auxiliary REST‑style endpoints. These endpoints allow clients to query
+    browser metadata, enumerate and manage targets (tabs), open new tabs and
+    access a bundled copy of the DevTools frontend. The CDP endpoints are
+    documented on the official DevTools protocol site; they include `/json/version`
+    for browser version metadata【508334229715750†L169-L189】, `/json` or `/json/list`
+    for listing available websocket targets【508334229715750†L189-L204】, `/json/protocol`
+    for retrieving the full protocol schema in JSON form【508334229715750†L205-L210】,
+    `/json/new` with an optional `url` parameter to open a new tab【508334229715750†L227-L233】,
+    `/json/activate/{targetId}` to activate (focus) an existing target【508334229715750†L231-L237】,
+    `/json/close/{targetId}` to close a target【508334229715750†L238-L243】, and
+    `/devtools/inspector.html` which returns a copy of the DevTools frontend【508334229715750†L245-L251】.
+    This specification maps those endpoints to structured HTTP operations with
+    request/response schemas. It does **not** include the full WebSocket
+    protocol definitions (for those, see the JSON schema available at
+    `/json/protocol` and the `browser_protocol.json` file which begins with
+    a `version` object followed by a list of domains【434006686191268†L3-L7】).
+  version: '1.0.0'
+servers:
+  - url: http://127.0.0.1:9222
+    description: Default remote debugging port; adjust `host:port` as needed
+paths:
+  /json/version:
+    get:
+      summary: Get browser version metadata and WebSocket URL
+      description: |
+        Returns a JSON object containing metadata about the running browser
+        instance. The response includes the browser name and version,
+        the protocol version, user‑agent string and the `webSocketDebuggerUrl`
+        which can be used to establish a WebSocket connection for the full CDP.
+        This endpoint is part of the CDP HTTP API【508334229715750†L169-L189】.
+      responses:
+        '200':
+          description: Browser metadata and WebSocket debugger URL
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Browser:
+                    type: string
+                    description: Name and version of the browser (e.g., `Chrome/72.0.3601.0`).
+                  Protocol-Version:
+                    type: string
+                    description: Version of the DevTools protocol implemented (e.g., `1.3`).
+                  User-Agent:
+                    type: string
+                    description: User agent string for the running browser【508334229715750†L179-L184】.
+                  V8-Version:
+                    type: string
+                    description: Version of the V8 JavaScript engine.
+                  WebKit-Version:
+                    type: string
+                    description: Version of the WebKit component.
+                  webSocketDebuggerUrl:
+                    type: string
+                    description: WebSocket endpoint for the browser instance【508334229715750†L185-L186】.
+                required:
+                  - Browser
+                  - Protocol-Version
+                  - webSocketDebuggerUrl
+  /json:
+    get:
+      summary: List available DevTools targets (tabs)
+      description: |
+        Returns an array of objects representing all WebSocket targets (such as
+        open tabs, extensions or other debuggable contexts). Each entry
+        includes identifiers, titles, URLs and WebSocket debugger URLs which
+        can be used to attach to the target via the CDP WebSocket. This
+        endpoint is identical to `/json/list`【508334229715750†L189-L204】.
+      responses:
+        '200':
+          description: Array of available targets
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                      description: Unique identifier for the target【508334229715750†L197-L202】.
+                    title:
+                      type: string
+                      description: Title of the page or context【508334229715750†L198-L200】.
+                    type:
+                      type: string
+                      description: Type of target (e.g., `page`, `worker`).
+                    url:
+                      type: string
+                      description: URL loaded in the target【508334229715750†L198-L201】.
+                    description:
+                      type: string
+                      description: Optional description of the target.
+                    devtoolsFrontendUrl:
+                      type: string
+                      description: Path to open DevTools against this target【508334229715750†L194-L199】.
+                    webSocketDebuggerUrl:
+                      type: string
+                      description: WebSocket endpoint for this target【508334229715750†L201-L202】.
+                  required:
+                    - id
+                    - type
+                    - webSocketDebuggerUrl
+  /json/list:
+    get:
+      summary: Alias for `/json` (list available targets)
+      description: Same as the `/json` endpoint【508334229715750†L189-L204】.
+      responses:
+        '200':
+          description: Array of available targets
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                      description: Unique identifier for the target【508334229715750†L197-L202】.
+                    title:
+                      type: string
+                      description: Title of the page or context【508334229715750†L198-L200】.
+                    type:
+                      type: string
+                      description: Type of target (e.g., `page`, `worker`).
+                    url:
+                      type: string
+                      description: URL loaded in the target【508334229715750†L198-L201】.
+                    description:
+                      type: string
+                      description: Optional description of the target.
+                    devtoolsFrontendUrl:
+                      type: string
+                      description: Path to open DevTools against this target【508334229715750†L194-L199】.
+                    webSocketDebuggerUrl:
+                      type: string
+                      description: WebSocket endpoint for this target【508334229715750†L201-L202】.
+                  required:
+                    - id
+                    - type
+                    - webSocketDebuggerUrl
+  /json/protocol:
+    get:
+      summary: Get full DevTools protocol schema
+      description: |
+        Retrieves the JSON schema describing the entire Chrome DevTools Protocol.
+        The schema includes a `version` object and a list of domain definitions
+        with their commands, events and types【434006686191268†L3-L7】. Clients can
+        use this endpoint to programmatically discover available CDP commands.
+      responses:
+        '200':
+          description: Protocol schema
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version:
+                    type: object
+                    description: Major and minor versions of the protocol【434006686191268†L3-L7】.
+                    properties:
+                      major:
+                        type: string
+                        description: Major version number.
+                      minor:
+                        type: string
+                        description: Minor version number.
+                    required:
+                      - major
+                      - minor
+                  domains:
+                    type: array
+                    description: List of protocol domains with commands, events and types【434006686191268†L3-L10】.
+                    items:
+                      type: object
+                      properties:
+                        domain:
+                          type: string
+                          description: Name of the domain.
+                        experimental:
+                          type: boolean
+                          description: Indicates if the domain is experimental.
+                        dependencies:
+                          type: array
+                          items:
+                            type: string
+                          description: Other domains that this domain depends on.
+                        types:
+                          type: array
+                          description: Type definitions used by commands and events.
+                        commands:
+                          type: array
+                          description: Commands supported by the domain.
+                        events:
+                          type: array
+                          description: Events emitted by the domain.
+  /json/new:
+    put:
+      summary: Open a new tab (optionally navigate to a URL)
+      description: |
+        Opens a new tab in the browser. If the `url` query parameter is
+        provided, the new tab navigates to that URL; otherwise a blank page is
+        opened. The response includes the same fields as entries in the
+        `/json` list (ID, title, URL and WebSocket debugger URL)【508334229715750†L227-L233】.
+      parameters:
+        - name: url
+          in: query
+          description: URL to navigate the new tab to (e.g., `https://example.com`).
+          required: false
+          schema:
+            type: string
+            format: uri
+      responses:
+        '200':
+          description: Target data for the new tab
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Target'
+  /json/activate/{targetId}:
+    get:
+      summary: Activate a tab
+      description: |
+        Brings an existing page into the foreground. This effectively focuses
+        the specified tab identified by `targetId`. On success, returns a
+        status message; if the target ID is invalid the response is a 404
+        with an error message【508334229715750†L231-L237】.
+        In Ron Browser the host tab bar follows via the Electron webContents
+        `focus` event; prefer playwright/electron tab tools when you have an
+        app tab index.
+      parameters:
+        - name: targetId
+          in: path
+          description: Unique identifier of the target to activate【508334229715750†L231-L237】.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Target activation message
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: Target activated
+        '404':
+          description: No such target ID
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: "No such target id: {targetId}"
+  /json/close/{targetId}:
+    get:
+      summary: Close a tab
+      description: |
+        Closes the specified target (tab). If the ID is valid, the response
+        indicates that the target is closing. Otherwise, a 404 error message
+        is returned【508334229715750†L238-L243】.
+      parameters:
+        - name: targetId
+          in: path
+          description: Unique identifier of the target to close【508334229715750†L238-L243】.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Target closing message
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: Target is closing
+        '404':
+          description: No such target ID
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: "No such target id: {targetId}"
+  /devtools/inspector.html:
+    get:
+      summary: Get a copy of the DevTools frontend
+      description: |
+        Returns the HTML page for the DevTools frontend that ships with the
+        current version of Chrome. This can be used to embed DevTools in
+        external tools or to access DevTools features without opening the
+        browser’s built‑in UI【508334229715750†L245-L251】.
+      responses:
+        '200':
+          description: HTML document containing the DevTools frontend
+          content:
+            text/html:
+              schema:
+                type: string
+                description: Raw HTML of the DevTools frontend.
+
+components:
+  schemas:
+    Target:
+      type: object
+      description: Representation of a debuggable target (tab or context) as returned by `/json` or `/json/new`【508334229715750†L189-L204】.
+      properties:
+        id:
+          type: string
+          description: Unique identifier for the target【508334229715750†L197-L202】.
+        title:
+          type: string
+          description: Title of the page or context【508334229715750†L198-L200】.
+        type:
+          type: string
+          description: Type of target (e.g., `page`, `worker`).
+        url:
+          type: string
+          description: URL loaded in the target【508334229715750†L200-L201】.
+        description:
+          type: string
+          description: Optional description of the target.
+        devtoolsFrontendUrl:
+          type: string
+          description: Path to open the DevTools UI for this target【508334229715750†L194-L199】.
+        webSocketDebuggerUrl:
+          type: string
+          description: WebSocket endpoint that can be used to attach to this target【508334229715750†L201-L202】.
+      required:
+        - id
+        - type
+        - webSocketDebuggerUrl

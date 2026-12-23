@@ -177,8 +177,8 @@ importers:
         specifier: ^0.8.5
         version: 0.8.5
       electron-playwright-mcp:
-        specifier: file:../electron-playwright-mcp
-        version: file:../electron-playwright-mcp(electron@39.8.10(supports-color@8.1.1))
+        specifier: file:electron-playwright-mcp
+        version: file:electron-playwright-mcp(electron@39.8.10(supports-color@8.1.1))
       embla-carousel-react:
         specifier: ^8.6.0
         version: 8.6.0(react@19.3.0)
@@ -2779,8 +2779,8 @@ packages:
     engines: {node: '>=14.0.0'}
     hasBin: true
 
-  electron-playwright-mcp@file:../electron-playwright-mcp:
-    resolution: {directory: ../electron-playwright-mcp, type: directory}
+  electron-playwright-mcp@file:electron-playwright-mcp:
+    resolution: {directory: electron-playwright-mcp, type: directory}
     peerDependencies:
       electron: '>=28'
 
@@ -7419,7 +7419,7 @@ snapshots:
       - electron-builder-squirrel-windows
       - supports-color
 
-  electron-playwright-mcp@file:../electron-playwright-mcp(electron@39.8.10(supports-color@8.1.1)):
+  electron-playwright-mcp@file:electron-playwright-mcp(electron@39.8.10(supports-color@8.1.1)):
     dependencies:
       electron: 39.8.10(supports-color@8.1.1)
 

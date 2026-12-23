@@ -10,12 +10,15 @@ import type { WebContentsView } from 'electron'
 
 /** What the tools need of the window's tabs (`TabsManager`). */
 export interface AgentBrowserTabs {
-  list(): { id: string; url: string; title: string; isActive: boolean }[]
-  /** Opens a tab on `url`, makes it active and returns its id. */
+  /** Every tab; `isActive` is the one the agent works on, `owner` says whose it is ('user' is the person's). */
+  list(): { id: string; url: string; title: string; owner: 'user' | 'agent'; isActive: boolean }[]
+  /** Opens one of Oubli's own tabs on `url` in the background, makes it the agent's and returns its id. */
   open(url: string): string
+  /** Makes a tab the agent's, without changing what the person sees. */
   select(id: string): boolean
   close(id: string): boolean
-  navigate(id: string, url: string): void
+  /** Takes the agent's tab `id` to `url` and returns the tab that went there: one of the person's tabs stays put and Oubli opens its own. */
+  navigate(id: string, url: string): string
   back(): boolean
   forward(): boolean
   reload(): boolean
@@ -99,7 +102,7 @@ function integer(input: Record<string, unknown>, key: string): number {
 /** Runs the browser tool `name` with the agent's `parameters` and answers JSON text. */
 export async function runAgentBrowserTool(tabs: AgentBrowserTabs, name: string, parameters: unknown): Promise<string> {
   const input = record(parameters)
-  const listed = () => ({ tabs: tabs.list().map((tab) => ({ id: tab.id, url: tab.url, title: tab.title, active: tab.isActive })) })
+  const listed = () => ({ tabs: tabs.list().map((tab) => ({ id: tab.id, url: tab.url, title: tab.title, owner: tab.owner, active: tab.isActive })) })
   /** The tab a call names, or the active one. */
   const tab = (): string => {
     const all = tabs.list()
@@ -152,10 +155,7 @@ export async function runAgentBrowserTool(tabs: AgentBrowserTabs, name: string, 
     case 'browser_tabs': return JSON.stringify(listed())
     case 'browser_open': return JSON.stringify(await settled(tabs.open(text(input, 'url'))))
     case 'browser_navigate': {
-      const id = tab()
-      tabs.select(id)
-      tabs.navigate(id, text(input, 'url'))
-      return JSON.stringify(await settled(id))
+      return JSON.stringify(await settled(tabs.navigate(tab(), text(input, 'url'))))
     }
     case 'browser_back': case 'browser_forward': case 'browser_reload': {
       const id = tab()
@@ -171,6 +171,7 @@ export async function runAgentBrowserTool(tabs: AgentBrowserTabs, name: string, 
     }
     case 'browser_close': {
       const id = tab()
+      if (!input['tab'] && tabs.list().find((entry) => entry.id === id)?.owner !== 'agent') throw new Error('Oubli has no tab of its own to close. Name the tab to close one of the person\'s.')
       if (!tabs.close(id)) throw new Error(`Tab ${id} couldn't be closed.`)
       return JSON.stringify(listed())
     }

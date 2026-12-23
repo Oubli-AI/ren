@@ -232,6 +232,7 @@ const electronAPI = {
     },
     navigateTab: (tabId: string, url: string) => ipcRenderer.invoke('tabs:navigate', tabId, url),
     previewSplitDrop: (zone: string | null) => ipcRenderer.send('tabs:preview-split-drop', zone),
+    watchAgent: (tabId: string | null) => ipcRenderer.invoke('tabs:watch-agent', tabId) as Promise<boolean>,
     getContext: (tabId: string) => ipcRenderer.invoke('tabs:get-context', tabId) as Promise<{ success: boolean; context?: unknown; error?: string }>,
     onUpdated: (callback: (tabs: unknown[]) => void) => {
       const handler = (_: unknown, tabs: unknown[]) => callback(tabs)
