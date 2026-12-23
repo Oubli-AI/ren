@@ -283,6 +283,7 @@ def build_harness_from_config(
     if instructions_suffix:
         base_inst = str(merged.get("instructions") or "").rstrip()
         merged["instructions"] = f"{base_inst}\n\n{instructions_suffix.strip()}" if base_inst else instructions_suffix.strip()
+    from agent.api.core.provider_clients import connected_mcp_clients
     from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, web_tools
 
     own_tools = agentic(provider)
@@ -327,7 +328,7 @@ def build_harness_from_config(
 
     existing = list(kwargs.get("tools", []))
     seen = {getattr(t, "tool_name", None) for t in existing if getattr(t, "tool_name", None)}
-    searching = [] if own_tools else [*web_tools(), *hosted_web_clients()]
+    searching = [] if own_tools else [*web_tools(), *connected_mcp_clients(hosted_web_clients(wait=False))]
     added = [*searching, installed_http_request(), *ptc_tools, *extra_tools]
     kwargs["tools"] = [*existing, *(t for t in added if getattr(t, "tool_name", None) not in seen)]
     kwargs["plugins"] = ensure_pacific_clock(kwargs.get("plugins"))

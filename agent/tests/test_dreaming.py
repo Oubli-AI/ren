@@ -266,7 +266,8 @@ def test_a_dream_waits_for_approval_and_keeps_the_journal_as_transcripts(monkeyp
 
 def test_only_approved_topics_that_still_read_as_before_reach_memory_and_undo_puts_them_back(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    _dreams_with(monkeypatch, [
+    # The dreamer reads a page with search_memory before it rewrites it (no memory is injected, Tim 2026-12-23).
+    _dreams_with(monkeypatch, [("search_memory", {"query": "Mom Old plan"})], [
         ("add_memory", {"entries": ["# Mom\nHer birthday is 2026-11-21."], "stores": ["brain/shared"]}),
         ("add_memory", {"entries": ["# Old plan"], "stores": ["brain/shared"]}),
         ("add_memory", {"entries": ["# Seat\nAisle."], "stores": ["brain/shared"]}),

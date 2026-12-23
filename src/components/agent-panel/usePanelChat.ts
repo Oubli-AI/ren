@@ -351,9 +351,11 @@ export function usePanelChat(selection: Selection) {
   })
   const prepareKey = connection === 'connected' && browserHydrated && state.status !== 'running'
     ? JSON.stringify([state.sessionId, draftConfiguration ?? null]) : ''
+  const prepared = useRef({ id: state.sessionId, configuration: draftConfiguration })
+  prepared.current = { id: state.sessionId, configuration: draftConfiguration }
   useEffect(() => {
     if (!prepareKey) return
-    const [id, configuration] = JSON.parse(prepareKey) as [string, typeof draftConfiguration | null]
+    const { id, configuration } = prepared.current
     const agent = configuration?.agent ?? agentTarget(RON_AGENT)
     void (async () => {
       const auth = sendsProjectCredential(destination, agent.kind) ? await projectAuthHeaders() : {}

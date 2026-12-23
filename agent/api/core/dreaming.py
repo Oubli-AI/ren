@@ -7,8 +7,7 @@ dream write, and a rule page (``wiki/schema.md``); adding material, answering an
 (https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool), every change versioned
 (https://platform.claude.com/docs/en/managed-agents/memory), and dreams that write a separate store the user reviews
 before it is used (https://platform.claude.com/docs/en/managed-agents/dreams). Strands' ``MemoryManager`` carries
-``search_memory``; its injection is off for the agents that answer the user (Tim, 2026-12-23), so a message never waits
-on a memory search.
+``search_memory``; its injection is off for every agent (Tim, 2026-12-23), so nothing waits on a memory search.
 
 Layout, under the user's storage scope (``panel/users/<sha256(user_id)>/``):
 
@@ -687,7 +686,7 @@ async def _file(user_id: str, head: str, body: str, stores: list[Proposal], prom
                         storage=storage, writable=False)]
     dreamer = Agent(model=dream_model(), system_prompt=prompt, callback_handler=None,
                     plugins=[pacific_clock()],
-                    memory_manager=MemoryManager(stores=[*stores, *readable], add_tool_config=True))
+                    memory_manager=MemoryManager(stores=[*stores, *readable], add_tool_config=True, injection=False))
     rules = (schema.decode("utf-8", "replace") if schema is not None else SCHEMA_SEED) + "\n\n"
     taught = ("How this user wants their memory kept, from their reviews of earlier dreams:\n"
               + "\n\n".join(lessons) + "\n\n") if lessons else ""
