@@ -240,7 +240,11 @@ async def test_the_lead_can_only_design_and_its_agents_are_harness_agents(
                 "programmatic_tool_caller", "todo_write"} & scripted.tools["lead"]
     prompt = scripted.lead_prompts[0]
     assert "<name>graph</name>" in prompt and "<name>swarm</name>" in prompt
-    assert squad.LEAD_INSTRUCTIONS in prompt and "Research depth: high" in prompt and "- report: " in prompt
+    assert squad.LEAD_INSTRUCTIONS in prompt and "Research depth: high" in prompt and "The user chose: report." in prompt
+    # It knows every output, and which can't be made now and why.
+    assert squad.OUTCOMES.keys() == set(deep_research.VALID_OUTCOMES)
+    assert all(f"- **{outcome}**: {about}" in prompt for outcome, about in squad.OUTCOMES.items())
+    assert all(reason in prompt for reason in deep_research.unavailable_outcomes().values())
     assert "<name>swarm</name>" in prompt and "- slidev: " in prompt
     # Every agent can research, and has the tools it was given and no others.
     assert scripted.tools["researcher"] == {"subagent", "todo_write", "http_request"}

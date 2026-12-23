@@ -63,7 +63,7 @@ class Member(BaseModel):
     tools: list[str] = Field([], description="The tools its role and goal need, by their names in the tool catalog.")
     skill: str = Field("", description="The skill this agent follows, by name. Its instructions, references and scripts "
                                        "come with it.")
-    makes: str = Field("", description="The chosen output this agent makes and saves. It gets that output's file "
+    makes: str = Field("", description="The output this agent makes and saves, by name. It gets that output's file "
                                        "format and tools.")
     sign_off: bool = Field(False, description="The user approves before it starts. A no stops the team there.")
 

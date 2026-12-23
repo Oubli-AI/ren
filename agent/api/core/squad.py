@@ -73,6 +73,7 @@ LEAD_INSTRUCTIONS: Final[str] = """You are Squad's lead. The user tells you what
 - `swarm` runs a single team whose agents hand the work to each other.
 - The graph skill and the swarm skill explain how to design each. Load the one you need before you design, or both when you put a swarm in a graph.
 - `ask_user` asks the user a question and waits for the answer.
+- Squad's outputs, from a report to a podcast or a live round table, are listed below, with what each one's agent does and what it needs from you.
 - Your memory holds what you have learned about this user.
 
 The skills and saved specialists you can use are listed below. The tools are in the catalog.
@@ -134,15 +135,31 @@ GROK_MAX_TOKENS: Final = 500_000
 #: wait for a terminal the server doesn't have; `ask_user` is the one that reaches the user.
 NOT_FOR_AGENTS: Final[frozenset[str]] = frozenset({
     "graph", "swarm", "agent_graph", "workflow", "use_agent", "load_tool", "handoff_to_user"})
-OUTCOME_NAMES: Final[dict[Outcome, str]] = {
-    "report": "a report, as a Document",
-    "deck": "a slide deck",
-    "datagrid": "a spreadsheet",
-    "web_app": "a web app",
-    "website": "a website",
-    "mobile_app": "an Android app",
-    "podcast": "a podcast episode",
-    "round_table": "a live round table",
+#: Every output there is, as the lead is told of it: what the user gets, what its agent does, what to give that agent.
+OUTCOMES: Final[dict[Outcome, str]] = {
+    "report": "A written report with its sources, which opens as a Document. Its agent writes it. Give it the checked findings, "
+              "who will read it and what they need to decide.",
+    "deck": "A slide deck, which opens in Oubli and comes as a PDF too. Its agent writes and builds the slides, and the report "
+            "behind them when the user didn't choose a report. Give it the findings, the audience and the one point to land.",
+    "datagrid": "A spreadsheet with typed columns. Its agent builds it. Give it the rows or where they come from, and what each "
+                "column means.",
+    "web_app": "An interactive web app, under Applications. Its agent has OpenCode build it on Oubli's computer, then checks and "
+               "registers it. Give it who uses it, what they do with it, and the data.",
+    "website": "A website, under Applications, built the same way. Give it the pages, their purpose, and the facts with sources.",
+    "mobile_app": "An Android app the user installs from Applications, built the same way. Give it who uses it, what they do with "
+                  "it, and the data.",
+    "podcast": "A recorded episode in which two or more hosts talk, each in their own voice. The user can stop it and ask the "
+               "hosts something, and they answer aloud. One agent casts the hosts, writes the script and records it with "
+               "`record_podcast`, which has the list of voices. The hosts are people in its script, not agents you design. Give "
+               "it who is listening, the angle, how long it runs, what kind of hosts and where they differ. Connect it to the "
+               "checked findings with their sources, also those that won't fit in the episode: the hosts answer from them. To "
+               "have the script checked first, let one step write it to a file, another check it, and this one record it.",
+    "round_table": "A live spoken discussion in a room the user opens once the team is done, and can invite other Oubli users to. "
+                   "A moderator and two or more experts argue their positions, and answer people who speak up. One agent prepares "
+                   "it with `prepare_round_table`: the people and their voices, each expert's position, the questions and the "
+                   "evidence. Oubli runs the discussion from that, so don't design an agent or a swarm for each person. Give it "
+                   "the topic, the positions worth hearing and what the user wants settled. Good positions need their own best "
+                   "evidence, so a research step for each one, side by side, often helps.",
 }
 
 
@@ -422,11 +439,16 @@ class RunStatusHook(HookProvider):
 
 
 def lead_instructions(run: Run, skills: list[Skill], specialists: dict[str, str]) -> str:
-    """The instructions, then this run: its outputs, depth and workspace, and the skills and specialists there are."""
-    outputs = "\n".join(f"- {outcome}: {OUTCOME_NAMES[outcome]}" for outcome in run.meta["outcomes"])
+    """The instructions, then every output there is, this run's outputs, depth and workspace, and the skills and specialists."""
+    missing = deep_research.unavailable_outcomes()
+    outputs = "\n".join(f"- **{outcome}**: {about}" + (f" Can't be made now: {missing[outcome]}" if outcome in missing else "")
+                        for outcome, about in OUTCOMES.items())
     parts = [
         LEAD_INSTRUCTIONS,
-        f"## This run\nThe outputs the user chose, each named in `makes` by the step that makes it:\n{outputs}\n\n"
+        "## Outputs\nEverything Squad can make. Name one in a step's `makes`, and its agent gets that output's instructions, "
+        "format and tools; you write the rest of its prompt. The user chose some for this run. When they ask for another one "
+        f"later, run a team with a step that makes it. When one can't be made now, tell them why.\n{outputs}",
+        f"## This run\nThe user chose: {', '.join(run.meta['outcomes'])}.\n\n"
         f"Research depth: {run.meta['depth']}, on the scale {', '.join(VALID_DEPTHS)}. It says how far to go; it is not "
         f"a quota.\n\nWorkspace: {deep_research.artifacts_dir(run.meta['session_id']).resolve()}. Every agent works in it.",
         "## Skills you can give an agent\n" + "\n".join(f"- {skill.name}: {skill.description}" for skill in skills),
