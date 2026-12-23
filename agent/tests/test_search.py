@@ -24,6 +24,18 @@ IMAGE = {"type": "image_result", "title": "EB3s", "url": "https://www.amazon.com
 PLACE = {"type": "location_result", "id": "loc123", "title": "Mike's Bikes", "url": "https://mikesbikes.com/sf",
          "coordinates": [37.77, -122.41], "rating": {"ratingValue": 4.5, "reviewCount": 321}}
 
+
+@pytest.fixture(autouse=True)
+def semantic_scholar_is_busy(monkeypatch) -> None:
+    """Semantic Scholar needs no key, so without this every search here would reach it."""
+    from agent.api.core import web_search
+
+    async def limited(*_args):
+        raise web_search.WebSearchError("rate_limited", "Too Many Requests", status=429)
+
+    monkeypatch.setattr(web_search, "_request", limited)
+
+
 def fake_brave():
     def respond(request: httpx.Request) -> httpx.Response:
         path = request.url.path.removeprefix("/res/v1")
@@ -135,10 +147,13 @@ def test_scholarly_puts_semantic_scholar_first_and_says_when_it_fails(monkeypatc
     async def section():
         return await web_search.run_feed_section(brave_client(), bs.SectionRequest(kind="scholarly", q="graphene", count=50), None, "US")
 
-    monkeypatch.setattr(sa.app_config, "SEMANTIC_SCHOLAR_API_KEY", "key")
     monkeypatch.setattr(web_search, "_request", request)
+    monkeypatch.setattr(sa.app_config, "SEMANTIC_SCHOLAR_API_KEY", "key")
+    asyncio.run(section())
+    monkeypatch.setattr(sa.app_config, "SEMANTIC_SCHOLAR_API_KEY", None)
     found = asyncio.run(section())
-    assert asked == [("GET", "https://api.semanticscholar.org/graph/v1/paper/search", {"x-api-key": "key"}, "graphene", "50")]
+    url = "https://api.semanticscholar.org/graph/v1/paper/search"
+    assert asked == [("GET", url, {"x-api-key": "key"}, "graphene", "50"), ("GET", url, {}, "graphene", "50")], "it needs no key"
     assert [(item.title, item.work["database"]) for item in found.items] == [
         ("Graphene in a field", "Semantic Scholar"), ("The same paper", "Semantic Scholar")], "one row for a paper both have"
     assert (found.items[0].published, found.items[0].author, found.items[0].work["pdf_url"], found.error) == ("2021", "A. Rider", None, None)
@@ -323,10 +338,10 @@ def test_stream_endpoint_isolates_source_failures(monkeypatch):
     by_name: dict[str, list[dict]] = {}
     for name, data in events:
         by_name.setdefault(name, []).append(data)
-    # Brave rate-limited everywhere, Quickwit not set up, main agent blew up — shopping still streamed.
+    # Brave and Semantic Scholar rate-limited, Quickwit not set up, main agent blew up — shopping still streamed.
     assert {s["kind"]: s["error"]["code"] for s in by_name["section"]} == {
-        **dict.fromkeys(("web", "news", "videos", "images", "places"), "rate_limited"),
-        **dict.fromkeys(("scholarly", "entertainment"), "not_configured")}
+        **dict.fromkeys(("web", "news", "videos", "images", "places", "scholarly"), "rate_limited"),
+        "entertainment": "not_configured"}
     agent_errors = [e for e in by_name["source_error"] if e["source"] == "agent"]
     assert agent_errors and agent_errors[0]["code"] == "upstream"
     assert by_name["shopping.delta"] and by_name["done"]

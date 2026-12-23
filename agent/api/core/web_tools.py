@@ -9,7 +9,8 @@ bearer) is a Strands ``MCPClient`` each agent owns, its tools prefixed ``apify_`
 (https://mcp.firecrawl.dev/v2/mcp-oauth) signs in with OAuth: FastMCP's ``OAuth`` is the client's ``auth_provider``, its
 tokens kept on disk, and its tools are prefixed ``firecrawl_``. Each provider joins only where its key (for Firecrawl,
 ``RON_FIRECRAWL_MCP=1`` and a sign-in) is set. Quickwit's own MCP server (quickwit.io/docs/reference/mcp-api), at
-``RON_QUICKWIT_URL``, searches Oubli's indexes: scholarly works, entertainment and places.
+``RON_QUICKWIT_URL``, searches Oubli's indexes: scholarly works, entertainment and places. Ai2's MCP server over
+Semantic Scholar's papers (allenai.org/asta/resources/mcp) needs no key; ``ASTA_API_KEY`` raises its limit.
 """
 
 from __future__ import annotations
@@ -195,7 +196,7 @@ def brave_clients() -> list[MCPClient]:
 
 
 def hosted_web_mcp_servers() -> dict[str, MCPServerConfig]:
-    """Exa's, Bright Data's and Semantic Scholar's (Ai2's) MCP server configs, each where its key is set, and Quickwit's own."""
+    """Exa's and Bright Data's MCP server configs, each where its key is set, Quickwit's own, and Semantic Scholar's (Ai2's), key or not."""
     servers: dict[str, MCPServerConfig] = {}
     if app_config.EXA_API_KEY:
         servers[EXA_PREFIX] = {"url": "https://mcp.exa.ai/mcp", "headers": {"x-api-key": str(app_config.EXA_API_KEY)}}
@@ -203,8 +204,9 @@ def hosted_web_mcp_servers() -> dict[str, MCPServerConfig]:
         servers[BRIGHT_DATA_PREFIX] = {"url": f"https://mcp.brightdata.com/mcp?token={app_config.BRIGHTDATA_API_KEY}"}
     if app_config.QUICKWIT_URL:
         servers[QUICKWIT_PREFIX] = {"url": f"{app_config.QUICKWIT_URL}/mcp"}
-    if app_config.ASTA_API_KEY:
-        servers[SEMANTIC_SCHOLAR_PREFIX] = {"url": "https://asta-tools.allen.ai/mcp/v1", "headers": {"x-api-key": app_config.ASTA_API_KEY}}
+    if app_config.ASTA_MCP_URL:
+        key = app_config.ASTA_API_KEY
+        servers[SEMANTIC_SCHOLAR_PREFIX] = {"url": app_config.ASTA_MCP_URL, "headers": {"x-api-key": key} if key else {}}
     return servers
 
 

@@ -70,9 +70,10 @@ def brave_tools_enabled() -> bool:
 QUICKWIT_URL = os.getenv("RON_QUICKWIT_URL", "").rstrip("/")
 
 # Semantic Scholar (Ai2): its Academic Graph API on the Search page's Scholarly section, and Ai2's own MCP server over the
-# same papers on every agent. Each has a key of its own, free on request (semanticscholar.org/product/api,
-# allenai.org/asta/resources/mcp).
+# same papers on every agent (allenai.org/asta/resources/mcp). Both work without a key, within the limit all keyless users
+# share; a key of its own raises each one's limit.
 SEMANTIC_SCHOLAR_API_KEY = os.getenv("SEMANTIC_SCHOLAR_API_KEY")
+ASTA_MCP_URL = "https://asta-tools.allen.ai/mcp/v1"
 ASTA_API_KEY = os.getenv("ASTA_API_KEY")
 
 # Web search and reading tools for every agent (``core/web_tools.py``), each on when its key is set. strands_tools'
