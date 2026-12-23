@@ -83,6 +83,11 @@ def _offline_answers(monkeypatch):
     monkeypatch.setattr(brave_answers_tool, "_CLIENT", answers(None))
     monkeypatch.setattr(sa.app_config, "MISTRAL_API_KEY", None)
     monkeypatch.setattr(sa.app_config, "QUICKWIT_URL", "")
+    # Search on a provider without its own search tools; the xAI tests set RON_SEARCH_PROVIDER back.
+    for module in (sa.app_config, sa, search_ep):
+        monkeypatch.setattr(module, "RON_SEARCH_PROVIDER", "mistral")
+        monkeypatch.setattr(module, "RON_SEARCH_AGENT_MODEL", "mistral-5-flash")
+        monkeypatch.setattr(module, "RON_SEARCH_SHOPPING_MODEL", "mistral-5-flash")
     sa.clear_search_sessions()
 
 
@@ -531,3 +536,145 @@ def test_a_failing_answer_lane_does_not_stop_shopping(monkeypatch):
         by_name.setdefault(name, []).append(data)
     assert [(e["source"], e["code"]) for e in by_name["source_error"]] == [("agent", "rate_limited")]
     assert by_name["shopping.delta"] and by_name["shopping.done"] and by_name["done"]
+
+
+# --- Search on xAI: grok-4.7 with its own tools ---------------------------------
+
+
+PAGE = {
+    "web": [{"title": "Trek Verve+", "url": "https://trek.com/verve", "description": "A commuter e-bike."}],
+    "news": [{"title": "E-bike rules change", "url": "https://news.example/ebikes", "description": "New rules.",
+              "published": "2026-12-20"}],
+    "images": [{"title": "Verve+ in blue", "image_url": "https://trek.com/verve.jpg", "page_url": "https://trek.com/verve"}],
+    "videos": [{"title": "Verve+ review", "url": "https://youtube.com/watch?v=1", "description": "A review.", "duration": "8:01"}],
+    "places": [{"name": "Trek Salt Lake City", "url": "https://trek.com/slc", "address": "1 Main St", "rating": 4.8}],
+}
+
+
+@pytest.fixture
+def grok(monkeypatch, tmp_path):
+    """xAI's chat service on localhost, so ``xai_sdk`` and ``strands_xai`` run as they are; yields the requests it got."""
+    import functools
+    from contextlib import asynccontextmanager
+
+    import grpc
+    import strands_xai.xai
+    from xai_sdk import AsyncClient
+    from xai_sdk.proto import chat_pb2, chat_pb2_grpc, usage_pb2
+
+    for module in (sa.app_config, sa, search_ep):
+        monkeypatch.setattr(module, "RON_SEARCH_PROVIDER", "xai")
+        monkeypatch.setattr(module, "RON_SEARCH_AGENT_MODEL", "grok-4.7")
+        monkeypatch.setattr(module, "RON_SEARCH_SHOPPING_MODEL", "grok-4.7")
+    monkeypatch.setattr(sa.app_config, "XAI_API_KEY", "xai-test")
+    monkeypatch.setattr(sa.app_config, "SEARCH_SESSIONS_DIR", tmp_path)
+    monkeypatch.setattr(sa, "agent_memory", lambda *_: ())
+    sa.clear_search_sessions()
+    requests: list = []
+
+    def call(id_: str, name: str, arguments: dict, kind) -> dict:
+        return {"tool_calls": [{"id": id_, "type": kind, "function": {"name": name, "arguments": json.dumps(arguments)}}]}
+
+    class Grok(chat_pb2_grpc.ChatServicer):
+        refuse = False
+
+        async def GetCompletionChunk(self, request, context):
+            requests.append(request)
+            if self.refuse:
+                await context.abort(grpc.StatusCode.PERMISSION_DENIED, "Your team has no credits")
+            follow_up = len(requests) > 1
+            deltas = [{"content": "Yes, it does."}] if follow_up else [
+                {"reasoning_content": "Look it up."},
+                call("s1", "web_search", {"query": "best e-bikes"}, chat_pb2.TOOL_CALL_TYPE_WEB_SEARCH_TOOL),
+                call("s2", "x_keyword_search", {"query": "e-bikes"}, chat_pb2.TOOL_CALL_TYPE_X_SEARCH_TOOL),
+                {"content": "The Verve+ is best.[[1]](https://trek.com/verve)",
+                 "citations": [{"id": "1", "web_citation": {"url": "https://trek.com/verve"}}]},
+                call("c1", "SearchPage", PAGE, chat_pb2.TOOL_CALL_TYPE_CLIENT_SIDE_TOOL),
+            ]
+            for delta in deltas:
+                yield chat_pb2.GetChatCompletionChunk(
+                    id="r", model="grok-4.7",
+                    outputs=[{"index": 0, "delta": {"role": chat_pb2.ROLE_ASSISTANT, **delta}}],
+                    usage=usage_pb2.SamplingUsage(prompt_tokens=10, completion_tokens=5, total_tokens=15))
+
+    servicer = Grok()
+
+    @asynccontextmanager
+    async def serve():
+        server = grpc.aio.server()
+        chat_pb2_grpc.add_ChatServicer_to_server(servicer, server)
+        port = server.add_insecure_port("localhost:0")
+        await server.start()
+        monkeypatch.setattr(strands_xai.xai, "AsyncClient",
+                            functools.partial(AsyncClient, api_host=f"localhost:{port}", use_insecure_channel=True))
+        try:
+            yield
+        finally:
+            await server.stop(None)
+
+    serve.requests, serve.servicer = requests, servicer  # type: ignore[attr-defined]
+    yield serve
+    sa.clear_search_sessions()
+
+
+def search_on(serve, *bodies: dict) -> list[dict[str, list[dict]]]:
+    async def scenario():
+        found = []
+        async with serve(), httpx.AsyncClient(transport=httpx.ASGITransport(app=app_with(brave_client())),
+                                              base_url="http://test") as http:
+            for body in bodies:
+                by_name: dict[str, list[dict]] = {}
+                for name, data in parse_sse((await http.post("/search/stream", json=body)).text):
+                    by_name.setdefault(name, []).append(data)
+                found.append(by_name)
+        return found
+
+    return asyncio.run(scenario())
+
+
+def test_grok_runs_the_search_with_its_own_tools_and_fills_the_tabs(grok, quickwit):
+    first, follow = search_on(
+        grok,
+        {"q": "best e-bikes", "level": "medium", "session_id": "s", "location": {"location": "Salt Lake City"}},
+        {"q": "Does it fold?", "level": "medium", "session_id": "s", "follow_up": True},
+    )
+    assert "source_error" not in first and "source_error" not in follow
+    assert first["agent.done"][0]["model"] == "xai/grok-4.7"
+    # The answer is Grok's text; its tool calls are steps in the chain of thought, never text.
+    assert "".join(e["text"] for e in first["agent.delta"]) == "The Verve+ is best.[[1]](https://trek.com/verve)"
+    assert [(s["name"], json.loads(s["input"])) for s in first["agent.tool_use"]] == [
+        ("web_search", {"query": "best e-bikes"}), ("x_keyword_search", {"query": "e-bikes"})]
+    assert first["agent.citation"] == [{"url": "https://trek.com/verve", "title": "trek.com"}]
+    # Its structured output fills the five tabs; Quickwit fills its two; Brave is never asked.
+    sections = {s["kind"]: s for s in first["section"]}
+    assert set(sections) == set(search_ep.SECTION_COUNTS) and len(first["section"]) == 7
+    assert {kind: sections[kind]["items"][0]["title"] for kind in PAGE} == {
+        "web": "Trek Verve+", "news": "E-bike rules change", "images": "Verve+ in blue", "videos": "Verve+ review",
+        "places": "Trek Salt Lake City"}
+    assert sections["images"]["items"][0]["image"] == {"url": "https://trek.com/verve.jpg"}
+    assert sections["places"]["items"][0]["place"]["address"] == "1 Main St"
+    assert first["shopping.done"]
+
+    request = grok.requests[0]
+    assert request.model == "grok-4.7"
+    hosted = {t.WhichOneof("tool") for t in request.tools} - {"function"}
+    assert hosted == {"web_search", "x_search", "code_execution", "image_generation"}
+    names = {t.function.name for t in request.tools if t.HasField("function")}
+    assert {"SearchPage", "subagent"} <= names
+    assert not names & {"web_search", "places_search"} and not any(n.startswith(("brave", "quickwit")) for n in names)
+    assert "Salt Lake City" in request.messages[0].content[0].text
+
+    # The follow-up is the same conversation, answered as text alone.
+    assert follow["agent.delta"] == [{"text": "Yes, it does."}] and "section" not in follow
+    assert "SearchPage" not in {t.function.name for t in grok.requests[1].tools}
+    assert len(grok.requests) == 2 and len(grok.requests[1].messages) > len(request.messages)
+
+
+def test_a_refused_grok_search_says_why_on_every_tab_it_fills(grok, quickwit):
+    grok.servicer.refuse = True
+    (events,) = search_on(grok, {"q": "best e-bikes"})
+    assert "no credits" in events["source_error"][0]["message"]
+    sections = {s["kind"]: s for s in events["section"]}
+    assert {k for k, s in sections.items() if s["status"] == "error"} == set(PAGE)
+    assert all("no credits" in sections[kind]["error"]["message"] for kind in PAGE)
+    assert len(grok.requests) == 1

@@ -1,6 +1,9 @@
 """Browser search HTTP surface: the result sections, the answer and the Search and Shopping agents.
 
-One ``POST /search/stream`` runs one query and merges every source onto a single SSE response:
+One ``POST /search/stream`` runs one query and merges every source onto a single SSE response. On xAI (the default
+``RON_SEARCH_PROVIDER``) the Search agent is the search: it searches with xAI's own tools, streams its answer as
+``agent.*`` and then fills ``web``/``news``/``images``/``videos``/``places`` (``search_agent.SearchPage``); shopping runs
+when that agent calls its ``subagent``, and ``scholarly``/``entertainment`` come from Quickwit. On another provider:
 
 - ``web``/``news``/``videos``/``images``/``places`` at per-provider maximum counts, each isolated (one
   failing source never blanks the page — same rule as Discover): Exa and Apify
@@ -54,6 +57,8 @@ from agent.api.core.search_agent import (
     SEARCH_LEVELS,
     SearchAgentError,
     SearchLevel,
+    SearchPage,
+    agentic,
     build_agent_request,
     build_shopping_request,
     search_provider_configured,
@@ -108,6 +113,8 @@ def _answer_configured() -> bool:
 
 
 def _sections_configured(request: Request) -> bool:
+    if agentic():
+        return search_provider_configured()
     return get_brave_client(request).configured if brave_tools_enabled() else web_search.configured()
 
 
@@ -135,7 +142,7 @@ async def search_status(request: Request):
             "search_provider": search_provider_configured(),
         },
         "provider": RON_SEARCH_PROVIDER,
-        "engine": "brave" if brave_tools_enabled() else "web",
+        "engine": "xai" if agentic() else "brave" if brave_tools_enabled() else "web",
         "levels": list(SEARCH_LEVELS),
         "reasoning_efforts": dict(LEVEL_REASONING_EFFORT),
         "default_level": RON_SEARCH_DEFAULT_LEVEL,
@@ -173,7 +180,9 @@ async def search_stream(body: SearchRequest, request: Request) -> StreamingRespo
 
     async def run_sections() -> None:
         sections = dict(SECTION_COUNTS)
-        if brave_tools_enabled() and not client.configured:
+        if agentic():
+            sections = {kind: count for kind, count in sections.items() if kind in web_search.QUICKWIT_SECTIONS}
+        elif brave_tools_enabled() and not client.configured:
             for kind in SECTION_COUNTS.keys() - web_search.QUICKWIT_SECTIONS:
                 del sections[kind]
                 await queue.put((
@@ -214,6 +223,9 @@ async def search_stream(body: SearchRequest, request: Request) -> StreamingRespo
             ))
 
     async def run_harness_session() -> None:
+        # The tabs the Search agent fills; one it never returned ends as that tab's error.
+        waiting = set(SearchPage.model_fields) if agentic() and not body.follow_up else set[str]()
+        failure = {"code": "upstream", "message": "The search agent returned no results for this tab", "status": None}
         try:
             async for ev_name, payload in stream_search_session(
                 body.q,
@@ -226,12 +238,14 @@ async def search_stream(body: SearchRequest, request: Request) -> StreamingRespo
                 attachments=body.prompt_attachments,
                 user_id=body.user_id,
             ):
+                if ev_name == "section":
+                    waiting.discard(payload["kind"])
                 await queue.put((ev_name, payload))
         except SearchAgentError as error:
-            await queue.put((
-                "source_error",
-                {"source": "agent", "code": error.code, "message": str(error), "status": error.status},
-            ))
+            failure = {"code": error.code, "message": str(error), "status": error.status}
+            await queue.put(("source_error", {"source": "agent", **failure}))
+        for kind in waiting:
+            await queue.put(("section", {"kind": kind, "q": body.q, "status": "error", "items": [], "error": failure}))
 
     async def emit_disabled(prefix: str) -> None:
         await queue.put((

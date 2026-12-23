@@ -7,6 +7,13 @@ Shopping Subagent in `agent/api/core/search_agent.py`).
 
 ## Sources per search
 
+On xAI (the default `RON_SEARCH_PROVIDER`) the Search agent (`xai/grok-4.7`, `strands_xai.xAIModel`) is the search: it uses
+xAI's own server-side tools, streams the answer and its tool steps as `agent.*`, and its structured output
+(`search_agent.SearchPage`) arrives as the `web`, `news`, `images`, `videos` and `places` sections. Semantic Scholar and Quickwit
+fill `scholarly` and `entertainment`; `shopping.*` streams when the agent calls its `subagent`. No Brave, Exa or Apify request
+is made. The table describes a search on another provider (`RON_SEARCH_PROVIDER=mistral`).
+
+
 | Source | Detail |
 |---|---|
 | Brave `/web/search` | `count=20` (API page max), `result_filter=web,discussions` |
@@ -75,8 +82,8 @@ search store (`ron-search` localStorage, level only).
 
 ## Env
 
-`RON_SEARCH_PROVIDER` (default `nim`), `RON_SEARCH_AGENT_MODEL` (default `z-ai/glm-5.3-flash`),
-`RON_SEARCH_SHOPPING_MODEL` (default `z-ai/glm-5.3-flash`), `RON_SEARCH_DEFAULT_LEVEL` (default `low`),
+`RON_SEARCH_PROVIDER` (default `xai`), `RON_SEARCH_AGENT_MODEL` (default `grok-4.7`),
+`RON_SEARCH_SHOPPING_MODEL` (default `grok-4.7`), `RON_SEARCH_DEFAULT_LEVEL` (default `low`),
 `RON_SEARCH_SHOPPING_DOMAINS` (default `[]` — unrestricted across online and brick-and-mortar stores) — see
 `agent/api/core/config.py`. `BRAVE_SEARCH_API_KEY` and `XAI_API_KEY` stay
 server-side; `RON_QUICKWIT_URL` is Quickwit's REST address (ren-mobile `deploy/vm/quickwit`). `/search/*` responses never carry them.
