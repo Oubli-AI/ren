@@ -39,7 +39,7 @@ from agent.api.core.failure_note import describe
 from agent.api.core.live_interactions import DUPLEX, GeminiLiveInteractionsModel
 from agent.api.core.live_io import LiveSocketInput, WebSocketOutput, context_text, local_origin
 from agent.api.core.live_takeover import pending_work, start_takeover
-from agent.api.core.live_tools import close_live_music, create_live_agent, live_id_of
+from agent.api.core.live_tools import build_live_tools, close_live_music, create_live_agent, live_id_of
 from agent.api.core.panel_browser import default_browser
 from agent.api.core.ren_mcp import phone_clients, phone_prompt_section, work_prompt, workspace_prompt_section, workspace_servers
 
@@ -95,6 +95,16 @@ def phone_tools(work: str | None) -> tuple[list[Any], str]:
     servers = workspace_servers()
     return ([*phone_clients(wait=False), *([make_mcp_router(name="computer_router", servers=servers)] if servers else []), end_conversation],
             phone_prompt_section(staged=False) + workspace_prompt_section() + work_prompt(work))
+
+
+async def warm_live() -> None:
+    """Build a voice conversation's tools and memory index once, as a call to Oubli's number builds them. Their modules
+    load on first use: about 18 s measured on a fresh server, which the first call or voice chat after a start would
+    otherwise spend in silence. The server runs this at start, before it takes a request (``main.lifespan``)."""
+    user_id = _answering("default").user_id
+    phone_tools(None)
+    await index_block(user_id)
+    await asyncio.to_thread(build_live_tools, user_id, "panel")
 
 
 async def _read_frame(websocket: WebSocket) -> Any:
