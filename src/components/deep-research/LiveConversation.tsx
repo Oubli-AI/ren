@@ -7,11 +7,11 @@ import { openSourceInNewTab } from './openSource'
 import type { LiveRoom } from './useLiveRoom'
 
 const VOICES = [
-  'bg-blurple-600/12 text-blurple-700 dark:bg-blurple-400/18 dark:text-blurple-300',
-  'bg-sky-500/12 text-sky-700 dark:text-sky-300',
-  'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
-  'bg-amber-500/14 text-amber-700 dark:text-amber-300',
-  'bg-rose-500/12 text-rose-700 dark:text-rose-300',
+  'bg-blurple-600/10 text-blurple-700 dark:bg-blurple-400/20 dark:text-blurple-300',
+  'bg-sky-500/10 text-sky-700 dark:text-sky-300',
+  'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+  'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+  'bg-rose-500/10 text-rose-700 dark:text-rose-300',
 ]
 /** A speaker's own color, by where they sit; anyone else is a person. */
 export const voiceColor = (names: readonly string[], name: string) => {

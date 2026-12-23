@@ -188,6 +188,7 @@ export interface DeepResearchTraceEntry {
   node_path: string[]
   status: string
   skill_id?: string
+  tool_id?: string
 }
 
 export interface DeepResearchSnapshot {
@@ -327,9 +328,17 @@ export function humanizeIdentifier(id: string): string {
     .trim()
 }
 
+/** Where a step is, in words: the team by its formation's name, then each step down to it. */
+export function nodePathLabel(snapshot: DeepResearchSnapshot, path: readonly string[]): string {
+  const [team, ...steps] = path
+  if (team === undefined) return ''
+  const root = snapshot.formation.nodes.find((node) => node.id === team)?.label ?? humanizeIdentifier(team)
+  return [root, ...steps.map(humanizeIdentifier)].join(' › ')
+}
+
 function inputPreview(input: unknown): string {
   const obj = asRecord(input)
-  for (const key of ['query', 'url', 'task', 'path', 'command']) {
+  for (const key of ['query', 'url', 'task', 'path', 'command', 'message']) {
     const value = asString(obj[key]).trim()
     if (value) return `${key}: ${value.slice(0, 200)}`
   }
@@ -738,7 +747,7 @@ function foldAgentMessage(snapshot: DeepResearchSnapshot, path: string[], messag
           tools: [...node.tools, ...startedTools([use])],
           activity: [...node.activity, ...toolSteps([use], seq)],
         }))
-        next = { ...next, trace: trace(next, { sequence: seq, kind: 'tool', title: name, detail: inputPreview(use["input"]), node_path: path, status: 'running' }) }
+        next = { ...next, trace: trace(next, { sequence: seq, kind: 'tool', title: name, detail: inputPreview(use["input"]), node_path: path, status: 'running', tool_id: id }) }
         continue
       }
       const input = asRecord(use["input"])
@@ -752,6 +761,11 @@ function foldAgentMessage(snapshot: DeepResearchSnapshot, path: string[], messag
   }
   if (message["role"] === 'user' && results.length > 0) {
     next = withNode(next, path, (node) => ({ tools: settledTools(node.tools, results) }))
+    const failed = new Map(results.map((result) => [asString(result["toolUseId"]), result["status"] === 'error']))
+    next = { ...next, trace: next.trace.map((entry) => {
+      const error = entry.tool_id === undefined ? undefined : failed.get(entry.tool_id)
+      return error === undefined ? entry : { ...entry, status: error ? 'failed' : 'completed' }
+    }) }
     for (const result of results) {
       const settled = parseBackgroundSettlement(result["content"])
       if (settled && BACKGROUND_TERMINAL.has(settled.status) && next.skill_invocations.some((skill) => skill.id === settled.toolUseId)) {

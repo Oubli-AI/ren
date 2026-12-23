@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import {
   humanizeIdentifier,
+  nodePathLabel,
   nodePathKey,
   type DeepResearchHandoff,
   type DeepResearchNodeStatus,
@@ -540,6 +541,8 @@ export function FormationTelemetry({ snapshot, onCancel, actions }: FormationTel
     return Math.max(fromMap, snapshot.completed_nodes.length)
   }, [snapshot.nodes, snapshot.completed_nodes.length])
 
+  const toolCalls = useMemo(() => Object.values(snapshot.nodes).reduce((sum, node) => sum + node.tools.length, 0), [snapshot.nodes])
+
   const pill = runStatusPill(snapshot.status, snapshot.active)
   return (
     <div className="shrink-0 border-b border-surface-200 bg-surface-0 px-4 py-3 dark:border-surface-800 dark:bg-surface-900">
@@ -581,14 +584,14 @@ export function FormationTelemetry({ snapshot, onCancel, actions }: FormationTel
           <strong className="font-semibold tabular-nums text-ink dark:text-ink-inverse">
             {completedCount}
           </strong>{' '}
-          nodes done
+          steps done
         </span>
         <span aria-hidden>·</span>
         <span>
           <strong className="font-semibold tabular-nums text-ink dark:text-ink-inverse">
-            {snapshot.skill_invocations.length}
+            {toolCalls}
           </strong>{' '}
-          skills
+          tool calls
         </span>
         {snapshot.usage.totalTokens > 0 && (
           <>
@@ -605,7 +608,7 @@ export function FormationTelemetry({ snapshot, onCancel, actions }: FormationTel
         <div className="mt-2 flex items-center gap-1.5 truncate rounded-lg bg-blurple-600/[0.07] px-2.5 py-1.5 font-sans text-[11.5px] font-medium text-blurple-700 dark:text-blurple-300 dark:bg-blurple-400/[0.12]">
           <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden />
           <span className="truncate">
-            {snapshot.active_node_path.map(humanizeIdentifier).join(' › ')}
+            {nodePathLabel(snapshot, snapshot.active_node_path)}
           </span>
         </div>
       )}

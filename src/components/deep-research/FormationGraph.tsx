@@ -641,7 +641,7 @@ export function FormationGraph({ snapshot }: FormationGraphProps) {
           fitView
           fitViewOptions={FIT_VIEW}
           key={scopeKey || 'root'}
-          minZoom={0.25}
+          minZoom={0.15}
           nodes={nodes}
           nodesConnectable={false}
           nodesDraggable={false}

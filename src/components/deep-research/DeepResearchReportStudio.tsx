@@ -50,8 +50,8 @@ import { useAuthStore } from '@/stores/authStore'
 import { useDeepResearchStore } from '@/stores/deepResearchStore'
 import { joinRoom } from '@/lib/squad-rooms'
 import {
-  humanizeIdentifier,
   researchUrl,
+  nodePathLabel,
   resolveResearchArtifactUrl,
   runDocuments,
   type DeepResearchSkillExecution,
@@ -179,9 +179,11 @@ function buildContextExportMarkdown(snapshot: DeepResearchSnapshot): string {
 
 function TraceRow({
   entry,
+  where,
   skillLookup,
 }: {
   entry: DeepResearchTraceEntry
+  where: string
   skillLookup: Map<string, DeepResearchSkillExecution>
 }) {
   const [open, setOpen] = useState(false)
@@ -241,7 +243,7 @@ function TraceRow({
 
             {entry.node_path.length > 0 && (
               <p className="mt-0.5 truncate font-sans text-[11px] text-ink-muted dark:text-ink-inverse-muted">
-                {entry.node_path.map(humanizeIdentifier).join(' › ')}
+                {where}
               </p>
             )}
           </div>
@@ -331,7 +333,7 @@ function PendingOutput({ label, icon: Icon, snapshot, onTrace }: { label: string
       {working && snapshot.active_node_path.length > 0 && (
         <p className="mt-4 flex items-center gap-2 font-sans text-[12.5px] font-medium text-blurple-700 dark:text-blurple-300">
           <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
-          <span className="truncate">{snapshot.active_node_path.map(humanizeIdentifier).join(' › ')}</span>
+          <span className="truncate">{nodePathLabel(snapshot, snapshot.active_node_path)}</span>
         </p>
       )}
       <button
@@ -1044,7 +1046,7 @@ export function DeepResearchReportStudio({ snapshot, userId }: DeepResearchRepor
             ) : (
               <div className="space-y-2">
                 {filteredTrace.map((entry) => (
-                  <TraceRow key={entry.id} entry={entry} skillLookup={skillLookup} />
+                  <TraceRow key={entry.id} entry={entry} where={nodePathLabel(snapshot, entry.node_path)} skillLookup={skillLookup} />
                 ))}
               </div>
             )}
