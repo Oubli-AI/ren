@@ -11,7 +11,7 @@ journal, folder ``build``), ``session=False`` (the runtime's ``SnapshotSessionMa
 ``agent_kwargs``), ``mcp_servers=None``, ``caching=False`` (pre-built models) and only the runtime's ``interventions`` (its steering handler). The context
 modes are the panel composition's (``_context_kwargs``), so every Build thread saved before this module restores. The
 tools are those built-ins (the workbench reads ``shell``, ``write`` and ``edit``, ``src/lib/build-insights.ts``) plus
-``http_request`` and the web search tools (``core/web_tools.py``; Brave while ``RON_BRAVE_TOOLS`` is on) for documentation.
+``http_request`` and the web search tools (``core/web_tools.py``) for documentation.
 """
 
 from __future__ import annotations

@@ -1016,11 +1016,9 @@ def create_panel_agent(
     # its first message instead.
     phone_server = {} if is_document or phone else hub_server_config()
     local_server = {} if is_document else local_server_config()
-    # Apify's tools beyond the core ones every agent has (web_tools.APIFY_CORE_TOOLS), staged on demand like the
-    # browser and the phone: their schemas are ~130,000 tokens, too many to send with every model call.
-    from agent.api.core.web_tools import APIFY_SERVER, QUICKWIT_PROMPT, apify_client_factory, apify_server_config, hosted_web_clients
+    from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients
 
-    # Lifespan-owned native MCPClients (Apify core, Firecrawl, connected accounts, MCP Apps, workspace computer)
+    # Lifespan-owned native MCPClients (Quickwit, Semantic Scholar, Firecrawl, connected accounts, MCP Apps, workspace computer)
     # join directly in Agent(tools=[catalog, *shared_mcp_clients]) via Strands' native ToolProvider integration.
     from agent.api.core.connections import connection_clients
     from agent.api.core.mcp_apps import mcp_app_clients
@@ -1032,21 +1030,15 @@ def create_panel_agent(
         *((*phone_clients(), *workspace_clients()) if phone and not is_document else ()),
     ]))
 
-    apify_server = {} if is_document else apify_server_config()
-    if apify_server:
-        from agent.api.core.web_tools import APIFY_PROMPT
-
-        system_prompt += APIFY_PROMPT
     system_prompt += QUICKWIT_PROMPT
     catalog = PanelToolCatalog(
         tools=local_tools, managed_mcp=extra_unpooled_mcp,
-        mcp_servers={} if is_document else {**browser_server_config(selected_browser), **phone_server, **local_server, **apify_server},
+        mcp_servers={} if is_document else {**browser_server_config(selected_browser), **phone_server, **local_server},
         # This user's browser MCP server runs their active `server` repair (PYTHONPATH), if any.
         mcp_client_factories={} if is_document else {browser_server: browser_client_factory(
             selected_browser, extra_env=(lambda: browser_server_env(user_id)) if repair_config.enabled else None),
             **({PHONE_SERVER: hub_client_factory()} if phone_server else {}),
-            **({LOCAL_SERVER: local_client_factory()} if local_server else {}),
-            **({APIFY_SERVER: apify_client_factory()} if apify_server else {})},
+            **({LOCAL_SERVER: local_client_factory()} if local_server else {})},
     )
     from agent.api.core.threads import ThreadProjection
     hooks = [*hooks]

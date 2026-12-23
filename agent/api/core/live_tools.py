@@ -82,7 +82,7 @@ def live_host_tools(tools_dir: Path) -> list[AgentTool]:
         "http_request": installed_http_request(),
     }
     tools: list[AgentTool] = [vended_host[name] for name in LIVE_HOST_TOOLS]
-    # Native Exa web_search and Apify places_search, as the text agent carries them.
+    # The Grok search agent, as the text agent carries it.
     from agent.api.core.web_tools import web_tools
 
     tools.extend(web_tools())
@@ -134,7 +134,7 @@ def build_live_tools(
     from agent.api.core.connections import connection_clients
     from agent.api.core.mcp_apps import mcp_app_clients
     from agent.api.core.ren_mcp import local_computer_servers
-    from agent.api.core.web_tools import QUICKWIT_PROMPT, brave_servers, hosted_web_clients
+    from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients
 
     def _live_member(spec: AgentSpec) -> Agent:
         excluded = {
@@ -171,10 +171,10 @@ def build_live_tools(
         make_swarm(builder=_live_member),
     ]
 
-    # Brave's server and Desktop Commander on the user's computer through Strands' MCP router: Gemini Live refuses
-    # their tools' input schemas when they are declared one by one (strands/bidi/models/google.py, Schema).
-    routed = {**brave_servers(), **local_computer_servers()}
-    return [*tools, *hosted_web_clients(brave=False, wait=False), *connection_clients(user_id, wait=False), *mcp_app_clients(wait=False),
+    # Desktop Commander on the user's computer through Strands' MCP router: Gemini Live refuses its tools' input
+    # schemas when they are declared one by one (strands/bidi/models/google.py, Schema).
+    routed = local_computer_servers()
+    return [*tools, *hosted_web_clients(wait=False), *connection_clients(user_id, wait=False), *mcp_app_clients(wait=False),
             *([make_mcp_router(servers=routed)] if routed else [])]
 
 

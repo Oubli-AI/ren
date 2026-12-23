@@ -28,7 +28,7 @@ WORKSPACE = {"X-Ron-Workspace": "e" * 64}
 OTHER_WORKSPACE = {"X-Ron-Workspace": "f" * 64}
 
 #: Host shell/file/fetch/delegation tools the harness would add by default, plus the panel's host tools.
-FORBIDDEN_TOOLS = {"shell", "read", "write", "edit", "web_fetch", "web_search", "programmatic_tool_caller", "subagent",
+FORBIDDEN_TOOLS = {"shell", "read", "write", "edit", "web_fetch", "programmatic_tool_caller", "subagent",
                    "editor", "environment", "mcp_client", "tool_catalog", "ask_user", "create_harness"}
 
 

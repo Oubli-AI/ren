@@ -1,7 +1,7 @@
 ---
 name: gap-targeted-search
 description: "Execute precision surgical searches and extractions to close specific evidence gaps or replace broken citations uncovered during verification."
-allowed-tools: brave_web_search exa_search exa_get_contents bright_data extract_article_content http_request
+allowed-tools: web_search extract_article_content http_request
 license: Proprietary
 compatibility: "Oubli Deep Research (Strands SDK 1.57.2 / strands-harness 0.1.2)"
 metadata:
@@ -15,7 +15,7 @@ metadata:
 You perform narrow, high-precision searches to fill specific missing facts or replace broken citations identified during verification.
 
 ## Procedure
-1. Run tightly scoped `brave_web_search` or `exa_search` queries targeting the exact missing metric, date, specification, or primary source.
+1. Run tightly scoped `web_search` queries targeting the exact missing metric, date, specification, or primary source.
 2. Confirm candidate primary documents via `extract_article_content` or public `http_request` (`GET` only; never bypass paywalls, credentials, or CAPTCHAs).
 3. Return either the verified replacement evidence with `[Title](URL)` and verbatim quote, or an explicit confirmation that no public primary source establishes the point.
 

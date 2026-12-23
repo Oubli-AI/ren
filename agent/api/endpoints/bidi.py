@@ -73,14 +73,11 @@ DUPLEX_OPENINGS = {
 
 # Both models think at their highest level, "high" (https://aistudio.google.com/docs/live-api/live-interactions).
 THINKING = {"generation_config": {"thinking_level": "high"}}
-# Google's own search, which both models run themselves, beside Oubli's tools
-# (https://aistudio.google.com/docs/live-api/live-interactions#tools).
-GOOGLE_SEARCH = {"tools": [{"type": "google_search"}]}
 
 
 def live_model(model: str, voice: str) -> GeminiLiveInteractionsModel:
     return GeminiLiveInteractionsModel(
-        model_id=model, voice=voice, client_args={"api_key": config.GEMINI_API_KEY}, params=THINKING | GOOGLE_SEARCH
+        model_id=model, voice=voice, client_args={"api_key": config.GEMINI_API_KEY}, params=THINKING
     )
 
 

@@ -74,7 +74,7 @@ from agent.api.core.render_ui_tool import render_workflow, workflow_block_html, 
 from agent.api.core.ren_mcp import local_computer_clients, local_prompt_section
 from agent.api.core.threads import owner_uuid
 from agent.api.core.user_steering import ROOT, SUBAGENT, Steer, UserSteering, node_changes
-from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, places_search
+from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, web_tools
 
 logger = logging.getLogger(__name__)
 
@@ -292,7 +292,7 @@ def build_squad_agent(
     workspace = artifacts_dir(session_id).resolve()
     workspace.mkdir(parents=True, exist_ok=True)
     (Path.cwd() / "tools").mkdir(exist_ok=True)
-    named: list[AgentTool] = [*([places_search] if app_config.APIFY_TOKEN else []), installed_http_request()]
+    named: list[AgentTool] = [*web_tools(), installed_http_request()]
     clients: list[MCPClient] = [
         *hosted_web_clients(), *connection_clients(user_id), *mcp_app_clients(), *local_computer_clients()]
     if outcome in REPORT_OUTCOMES:

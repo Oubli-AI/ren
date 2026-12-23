@@ -57,7 +57,7 @@ BRAVE_ANSWERS_MODEL = os.getenv("BRAVE_ANSWERS_MODEL", "brave")
 
 
 def brave_tools_enabled() -> bool:
-    """Brave on Oubli's agents (Brave's own MCP server, ``web_tools.brave_clients``), the Search page's sections and answer and Discover's feed; off
+    """Brave on the Search page's sections and answer and Discover's feed; off
     unless RON_BRAVE_TOOLS is set to '1'; while it is off, Exa and Apify (``core/web_search.py``) serve the pages.
 
     Suggest, spellcheck and Discover's instant answers call Brave either way.
@@ -76,10 +76,8 @@ SEMANTIC_SCHOLAR_API_KEY = os.getenv("SEMANTIC_SCHOLAR_API_KEY")
 ASTA_MCP_URL = "https://asta-tools.allen.ai/mcp/v1"
 ASTA_API_KEY = os.getenv("ASTA_API_KEY")
 
-# Web search and reading tools for every agent (``core/web_tools.py``), each on when its key is set. strands_tools'
-# Exa and Bright Data tools read their keys themselves (Bright Data also ``BRIGHTDATA_ZONE``, default ``web_unlocker1``).
+# Exa: the Search page's and Discover's sections while Brave is off (``core/web_search.py``).
 EXA_API_KEY = os.getenv("EXA_API_KEY")
-BRIGHTDATA_API_KEY = os.getenv("BRIGHTDATA_API_KEY")
 # Firecrawl's hosted MCP server with OAuth sign-in (docs.firecrawl.dev/mcp-server), on when RON_FIRECRAWL_MCP=1. Its
 # tokens are kept in RON_FIRECRAWL_OAUTH_DIR; sign in once with ``web_tools.firecrawl_sign_in()``.
 FIRECRAWL_MCP = os.getenv("RON_FIRECRAWL_MCP", "0") == "1"
@@ -89,13 +87,10 @@ FIRECRAWL_OAUTH_DIR = Path(os.getenv("RON_FIRECRAWL_OAUTH_DIR", "~/.ron/firecraw
 # in RON_CONNECTIONS_DIR, and RON_PUBLIC_URL, this server's public https address, where the providers' OAuth returns.
 CONNECTIONS_DIR = Path(os.getenv("RON_CONNECTIONS_DIR", "~/.ron/connections")).expanduser()
 PUBLIC_URL = os.getenv("RON_PUBLIC_URL", f"http://127.0.0.1:{API_PORT}").rstrip("/")
-# Apify: Google Maps places for the Search page, Discover and the agents' ``places_search``, from the Actor
+# Apify: Google Maps places for the Search page and Discover, from the Actor
 # RON_APIFY_PLACES_ACTOR (default Apify's Google Maps Scraper).
 APIFY_TOKEN = os.getenv("APIFY_TOKEN")
 APIFY_PLACES_ACTOR = os.getenv("RON_APIFY_PLACES_ACTOR", "compass~crawler-google-places")
-# Apify's hosted MCP server (docs.apify.com/platform/integrations/mcp), APIFY_TOKEN as the bearer; the query string picks
-# its tools and Actors. RON_APIFY_MCP_URL="" leaves it out.
-APIFY_MCP_URL = os.getenv("RON_APIFY_MCP_URL", "https://mcp.apify.com/?tools=actors,docs,runs,storage,tasks,schedules,builds,versions,api,tomato_lakebed/my-actor,compass/crawler-google-places,streamers/youtube-scraper,clockworks/tiktok-scraper,apify/website-content-crawler,apify/instagram-reel-scraper,dev_fusion/Linkedin-Profile-Scraper,code_crafter/leads-finder,apify/instagram-profile-scraper,apify/google-search-scraper,compass/google-maps-extractor,apify/web-scraper,curious_coder/linkedin-jobs-scraper,apify/instagram-post-scraper,apify/facebook-posts-scraper,vdrmota/contact-info-scraper,apidojo/tweet-scraper,curious_coder/facebook-ads-library-scraper,clockworks/free-tiktok-scraper,lukaskrivka/google-maps-with-contact-details")
 
 # Oubli's workspace computer: Desktop Commander over MCP (the VM's emrys-computer, https://<vm>/computer/mcp, its token as
 # the bearer), where OpenCode runs. The Context Agent hands app and agent builds to OpenCode there (core/context_agent.py).
