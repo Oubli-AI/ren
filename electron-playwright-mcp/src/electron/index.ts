@@ -419,10 +419,8 @@ async function dispatchPlaywrightRoute(ctx: RequestContext, config: RuntimeConfi
     const query = requireString(ctx.body.text, "text");
     let onFound: ((_e: Electron.Event, res: Electron.Result) => void) | undefined;
     const starts = ctx.body.findNext !== false || searches.get(webContents) !== query;
-    if (starts) {
-      searches.set(webContents, query);
-      webContents.once("did-navigate", () => searches.delete(webContents));
-    }
+    if (!searches.has(webContents)) webContents.once("did-navigate", () => searches.delete(webContents));
+    searches.set(webContents, query);
     const result = await new Promise<Electron.Result>((resolveFind) => {
       const reqId = webContents.findInPage(query, {
         forward: ctx.body.forward !== false,
@@ -450,7 +448,7 @@ async function dispatchPlaywrightRoute(ctx: RequestContext, config: RuntimeConfi
         ? ctx.body.action
         : "clearSelection";
     webContents.stopFindInPage(action);
-    searches.delete(webContents);
+    if (searches.has(webContents)) searches.set(webContents, "");
     return sendJson(ctx.res, { status: "stopped", action });
   }
 
