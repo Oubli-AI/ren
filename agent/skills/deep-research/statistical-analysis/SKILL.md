@@ -7,7 +7,7 @@ description: Guided statistical analysis for research data - test selection, ass
   sizes, or write up results - even if they never name a specific test. Covers t-tests,
   ANOVA, chi-square, correlation, regression, non-parametric and Bayesian methods.
   For low-level model APIs, see the statsmodels and pymc skills.
-allowed-tools: brave_web_search exa_search exa_get_contents bright_data extract_article_content
+allowed-tools: web_search extract_article_content
   search_saved_context
 license: MIT license
 compatibility: skills.sh / Oubli Deep Research (Strands SDK 1.57.2 / strands-harness

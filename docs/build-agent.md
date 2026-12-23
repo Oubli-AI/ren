@@ -43,7 +43,7 @@ for a multi-tenant host:
 
 | Option | Value | Why |
 |---|---|---|
-| `tools` | `http_request`, the Brave search tools | docs lookups |
+| `tools` | `http_request`, `web_search` (the Grok search agent) | docs lookups |
 | `builtin_tools` | `shell`, `read`, `write`, `edit`, `programmatic_tool_caller`, `subagent` | Strands' own sandbox-routed file system (absolute paths); the workbench reads these names (`src/lib/build-insights.ts`) |
 | `builtin_plugins` | `["todos"]` | `todo_write`, the Plan pane; no `environment` (it reads the API cwd's `AGENTS.md`) |
 | `plugins` | the runtime's `ContextInjector`, a `ContextOffloader` on the user's session storage (not with `agentic`), and a `GoalLoop(preserve_context=True)` when a goal is set | |

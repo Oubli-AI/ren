@@ -5,6 +5,8 @@ import { SplitWorkspace } from '@/components/chrome/SplitWorkspace'
 import { TabBar, openNewHomeTab, useTabSync } from '@/components/chrome/TabBar'
 import { AgentPanel } from '@/components/agent-panel/AgentPanel'
 import { MusicSidePanel } from '@/components/agent-panel/MusicSidePanel'
+import { GlobeDrawer } from '@/components/agent-panel/GlobeDrawer'
+import { useGlobeDrawerStore } from '@/stores/globeDrawerStore'
 import { ScreenVisionOverlay } from '@/components/agent-panel/ScreenVisionOverlay'
 import { ContextBridge } from '@/components/interests/ContextBridge'
 import { ContextSurfaceBridge } from '@/components/interests/ContextSurfaceBridge'
@@ -56,7 +58,12 @@ function BrowserLayoutContent({ children }: BrowserLayoutProps) {
   const showMusic = useLiveMusicStore(shouldShowMusicDeck)
   const musicOpen = useLiveMusicStore((state) => state.open)
   const musicInset = showMusic && musicOpen ? Math.min(panelWidth, 420) : 0
-  const sideInset = Math.max(isPanelOpen ? panelWidth : 0, teachingInset, musicInset)
+  const panelInset = isPanelOpen ? panelWidth : 0
+  // God's Eye View's globe opens beside the agent panel, as wide as the panel, and the page makes room for both.
+  const globeOpen = useGlobeDrawerStore((state) => state.open)
+  const globeFull = useGlobeDrawerStore((state) => state.full)
+  const globeInset = !globeOpen ? 0 : globeFull ? window.innerWidth : panelInset + panelWidth
+  const sideInset = Math.max(panelInset, teachingInset, musicInset, globeInset)
   const [isExternalMode, setIsExternalMode] = useState(false)
   const chromeRef = useRef<HTMLDivElement>(null)
   const hasNativeContextSurface =
@@ -314,6 +321,7 @@ function BrowserLayoutContent({ children }: BrowserLayoutProps) {
           <AgentCursor suppressOverlay={activeTabIsExternal} />
           <div id="ron-teaching-slot" className="pointer-events-none absolute inset-0 z-[60]" />
           <MusicSidePanel />
+          <GlobeDrawer placement="side" right={panelInset} width={panelWidth} />
           <ScreenVisionOverlay />
 
           <InterestMenuSync />

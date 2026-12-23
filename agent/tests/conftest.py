@@ -79,7 +79,6 @@ def _no_strands_tools_mcp_by_default(monkeypatch: pytest.MonkeyPatch, tmp_path_f
     monkeypatch.setattr(app_config, "TELNYX_MCP_AUTHORIZATION", "")
     monkeypatch.setattr(app_config, "APIFY_TOKEN", None)
     monkeypatch.setattr(app_config, "EXA_API_KEY", None)
-    monkeypatch.setattr(app_config, "BRIGHTDATA_API_KEY", None)
     monkeypatch.setattr(app_config, "ASTA_MCP_URL", "")
     monkeypatch.setattr(app_config, "COMPUTER_MCP_URL", "")
     monkeypatch.setattr(app_config, "CONNECTIONS_DIR", tmp_path_factory.getbasetemp() / "ron-connections")

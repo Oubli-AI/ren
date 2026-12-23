@@ -64,8 +64,11 @@ CORE_TOOL_NAMES = (
 #: Core tools NOT supplied by `create_harness` `builtin_tools` (used when `create_harness` enables
 #: `read`/`write`/`edit`/`shell`/`programmatic_tool_caller` natively).
 PANEL_EXTRA_CORE_TOOL_NAMES = (
-    "mcp_router", "http_request", "web_search", "places_search", "render_ui", "render_workflow",
+    "mcp_router", "http_request", "web_search", "render_ui", "render_workflow",
 )
+
+#: Library tools whose services refuse Oubli's accounts (no credit or suspended, 2026-12-23), kept out of the catalog.
+UNFUNDED_TOOL_NAMES = ("exa_search", "exa_get_contents", "bright_data")
 
 #: Scoped research + diagram tool set for the Document Agent (no host shell/editor/MCP/UI tools).
 DOCUMENT_TOOL_NAMES = (
@@ -745,11 +748,7 @@ def scan_vendored_tools(root: Path, *, exclude: Sequence[str] = ()) -> list[dict
 def create_tool_catalog(catalog: PanelToolCatalog, project_tools_dir: Path) -> AgentTool:
     """`tool_catalog`: list/search/describe/load tools from the project library."""
     root = project_tools_dir.expanduser().resolve()
-    from agent.api.core.web_tools import configured_vended_names
-
-    # The configured web tools are core tools too, so the library's copies of them stay out of the catalog.
-    excluded = (tuple(name for name in CORE_TOOL_NAMES if name != "tool_catalog") + ("tool_catalog", "ask_user", "think")
-                + configured_vended_names())
+    excluded = (*CORE_TOOL_NAMES, "web_search", "ask_user", "think", *UNFUNDED_TOOL_NAMES)
 
     def entries() -> list[dict[str, Any]]:
         return scan_vendored_tools(root, exclude=excluded)
@@ -860,10 +859,9 @@ def build_core_tools(project_tools_dir: Path, *, names: Sequence[str] | None = N
             tools.append(router)
     if allowed is None or "http_request" in allowed:
         tools.append(installed_http_request())
-    # Exa (native exa_web_search) and Apify places_search, each where its key is set.
-    from agent.api.core.web_tools import is_web_tool, web_tools
+    if allowed is None or "web_search" in allowed:
+        from agent.api.core.web_tools import web_tools
 
-    if allowed is None or any(is_web_tool(name) for name in allowed):
         tools.extend(web_tools())
     # render_ui / render_workflow: HTML/JSX views and flowchart diagrams.
     from agent.api.core.render_ui_tool import render_ui_tools

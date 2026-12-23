@@ -6,7 +6,7 @@ description: 'When the user wants to set up or audit analytics, or asks whether 
   never full-period spend by partial-period results. For conversions in ad platforms,
   see conversion-tracking. For attribution or platforms that over-claim, see attribution.
   For tests, see ab-testing.'
-allowed-tools: brave_web_search exa_search exa_get_contents bright_data extract_article_content
+allowed-tools: web_search extract_article_content
   search_saved_context
 license: MIT
 compatibility: skills.sh / Oubli Deep Research (Strands SDK 1.57.2 / strands-harness

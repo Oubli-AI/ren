@@ -155,7 +155,7 @@ class GeminiLiveInteractionsModel(BidiModel, AudioCapable):
         if system_prompt:
             request["system_instruction"] = system_prompt
         if tools:
-            request["tools"] = params.get("tools", []) + [
+            request["tools"] = [
                 {
                     "type": "function",
                     "name": spec["name"],

@@ -22,7 +22,8 @@ import { ChainOfThought, ChainOfThoughtContent, ChainOfThoughtHeader, ChainOfTho
 import { displayValue, FIXER_AGENT, FORM_TEAM, teamSteps, fixerSummary, groupThinkParts, plainText, repairChainId, toolResultDisplay, repairToolTitle, isBrowserUnavailable, isHitlApproval, RENDER_UI_TOOL, runningAgents, SUBAGENT, type RunningAgent, type SteeringRecord, supersededUiParts, uiActionText, uiViewFromOutput, type ChainOfThoughtPart, type NativePart, type PanelInterrupt, type PanelMessage, type PanelPart, type RunStatus, type RuntimeOptions, type ThinkStep, type ToolPart } from '@/lib/panel-stream'
 import { mcpAppFromToolPart } from '@/lib/mcp-app'
 import { McpAppView } from './McpAppView'
-import { GLOBE_SERVER, GlobeChip, GlobeDrawer } from './GlobeDrawer'
+import { GlobeChip } from './GlobeDrawer'
+import { GLOBE_APP, globeViewFromToolPart } from '@/lib/globe'
 import { UiView } from './UiView'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { ContextMentionList, ContextPicker, type ContextItem } from './ContextPicker'
@@ -801,7 +802,6 @@ function PanelConversation({ destination, runId, embedded = false, onChat, hero,
               </>}
               </>}
             </div>
-            <GlobeDrawer />
           </section>
         </Transition.Child>
       </div>
@@ -1426,9 +1426,10 @@ function PartView({ part, allParts, isUser, status, onUiAction, onSendMessage, s
   if (part.kind === 'tool') {
     const mcpApp = mcpAppFromToolPart(part)
     const handleMcpMessage = onSendMessage ?? ((text: string) => onUiAction(mcpApp?.toolName ?? part.name, 'message', { text }))
-    const appView = mcpApp && (mcpApp.server === GLOBE_SERVER
-      ? <GlobeChip app={mcpApp} part={part} onSendMessage={handleMcpMessage} live={status === 'running'} />
-      : <McpAppView app={mcpApp} part={part} onSendMessage={handleMcpMessage} />)
+    const globeView = globeViewFromToolPart(part)
+    const appView = globeView
+      ? <GlobeChip view={globeView} live={status === 'running'} />
+      : mcpApp && mcpApp.server !== GLOBE_APP.server && <McpAppView app={mcpApp} part={part} onSendMessage={handleMcpMessage} />
     if (isSearchToolCall(part.name, part.input)) {
       const sv = extractSearchView({
         name: part.name,

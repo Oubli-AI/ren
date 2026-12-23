@@ -44,7 +44,7 @@ from agent.api.core.provider_clients import mcp_client_connected
 from agent.api.core.ren_mcp import local_computer_clients, local_prompt_section
 from agent.api.core.render_ui_tool import render_workflow
 from agent.api.core.round_table import prepare_round_table_tool
-from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, places_search
+from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, web_tools
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +121,7 @@ def _tools(clients: Sequence[MCPClient]) -> dict[str, AgentTool]:
         return [tool for client in clients for tool in await client.load_tools()]
 
     named: list[AgentTool] = [
-        *([places_search] if app_config.APIFY_TOKEN else []), installed_http_request(), render_workflow,
+        *web_tools(), installed_http_request(), render_workflow,
         make_handoff_to_user(name="ask_user"), *asyncio.run(loaded()),
     ]
     return {tool.tool_name: tool for tool in named}

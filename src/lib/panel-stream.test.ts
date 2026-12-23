@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   CHAIN_TOOLS, PanelReplayOverflow, PanelSSEParser, emptyPanelState, groupThinkParts, hydratePanelSession, parsePanelEvent, readPanelStream, reconcilePanelSession, isBrowserUnavailable, isHitlApproval, repairToolTitle, isNativePart, reducePanelEvent, resolveBrowserSelection, shouldFollowPanel,
-  fixerSummary, interruptQuestion, plainText, runningAgents, toolDisplayName, toolResultDisplay, toolResultText,
+  FORM_TEAM, teamSteps, fixerSummary, interruptQuestion, plainText, runningAgents, toolDisplayName, toolResultDisplay, toolResultText,
   type NativePart, type PanelEvent, type PanelPart, type ToolPart,
 } from './panel-stream.ts'
 
@@ -1096,4 +1096,21 @@ test('plainText shows values as lines, never JSON', () => {
   assert.equal(plainText({ command: 'echo hi', timeout: 5 }), 'command: echo hi\ntimeout: 5')
   assert.equal(plainText([{ json: { status: 'failed', summary: 'It broke' } }]), 'status: failed\nsummary: It broke')
   assert.equal(plainText([{ text: 'hello' }]), 'hello')
+})
+
+test("a Squad team's card lists its outer steps, in the design's order, with who works inside each", () => {
+  const node = (id: string, phase: 'start' | 'stop', path: string[] = []): PanelPart =>
+    ({ kind: 'activity', key: `${id}-${phase}`, path: ['team-1', ...path], text: id, node: { id, phase } })
+  const tool: ToolPart = {
+    kind: 'tool', key: 't', id: 'team-1', name: FORM_TEAM, path: [], finished: false, progress: [], input: {
+      start: 'main', formations: [{ name: 'panel', steps: [{ name: 'expert' }] }, { name: 'main', steps: [{ name: 'debate' }, { name: 'writer' }] }],
+    },
+  }
+  const parts = [node('debate', 'start'), node('expert', 'start', ['debate'])]
+  assert.deepEqual(teamSteps(tool, parts), { name: 'main', steps: [
+    { name: 'debate', state: 'working', inside: ['expert'] }, { name: 'writer', state: 'waiting', inside: [] },
+  ] })
+  const after = [...parts, node('expert', 'stop', ['debate']), node('debate', 'stop'), node('writer', 'start')]
+  assert.deepEqual(teamSteps(tool, after).steps.map(({ state, inside }) => [state, inside]), [['done', []], ['working', []]])
+  assert.ok(teamSteps({ ...tool, finished: true }, after).steps.every(({ state }) => state === 'done'))
 })
