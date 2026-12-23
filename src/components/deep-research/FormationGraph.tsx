@@ -482,16 +482,20 @@ function AgentCard({ data }: { data: FormationNodeData }) {
 /** Room for the Panel above the graph and the Controls beside it. */
 const FIT_VIEW = { padding: { top: '72px', right: '32px', bottom: '32px', left: '72px' }, maxZoom: 1 } as const
 
+type Fit = Parameters<ReturnType<typeof useReactFlow>['fitView']>[0]
+
 /** Fits the graph again after an agent opens or closes, once its accordion has finished moving. */
-function RefitOnChange({ signal }: { signal: string }) {
+function RefitOnChange({ signal, fit }: { signal: string; fit: Fit }) {
   const { fitView } = useReactFlow()
   const first = useRef(true)
+  const latest = useRef(fit)
+  latest.current = fit
   useEffect(() => {
     if (first.current) {
       first.current = false
       return
     }
-    const timer = window.setTimeout(() => void fitView({ ...FIT_VIEW, duration: 250 }), 220)
+    const timer = window.setTimeout(() => void fitView({ ...latest.current, duration: 250 }), 220)
     return () => window.clearTimeout(timer)
   }, [signal, fitView])
   return null
@@ -542,9 +546,11 @@ function useSquadSteering(snapshot: DeepResearchSnapshot): PanelSteeringValue {
 
 export interface FormationGraphProps {
   snapshot: DeepResearchSnapshot
+  /** The page is a phone's width. */
+  narrow: boolean
 }
 
-export function FormationGraph({ snapshot }: FormationGraphProps) {
+export function FormationGraph({ snapshot, narrow }: FormationGraphProps) {
   const topology = snapshot.formation
   // Until the user picks a level, the newest team's own graph shows; the way back leads to every team of the run.
   const [chosen, setScopePath] = useState<string[] | null>(null)
@@ -624,6 +630,11 @@ export function FormationGraph({ snapshot }: FormationGraphProps) {
 
   const steering = useSquadSteering(snapshot)
 
+  // A narrow page can't show a whole formation at a size anyone can read, so it opens on who is working.
+  const working = narrow ? nodes.filter((node) => deriveNodeState(snapshot, node.data.path).status === 'executing') : []
+  const focus = narrow ? (working.length > 0 ? working : nodes.slice(0, 1)).map(({ id }) => ({ id })) : []
+  const fit: Fit = narrow ? { ...FIT_VIEW, minZoom: 0.7, nodes: focus } : FIT_VIEW
+
   if (!scope || nodes.length === 0) return null
   const parent = trail.length > 1 ? trail[trail.length - 2] : null
   const scopeStatus = scope.path.length > 0 ? deriveNodeState(snapshot, scope.path).status : snapshot.status
@@ -639,7 +650,7 @@ export function FormationGraph({ snapshot }: FormationGraphProps) {
           edgeTypes={edgeTypes}
           elementsSelectable
           fitView
-          fitViewOptions={FIT_VIEW}
+          fitViewOptions={fit}
           key={scopeKey || 'root'}
           minZoom={0.15}
           nodes={nodes}
@@ -651,7 +662,10 @@ export function FormationGraph({ snapshot }: FormationGraphProps) {
           selectionOnDrag={false}
         >
           <Controls />
-          <RefitOnChange signal={[...expanded, ...nodes.map((node) => `${node.id}@${node.position.x},${node.position.y}`)].sort().join('|')} />
+          <RefitOnChange
+            fit={fit}
+            signal={[...expanded, ...nodes.map((node) => `${node.id}@${node.position.x},${node.position.y}`), ...focus.map(({ id }) => `at ${id}`)].sort().join('|')}
+          />
           <Panel
             className="flex items-center gap-1 rounded-xl border-surface-200 bg-surface-0 p-1 shadow-soft dark:border-surface-800 dark:bg-surface-850"
             position="top-left"

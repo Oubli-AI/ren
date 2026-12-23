@@ -31,7 +31,7 @@ function Answer({ live, answering, names, episode, before, onAnswered }: {
       <h3 className="mb-4 font-display text-[15px] font-medium text-ink dark:text-ink-inverse">
         {live.turn === 'speaking' ? 'The hosts are listening' : answering && floor ? `${floor} is answering` : 'Your questions'}
       </h3>
-      <Turns turns={turns} evidence={episode.evidence} names={names} />
+      <Turns turns={turns} evidence={episode.evidence} names={names} follow={answering || live.turn !== 'idle'} />
     </section>
   )
 }
@@ -111,7 +111,15 @@ export function DeepResearchPodcast({ snapshot, userId }: { snapshot: DeepResear
   return (
     <div className="flex flex-col gap-5">
       <section aria-label="Episode" className="rounded-2xl border border-surface-200 bg-surface-0 p-5 dark:border-surface-800 dark:bg-surface-850">
-        <h2 className="font-display text-[22px] font-medium tracking-[-0.02em] text-ink dark:text-ink-inverse">{episode.title}</h2>
+        <div className="flex items-start justify-between gap-3">
+          <h2 className="font-display text-[22px] font-medium tracking-[-0.02em] text-ink dark:text-ink-inverse">{episode.title}</h2>
+          {download && (
+            <a href={download} aria-label="Download the episode" title="Download the episode"
+              className="-mr-2 -mt-1.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink-secondary hover:bg-surface-100 dark:text-ink-inverse-secondary dark:hover:bg-surface-800">
+              <Download aria-hidden className="h-4 w-4" />
+            </a>
+          )}
+        </div>
         <div className="mt-4 flex flex-wrap gap-4">
           {episode.hosts.map((host) => (
             <div key={host.name} className="flex min-w-0 items-center gap-3">
@@ -152,12 +160,6 @@ export function DeepResearchPodcast({ snapshot, userId }: { snapshot: DeepResear
               live.endTurn().then(() => setAnswering(true)).catch(() => undefined)
             }}
           />
-          {download && (
-            <a href={download} aria-label="Download the episode" title="Download the episode"
-              className="ml-auto flex h-10 w-10 items-center justify-center rounded-full text-ink-secondary hover:bg-surface-100 dark:text-ink-inverse-secondary dark:hover:bg-surface-800">
-              <Download aria-hidden className="h-4 w-4" />
-            </a>
-          )}
         </div>
         {(error || live.error || !liveRooms) && (
           <p role="status" className="mt-3 font-sans text-[12.5px] text-ink-muted dark:text-ink-inverse-muted">

@@ -109,7 +109,7 @@ function OpenRoom({ live, table, before }: { live: LiveRoom; table: Table; befor
       <StartAudio label="Turn the sound on" className="self-start rounded-full bg-volt px-4 py-2 font-sans text-[13px] font-semibold text-white" />
       <Seats seats={table.seats} floor={floor} />
       <People floor={floor} />
-      <Turns turns={turns} evidence={table.evidence} names={names} className="min-h-24" />
+      <Turns turns={turns} evidence={table.evidence} names={names} follow className="min-h-24" />
       <div className="sticky bottom-0 -mx-1 flex flex-wrap items-center gap-2.5 rounded-2xl border border-surface-200 bg-surface-0/95 p-3 backdrop-blur dark:border-surface-800 dark:bg-surface-900/95">
         <SpeakButton
           live={live}

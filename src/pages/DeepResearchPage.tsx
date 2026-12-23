@@ -298,6 +298,7 @@ export function DeepResearchPage({ sessionId = null }: { sessionId?: string | nu
                     <DeepResearchFormationWorkbench
                       snapshot={activeSnapshot}
                       view={formationView}
+                      narrow={narrow}
                       onViewChange={setFormationView}
                       onCancel={() => void cancelRun(activeSnapshot.session_id, userId)}
                     />

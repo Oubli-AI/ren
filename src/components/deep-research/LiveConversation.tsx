@@ -38,14 +38,16 @@ export function Portrait({ name, names, speaking, className }: { name: string; n
   )
 }
 
-export function Turns({ turns, evidence, names, className }: {
+export function Turns({ turns, evidence, names, follow = false, className }: {
   turns: ReadonlyArray<Said & { id: string }>; evidence: readonly Evidence[]; names: readonly string[]; className?: string
+  /** Keep what is being said in view. */
+  follow?: boolean
 }) {
   const end = useRef<HTMLDivElement>(null)
   const last = turns[turns.length - 1]
   useEffect(() => {
-    end.current?.scrollIntoView({ block: 'nearest' })
-  }, [last?.id, last?.text])
+    if (follow) void end.current?.scrollIntoView({ block: 'nearest' })
+  }, [follow, last?.id, last?.text])
   return (
     <div role="log" aria-label="Transcript" className={cn('space-y-4', className)}>
       {turns.map((turn) => {
