@@ -558,7 +558,7 @@ const focusEmulated = new WeakSet<Electron.WebContents>()
 
 function hostAgentView(view: WebContentsView, size: { width: number; height: number }, mute: boolean): void {
   if (!agentHostWindow || agentHostWindow.isDestroyed()) {
-    agentHostWindow = new BaseWindow({ show: false, focusable: false, skipTaskbar: true, width: size.width, height: size.height })
+    agentHostWindow = new BaseWindow({ show: false, focusable: false, skipTaskbar: true, fullscreenable: false, width: size.width, height: size.height })
   }
   const [width = 0, height = 0] = agentHostWindow.getContentSize()
   if (width !== size.width || height !== size.height) agentHostWindow.setContentSize(size.width, size.height)
@@ -1096,6 +1096,7 @@ class TabsManager {
         backgroundThrottling: tab.owner === 'user',
         autoplayPolicy: 'document-user-activation-required',
         safeDialogs: true,
+        disableDialogs: tab.owner === 'agent',
         plugins: true,
       }
     })
@@ -1429,6 +1430,8 @@ setTabController({
     return selected
   },
   close: ({ index, id }) => {
+    const own = tabsManager.agentTarget
+    if (!id && typeof index !== 'number' && own?.owner !== 'agent') throw new Error('Oubli has no tab of its own to close')
     const tab = tabByIndexOrId(index, id, true)
     if (!tabsManager.close(tab.id)) throw new Error('Failed to close tab')
     return { tabs: automationTabs() }

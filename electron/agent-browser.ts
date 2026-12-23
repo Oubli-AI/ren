@@ -171,6 +171,7 @@ export async function runAgentBrowserTool(tabs: AgentBrowserTabs, name: string, 
     }
     case 'browser_close': {
       const id = tab()
+      if (!input['tab'] && tabs.list().find((entry) => entry.id === id)?.owner !== 'agent') throw new Error('Oubli has no tab of its own to close. Name the tab to close one of the person\'s.')
       if (!tabs.close(id)) throw new Error(`Tab ${id} couldn't be closed.`)
       return JSON.stringify(listed())
     }
