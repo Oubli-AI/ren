@@ -92,7 +92,7 @@ def phone_tools(work: str | None) -> tuple[list[Any], str]:
     """The phone's tools and instructions for a conversation started on the phone or a call to Oubli's number."""
     # Desktop Commander's input schemas reach Gemini Live only through Strands' MCP router (live_tools).
     servers = workspace_servers()
-    return ([*phone_clients(), *([make_mcp_router(servers=servers)] if servers else []), end_conversation],
+    return ([*phone_clients(wait=False), *([make_mcp_router(servers=servers)] if servers else []), end_conversation],
             phone_prompt_section(staged=False) + workspace_prompt_section() + work_prompt(work))
 
 

@@ -184,7 +184,7 @@ def brave_servers() -> dict[str, MCPServerConfig]:
     return servers
 
 
-def brave_clients() -> list[MCPClient]:
+def brave_clients(*, wait: bool = True) -> list[MCPClient]:
     """``brave_servers()`` as lifespan-owned ``MCPClient``s."""
     from mcp import StdioServerParameters, stdio_client
 
@@ -195,6 +195,7 @@ def brave_clients() -> list[MCPClient]:
         return get_mcp_client(
             ("brave", tuple(sorted(config["env"].items()))),
             lambda: MCPClient(lambda: stdio_client(params), continue_on_error=True, auto_reconnect=True),
+            wait=wait,
         )
 
     return [client(config) for config in brave_servers().values()]
@@ -215,7 +216,7 @@ def hosted_web_mcp_servers() -> dict[str, MCPServerConfig]:
     return servers
 
 
-def hosted_web_clients(*, brave: bool = True) -> list[MCPClient]:
+def hosted_web_clients(*, brave: bool = True, wait: bool = True) -> list[MCPClient]:
     """Brave's own server (``brave_clients``, while ``RON_BRAVE_TOOLS=1``; ``brave=False`` leaves it to an agent's Strands
     MCP router), Exa, Bright Data, Quickwit, Semantic Scholar, Apify's core tools (``APIFY_CORE_TOOLS``) and Firecrawl as lifespan-owned ``MCPClient``s.
 
@@ -227,7 +228,7 @@ def hosted_web_clients(*, brave: bool = True) -> list[MCPClient]:
 
     clients: list[MCPClient] = []
     if brave:
-        clients.extend(brave_clients())
+        clients.extend(brave_clients(wait=wait))
     for name, server in hosted_web_mcp_servers().items():
         url = str(server["url"])
         headers = dict(server.get("headers") or {})
@@ -241,6 +242,7 @@ def hosted_web_clients(*, brave: bool = True) -> list[MCPClient]:
                 continue_on_error=True,
                 auto_reconnect=True,
             ),
+            wait=wait,
         ))
     if app_config.APIFY_TOKEN and app_config.APIFY_MCP_URL:
         apify_url = str(app_config.APIFY_MCP_URL)
@@ -256,6 +258,7 @@ def hosted_web_clients(*, brave: bool = True) -> list[MCPClient]:
                 auto_reconnect=True,
                 tool_filters={"allowed": list(APIFY_CORE_TOOLS)},
             ),
+            wait=wait,
         ))
     if app_config.FIRECRAWL_MCP:
         fc_url = str(app_config.FIRECRAWL_MCP_URL)
@@ -270,6 +273,7 @@ def hosted_web_clients(*, brave: bool = True) -> list[MCPClient]:
                 continue_on_error=True,
                 auto_reconnect=True,
             ),
+            wait=wait,
         ))
     return clients
 

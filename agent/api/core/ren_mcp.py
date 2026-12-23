@@ -310,7 +310,7 @@ def local_client_factory() -> Callable[[], Any]:
     return factory
 
 
-def local_computer_clients() -> list[MCPClient]:
+def local_computer_clients(*, wait: bool = True) -> list[MCPClient]:
     """Desktop Commander on the user's computer through the hub, as a lifespan-owned ``MCPClient`` for an agent's
     ``tools`` (Strands manages per-agent consumers and ``continue_on_error`` leaves the tools out when the hub
     can't be reached); none when this backend isn't joined to a hub."""
@@ -331,6 +331,7 @@ def local_computer_clients() -> list[MCPClient]:
                 auto_reconnect=True,
                 tool_filters={"allowed": [_LOCAL_TOOLS]},
             ),
+            wait=wait, refresh=True,
         )
     ]
 
@@ -365,7 +366,7 @@ tools are `local_*`: files (`local_read_file`, `local_write_file`, `local_edit_b
 overwriting the user's own files. When none of these tools are listed, the computer isn't connected: say so."""
 
 
-def phone_clients() -> list[MCPClient]:
+def phone_clients(*, wait: bool = True) -> list[MCPClient]:
     """The phone's tools under ``phone_`` through the hub, as a lifespan-owned ``MCPClient`` for an agent's ``tools``
     from its first message (a chat started on the phone); none when this backend isn't joined to a hub."""
     url = hub_url()
@@ -386,6 +387,7 @@ def phone_clients() -> list[MCPClient]:
                 auto_reconnect=True,
                 tool_filters={"rejected": [_OWN_TOOLS, _LOCAL_TOOLS]},
             ),
+            wait=wait, refresh=True,
         )
     ]
 
@@ -431,12 +433,13 @@ def workspace_servers() -> dict[str, Any]:
     return servers
 
 
-def workspace_clients() -> list[MCPClient]:
+def workspace_clients(*, wait: bool = True) -> list[MCPClient]:
     """``workspace_servers`` as lifespan-owned ``MCPClient``s for an agent's ``tools``."""
     from agent.api.core.provider_clients import get_mcp_client
 
     return [get_mcp_client(("workspace", name, server["url"]), lambda server=server: MCPClient(
-        url=server["url"], headers=server["headers"], prefix=server["prefix"], continue_on_error=True, auto_reconnect=True))
+        url=server["url"], headers=server["headers"], prefix=server["prefix"], continue_on_error=True, auto_reconnect=True),
+        wait=wait)
         for name, server in workspace_servers().items()]
 
 

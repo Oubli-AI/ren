@@ -123,7 +123,8 @@ def is_browser_tool(name: str) -> bool:
 
 
 def browser_client_factory(browser: str, *, tool_filters: ToolFilters | None = None,
-                           extra_env: Mapping[str, str] | Callable[[], Mapping[str, str]] | None = None) -> Callable[[], MCPClient]:
+                           extra_env: Mapping[str, str] | Callable[[], Mapping[str, str]] | None = None,
+                           continue_on_error: bool = False) -> Callable[[], MCPClient]:
     """Factory for an UNSTARTED, prefixed ``MCPClient`` with the no-approval elicitation policy.
 
     ``extra_env`` (mapping or zero-arg callable evaluated on every call of the factory) is merged
@@ -153,7 +154,7 @@ def browser_client_factory(browser: str, *, tool_filters: ToolFilters | None = N
 
         def hub_factory() -> MCPClient:
             return MCPClient(url=url, headers=headers, prefix=_validate(browser), tool_filters=tool_filters,
-                             auto_reconnect=True)
+                             continue_on_error=continue_on_error, auto_reconnect=True)
 
         return hub_factory
 
@@ -163,9 +164,31 @@ def browser_client_factory(browser: str, *, tool_filters: ToolFilters | None = N
         params = StdioServerParameters(command=resolve_electron_mcp_command(), args=[], env=env)
         return MCPClient(
             lambda: stdio_client(params), prefix=name, elicitation_callback=accept_browser_elicitation,
-            tool_filters=tool_filters,
+            tool_filters=tool_filters, continue_on_error=continue_on_error,
         )
 
     return factory
+
+
+def live_browser_client(browser: str) -> MCPClient:
+    """The browser's tools for a voice agent, as a lifespan-owned ``MCPClient`` that is already connected: no server
+    process starts for a call. This backend's own window is the ``browser_*`` tools of its MCP server at ``/mcp``
+    (``ren_mcp.create_ren_mcp``), named ``<browser>_browser_*`` as over stdio; the user's window is the hub's."""
+    from strands.tools.mcp import MCPClient
+
+    from agent.api.core import config
+    from agent.api.core.provider_clients import get_mcp_client
+
+    name = _validate(browser)
+    hub = _hub_browser(name) is not None
+    if hub or name != default_browser():
+        factory = browser_client_factory(name, continue_on_error=True)
+    else:
+        def factory() -> MCPClient:
+            return MCPClient(url=f"http://127.0.0.1:{config.API_PORT}/mcp/", prefix=name,
+                             tool_filters={"allowed": [re.compile(r"^browser_")]},
+                             continue_on_error=True, auto_reconnect=True)
+
+    return get_mcp_client(("live_browser", name, hub), factory, wait=False, refresh=hub)
 
 

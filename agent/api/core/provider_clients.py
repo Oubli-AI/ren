@@ -15,6 +15,7 @@ import logging
 import os
 import threading
 from collections.abc import Callable
+from concurrent import futures
 from typing import Any
 from weakref import WeakKeyDictionary
 
@@ -38,6 +39,11 @@ _loop_supabase: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple[Any, ...
 LIFESPAN_MCP_CONSUMER = "ron-lifespan"
 _mcp_lock = threading.Lock()
 _mcp_clients: dict[tuple[Any, ...], Any] = {}
+#: Clients connecting in the background to take over from the one in ``_mcp_clients``.
+_mcp_replacements: dict[tuple[Any, ...], Any] = {}
+#: Each pooled client's first ``load_tools``, which opens its connection.
+_mcp_loads: WeakKeyDictionary[Any, futures.Future[Any]] = WeakKeyDictionary()
+_mcp_loader = futures.ThreadPoolExecutor(thread_name_prefix="mcp-load")
 
 
 def _make_http_client(*, follow_redirects: bool = False, trust_env: bool = True) -> httpx.AsyncClient:
@@ -103,50 +109,105 @@ def shared_ssrf_http_client() -> httpx.AsyncClient:
         return _make_http_client(follow_redirects=False, trust_env=False)
 
 
-def get_mcp_client(key: tuple[Any, ...], factory: Callable[[], Any]) -> Any:
+def _open_mcp_client(factory: Callable[[], Any]) -> Any:
+    """A new pooled client, its connection and tool list loading on a thread of its own."""
+    client = factory()
+    client.add_consumer(LIFESPAN_MCP_CONSUMER)
+    _mcp_loads[client] = _mcp_loader.submit(lambda: asyncio.run(client.load_tools()))
+    return client
+
+
+def _release_mcp_client(client: Any) -> None:
+    """Let go of a pooled client. Closing it can call this server, so it never runs on the server's event loop."""
+    try:
+        client.remove_consumer(LIFESPAN_MCP_CONSUMER)
+    except Exception:
+        logger.debug("MCP client consumer release failed", exc_info=True)
+
+
+def mcp_client_connected(client: Any) -> bool:
+    """True when a pooled client's tools are loaded, so an agent registers them without waiting."""
+    load = _mcp_loads.get(client)
+    return load is not None and load.done() and load.exception() is None and bool(load.result()) and not client.connection_failed
+
+
+def get_mcp_client(key: tuple[Any, ...], factory: Callable[[], Any], *, wait: bool = True, refresh: bool = False) -> Any:
     """Return a lifespan-owned Strands ``MCPClient`` kept open via native ``ToolProvider.add_consumer``.
 
     Agents attach directly via ``Agent(tools=[..., client])`` so Strands manages per-agent consumer
-    ref-counting and caches the tool list inside ``MCPClient`` natively. If a previous ``continue_on_error``
-    startup failed (public ``client.connection_failed`` property), the entry is replaced so outages recover.
+    ref-counting and caches the tool list inside ``MCPClient`` natively. A client connects off the caller's thread
+    as soon as it is asked for (``open_mcp_clients`` asks for all of them at server start). Only its first connection is
+    waited for, and never with ``wait=False`` (voice), whose caller leaves out what isn't ``mcp_client_connected``.
+
+    When the connection failed (``client.connection_failed``), or with ``refresh`` (a server whose tools come and go,
+    such as the hub's), a replacement connects in the background and takes over once its tools are loaded.
     """
+    released = None
     with _mcp_lock:
         client = _mcp_clients.get(key)
-        if client is not None and not client.connection_failed:
+        if client is None:
+            client = _mcp_clients[key] = _open_mcp_client(factory)
+        else:
+            replacement = _mcp_replacements.get(key)
+            if replacement is not None and _mcp_loads[replacement].done():
+                del _mcp_replacements[key]
+                if mcp_client_connected(replacement):
+                    released, client = client, replacement
+                    _mcp_clients[key] = client
+                else:
+                    released = replacement
+            if key not in _mcp_replacements and _mcp_loads[client].done() and (refresh or not mcp_client_connected(client)):
+                _mcp_replacements[key] = _open_mcp_client(factory)
+        load = _mcp_loads[client]
+    if released is not None:
+        _mcp_loader.submit(_release_mcp_client, released)
+    if wait:
+        futures.wait([load])
+    with _mcp_lock:
+        # A failed connection clears the client's consumers; with none, an agent letting go of it would start it again.
+        if _mcp_clients.get(key) is client:
             client.add_consumer(LIFESPAN_MCP_CONSUMER)
-            return client
-        if client is not None:
-            try:
-                client.remove_consumer(LIFESPAN_MCP_CONSUMER)
-            except Exception:
-                pass
-        client = factory()
-        client.add_consumer(LIFESPAN_MCP_CONSUMER)
-        _mcp_clients[key] = client
-        return client
+    return client
 
 
 def is_lifespan_mcp_client(client: Any) -> bool:
     """True when ``client`` is owned by the process lifespan MCP pool."""
-    with _mcp_lock:
-        return any(existing is client for existing in _mcp_clients.values())
+    return client in _mcp_loads
 
 
-def evict_mcp_clients(predicate: Callable[[tuple[Any, ...]], bool]) -> None:
-    """Release the lifespan consumer on pooled ``MCPClient`` entries matching ``predicate``."""
+def evict_mcp_clients(predicate: Callable[[tuple[Any, ...]], bool]) -> list[futures.Future[None]]:
+    """Release the lifespan consumer on pooled ``MCPClient`` entries matching ``predicate``; the releases under way."""
     with _mcp_lock:
-        keys = [key for key in _mcp_clients if predicate(key)]
-        clients = [_mcp_clients.pop(key) for key in keys]
-    for client in clients:
-        try:
-            client.remove_consumer(LIFESPAN_MCP_CONSUMER)
-        except Exception:
-            logger.debug("MCP client consumer release failed", exc_info=True)
+        clients = [pool.pop(key) for pool in (_mcp_clients, _mcp_replacements) for key in list(pool) if predicate(key)]
+        for client in clients:
+            _mcp_loads.pop(client, None)
+    return [_mcp_loader.submit(_release_mcp_client, client) for client in clients]
+
+
+def open_mcp_clients() -> None:
+    """Connect every shared MCP server at once, without waiting, so agents find the tools loaded."""
+    from agent.api.core.connections import connection_clients
+    from agent.api.core.context_agent import computer_client
+    from agent.api.core.config import CONNECTIONS_DIR
+    from agent.api.core.mcp_apps import mcp_app_clients
+    from agent.api.core.panel_browser import default_browser, live_browser_client
+    from agent.api.core.ren_mcp import local_computer_clients, phone_clients, workspace_clients
+    from agent.api.core.web_tools import hosted_web_clients
+
+    live_browser_client(default_browser())
+    hosted_web_clients(wait=False)
+    mcp_app_clients(wait=False)
+    phone_clients(wait=False)
+    workspace_clients(wait=False)
+    local_computer_clients(wait=False)
+    computer_client(wait=False)
+    for user in CONNECTIONS_DIR.iterdir() if CONNECTIONS_DIR.is_dir() else ():
+        connection_clients(user.name, wait=False)
 
 
 def close_mcp_clients() -> None:
     """Release the lifespan consumer on every pooled ``MCPClient`` during server shutdown."""
-    evict_mcp_clients(lambda _key: True)
+    futures.wait(evict_mcp_clients(lambda _key: True))
 
 
 async def get_supabase_anon_client(

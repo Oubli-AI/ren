@@ -5,7 +5,7 @@
 (``bidi/agent/loop.py``: ``start`` and ``_restart_model``). The Live tool set is therefore
 fixed when the socket starts, and it holds only tools the bidi loop can run:
 
-* The browser is the selected target's native ``MCPClient`` (``electron-playwright-mcp``),
+* The browser is the selected target's native ``MCPClient`` (``panel_browser.live_browser_client``),
   passed directly in ``tools`` with all of its tools; every server's tools reach Live as the
   server declares them (Strands ``MCPClient`` + ``GoogleGeminiLiveModel``, nothing filtered).
 * Brave's server and Desktop Commander on the user's computer are reached through Strands' MCP router
@@ -34,6 +34,7 @@ from strands import Agent
 from strands.bidi import BidiAgent
 from strands.multiagent import AgentSpec
 from strands.types.content import Messages
+from strands.tools import ToolProvider
 from strands.tools.mcp import MCPClient
 from strands.types.tools import AgentTool
 from strands.vended_tools import make_graph, make_mcp_router, make_swarm
@@ -42,7 +43,8 @@ from agent.api.core import config
 from agent.api.core.clock import BidiPacificClockHook, ensure_pacific_clock, with_pacific_clock
 from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory
 from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, build_model
-from agent.api.core.panel_browser import browser_client_factory, is_browser_tool, server_name
+from agent.api.core.panel_browser import is_browser_tool, live_browser_client, server_name
+from agent.api.core.provider_clients import is_lifespan_mcp_client, mcp_client_connected
 
 #: Native Strands vended host tools the text agent also registers.
 LIVE_HOST_TOOLS = ("read", "write", "edit", "shell", "http_request")
@@ -172,7 +174,7 @@ def build_live_tools(
     # Brave's server and Desktop Commander on the user's computer through Strands' MCP router: Gemini Live refuses
     # their tools' input schemas when they are declared one by one (strands/bidi/models/google.py, Schema).
     routed = {**brave_servers(), **local_computer_servers()}
-    return [*tools, *hosted_web_clients(brave=False), *connection_clients(user_id), *mcp_app_clients(),
+    return [*tools, *hosted_web_clients(brave=False, wait=False), *connection_clients(user_id, wait=False), *mcp_app_clients(wait=False),
             *([make_mcp_router(servers=routed)] if routed else [])]
 
 
@@ -200,7 +202,7 @@ def create_live_agent(
     messages: Messages | None = None,
     extra_tools: Sequence[Any] = (),
 ) -> tuple[BidiAgent, str]:
-    """``BidiAgent(tools=[browser MCPClient, *tools])``; the registry owns the client's lifecycle.
+    """``BidiAgent(tools=[browser MCPClient, *tools])``, with the MCP servers that are connected now.
 
     With ``session_id`` the agent is a **thread**: it constructs with the user's shared native
     ``agent_id`` (``thread_agent_id``) and a native ``SnapshotSessionManager`` over the user's session
@@ -223,7 +225,10 @@ def create_live_agent(
     created: dict[str, Any] = {}
     tools = build_live_tools(user_id, agent_scope, resolve_agent=lambda: created.get("agent"))
     music_tools, music_addendum, music = live_music_tools(emit, user_id)
-    client = browser_client_factory(browser)()
+    # A pooled MCP server that isn't connected is left out, so no tool holds up the voice; it goes on connecting for the next.
+    connected: list[str | AgentTool | ToolProvider] = [
+        tool for tool in (live_browser_client(browser), *tools, *music_tools, *extra_tools)
+        if not is_lifespan_mcp_client(tool) or mcp_client_connected(tool)]
     live_id = f"live-{uuid.uuid4().hex}"
     session_kwargs: dict[str, Any] = {}
     hooks: list[Any] = []
@@ -254,14 +259,9 @@ def create_live_agent(
     hooks.append(BidiPacificClockHook())
     session_kwargs["hooks"] = hooks
     system_prompt = with_pacific_clock(live_system_prompt(browser) + music_addendum + (f"\n\n{context}" if context else ""))
-    try:
-        agent = BidiAgent(model=model, tools=[client, *tools, *music_tools, *extra_tools], messages=messages,
-                          system_prompt=system_prompt, **session_kwargs)
-        # The thread's restored snapshot carries the last writer's prompt (BidiAgent.load_snapshot); Live keeps its own.
-        agent.system_prompt = with_pacific_clock(system_prompt)
-    except BaseException:
-        client.stop(None, None, None)
-        raise
+    agent = BidiAgent(model=model, tools=connected, messages=messages, system_prompt=system_prompt, **session_kwargs)
+    # The thread's restored snapshot carries the last writer's prompt (BidiAgent.load_snapshot); Live keeps its own.
+    agent.system_prompt = with_pacific_clock(system_prompt)
     agent.live_id = live_id  # type: ignore[attr-defined]
     created["agent"] = agent
     if music is not None:

@@ -247,9 +247,11 @@ async def approved(action: Approval, details: str) -> bool:
 # --- for Oubli's own agents -----------------------------------------------------------------------
 
 def _evict_user_connection_clients(user_id: str) -> None:
+    """Drop the user's client after a sign-in changed, and connect its successor in the background."""
     from agent.api.core.provider_clients import evict_mcp_clients
 
     evict_mcp_clients(lambda key: len(key) >= 4 and key[0] == "connections" and key[3] == user_id)
+    connection_clients(user_id, wait=False)
 
 
 def has_connections(user_id: str) -> bool:
@@ -257,7 +259,7 @@ def has_connections(user_id: str) -> bool:
     return any(FileStorage(user_id, name).read().tokens is not None for name in PROVIDERS)
 
 
-def connection_clients(user_id: str, left_out: Any = None) -> list[MCPClient]:
+def connection_clients(user_id: str, left_out: Any = None, *, wait: bool = True) -> list[MCPClient]:
     """Lifespan-owned native ``MCPClient`` for ``user_id``'s connected accounts, or ``[]`` when none are connected."""
     if not has_connections(user_id):
         return []
@@ -275,6 +277,7 @@ def connection_clients(user_id: str, left_out: Any = None) -> list[MCPClient]:
                 auto_reconnect=True,
                 tool_filters=left_out,
             ),
+            wait=wait,
         )
     ]
 

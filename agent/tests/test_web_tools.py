@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
 import pytest
 
@@ -167,6 +168,8 @@ def test_compression_starts_at_the_token_budget_on_large_windows(monkeypatch: py
 
 
 def test_hosted_web_clients_are_pooled_and_released_on_shutdown(keys: pytest.MonkeyPatch) -> None:
+    from concurrent import futures
+
     from agent.api.core import provider_clients
 
     keys.setattr(app_config, "APIFY_TOKEN", "apify-pool-token")
@@ -182,11 +185,19 @@ def test_hosted_web_clients_are_pooled_and_released_on_shutdown(keys: pytest.Mon
         first.add_consumer("agent-1")
         first.remove_consumer("agent-1")
         assert provider_clients.LIFESPAN_MCP_CONSUMER in first._consumers
-        # If startup failed once, the next call replaces the dead entry so outages recover.
+        # After a failed connection another client connects in the background, and takes over once it has its tools.
         first._connection_failed = True
-        assert first.connection_failed is True
+        assert web.hosted_web_clients() == [first]
+        replacement = provider_clients._mcp_replacements[next(iter(provider_clients._mcp_replacements))]
+        futures.wait([provider_clients._mcp_loads[replacement]])
+        replacement._connection_failed = False
+        loaded: futures.Future[list[str]] = futures.Future()
+        loaded.set_result(["tool"])
+        provider_clients._mcp_loads[replacement] = loaded
         [recovered] = web.hosted_web_clients()
-        assert recovered is not first
+        assert recovered is replacement
+        while provider_clients.LIFESPAN_MCP_CONSUMER in first._consumers:
+            time.sleep(0.01)
         assert provider_clients.LIFESPAN_MCP_CONSUMER in recovered._consumers
     finally:
         web.close_pooled_web_clients()
