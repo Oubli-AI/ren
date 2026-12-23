@@ -89,6 +89,11 @@ async def lifespan(app: FastAPI):
     # A call's and a voice chat's tools load their modules on first use (about 18 s); loading them here, before the
     # server takes a request, keeps that out of every call and conversation.
     await bidi.warm_live()
+    # The same for a chat's agent: a chat's agent is built as the chat opens, and this keeps the first one quick too.
+    try:
+        await chat.warm_chat()
+    except Exception:
+        logging.getLogger(__name__).warning("Loading the chat agent's code at start failed", exc_info=True)
     schedules.start()
     mounted_routes = []
     try:

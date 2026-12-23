@@ -335,7 +335,7 @@ def build_harness_from_config(
     kwargs.setdefault("sort_tools", True)
 
     if memory:
-        kwargs["memory"] = MemoryManager(stores=list(memory))
+        kwargs["memory"] = MemoryManager(stores=list(memory), injection=False)
     # 5. ``skills`` are offered through the use_skill agent tool (core/use_skill.py), a copy of the harness subagent.
     from agent.api.core.use_skill import with_use_skill_from_kwargs
     kwargs["tools"] = with_use_skill_from_kwargs(create_harness, kwargs, skills)

@@ -6,8 +6,9 @@ dream write, and a rule page (``wiki/schema.md``); adding material, answering an
 ``wiki/log.md``. Kept as Anthropic documents agent memory: the memory tool
 (https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool), every change versioned
 (https://platform.claude.com/docs/en/managed-agents/memory), and dreams that write a separate store the user reviews
-before it is used (https://platform.claude.com/docs/en/managed-agents/dreams). Strands' ``MemoryManager`` injects
-the pages that best match each user turn and carries ``search_memory``, as its docs recommend ("enable both").
+before it is used (https://platform.claude.com/docs/en/managed-agents/dreams). Strands' ``MemoryManager`` carries
+``search_memory``; its injection is off for the agents that answer the user (Tim, 2026-12-23), so a message never waits
+on a memory search.
 
 Layout, under the user's storage scope (``panel/users/<sha256(user_id)>/``):
 
@@ -584,9 +585,8 @@ def agent_memory(user_id: str, agent: str) -> list[MemoryStore]:
 
 
 def brain_memory(user_id: str, agent: str, stores: list[MemoryStore] | None = None) -> MemoryManager:
-    """The SDK's ``MemoryManager`` over :func:`agent_memory` and ``stores``, with its default injection (the brain
-    first, as the injection fills its entries in store order)."""
-    return MemoryManager(stores=[*agent_memory(user_id, agent), *(stores or [])])
+    """The SDK's ``MemoryManager`` over :func:`agent_memory` and ``stores``, its injection off (Tim, 2026-12-23)."""
+    return MemoryManager(stores=[*agent_memory(user_id, agent), *(stores or [])], injection=False)
 
 
 def agent_memory_tools(user_id: str, agent: str) -> list[AgentTool]:

@@ -194,6 +194,10 @@ class SessionRun:
         self.selection: dict[str, Any] = {}
         self.options: dict[str, Any] = {}
         self.agent: Agent | None = None
+        #: The agent's build under way: started when the chat opens (``prepare``) or by its first run, which joins it.
+        self._startup: asyncio.Task[None] | None = None
+        #: The selection and options ``agent`` was built with.
+        self._built_for: str | None = None
         self.task: asyncio.Task[None] | None = None
         self.run_id: str | None = None
         self.status = "idle"
@@ -352,30 +356,52 @@ class SessionRun:
         self.recoveries += 1
         self._reserve(self.input, restart=True)
 
+    def _config(self) -> str:
+        return json.dumps([self.selection, self.options], sort_keys=True, default=str)
+
     async def ensure_agent(self, *, restore_checkpoint: bool = True) -> None:
-        if self.agent is not None:
+        """Have this session's agent, joining the build already under way when the chat's opening started it."""
+        while True:
+            if self.agent is not None and self._built_for != self._config():
+                # Opened with another model or options than the chat was then sent with.
+                agent, self.agent = self.agent, None
+                await self._dispose(agent)
+            if self.agent is not None:
+                return
+            if self._startup is None or self._startup.done():
+                self._startup = asyncio.create_task(self._start_agent(restore_checkpoint=restore_checkpoint))
+            # The build outlives a cancelled caller, so its agent is there for the next message.
+            await asyncio.shield(self._startup)
+
+    async def prepare(self) -> None:
+        """Start building the agent, and connecting its tools, as the chat opens, so its first message goes straight to
+        the model. A failed build is only logged here: the first message builds again and shows its reason."""
+        if self.active:
             return
+        if self.agent is not None and self._built_for != self._config():
+            agent, self.agent = self.agent, None
+            await self._dispose(agent)
+        if self.agent is None and (self._startup is None or self._startup.done()):
+            self._startup = asyncio.create_task(self._start_agent(restore_checkpoint=True))
+            self._startup.add_done_callback(self._prepared)
+
+    def _prepared(self, task: asyncio.Task[None]) -> None:
+        if not task.cancelled() and task.exception() is not None:
+            _LOGGER.warning("session_id=<%s>, error=<%s> | building the agent as the chat opened failed",
+                            self.session_id, task.exception())
+
+    async def _start_agent(self, *, restore_checkpoint: bool) -> None:
         if self.factory is None:
             raise RuntimeConflict("Restoring this session requires an async agent factory")
-        startup = asyncio.create_task(self.factory(
+        config = self._config()
+        agent = await self.factory(
             user_id=self.user_id, session_id=self.session_id,
             selection=copy.deepcopy(self.selection), options=copy.deepcopy(self.options),
             runtime_options=self._runtime_options(),
-        ))
-        try:
-            agent = await asyncio.shield(startup)
-        except asyncio.CancelledError:
-            # Do not orphan a constructor offloaded to a thread.
-            agent = await startup
-            try:
-                if agent.memory_manager is not None:
-                    await agent.memory_manager.flush()
-            finally:
-                await asyncio.to_thread(agent.cleanup)
-            raise
+        )
         if not isinstance(agent, Agent):
             raise TypeError("Panel factory must return a native strands.Agent")
-        self.agent = agent
+        self.agent, self._built_for = agent, config
         self._user_steering.root = agent
         if agent.agent_id != self.agent_id:
             raise ValueError("Factory must pass runtime_options['agent_id'] to Agent")
@@ -1175,6 +1201,9 @@ class SessionRun:
         self._closed = True
         self._cancel.set()
         errors: list[Exception] = []
+        if self._startup is not None:
+            # A build the chat's opening started: its agent is cleaned up below with the rest.
+            await asyncio.gather(self._startup, return_exceptions=True)
         try:
             if self.agent is not None:
                 if self.status in _ACTIVE:
@@ -1324,6 +1353,19 @@ class PanelRuntimeManager:
             # cannot cancel the owned task or admit a second invocation.
             session._reserve(prompt, request_context=request_context)
             return session
+
+    async def prepare(
+        self, user_id: str, session_id: str, *, selection: Mapping[str, Any], options: Mapping[str, Any],
+    ) -> None:
+        """Build a chat's agent as the chat opens (``SessionRun.prepare``). Until its first message the chat's model and
+        options follow what the app shows; after it they are the session's."""
+        key = self._key(user_id, session_id)
+        async with self._locks.setdefault(key, asyncio.Lock()):
+            session = await self._get_locked(key, None, create=True)
+            assert session is not None
+            if session.run_id is None:
+                session.selection, session.options = _config(selection), _config(options)
+            await session.prepare()
 
     async def steer(
         self, user_id: str, session_id: str, message: str, *, steering_id: str | None = None,

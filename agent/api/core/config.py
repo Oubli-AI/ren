@@ -238,7 +238,7 @@ AWS_REGION = os.getenv("AWS_REGION", "us-east-1")
 AGENT_SANDBOX_ROOT = Path(os.getenv("RON_AGENT_SANDBOX_ROOT", str(Path.home() / ".ronbrowser" / "sandbox")))
 AGENT_SANDBOX_ROOT.mkdir(parents=True, exist_ok=True)
 
-# --- Memory (core/memory.py): native FileMemoryStores, search_memory/add_memory, userTurn injection ---
+# --- Memory (core/memory.py): native FileMemoryStores, search_memory/add_memory, no injection ---
 #: Background memory dreaming loop (`core/dreaming.py`); enabled on the single authoritative server only.
 RON_MEMORY_DREAMING = os.getenv("RON_MEMORY_DREAMING", "0").strip().lower() in {"1", "true", "yes", "on"}
 #: Seconds a user journals nothing before their dream files the journals into the brain (core/dreaming.py).

@@ -164,7 +164,7 @@ def test_the_memory_tool_works_as_anthropics_docs_specify() -> None:
     asyncio.run(run())
 
 
-def test_each_user_turn_carries_the_best_matching_pages_and_each_turn_is_journaled() -> None:
+def test_each_user_turn_goes_as_typed_and_is_journaled() -> None:
     main, aux = Scripted("Sure.", "Again."), Scripted()
     agent = Agent(model=main, aux_model=aux, memory_manager=dreaming.brain_memory("u1", "panel"), callback_handler=None)
 
@@ -181,7 +181,8 @@ def test_each_user_turn_carries_the_best_matching_pages_and_each_turn_is_journal
 
     asyncio.run(run())
     assert aux.calls == 0 and main.calls == 2
-    assert "<memory>" in main.seen[1] and "Mom loves dolphin art." in main.seen[1] and "airports" not in main.seen[1]
+    # No memory search before the model call (Tim, 2026-12-23): the agent searches when it needs to.
+    assert "<memory>" not in main.seen[1] and "Mom loves dolphin art." not in main.seen[1]
 
 
 def test_the_index_is_capped_like_claude_codes_memory_md() -> None:
