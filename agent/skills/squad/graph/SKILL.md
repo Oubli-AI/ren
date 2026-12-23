@@ -1,72 +1,89 @@
 ---
 name: graph
-description: How to design a graph, a team whose steps run in the order you connect them, with teams nested inside it. Load it before you call `graph`.
+description: Strands' own guidance on graphs, nested teams, branches and loops, and how the `graph` tool takes them. Load it before you call `graph`.
 allowed-tools: graph swarm
 metadata:
   source: https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/
 ---
 
-# Designing a graph
+# Graph
 
-In a graph, you decide the order. Each step runs when the steps connected to it are done, and reads their results. Steps that don't wait for each other run at the same time.
+Every quoted line is from the Strands docs, word for word. The last section says how the `graph` tool takes it.
 
 ## When to use one
 
-- You can draw the work before it starts: what comes first, what can happen side by side, what needs what.
-- Not when each finding decides who works next. That is a swarm, which can be one step of a graph.
+From [Choose a multi-agent pattern](https://strandsagents.com/docs/user-guide/sdk/multi-agent/multi-agent-patterns/):
 
-## Run it
+> Most tasks do not. A single agent with the right tools is simpler to build, cheaper to run, and easier to debug than any multi-agent setup. Reach for a second agent only when one of these is true:
+>
+> - **One prompt is doing too much.** A single system prompt juggling research, analysis, and review tends to blur the roles and degrade each one. Splitting them into focused agents keeps each prompt sharp.
+> - **You need isolated context.** A specialist should not see the orchestrator's full history, or two sub-tasks should not pollute each other's context window.
+> - **You want independent iteration.** Different owners, models, or tool sets per role, tuned and tested on their own.
 
-Call `graph` once with the whole design:
+> When you want to own the execution path in code: a fixed sequence, parallel branches, or conditional routes and loops. Unconditional edges run every time; conditional edges let the next step depend on what the current one returned.
+>
+> - **Interactive support routing**: branch a conversation on user intent ("order question" vs. "address change" vs. "needs a human").
+> - **Validation with a rejection path**: an agent validates data, and conditional edges that read its verdict route the data to a processing node or a rejection-handling node.
 
-- `formations` lists every team, the outer one and each nested one, once.
-- `start` names the outer one.
-- `task` is the user's request with what you learned from them. Every step reads it.
+From [the graph lesson](https://strandsagents.com/docs/learning/multi-agent-patterns-graph-workflows/):
 
-Every formation and every step in the design needs its own name.
+> Use them when you can draw the workflow on a whiteboard.
 
-## Connect the steps
+> **When to use**: pipelines with known structure, fan-out/fan-in, workflows that need guaranteed execution order, and processes requiring audit trails.
 
-- Connect a step to each step whose result it needs, and to no other. A connection it doesn't need only makes it wait.
-- A step with nothing before it starts right away.
-- A step reads the task and the results of the steps connected to it. It doesn't see results from further back, so connect those too when it needs them.
-- Long material goes in a file in the workspace. The result says what the file holds and where it is.
+## How it runs
 
-Common shapes:
+From [Graph](https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/):
 
-- **A line.** Research, then analysis, then writing.
-- **Side by side, then together.** Several agents each take one part, and one agent brings the parts together.
-- **A branch.** One step decides, and `when_output_contains` on each connection picks what runs next.
-- **A loop.** A check sends work back until it passes.
+> Output from one node becomes input for dependent nodes
 
-## Branches
+> **Entry point nodes** receive the original task as input
 
-- `when_output_contains` looks for the text anywhere in the step's result, in capitals or not. Choose words that can't turn up by accident: "PASS" is also in "did not pass", so use something like "ROUTE_LEGAL".
-- Tell the deciding agent, in its system prompt, the exact words for each case and to write only the one that applies. If its result has none of them, nothing after it runs.
-- When branches meet again, set `starts_after` to `any` on the step where they meet. With `all`, it would wait for the branch that never ran. Everywhere else keep `all`: with `any`, the step runs again each time another of them finishes.
+> **Dependent nodes** receive a combined input that includes:
+>
+> - The original task
+> - Results from all dependency nodes that have completed execution
 
-## Loops
+> Python executes in discrete batches, waiting for the entire batch to complete before scheduling the next set of nodes
 
-- Connect the check back to the step that fixes the work, with the words that send it back, such as "SEND_BACK". Whatever comes after the check waits until its result no longer contains them, so the connection onward needs no words of its own.
-- The step that gets the work back starts fresh. It reads the task, the check's result and the steps connected to it, but not what it wrote before. Have it save its work to a file, and have the check name that file and say exactly what to change.
-- When the work that goes back takes more than one step, nest those steps as one graph and send the work back to that. A step keeps its old result until it runs again, so in a flat graph a later step can start on a result from the round before.
-- Nothing limits how many times work goes back. Give the check a clear standard, have it send back only what fails that standard, and tell it what to do when something can't be fixed: pass the work on and say what is still open.
-- Give the check to a different agent from the one that did the work.
+## Shapes
+
+From [Graph](https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/), "Common Graph Topologies":
+
+**Sequential Pipeline**
+
+> A sequential pipeline of four nodes in a row: researcher (research), then analyst (analysis), then reviewer (review), then report writer (report). Each node runs after the one before it and receives its output.
+
+**Parallel Processing with Aggregation**
+
+> The coordinator node (coordinator) has edges to three worker nodes (worker1, worker2, worker3), which run in parallel. Each worker has an edge to the aggregator node (aggregator), which combines their results.
+
+**Branching Logic**
+
+> The classifier node (classifier) has two conditional edges. If its output mentions 'technical', the graph runs the technical specialist (tech_specialist) and then the technical report (tech_report). If it mentions 'business', it runs the business specialist (business_specialist) and then the business report (business_report).
+
+**Feedback Loop**
+
+> The draft writer node (draft_writer) has an edge to the reviewer node (reviewer). The reviewer has two conditional edges: if the draft needs revision, it loops back to the draft writer; if it is approved, it goes on to the publisher node (publisher).
+
+> Nodes can be revisited in cyclic patterns with proper exit conditions
 
 ## Nest teams
 
-A step can be a team instead of an agent. Add the team to `formations` and put its name in the step's `formation`. Connect that step like any other. Its first agents read the task and the results of the steps connected to it, and the step after it reads the last result of every agent in it, not only the final one. A nested team can hold teams of its own, as deep as the work needs.
+From [Graph](https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/):
 
-- **graph**: a part of the work with its own order, such as one chapter that is researched, written and checked.
-- **swarm**: a part whose agents should decide who works next. Load the swarm skill to design it.
-- **workflow**: a part where every step must happen in the order listed, with nothing skipped and a record kept. It needs no connections except the ones that send work back.
+> You can use a Graph or Swarm as a node within another Graph
 
-Each nested team belongs to exactly one step.
+From [the swarm lesson](https://strandsagents.com/docs/learning/multi-agent-patterns-agent-swarms/):
 
-Steps run in rounds: the next steps start when every step now running is done. When one line of work is quick and another is slow, nest each line as its own graph, so that neither waits for the other between steps.
+> The three multi-agent patterns nest: a swarm can be a node in a graph, a graph can contain agents-as-tools, and an agent-as-tool can internally run a graph. Start with the simplest pattern that fits your coordination needs and compose up from there.
 
-## Before you run it
+## How the `graph` tool takes it
 
-- Follow each result from the first step to the last. Does every step get what it needs, and is every result used?
-- Is there a step for every output the user chose?
-- Could two steps be one agent, or could two steps that wait for each other run at the same time?
+- A node is a step, and an edge is a connection. `task` is the original task. `formations` holds the outer graph and every nested one, each once, and `start` names the outer one.
+- An entry point is a step that no earlier step connects to.
+- A conditional edge is a connection with `when_output_contains`. It is followed when the step's result contains that text, in capitals or not.
+- A loop is a connection back to an earlier step, with `when_output_contains`. While the result contains that text, nothing after the check runs. The step that gets the work back starts with a new conversation. The tool sets no limit on how many times work goes back.
+- `starts_after` is `all` (the docs' "Waiting for All Dependencies") or `any` (Strands' default in Python: the step runs when any step before it completes, and again when another one does).
+- To nest a team, put its name in a step's `formation`. The step after it receives the last result of every agent in it.
+- `workflow` is a graph in a straight line, in the order listed, that keeps a record of every step. Its only connections send work back.

@@ -1,47 +1,64 @@
 ---
 name: swarm
-description: How to design a swarm, a team whose agents hand the work to each other. Load it before you call `swarm` or put a swarm in a graph.
+description: Strands' own guidance on swarms, teams whose agents hand off to each other, and how the tools take them. Load it before you call `swarm` or put a swarm in a graph.
 allowed-tools: graph swarm
 metadata:
   source: https://strandsagents.com/docs/user-guide/sdk/multi-agent/swarm/
 ---
 
-# Designing a swarm
+# Swarm
 
-In a swarm, the agents decide who works next. One agent works at a time. When it needs someone else, it calls `handoff_to_agent` and is done, until someone hands the work back.
+Every quoted line is from the Strands docs, word for word. The last section says how the tools take it.
 
 ## When to use one
 
-- You can't draw the order ahead of time, because each finding decides the next step: an investigation, a debate, open-ended research, a build that goes between designer, maker and reviewer.
-- Not when you know the order, or when steps can run at the same time. That is a graph.
+From [Swarm](https://strandsagents.com/docs/user-guide/sdk/multi-agent/swarm/):
 
-## Run it
+> Reach for it when a task benefits from several perspectives and you want the agents, rather than a developer-defined graph, to decide who works next.
 
-- When the whole team is one swarm, call `swarm` with its agents.
-- When it is part of a larger team, put it in the `graph` as a formation of kind `swarm`. Its steps are its agents, and it has no connections.
-- To place it in another formation, give that formation a step whose `formation` is the swarm's name. Connect that step like any other.
-- A swarm's steps are agents, not formations. When one of its jobs needs a team, make that team its own step in the graph, before or after the swarm.
-- One swarm can feed another, and a graph can hold several side by side.
+From [the swarm lesson](https://strandsagents.com/docs/learning/multi-agent-patterns-agent-swarms/):
 
-## Choose the agents
+> This is the right fit when you can't draw the workflow ahead of time: debugging an incident, open-ended research, or any problem where the next step depends on what the last step found.
 
-- List the agent that should start first.
-- Give each a different expertise. Two agents who would do the same work are one agent.
-- Write each `description` for the other agents. The name and the description are all they see when they choose who to hand to.
+From [Choose a multi-agent pattern](https://strandsagents.com/docs/user-guide/sdk/multi-agent/multi-agent-patterns/):
 
-## Write each system prompt
+> When the problem benefits from several specialized perspectives handing off to one another. A `Swarm` suits exploration, brainstorming, or synthesizing sources through collaborative handoffs.
+>
+> - **Incident response**: a monitoring agent detects an issue and hands off to a network specialist, who diagnoses a database problem and hands off to a DBA.
+> - **Software build**: a researcher hands to an architect, to a coder, to a reviewer. The path emerges from the work.
 
-Besides who the agent is and how it works, say:
+## How it runs
 
-- When to hand off, and to whom, by name: "When a claim has no source, hand off to source_checker."
-- What to put in the handoff: the message says what is needed and why, and the context carries the findings, sources and file paths. The next agent reads the request, the message and every context handed over so far, not this agent's conversation.
-- That an agent the work comes back to starts fresh. It reads the same things, not what it did before, so long work belongs in a file that the message names.
-- What only this agent may decide.
+From [Swarm](https://strandsagents.com/docs/user-guide/sdk/multi-agent/swarm/):
 
-## Say how it ends
+> - Agents hand off to one another autonomously, without central control.
+> - Every agent reads the full task context and the knowledge earlier agents contributed.
+> - Tasks distribute dynamically based on each agent's expertise.
 
-The swarm ends when an agent answers without handing off. Name the agent that finishes, what must be true before it does, and what its answer contains. Tell every other agent to hand off instead of answering.
+> Any agent can hand off to any other, and each handoff carries a message and optional context. The reviewer then replies without handing off, so the swarm ends and its message becomes the final response to the user.
 
-What comes after the swarm, you or the next step of a graph, reads the last answer of every agent that worked, not only the final one.
+> Python builds a rich context string for each receiving agent that includes the original task, full node history chain, accumulated shared context, and available agent descriptions.
 
-A swarm stops after 20 agent turns, finished or not. In a graph, the steps that wait for it then don't run. Use few agents, and hand off only for something the agent can't do itself.
+From [the swarm lesson](https://strandsagents.com/docs/learning/multi-agent-patterns-agent-swarms/):
+
+> - **Handoff is a full transfer of control**, not a function call. When `log_analyst` hands off to `deployment_reviewer`, the log analyst is done; it doesn't get the result back.
+> - **Agents share accumulated context.** Each agent sees what the previous agents found, so the investigation builds on itself.
+> - **Strands injects a `handoff_to_agent` tool automatically.** You don't write handoff logic; each agent's system prompt tells it when to hand off, and the model decides.
+
+## Best practices
+
+From [Swarm](https://strandsagents.com/docs/user-guide/sdk/multi-agent/swarm/), "Best Practices":
+
+> - **Create specialized agents**: Define clear roles for each agent in your Swarm
+> - **Use descriptive agent names**: Names should reflect the agent's specialty
+> - **Include diverse expertise**: Ensure your Swarm has agents with complementary skills
+> - **Provide agent descriptions**: Add descriptions to your agents to help other agents understand their capabilities
+
+## How the tools take it
+
+- `swarm` runs one swarm as the whole team. In `graph`, a swarm is a formation of kind `swarm`, and a step holds it by its name in `formation`.
+- The first agent listed receives the request first.
+- A swarm's steps are agents, not teams or saved specialists, and it has no connections.
+- An agent that gets the work again starts with a new conversation.
+- What follows the swarm receives the last answer of every agent that worked.
+- The swarm keeps Strands' default limit of 20 agent turns. At the limit it stops, and in a graph the steps that wait for it don't run.
