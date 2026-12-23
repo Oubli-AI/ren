@@ -695,6 +695,21 @@ def test_every_agents_web_search_is_a_grok_agent_with_xais_own_tools(grok):
         assert {t.WhichOneof("tool") for t in request.tools} == {"web_search", "x_search", "code_execution", "image_generation"}
 
 
+def test_the_elevenlabs_agents_get_the_same_web_search_over_mcp(grok):
+    from fastmcp import Client
+
+    from agent.api.core.web_tools import search_mcp, web_search
+
+    async def run():
+        async with grok(), Client(search_mcp) as client:
+            return await client.list_tools(), await client.call_tool("web_search", {"query": "best e-bikes?"})
+
+    (listed,), answer = asyncio.run(run())
+    assert (listed.name, web_search.tool_name) == ("web_search", "web_search")
+    assert listed.inputSchema["required"] == ["query"]
+    assert "The Verve+ is best.[[1]](https://trek.com/verve)" in answer.data
+
+
 def test_a_refused_grok_search_says_why_on_every_tab_it_fills(grok, quickwit):
     grok.servicer.refuse = True
     (events,) = search_on(grok, {"q": "best e-bikes"})
