@@ -17,7 +17,7 @@ xAI's tools run with everything they offer: image search and image understanding
 on `x_search`, code execution, image generation and inline citations. When the profile has a home place, `web_search` gets it and
 its country as `user_location_city` / `user_location_country`. xAI returns no result per tool call, so the answer's Chain of
 Thought shows each call with what it asked for, then the sources the answer cites (`ChainOfThoughtSearchResult`) and the
-pictures it embeds (`ChainOfThoughtImage`) as steps of their own. A picture Grok makes with image generation does not reach
+pictures it found (`ChainOfThoughtImage`: those the answer embeds and those of the Images tab) as steps of their own. A picture Grok makes with image generation does not reach
 Strands, so it is not shown.
 
 | Source | Detail |

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import type { DiscoverItem } from './discover-feed'
 
-const { answerImages, extractSearchView, inlineCitations, isSearchToolCall, serverToolStep, splitServerToolCalls, reasoningSteps } = await import('./search-view.ts')
+const { answerImages, extractSearchView, itemImages, inlineCitations, isSearchToolCall, serverToolStep, splitServerToolCalls, reasoningSteps } = await import('./search-view.ts')
 
 test('a Quickwit search shows the words it searched for and its documents', () => {
   const input = { index: 'scholarly', body: { query: { bool: { must: [{ multi_match: { query: 'regenerative braking', fields: ['title', 'abstract'], type: 'best_fields' } }] } }, sort: ['_score'] } }
@@ -71,4 +72,11 @@ test("an answer's Markdown pictures and inline citations", () => {
   assert.deepEqual(answerImages(text), [{ url: 'https://a.example/ship_(1).jpg', caption: 'Starship on the pad' }])
   assert.deepEqual(inlineCitations(text), [
     { label: 'spacex.com', url: 'https://spacex.com/s' }, { label: 'en.wikipedia.org', url: 'https://en.wikipedia.org/wiki/XAI_(company)' }])
+})
+
+test("an Images tab's pictures", () => {
+  const item: DiscoverItem = { kind: 'image', id: 'i', title: 'The arch', url: 'https://a.example/page', source: 'a.example', description: '',
+    thumbnail: 'https://a.example/arch.jpg', favicon: null, published: null, age: null }
+  assert.deepEqual(itemImages([item, { ...item, thumbnail: null }]), [{ url: 'https://a.example/arch.jpg', caption: 'The arch', originUrl: 'https://a.example/page' }])
+  assert.deepEqual(itemImages(), [])
 })
