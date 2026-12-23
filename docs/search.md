@@ -8,8 +8,8 @@ Shopping Subagent in `agent/api/core/search_agent.py`).
 ## Sources per search
 
 On xAI (the default `RON_SEARCH_PROVIDER`) the Search agent (`xai/grok-4.7`, `strands_xai.xAIModel`) is the search: it uses
-xAI's own server-side tools, streams the answer and its tool steps as `agent.*`, and its structured output
-(`search_agent.SearchPage`) arrives as the `web`, `news`, `images`, `videos` and `places` sections. Semantic Scholar and Quickwit
+xAI's own server-side tools and streams the answer and its tool steps as `agent.*`. A second call on the same conversation
+then asks for the tabs: it searches for what they lack, and its structured output (`search_agent.SearchPage`) arrives as the `web`, `news`, `images`, `videos` and `places` sections. Semantic Scholar and Quickwit
 fill `scholarly` and `entertainment`; `shopping.*` streams when the agent calls its `subagent`. No Brave, Exa or Apify request
 is made. The table describes a search on another provider (`RON_SEARCH_PROVIDER=mistral`).
 
