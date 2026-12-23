@@ -86,6 +86,9 @@ async def lifespan(app: FastAPI):
     bind_scheduler(schedules)
     # Every shared tool server connects now, so no conversation or call waits for one.
     await asyncio.to_thread(open_mcp_clients)
+    # A call's and a voice chat's tools load their modules on first use (about 18 s); loading them here, before the
+    # server takes a request, keeps that out of every call and conversation.
+    await bidi.warm_live()
     schedules.start()
     mounted_routes = []
     try:
