@@ -4,7 +4,7 @@ Every store is the SDK's own ``FileMemoryStore`` on the user-scoped ``Storage`` 
 ``panel_storage.get_user_session_storage`` (keys ``panel/users/<sha256(user_id)>/memory/<store>/``),
 so Chat (``Agent``) and Live (``BidiAgent``) build the same stores and read the same files.
 
-Stores, in registration (and injection-priority) order:
+Stores, in registration order:
 
 * ``brain/people`` — one file per person, written with ``remember_person``; part of the second brain.
 * ``project-<id>`` / ``issue-<id>`` — attached only when the caller passes that scope.
@@ -13,8 +13,8 @@ Stores, in registration (and injection-priority) order:
   folder of with the ``memory`` tool, and the turns the dream files into it. What the user tells Ron about
   themselves, asks it to remember, or says about its work goes there.
 
-The manager is the SDK's: ``search_memory`` and ``add_memory`` tools, and its default injection of the entries that
-best match each user turn.
+The manager is the SDK's: ``search_memory`` and ``add_memory`` tools, with its injection off (Tim, 2026-12-23), so a
+message goes straight to the model and the agent searches memory when it needs to.
 """
 
 from __future__ import annotations
@@ -177,14 +177,15 @@ def memory_manager_config(user_id: str, scope: MemoryScope | None = None, *, age
 
     ``extra_stores`` (e.g. the agent's learned-skills store) and ``agent``'s brain and journal
     (``dreaming.agent_memory``) are never targeted by ``add_memory``, which writes only the user's own stores. The
-    brain comes first, so the SDK's injection, which fills its entries in store order, reads the wiki before the
-    raw sources it is built from.
+    brain comes first. Injection is off (Tim, 2026-12-23): it searches every store before each user turn, so the
+    message would wait on it (https://strandsagents.com/docs/user-guide/sdk/memory/managing-memory/#context-injection).
     """
     own = user_stores(user_id, scope)
     return MemoryManagerConfig(
         stores=[*agent_memory(user_id, agent), *own, *extra_stores],
         search_tool_config=True,
         add_tool_config=MemoryAddToolConfig(stores=[store.name for store in own if store.name not in NOT_ADDED]),
+        injection=False,
     )
 
 

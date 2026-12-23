@@ -98,6 +98,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
     from strands_harness import build_system_prompt, create_harness
 
     from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, web_tools
+    from agent.api.core.provider_clients import connected_mcp_clients
     from agent.api.endpoints.library import library_tools
     from agent.api.core.build_workspace import build_agent_prompt, ensure_workspace
     from agent.api.core.deep_research_tools import deep_research_tools
@@ -138,11 +139,10 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
         tools=[
             installed_http_request(),
             *web_tools(),
-            *hosted_web_clients(),
+            *connected_mcp_clients(hosted_web_clients(wait=False)),
             *deep_research_tools(user_id=user_id),
             *library_tools(user_id, workspace_session_id=session_id),
-            *connection_clients(user_id),
-            *mcp_app_clients(),
+            *connected_mcp_clients([*connection_clients(user_id, wait=False), *mcp_app_clients(wait=False)]),
             *(VibeTools(user_id, Path(workspace)).tools if vibe else []),
         ],
         plugins=ensure_pacific_clock(consumer_plugins),

@@ -15,7 +15,9 @@ from agent.api.core import public_tunnel
 from agent.api.core.config import CORS_ORIGINS, RON_MEMORY_DREAMING, SESSION_STORAGE_DIR
 from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory, run_dreams
 from agent.api.core.panel_storage import flush_panel_storage, get_panel_storage
-from agent.api.core.provider_clients import close_all_clients, init_provider_clients, open_mcp_clients
+from agent.api.core.provider_clients import (
+    close_all_clients, connected_mcp_clients, init_provider_clients, open_mcp_clients,
+)
 from agent.api.core.server_pass import require_pass
 from agent.api.core.tool_observation import setup_evals_exporter
 from agent.api.endpoints import chat
@@ -89,6 +91,11 @@ async def lifespan(app: FastAPI):
     # A call's and a voice chat's tools load their modules on first use (about 18 s); loading them here, before the
     # server takes a request, keeps that out of every call and conversation.
     await bidi.warm_live()
+    # The same for a chat's agent: a chat's agent is built as the chat opens, and this keeps the first one quick too.
+    try:
+        await chat.warm_chat()
+    except Exception:
+        logging.getLogger(__name__).warning("Loading the chat agent's code at start failed", exc_info=True)
     schedules.start()
     mounted_routes = []
     try:
@@ -113,7 +120,7 @@ async def lifespan(app: FastAPI):
                         # Actual contexts each own a fresh core tool set.
                         tools_factory=lambda context: [] if context == "__agent_card__" else [
                             *build_core_tools(chat.PROJECT_TOOLS_DIR),
-                            *hosted_web_clients(),
+                            *connected_mcp_clients(hosted_web_clients(wait=False)),
                             *deep_research_tools(user_id="default"),
                         ],
                         name="Oubli", description="Oubli browser agent with core tools",

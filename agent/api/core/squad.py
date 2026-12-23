@@ -161,9 +161,10 @@ class SquadCrew:
         self._skills = {skill.name: skill for skill in skills}
         self._specialists = specialists
         self._id = f"squad-{uuid4().hex}"
-        self._held = _clients(self._user_id, wait=True)
-        computer = computer_client()
-        self._computer = [computer] if computer is not None else []
+        # Never waits on a tool server still connecting (Tim, 2026-12-23): the team gets the ones that are connected.
+        self._held = _clients(self._user_id, wait=False)
+        computer = computer_client(wait=False)
+        self._computer = [computer] if computer is not None and mcp_client_connected(computer) else []
         # A pooled client can be replaced while the team works; it stays open for the agents that have its tools.
         for client in [*self._held, *self._computer]:
             client.add_consumer(self._id)

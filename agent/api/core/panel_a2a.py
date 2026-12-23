@@ -74,7 +74,7 @@ def create_a2a_agent_factory(
             checkpointing=False,
             load_tools_from_directory=False,
             sort_tools=True,
-            memory_manager=MemoryManager(stores=list(memory())) if memory is not None else None,
+            memory_manager=MemoryManager(stores=list(memory()), injection=False) if memory is not None else None,
         )
         try:
             for value in tools:

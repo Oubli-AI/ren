@@ -580,8 +580,12 @@ def context_agent_tools(user_id: str) -> list[AgentTool | MCPClient]:
     client: the computer joins as one, never as the tools of a client the agent doesn't own."""
     tools: list[AgentTool | MCPClient] = [
         update_interest_graph, recommend_agent, recommend_project, draft_reply, schedule_agent_tool(user_id)]
-    computer = computer_client()
-    return [*tools, recommend_app, computer, register_application_tool(user_id)] if computer else tools
+    from agent.api.core.provider_clients import mcp_client_connected
+
+    # Never waits on the computer while it connects (Tim, 2026-12-23): it joins the next agent built once connected.
+    computer = computer_client(wait=False)
+    return ([*tools, recommend_app, computer, register_application_tool(user_id)]
+            if computer is not None and mcp_client_connected(computer) else tools)
 
 
 # --------------------------------------------------------------------------- context items

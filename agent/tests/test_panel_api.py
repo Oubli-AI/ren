@@ -146,6 +146,8 @@ async def offline_api(monkeypatch, *, model=None, tools=(), hooks=(), history_li
                                   history_limit=history_limit, shutdown_timeout=0.05)
     from agent.api.core import panel_agent
     monkeypatch.setattr(chat, "create_panel_agent", construct)
+    # These tests count the agents built; the start-up build that loads the code is not one of theirs.
+    monkeypatch.setattr(chat, "warm_chat", lambda: asyncio.sleep(0))
     monkeypatch.setattr(chat, "provider_api_key", lambda _: "offline-key-guard")
     monkeypatch.setattr(chat, "configured_providers", lambda: ["openai"])
     monkeypatch.setattr(panel_agent, "configured_providers", lambda: ["openai"])
