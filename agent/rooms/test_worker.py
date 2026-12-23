@@ -82,6 +82,7 @@ async def open_session(place: Room, model: Scripted, first: Speaker) -> AsyncIte
     await session.aclose()
 
 
+@pytest.mark.asyncio
 async def test_the_table_hands_the_floor_round_and_the_moderator_takes_it_back(tmp_path: Path) -> None:
     place, floor = place_for(cast("round_table", "Mo", "Ana", "Ben"), tmp_path)
     model = Scripted(("Welcome.", "Ana"), ("Costs fall [e1].", "Ben"), ("I doubt it.", None), ("Any questions?", None))
@@ -97,6 +98,7 @@ async def test_the_table_hands_the_floor_round_and_the_moderator_takes_it_back(t
     assert Transcript.model_validate_json((tmp_path / "round_table.transcript.json").read_text()).said == place.said
 
 
+@pytest.mark.asyncio
 async def test_a_person_is_answered_and_a_host_can_pass_the_question_on(tmp_path: Path) -> None:
     place, floor = place_for(cast("podcast", "Ana", "Ben"), tmp_path)
     place.stopped.line = 4
@@ -117,6 +119,7 @@ async def test_a_person_is_answered_and_a_host_can_pass_the_question_on(tmp_path
     assert model.asked[1][1:] == [("user", "Dana: How many?"), ("user", "Ana: Ben knows that.")]
 
 
+@pytest.mark.asyncio
 async def test_a_screening_goes_on_from_the_line_it_stopped_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     played: list[str] = []
 
@@ -138,6 +141,7 @@ async def test_a_screening_goes_on_from_the_line_it_stopped_in(tmp_path: Path, m
     assert [said.text for said in place.said] == ["Twelve."]
 
 
+@pytest.mark.asyncio
 async def test_a_room_that_opens_again_goes_on_from_its_transcript(tmp_path: Path) -> None:
     (tmp_path / "round_table.transcript.json").write_text(
         Transcript(said=[Said(speaker="Mo", text="Welcome.", at=1.0), Said(speaker="Dana", text="Hi", at=2.0, person=True)])
