@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from fastmcp import FastMCP
 from strands import Agent, tool
 from strands.tools.mcp import MCPClient, MCPServerConfig
 from strands.tools.mcp.mcp_tasks import DEFAULT_TASK_CONFIG
@@ -46,8 +47,13 @@ SEARCH_PROMPT = (
     "with the link of the source beside each fact."
 )
 
+#: ``web_search`` for the ElevenLabs agents, which connect to it as an MCP server
+#: (elevenlabs.io/docs/eleven-agents/customization/tools/mcp). Mounted at ``/search/mcp``.
+search_mcp = FastMCP("oubli-search")
+
 
 @tool
+@search_mcp.tool
 async def web_search(query: str) -> str:
     """Search the web and X (Twitter) through a search agent that runs the searches, reads the pages and answers with
     its sources' links.
