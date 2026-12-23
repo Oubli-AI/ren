@@ -4,6 +4,7 @@
  * page. Pure functions only, so `node --experimental-strip-types` can test them.
  */
 import type { TaskStatus } from '@/components/ai-elements/task'
+import type { ServerToolCall } from './panel-stream'
 
 const SEARCH_TOOLS: Record<string, string> = {
   brave_web_search: 'Brave Web Search',
@@ -45,15 +46,24 @@ export const SEARCH_NATIVE: Record<string, string> = {
   'response.reasoning.image_search_results': 'Image results',
 }
 
-export const XAI_STEPS: Record<string, string> = {
+/** xAI's own tools by the names its calls carry (https://docs.grok.com/developers/tools/tool-usage-details). */
+const XAI_STEPS: Record<string, string> = {
   web_search: 'Web search',
+  web_search_with_snippets: 'Web search',
+  search_images: 'Image search',
+  browse_page: 'Read page',
+  open_page: 'Read page',
+  open_page_with_find: 'Read page',
+  view_image: 'View image',
   x_keyword_search: 'X keyword search',
   x_semantic_search: 'X semantic search',
   x_user_search: 'X user search',
-  x_thread_fetch: 'X thread fetch',
-  browse_page: 'Browse page',
-  view_image: 'View image',
+  x_thread_fetch: 'X thread',
+  view_x_video: 'View X video',
+  code_execution: 'Run code',
   collections_search: 'Collections search',
+  imagine_text_to_image: 'Create image',
+  imagine_image_to_image: 'Edit image',
 }
 
 const X_SKIP = new Set([
@@ -327,4 +337,83 @@ export function extractSearchView(params: {
     images,
     summary,
   }
+}
+
+/** One of xAI's own tool calls as a step: xAI returns the call and its arguments, never its result. */
+export interface ServerToolStep {
+  id: string
+  label: string
+  description?: string | undefined
+  pills: string[]
+  images: SearchView['images']
+}
+
+export function serverToolStep(call: ServerToolCall): ServerToolStep {
+  const canonical = call.name.trim().toLowerCase()
+  const args = parseJsonValue(call.arguments)
+  const pills: string[] = []
+  const images: SearchView['images'] = []
+  const addPill = (s?: string) => {
+    if (s && !pills.includes(s)) pills.push(s)
+  }
+  if (isSearchRec(args)) {
+    for (const key of ['query', 'q', 'queries', 'keywords', 'collection_id', 'collection_ids']) {
+      const vals = Array.isArray(args[key]) ? args[key] : [args[key]]
+      for (const val of vals) addPill(trimStr(val))
+    }
+    for (const key of ['username', 'handle', 'user', 'usernames', 'handles']) {
+      const vals = Array.isArray(args[key]) ? args[key] : [args[key]]
+      for (const val of vals) {
+        const s = trimStr(val)
+        if (s) addPill(s.startsWith('@') ? s : `@${s}`)
+      }
+    }
+    for (const key of ['thread_id', 'post_id', 'tweet_id']) {
+      const s = trimStr(args[key])
+      if (s) addPill(`#${s}`)
+    }
+    for (const key of ['image_url', 'image', 'url', 'urls']) {
+      const vals = Array.isArray(args[key]) ? args[key] : [args[key]]
+      for (const val of vals) {
+        const s = trimStr(val)
+        if (!s) continue
+        if ((key.startsWith('image') || canonical === 'view_image') && isHttpUrl(s)) images.push({ url: s })
+        addPill(isHttpUrl(s) ? citationLabel(undefined, s) : s)
+      }
+    }
+  } else if (call.arguments.trim() && call.arguments.trim() !== '{}') {
+    addPill(call.arguments.trim())
+  }
+  return {
+    id: call.id,
+    label: XAI_STEPS[canonical] ?? call.name.replace(/_/g, ' '),
+    description: isSearchRec(args) ? (trimStr(args['instructions']) ?? trimStr(args['prompt'])) : undefined,
+    pills,
+    images,
+  }
+}
+
+/** Text without the lines `strands_xai` writes into it for each server-side tool call (`[xAI Tool: name(args)]`), and those calls. */
+export function splitServerToolCalls(text: string): { text: string; calls: ServerToolCall[] } {
+  const calls: ServerToolCall[] = []
+  const rest = text.replace(/\n\[xAI Tool: ([\w.]+)\((.*)\)\]\n/g, (_line, name: string, args: string) => {
+    calls.push({ id: `call-${calls.length}`, name, arguments: args })
+    return ''
+  })
+  return { text: rest, calls }
+}
+
+/** The sources an answer links inline, as xAI writes them: `[[1]](url)` (https://docs.grok.com/developers/tools/citations). */
+export function inlineCitations(text: string): { label: string; url: string }[] {
+  const urls = Array.from(text.matchAll(/\[\[\d+\]\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/g), (match) => match[1] ?? '')
+  return [...new Set(urls)].map((url) => ({ label: citationLabel(undefined, url), url }))
+}
+
+/** The pictures an answer embeds: xAI's image search results arrive as Markdown images (https://docs.grok.com/developers/tools/web-search). */
+export function answerImages(text: string): SearchView['images'] {
+  const images: SearchView['images'] = []
+  for (const [, caption, url] of text.matchAll(/!\[([^\]]*)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/g)) {
+    if (url && !images.some((image) => image.url === url)) images.push({ url, caption: trimStr(caption) })
+  }
+  return images
 }

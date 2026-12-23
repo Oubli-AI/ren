@@ -18,8 +18,8 @@ import { Task, TaskContent, TaskTrigger } from '@/components/ai-elements/task'
 import { Terminal, TerminalActions, TerminalContent, TerminalCopyButton, TerminalHeader, TerminalStatus, TerminalTitle } from '@/components/ai-elements/terminal'
 import { Tool, ToolHeader, ToolContent, ToolInput, ToolOutput } from '@/components/ai-elements/tool'
 import { WebPreview, WebPreviewBody, WebPreviewNavigation, WebPreviewUrl } from '@/components/ai-elements/web-preview'
-import { ChainOfThought, ChainOfThoughtContent, ChainOfThoughtHeader, ChainOfThoughtSearchResult, ChainOfThoughtSearchResults, ChainOfThoughtStep } from '@/components/ai-elements/chain-of-thought'
-import { displayValue, FIXER_AGENT, fixerSummary, groupThinkParts, plainText, repairChainId, toolResultDisplay, repairToolTitle, isBrowserUnavailable, isHitlApproval, RENDER_UI_TOOL, runningAgents, SUBAGENT, type RunningAgent, type ServerToolCall, type SteeringRecord, supersededUiParts, uiActionText, uiViewFromOutput, type NativePart, type PanelInterrupt, type PanelMessage, type PanelPart, type RunStatus, type RuntimeOptions, type ThinkStep, type ToolPart } from '@/lib/panel-stream'
+import { ChainOfThought, ChainOfThoughtContent, ChainOfThoughtHeader, ChainOfThoughtStep } from '@/components/ai-elements/chain-of-thought'
+import { displayValue, FIXER_AGENT, fixerSummary, groupThinkParts, plainText, repairChainId, toolResultDisplay, repairToolTitle, isBrowserUnavailable, isHitlApproval, RENDER_UI_TOOL, runningAgents, SUBAGENT, type RunningAgent, type SteeringRecord, supersededUiParts, uiActionText, uiViewFromOutput, type NativePart, type PanelInterrupt, type PanelMessage, type PanelPart, type RunStatus, type RuntimeOptions, type ThinkStep, type ToolPart } from '@/lib/panel-stream'
 import { mcpAppFromToolPart } from '@/lib/mcp-app'
 import { McpAppView } from './McpAppView'
 import { UiView } from './UiView'
@@ -45,12 +45,12 @@ import { ELEVENLABS_PROVIDER } from '@/lib/elevenlabs-agents'
 import { Checkpoint, CheckpointIcon, CheckpointTrigger } from '@/components/ai-elements/checkpoint'
 import { PANEL_COMMANDS, parsePanelCommand } from '@/lib/panel-commands'
 import { RepairPanel } from './RepairPanel'
-import { renderSearchImages, renderSearchPills, SearchSteps } from '@/components/shared/SearchSteps'
-import { citationLabel, extractSearchView, isHttpUrl, isSearchRec, isSearchToolCall, parseJsonValue, SEARCH_NATIVE, trimStr, XAI_STEPS, type SearchView } from '@/lib/search-view'
+import { SearchSteps, ServerResearch } from '@/components/shared/SearchSteps'
+import { answerImages, citationLabel, extractSearchView, inlineCitations, isHttpUrl, isSearchRec, isSearchToolCall, SEARCH_NATIVE, splitServerToolCalls, trimStr } from '@/lib/search-view'
 import { useTextAssist } from '@/hooks/useTextAssist'
 import { TextAssist, handleAssistKey } from '@/components/shared/TextAssist'
 import { OubliMark } from '@/components/brand'
-import { ArrowLeft, ArrowUp, ArrowUpRight, GlobeIcon, Maximize2, Minimize2, SearchIcon, Square } from 'lucide-react'
+import { ArrowLeft, ArrowUp, ArrowUpRight, Maximize2, Minimize2, SearchIcon, Square } from 'lucide-react'
 import { agentFromSelection, projectChoices, RON_AGENT, specialistChoices, type AgentChoice } from '@/lib/panel-agents'
 import { createContextClient } from '@/lib/context-api'
 import { API_BASE_URL } from '@/lib/api-base'
@@ -1478,86 +1478,8 @@ function PartView({ part, allParts, isUser, status, onUiAction, onSendMessage, s
     return <NativeToolCard part={part} path={path} streaming={streaming} />
   }
   if (part.kind === 'chain_of_thought') {
-    const streaming = status === 'running'
-    const steps = part.serverToolCalls.map((call: ServerToolCall) => {
-      const canonical = call.name.trim().toLowerCase()
-      const args = parseJsonValue(call.arguments)
-      const pills: string[] = []
-      const imgs: SearchView['images'] = []
-      const addPill = (s?: string) => {
-        if (s && !pills.includes(s)) pills.push(s)
-      }
-      if (isSearchRec(args)) {
-        for (const key of ['query', 'q', 'queries', 'keywords', 'collection_id', 'collection_ids']) {
-          const vals = Array.isArray(args[key]) ? args[key] : [args[key]]
-          for (const val of vals) addPill(trimStr(val))
-        }
-        for (const key of ['username', 'handle', 'user', 'usernames', 'handles']) {
-          const vals = Array.isArray(args[key]) ? args[key] : [args[key]]
-          for (const val of vals) {
-            const s = trimStr(val)
-            if (s) addPill(s.startsWith('@') ? s : `@${s}`)
-          }
-        }
-        for (const key of ['thread_id', 'post_id', 'tweet_id']) {
-          const s = trimStr(args[key])
-          if (s) addPill(`#${s}`)
-        }
-        for (const key of ['image_url', 'image', 'url', 'urls']) {
-          const vals = Array.isArray(args[key]) ? args[key] : [args[key]]
-          for (const val of vals) {
-            const s = trimStr(val)
-            if (!s) continue
-            if ((key.startsWith('image') || canonical === 'view_image') && isHttpUrl(s)) imgs.push({ url: s })
-            addPill(isHttpUrl(s) ? citationLabel(undefined, s) : s)
-          }
-        }
-      } else if (call.arguments.trim() && call.arguments.trim() !== '{}') {
-        addPill(call.arguments.trim())
-      }
-      return {
-        id: call.id,
-        label: XAI_STEPS[canonical] ?? call.name.replace(/_/g, ' '),
-        pills,
-        imgs,
-        desc: isSearchRec(args) ? (trimStr(args['instructions']) ?? trimStr(args['prompt'])) : undefined,
-      }
-    })
-    const seen = new Set<string>()
-    const cites: SearchView['results'] = []
-    for (const cit of part.citations) {
-      const url = cit.location.web.url
-      if (url && !seen.has(url)) {
-        seen.add(url)
-        cites.push({ label: citationLabel(cit.title, url, cit.location.web.domain), url })
-      }
-    }
-    const desc = [
-      steps.length ? `${steps.length} step${steps.length === 1 ? '' : 's'}` : '',
-      cites.length ? `${cites.length} source${cites.length === 1 ? '' : 's'}` : '',
-    ].filter(Boolean).join(' · ') || undefined
-    return (
-      <Task className="my-3" defaultOpen={streaming || steps.some((s) => s.imgs.length > 0)}>
-        <TaskTrigger title={steps.length ? 'Research & Grounding' : 'Grounded Sources'} description={desc} status={streaming ? 'running' : 'success'} />
-        <TaskContent>
-          {steps.map((s) => (
-            <ChainOfThoughtStep key={s.id} icon={SearchIcon} label={s.label} description={s.desc} status="complete">
-              {s.pills.length > 0 && (
-                <ChainOfThoughtSearchResults>
-                  {s.pills.map((p) => <ChainOfThoughtSearchResult key={p}>{p}</ChainOfThoughtSearchResult>)}
-                </ChainOfThoughtSearchResults>
-              )}
-              {s.imgs.length > 0 && renderSearchImages(s.imgs)}
-            </ChainOfThoughtStep>
-          ))}
-          {cites.length > 0 && (
-            <ChainOfThoughtStep icon={GlobeIcon} label={`Sources (${cites.length})`} status={streaming ? 'active' : 'complete'}>
-              {renderSearchPills(cites)}
-            </ChainOfThoughtStep>
-          )}
-        </TaskContent>
-      </Task>
-    )
+    const sources = part.citations.map(({ title, location: { web } }) => ({ label: citationLabel(title, web.url, web.domain), url: web.url }))
+    return <ServerResearch calls={part.serverToolCalls} sources={sources} images={answerImages(answerText(allParts, part))} streaming={status === 'running'} />
   }
   if (part.kind === 'retry') return <div className="my-3 rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50/50 dark:bg-amber-950/20 p-2 text-xs"><p className="font-medium">{part.text}</p></div>
   if (part.discarded) return <details className="my-2 text-xs text-ink-muted dark:text-ink-inverse-muted"><summary className="cursor-pointer">Discarded attempt · {part.kind === 'reasoning' ? 'reasoning' : 'draft'}</summary><pre className="mt-2 whitespace-pre-wrap break-words opacity-60">{part.text}</pre></details>
@@ -1568,7 +1490,25 @@ function PartView({ part, allParts, isUser, status, onUiAction, onSendMessage, s
     const article = parseArticle(part.text)
     return article ? <ArticleAttachmentCard article={article} /> : <p className="text-body-sm leading-relaxed whitespace-pre-wrap">{part.text}</p>
   }
-  return <div className="my-2">{path && <p className="text-[10px] text-ink-muted dark:text-ink-inverse-muted">Node · {path}</p>}<MessageResponse>{part.text}</MessageResponse></div>
+  // The model call's Chain of Thought part follows its text with its calls and sources. Until it arrives, and in saved
+  // history, which never has it, the answer's own text gives them.
+  const last = !allParts.slice(allParts.indexOf(part) + 1).some((later) => samePath(later, part) && (later.kind === 'chain_of_thought' || later.kind === 'text'))
+  const research = splitServerToolCalls(last ? answerText(allParts, part) + part.text : '')
+  const { text } = splitServerToolCalls(part.text)
+  return <div className="my-2">
+    {path && <p className="text-[10px] text-ink-muted dark:text-ink-inverse-muted">Node · {path}</p>}
+    {text.trim() && <MessageResponse>{text}</MessageResponse>}
+    {research.calls.length > 0 && <ServerResearch calls={research.calls} sources={inlineCitations(research.text)} images={answerImages(research.text)} streaming={status === 'running'} />}
+  </div>
+}
+
+const samePath = (a: PanelPart, b: PanelPart) => JSON.stringify(a.path) === JSON.stringify(b.path)
+
+/** The text of `part`'s model call up to `part`: its text since the Chain of Thought part that closed the call before. */
+function answerText(parts: PanelPart[], part: PanelPart): string {
+  const before = parts.slice(0, parts.indexOf(part)).filter((other) => samePath(other, part))
+  return before.slice(before.findLastIndex((other) => other.kind === 'chain_of_thought') + 1)
+    .map((other) => other.kind === 'text' && !other.discarded ? other.text : '').join('')
 }
 
 const NATIVE_LABELS: Record<string, string> = {

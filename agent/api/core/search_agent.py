@@ -259,6 +259,7 @@ def build_harness_from_config(
     instructions_suffix: str | None = None,
     memory: Sequence[MemoryStore] = (),
     skills: Sequence[Skill] = (),
+    user_location: Mapping[str, str] | None = None,
 ) -> Agent:
     """Construct a ``strands.Agent`` from a portable Strands Harness config via ``create_harness()``.
 
@@ -301,7 +302,7 @@ def build_harness_from_config(
     configured_effort = effort_override or str(kwargs.pop("effort", "auto"))
     if resolved_provider in PROVIDERS:
         effort = resolve_search_effort(resolved_provider, raw_model, configured_effort, configured_effort)
-        kwargs["model"] = build_model(resolved_provider, raw_model, reasoning_effort=effort)
+        kwargs["model"] = build_model(resolved_provider, raw_model, reasoning_effort=effort, user_location=user_location)
         kwargs["effort"] = "auto"
     else:
         kwargs["model"] = f"{resolved_provider}/{raw_model}"
@@ -333,6 +334,12 @@ def build_harness_from_config(
     from agent.api.core.use_skill import with_use_skill_from_kwargs
     kwargs["tools"] = with_use_skill_from_kwargs(create_harness, kwargs, skills)
     return create_harness(callback_handler=None, **kwargs)
+
+
+def _user_location(location: Any | None, country: str) -> dict[str, str] | None:
+    """The user's home place, as the search request carries it, for xAI's web search ``user_location``."""
+    place = location.get("location") if isinstance(location, Mapping) else getattr(location, "location", None)
+    return {"country": country, "city": place} if place else None
 
 
 def _location_context_note(location: Any | None, country: str = "US") -> str:
@@ -382,6 +389,7 @@ def build_shopping_harness(
         instructions_suffix=loc_note or None,
         memory=memory,
         skills=skills,
+        user_location=_user_location(location, country),
     )
 
 
@@ -487,6 +495,7 @@ def create_search_agent(
         instructions_suffix="\n\n".join(suffix_parts) if suffix_parts else None,
         memory=memory,
         skills=skills,
+        user_location=_user_location(location, country),
     )
 
 
@@ -547,7 +556,8 @@ def get_or_create_search_session(
             cfg = load_search_harness_config(level)
             effort = resolve_search_effort(resolved_provider, resolved_model_id, level, str(cfg.get("effort") or "low"))
             if resolved_provider in PROVIDERS:
-                existing.agent.model = build_model(resolved_provider, resolved_model_id, reasoning_effort=effort)
+                existing.agent.model = build_model(resolved_provider, resolved_model_id, reasoning_effort=effort,
+                                                   user_location=_user_location(location, country))
             from agent.api.core.deep_research_tools import DEEP_RESEARCH_DIRECTIVE
 
             loc_note = _location_context_note(location, country)

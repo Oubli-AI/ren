@@ -13,6 +13,12 @@ xAI's own server-side tools, streams the answer and its tool steps as `agent.*`,
 fill `scholarly` and `entertainment`; `shopping.*` streams when the agent calls its `subagent`. No Brave, Exa or Apify request
 is made. The table describes a search on another provider (`RON_SEARCH_PROVIDER=mistral`).
 
+xAI's tools run with everything they offer: image search and image understanding on `web_search`, image and video understanding
+on `x_search`, code execution, image generation and inline citations. When the profile has a home place, `web_search` gets it and
+its country as `user_location_city` / `user_location_country`. xAI returns no result per tool call, so the answer's Chain of
+Thought shows each call with what it asked for, then the sources the answer cites (`ChainOfThoughtSearchResult`) and the
+pictures it embeds (`ChainOfThoughtImage`) as steps of their own. A picture Grok makes with image generation does not reach
+Strands, so it is not shown.
 
 | Source | Detail |
 |---|---|
@@ -70,7 +76,9 @@ search store (`ron-search` localStorage, level only).
   Images (agent + Brave masonry), Videos, Scholarly, Entertainment, Shopping (buying guide +
   Brick-and-Mortar & Local Stores section + Online Retailers grouped by merchant).
 - `src/lib/search-view.ts` + `src/components/shared/SearchSteps.tsx` — reads any search tool's input and result for the Chain of Thought
-  components, here and in the agent panel, the voice agent and the Squad.
+  components, here and in the agent panel, the voice agent and the Squad. It also reads xAI's own tool calls
+  (`serverToolStep`; `splitServerToolCalls` for the `[xAI Tool: …]` lines `strands_xai` writes into the text), the inline
+  citations and the pictures in an answer.
 - Result clicks open a NEW tab via `window.electron.tabs.create(url)`.
 
 ## Electron

@@ -50,7 +50,7 @@ import logging
 import os
 
 from pathlib import Path
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
 from strands import ModelRetryStrategy
@@ -650,14 +650,17 @@ def build_model(
     reasoning_effort: str | None = None,
     *, hosted_tools: bool = True,
     session_id: str | None = None,
+    user_location: Mapping[str, str] | None = None,
 ) -> Any:
-    """Construct the native SDK (or community) model instance for ``provider``.
+    """Construct the native SDK (or community) model instance for ``provider``. ``user_location`` (``country``, ``city``)
+    localizes xAI's web search (https://docs.grok.com/developers/tools/web-search).
 
     Every provider uses a process-shared pooled SDK client (``provider_clients.py``) and native
     prompt caching (``CacheConfig`` / ``conversation_id`` / automatic implicit caching) with
     zero synchronous HTTP ``/models`` probes on the hot path.
     """
-    model = _provider_model(provider, model_id, reasoning_effort, hosted_tools=hosted_tools, session_id=session_id)
+    model = _provider_model(provider, model_id, reasoning_effort, hosted_tools=hosted_tools, session_id=session_id,
+                            user_location=user_location)
     from agent.api.core.context_windows import cached_context_window
 
     window = cached_context_window(provider, model_id)
@@ -680,6 +683,7 @@ def _provider_model(
     reasoning_effort: str | None,
     *, hosted_tools: bool,
     session_id: str | None = None,
+    user_location: Mapping[str, str] | None = None,
 ) -> Any:
     from strands.models.model import CacheConfig
 
@@ -836,7 +840,8 @@ def _provider_model(
             from xai_sdk.tools import code_execution, collections_search, image_generation, web_search, x_search
 
             xai_tools: list[Any] = [
-                web_search(enable_image_understanding=True, enable_image_search=True),
+                web_search(enable_image_understanding=True, enable_image_search=True,
+                           **{f"user_location_{field}": value for field, value in (user_location or {}).items()}),
                 x_search(enable_image_understanding=True, enable_video_understanding=True),
                 code_execution(),
                 image_generation(),
