@@ -42,6 +42,8 @@ agent/                  Python backend and agent stack
       panel_runtime.py  PanelRuntimeManager: server-owned sessions/runs, versioned SSE envelopes
       panel_agent.py    Composition root: create_panel_agent() via strands_harness create_harness + overrides
       use_skill.py      The use_skill agent tool every agent carries: a copy of the harness subagent, one preset per skill
+      squad.py / formation.py   Squad's lead (designs only) and its form_team tool on GraphBuilder/Swarm; deep_research.py keeps the runs
+      podcast.py / round_table.py / rooms.py   Squad's podcast (Deepgram), round table and the passes to its live rooms (LiveKit)
       panel_browser.py  Browser targets (user/cloud) and browser_client_factory (native MCPClient)
       panel_tools.py    PanelToolCatalog, ManagedMCP, core native strands.vended_tools (read/write/edit/shell/http_request), vendored tool loading
       memory.py         Long-term memory: native FileMemoryStores (facts/remember/feedback/tasks + project/issue), MemoryManager config
@@ -62,7 +64,8 @@ agent/                  Python backend and agent stack
       media_capabilities.py   which inputs a lead model accepts, from the provider's own catalogue or model docs
       projects.py / guest_projects.py   Supabase RLS persistence / guest SQLite workspaces
       config.py         All env-driven config; loads .env from repo root
-    configs/            Per-provider Strands Agent Config JSON (name/prompt/tools only)
+    rooms/              Squad's live voices (LiveKit Agents): own process, own environment (requirements.txt), shares only cast.py
+  configs/            Per-provider Strands Agent Config JSON (name/prompt/tools only)
     requirements.txt    Authoritative Python pins (requirements-full.txt is NOT)
   tools/strands_tools/  Vendored tool library (loaded via tool_catalog; keep OFF sys.path)
   tests/                pytest suite (see Testing)
@@ -104,6 +107,7 @@ npm run start          # built Electron app
 npm run typecheck      # tsc -b tsconfig.elevenlabs.json && tsc --noEmit
 ./venv/bin/python -m pytest agent/tests -q
 ./venv/bin/python -m pytest agent/tests/test_chat.py::test_health
+<rooms venv>/bin/python -m agent.rooms.worker start   # Squad's live voices; also -m pytest agent/rooms, -m mypy --strict agent/rooms
 node --experimental-strip-types --test src/lib/panel-stream.test.ts   # renderer tests
 shellcheck deploy/*.sh deploy/local/*.sh
 ```

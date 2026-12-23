@@ -23,6 +23,11 @@ telnyx==4.193.0
 elevenlabs==2.75.0
 audioop-lts==0.2.2; python_version >= "3.13"
 
+# Squad's podcast: Deepgram Flux TTS (core/podcast.py)
+deepgram-sdk==7.24.0
+# The passes to Squad's live rooms (core/rooms.py); the rooms' speakers have their own agent/rooms/requirements.txt
+livekit-api==2.1.0
+
 # Data Validation
 pydantic==2.12.5
 

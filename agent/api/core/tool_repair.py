@@ -1397,7 +1397,7 @@ class RepairService:
                 # throttling and timeouts; any other failure, a context overflow the conversation manager could
                 # not reduce included, gets a fresh fixer on the same session, which the SnapshotSessionManager
                 # restores on construction, and [] continues it, told why the last one stopped, every time,
-                # until the fixer submits, ends or is cancelled (as the Squad lead, deep_research._execute).
+                # until the fixer submits, ends or is cancelled (as the panel's runtime does, SessionRun._respawn).
                 nonlocal fixer
                 prompt = task_text
                 recoveries = 0

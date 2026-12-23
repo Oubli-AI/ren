@@ -8,7 +8,6 @@ from strands import Agent, tool
 from strands.models.model import Model
 from strands.vended_tools.subagent import make_subagent
 
-from agent.api.core import deep_research
 from agent.api.core.panel_runtime import RuntimeConflict
 from agent.api.core.user_steering import ROOT, SUBAGENT, Steer, UserSteering
 from agent.tests.test_panel_runtime import OfflineModel, factory_for, finished, manager_for
@@ -128,28 +127,28 @@ def test_the_panel_takes_a_message_only_for_a_running_child_and_expires_it_when_
     asyncio.run(scenario())
 
 
-def test_squad_tracks_nested_nodes_and_refuses_a_finished_one():
+def test_the_panel_tracks_a_teams_nested_agents_and_refuses_a_finished_one():
     async def scenario():
-        run = deep_research._Run(meta={"active": True, "updated_at": ""})
-        run.steering = UserSteering()
-        start = {"tool_stream_event": {"tool_use": {"name": "graph"}, "data": {
-            "type": "multiagent_node_stream", "node_id": "team", "event": {"tool_stream_event": {
-                "tool_use": {"name": "swarm"}, "data": {"type": "multiagent_node_start", "node_id": "analyst"}}}}}}
-        deep_research._track_nodes(run, start)
-        assert run.running == {"analyst"}
-        deep_research._RUNS[("u", "dr-test")] = run
-        try:
-            accepted = await deep_research.steer_run(user_id="u", session_id="dr-test", agent="analyst",
-                                                     message="check the 2025 numbers")
-            assert accepted is not None and accepted["type"] == "steering_accepted"
-            stop = copy.deepcopy(start)
-            stop["tool_stream_event"]["data"]["event"]["tool_stream_event"]["data"]["type"] = "multiagent_node_stop"
-            deep_research._track_nodes(run, stop)
-            assert run.running == set()
-            assert [event["type"] for event in run.events] == ["steering_accepted", "steering_expired"]
-            with pytest.raises(ValueError):
-                await deep_research.steer_run(user_id="u", session_id="dr-test", agent="analyst", message="again")
-        finally:
-            deep_research._RUNS.pop(("u", "dr-test"), None)
+        entered, release = asyncio.Event(), asyncio.Event()
+        manager = manager_for(factory_for(OfflineModel(entered=entered, release=release)))
+        session = await manager.start("u", "team", "go")
+        await entered.wait()
+        # An agent in a nested formation, as ``form_team`` streams it.
+        start = {"tool_stream_event": {"tool_use": {"toolUseId": "team-1", "name": "form_team"}, "data": {
+            "type": "multiagent_node_stream", "node_id": "research",
+            "event": {"type": "multiagent_node_start", "node_id": "analyst"}}}}
+        await session._translate(start)
+        assert session.running_children() == {"analyst"}
+        record = await manager.steer("u", "team", "check the 2025 numbers", agent="analyst")
+        assert record["status"] == "queued"
+        stop = copy.deepcopy(start)
+        stop["tool_stream_event"]["data"]["event"]["type"] = "multiagent_node_stop"
+        await session._translate(stop)
+        assert session.running_children() == set() and session.steering[0]["status"] == "expired"
+        with pytest.raises(RuntimeConflict):
+            await manager.steer("u", "team", "again", agent="analyst")
+        release.set()
+        await finished(session)
+        await manager.shutdown()
 
     asyncio.run(scenario())

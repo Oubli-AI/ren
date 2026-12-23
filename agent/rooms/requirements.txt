@@ -1,0 +1,2 @@
+# The live rooms' own environment (agent/rooms/worker.py): LiveKit Agents wants newer versions than the backend's pins.
+livekit-agents[anthropic,deepgram,google,mistralai,openai]==1.9.7

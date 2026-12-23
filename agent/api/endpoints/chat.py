@@ -25,6 +25,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from agent.api.core import deep_research
 from agent.api.core.articles import ArticleAttachment, article_message
 from agent.api.core.prompt_attachments import (
     ATTACHMENTS_MAX, ATTACHMENTS_TOTAL_MAX, PromptAttachment, message_content as attachment_message_content,
@@ -330,7 +331,7 @@ class ChatRequest(BaseModel):
     #: message after the typed text (``core/prompt_attachments.py``), so the agent reads the full text and
     #: the thread keeps it.
     prompt_attachments: list[PromptAttachment] = Field(default_factory=list, max_length=ATTACHMENTS_MAX)
-    destination: Literal["panel", "search", "build", "vibe", "document", "context", "issue"] = "panel"
+    destination: Literal["panel", "search", "build", "vibe", "document", "context", "issue", "squad"] = "panel"
     #: The issue an ``issue`` conversation belongs to (the issue workspace's Ron tab); sent on every issue turn and
     #: pinned into the session selection on the first. Required for ``issue``, rejected for every other destination.
     issue_id: str | None = None
@@ -441,6 +442,9 @@ async def _create_runtime_agent(*, user_id, session_id, selection, options, runt
         # its shell/editor are not catalog tools, so a repaired revision could never be activated for them.
         return await _create_build_agent(user_id=user_id, session_id=session_id, selection=selection,
                                          options=options, runtime_options=runtime_options, browser=browser)
+    if destination == "squad":
+        return await _create_squad_lead(user_id=user_id, session_id=session_id, selection=selection,
+                                        runtime_options=runtime_options)
     target = selection.get("agent") or {}
     phone = selection.get("device") == "phone"
     service = repair_service()
@@ -605,6 +609,23 @@ async def _create_build_agent(*, user_id, session_id, selection, options, runtim
         side_model_factory=side_model, destination=selection.get("destination", "build"),
         options=options, plugins=plugins, hooks=hooks, **runtime,
     )
+
+
+async def _create_squad_lead(*, user_id, session_id, selection, runtime_options):
+    """The lead of a Squad run (``core/squad.py``); a lead that can't be built ends the run with the reason."""
+    from agent.api.core.squad import create_squad_lead, saved_specialists
+
+    run = await deep_research.load_run(user_id, session_id)
+    if run is None:
+        raise RuntimeConflict("That Squad run no longer exists")
+    try:
+        model = await asyncio.to_thread(build_model, selection["provider"], selection["model_id"],
+                                        selection.get("reasoning_effort"), session_id=session_id, hosted_tools=False)
+        return await asyncio.to_thread(create_squad_lead, run, model=model,
+                                       specialists=await saved_specialists(user_id), **runtime_options)
+    except Exception as error:
+        await deep_research.finish(run, "failed", str(error) or type(error).__name__)
+        raise
 
 
 def create_runtime_manager() -> PanelRuntimeManager:
@@ -784,6 +805,10 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
     elif not configured_providers():
         raise HTTPException(503, "No Agent Panel provider is configured.")
     manager = _manager(http_request)
+    # A Squad conversation is a run's, with the model the run was started with.
+    run = await deep_research.load_run(request.user_id, request.session_id) if request.destination == "squad" else None
+    if request.destination == "squad" and run is None:
+        raise HTTPException(404, "That Squad run no longer exists")
     try:
         existing = await manager.get(request.user_id, request.session_id)
         selection = dict(existing.selection) if existing else {}
@@ -826,6 +851,8 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
         options = request.options.model_dump() if request.options is not None else (
             existing.options if existing else RuntimeOptions().model_dump()
         )
+        if run is not None:
+            selection = deep_research.lead_selection(run)
         # Browser context is per-request reference data. It is injected into the
         # model input ephemerally by the runtime (Strands input middleware) and is
         # never written to message history, steering, or the journal, so it
@@ -863,6 +890,9 @@ async def chat(request: ChatRequest, http_request: Request) -> StreamingResponse
             if request.interrupt_responses else None,
             selection=selection, options=options, request_context=request_context,
         )
+        if run is not None:
+            # The run's page follows its events from here on, before the lead's first model call.
+            deep_research.lead_started(run)
         run_id, after = session.run_id, session.replay_after
         return await _event_response(session, after, run_id)
     except (RuntimeConflict, ReplayOverflow, KeyError, ValueError) as error:
@@ -999,6 +1029,9 @@ async def steer_session(session_id: Identifier, control: SteeringRequest, reques
 @router.post("/sessions/{session_id}/cancel")
 async def cancel_session(session_id: Identifier, control: SessionControl, request: Request):
     try:
+        if session_id.startswith(deep_research.RUN_ID_PREFIX) and await deep_research.cancel_run(
+                user_id=control.user_id, session_id=session_id) is not None:
+            return {"session_id": session_id, "run_id": None, "cancel_requested": True}
         return await _manager(request).cancel(control.user_id, session_id)
     except (RuntimeConflict, KeyError, ValueError) as error:
         raise _runtime_error(error) from error

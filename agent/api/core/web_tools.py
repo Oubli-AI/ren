@@ -9,7 +9,8 @@ The hosted MCP servers are Strands ``MCPClient``s. Quickwit's own MCP server (qu
 ``RON_QUICKWIT_URL``, searches Oubli's indexes: scholarly works, entertainment and places. Ai2's MCP server over
 Semantic Scholar's papers (allenai.org/asta/resources/mcp) needs no key; ``ASTA_API_KEY`` raises its limit. Firecrawl's
 (https://mcp.firecrawl.dev/v2/mcp-oauth) signs in with OAuth: FastMCP's ``OAuth`` is the client's ``auth_provider``, its
-tokens kept on disk, on with ``RON_FIRECRAWL_MCP=1`` and a sign-in.
+tokens kept on disk, on with ``RON_FIRECRAWL_MCP=1`` and a sign-in. Deepgram's own MCP server
+(github.com/deepgram/mcp) runs over stdio, its tools prefixed ``deepgram_``.
 """
 
 from __future__ import annotations
@@ -33,6 +34,11 @@ SEMANTIC_SCHOLAR_PREFIX = "semantic_scholar"
 QUICKWIT_PROMPT = """
 
 quickwit_search ranks its results only when its body has "sort": ["_score"].""" if app_config.QUICKWIT_URL else ""
+
+DEEPGRAM_PREFIX = "deepgram"
+#: Deepgram's own MCP server, run by uv in its own environment (it needs a newer MCP SDK than Strands does), from its
+#: repository: the release on PyPI (0.1.1) doesn't start with the MCP SDK it installs (checked 2026-12-23).
+DEEPGRAM_MCP_SERVER = "git+https://github.com/deepgram/mcp@561b9872301d9fb0ce67815c69c31b8c831b239d"
 
 #: What the search agent is told; which of xAI's tools it runs, and how often, is its own choice.
 SEARCH_PROMPT = (
@@ -102,7 +108,25 @@ def close_pooled_web_clients() -> None:
     """Release the lifespan consumer on hosted web ``MCPClient``s during server shutdown."""
     from agent.api.core.provider_clients import evict_mcp_clients
 
-    evict_mcp_clients(lambda key: bool(key) and key[0] in ("firecrawl", "quickwit", "semantic_scholar"))
+    evict_mcp_clients(lambda key: bool(key) and key[0] in ("firecrawl", "quickwit", "semantic_scholar", "deepgram"))
+
+
+def deepgram_client(*, wait: bool = True) -> MCPClient | None:
+    """Deepgram's own MCP server as a lifespan-owned ``MCPClient``; none without ``DEEPGRAM_API_KEY``."""
+    from mcp import StdioServerParameters, stdio_client
+
+    from agent.api.core.provider_clients import get_mcp_client
+
+    key = app_config.DEEPGRAM_API_KEY
+    if not key:
+        return None
+    params = StdioServerParameters(command="uvx", args=["--from", DEEPGRAM_MCP_SERVER, "deepgram-mcp"], env={"DEEPGRAM_API_KEY": key})
+    return get_mcp_client(
+        ("deepgram", key),
+        lambda: MCPClient(lambda: stdio_client(params), prefix=DEEPGRAM_PREFIX, continue_on_error=True,
+                          auto_reconnect=True),
+        wait=wait,
+    )
 
 
 def hosted_web_mcp_servers() -> dict[str, MCPServerConfig]:
@@ -117,7 +141,7 @@ def hosted_web_mcp_servers() -> dict[str, MCPServerConfig]:
 
 
 def hosted_web_clients(*, wait: bool = True) -> list[MCPClient]:
-    """Quickwit, Semantic Scholar and Firecrawl as lifespan-owned ``MCPClient``s.
+    """Quickwit, Semantic Scholar, Firecrawl and Deepgram (``deepgram_client``) as lifespan-owned ``MCPClient``s.
 
     Uses Strands' native ``auto_reconnect=True``, ``continue_on_error=True``, and ``ToolProvider``
     consumer ref-counting so every agent reuses the already-initialized remote MCP sessions and
@@ -126,6 +150,9 @@ def hosted_web_clients(*, wait: bool = True) -> list[MCPClient]:
     from agent.api.core.provider_clients import get_mcp_client
 
     clients: list[MCPClient] = []
+    deepgram = deepgram_client(wait=wait)
+    if deepgram is not None:
+        clients.append(deepgram)
     for name, server in hosted_web_mcp_servers().items():
         url = str(server["url"])
         headers = dict(server.get("headers") or {})

@@ -24,6 +24,7 @@ def keys(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     monkeypatch.setattr(app_config, "ASTA_MCP_URL", "")
     monkeypatch.setattr(app_config, "QUICKWIT_URL", "")
     monkeypatch.setattr(app_config, "FIRECRAWL_MCP", False)
+    monkeypatch.setattr(app_config, "DEEPGRAM_API_KEY", "")
     return monkeypatch
 
 
@@ -39,6 +40,20 @@ def test_every_agent_tool_set_searches_where_xais_key_is_set(keys: pytest.Monkey
     assert not any("web_search" in tools for tools in tool_sets())
     keys.setattr(app_config, "XAI_API_KEY", "set")
     assert all(tools.count("web_search") == 1 for tools in tool_sets())
+
+
+def test_deepgrams_server_and_skills_reach_every_agent(keys: pytest.MonkeyPatch) -> None:
+    from agent.api.core import provider_clients
+    from agent.api.core.use_skill import library_skills
+
+    assert web.deepgram_client(wait=False) is None
+    opened: list[object] = []
+    keys.setattr(provider_clients, "get_mcp_client", lambda key, factory, *, wait: opened.append(key) or factory())
+    keys.setattr(app_config, "DEEPGRAM_API_KEY", "set")
+    assert [client._prefix for client in web.hosted_web_clients() if client._prefix == web.DEEPGRAM_PREFIX]
+    assert ("deepgram", "set") in opened
+    found = {skill.name for skill in library_skills() if skill.path is not None and "deepgram" in skill.path.parts}
+    assert len(found) == 13 and "text-to-speech" in found and "setup-mcp" not in found
 
 
 def test_hosted_servers_are_quickwit_and_semantic_scholar(keys: pytest.MonkeyPatch) -> None:

@@ -360,7 +360,7 @@ test('scopeEdges are temporary until their source has started, and node status m
 
   assert.deepEqual(
     (['idle', 'executing', 'completed', 'failed', 'cancelled', 'interrupted'] as const).map(nodeToolState),
-    ['input-streaming', 'input-available', 'output-available', 'output-error', 'output-error', 'output-error'],
+    ['input-streaming', 'input-available', 'output-available', 'output-error', 'output-error', 'approval-requested'],
   )
 })
 

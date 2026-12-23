@@ -30,6 +30,8 @@ class ProjectIdentity:
     key: str
     guest: bool = False
     owner_scoped: bool = False
+    #: The account's address, from its verified session; empty for a guest or a background identity.
+    email: str = ""
 
 
 def service_project_identity(user_id: str) -> ProjectIdentity | None:
@@ -87,7 +89,8 @@ async def credential_identity(authorization: str, capability: str) -> ProjectIde
         response = await client.auth.get_claims(jwt=token)
         if not response or not isinstance(response, dict):
             raise HTTPException(401, "Session expired; sign in again")
-        sub = (response.get("claims") or {}).get("sub")
+        claims = response.get("claims") or {}
+        sub, email = claims.get("sub"), str(claims.get("email") or "")
         if not sub:
             raise HTTPException(401, "Session expired; sign in again")
         user_id = str(UUID(str(sub)))
@@ -101,7 +104,7 @@ async def credential_identity(authorization: str, capability: str) -> ProjectIde
         raise HTTPException(503, "Unable to verify project access") from error
     except (AuthRetryableError, httpx.HTTPError, KeyError, ValueError) as error:
         raise HTTPException(503, "Unable to verify project access") from error
-    return ProjectIdentity(user_id, token, url, key)
+    return ProjectIdentity(user_id, token, url, key, email=email)
 
 
 class ProjectService:

@@ -97,6 +97,18 @@ APIFY_PLACES_ACTOR = os.getenv("RON_APIFY_PLACES_ACTOR", "compass~crawler-google
 COMPUTER_MCP_URL = os.getenv("RON_COMPUTER_MCP_URL", "").strip()
 COMPUTER_MCP_TOKEN = os.getenv("RON_COMPUTER_MCP_TOKEN", "").strip()
 
+# Deepgram: a podcast's voices (core/podcast.py), the live rooms' ears and voices (agent/rooms) and Deepgram's own MCP
+# server for every agent (core/web_tools.py), each on when the key is set.
+DEEPGRAM_API_KEY = os.getenv("DEEPGRAM_API_KEY", "").strip()
+# LiveKit Cloud (cloud.livekit.io): the live rooms of a round table and of a podcast's hosts.
+LIVEKIT_URL = os.getenv("LIVEKIT_URL", "").strip()
+LIVEKIT_API_KEY = os.getenv("LIVEKIT_API_KEY", "").strip()
+LIVEKIT_API_SECRET = os.getenv("LIVEKIT_API_SECRET", "").strip()
+
+
+def livekit_configured() -> bool:
+    return bool(LIVEKIT_URL and LIVEKIT_API_KEY and LIVEKIT_API_SECRET)
+
 # Optional Strands Tools FastMCP server (off by default until RON_STRANDS_TOOLS_MCP_URL is set).
 STRANDS_TOOLS_MCP_URL = os.getenv("RON_STRANDS_TOOLS_MCP_URL", "").strip()
 STRANDS_TOOLS_MCP_TOKEN = os.getenv("RON_STRANDS_TOOLS_MCP_TOKEN", "").strip()

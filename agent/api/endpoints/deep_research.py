@@ -7,8 +7,9 @@ is strictly loopback-only and MUST NEVER be added to ``RON_NGROK_ALLOW_PATHS``.
 from __future__ import annotations
 
 import mimetypes
+import re
 from pathlib import Path, PurePosixPath
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
@@ -16,7 +17,9 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, field_validator
 
 from agent.api.core import config as app_config
-from agent.api.core import deep_research
+from agent.api.core import deep_research, rooms
+from agent.api.core.projects import ProjectIdentity, project_identity
+from agent.rooms.cast import Kind
 
 
 def require_loopback(request: Request) -> None:
@@ -76,6 +79,8 @@ class StartDeepResearchRequest(BaseModel):
     user_id: str = "default"
     context: str = ""
     depth: deep_research.ResearchDepth = deep_research.DEFAULT_DEPTH
+    #: What the run makes, in any combination; ``outcome`` is what an app that offers one sends.
+    outcomes: list[deep_research.Outcome] = []
     outcome: deep_research.Outcome = deep_research.DEFAULT_OUTCOME
     provider: str | None = None
     model_id: str | None = None
@@ -98,7 +103,7 @@ class StartDeepResearchRequest(BaseModel):
 
 @router.get("/status")
 async def get_deep_research_status() -> dict[str, object]:
-    """Whether Squad is on, the default model, the depths and the outcomes."""
+    """Whether Squad is on, the default model, the depths, the outcomes and what each of the others needs."""
     selection = deep_research.resolve_selection()
     return {
         "available": app_config.deep_research_enabled(),
@@ -109,6 +114,8 @@ async def get_deep_research_status() -> dict[str, object]:
         },
         "depths": list(deep_research.VALID_DEPTHS),
         "outcomes": list(deep_research.available_outcomes()),
+        "unavailable": deep_research.unavailable_outcomes(),
+        "live_rooms": app_config.livekit_configured() and bool(app_config.DEEPGRAM_API_KEY),
     }
 
 
@@ -123,7 +130,7 @@ async def start_deep_research_run(body: StartDeepResearchRequest) -> deep_resear
             query=body.query,
             context=body.context.strip(),
             depth=body.depth,
-            outcome=body.outcome,
+            outcomes=body.outcomes or [body.outcome],
             provider=body.provider or None,
             model_id=body.model_id or None,
             reasoning_effort=body.reasoning_effort or None,
@@ -186,9 +193,12 @@ async def stream_deep_research_events(
 
 
 @router.get("/runs/{session_id}/document")
-async def get_deep_research_document(session_id: str, user_id: str = "default") -> dict[str, object]:
-    """report.md as a Document's title and content, and the Document it was saved as (404 without a report)."""
-    document = await deep_research.report_document(user_id=user_id, session_id=session_id)
+async def get_deep_research_document(
+    session_id: str, user_id: str = "default", sheet: bool = False
+) -> dict[str, object]:
+    """The report, or with ``sheet`` the spreadsheet, as a Document's title and content, and the Document it was saved
+    as (404 while there is none)."""
+    document = await deep_research.report_document(user_id=user_id, session_id=session_id, sheet=sheet)
     if document is None:
         raise HTTPException(status_code=404, detail="Deep Research report not found")
     return document
@@ -196,18 +206,103 @@ async def get_deep_research_document(session_id: str, user_id: str = "default") 
 
 class ReportDocument(BaseModel):
     document_id: str
+    sheet: bool = False
 
 
 @router.post("/runs/{session_id}/document")
 async def set_deep_research_document(
     session_id: str, body: ReportDocument, user_id: str = "default"
 ) -> deep_research.RunMeta:
-    """Record the Document the renderer saved the report as."""
+    """Record the Document the renderer saved the report or the spreadsheet as."""
     meta = await deep_research.set_report_document(user_id=user_id, session_id=session_id,
-                                                   document_id=body.document_id)
+                                                   document_id=body.document_id, sheet=body.sheet)
     if meta is None:
         raise HTTPException(status_code=404, detail="Deep Research run not found")
     return meta
+
+
+def _room_pass(room: rooms.RoomPass | None) -> rooms.RoomPass:
+    if room is None:
+        raise HTTPException(status_code=404, detail="This run has no room to join")
+    return room
+
+
+def _live_rooms() -> None:
+    if not app_config.livekit_configured():
+        raise HTTPException(status_code=503, detail="Live rooms need a LiveKit account")
+
+
+class JoinRoom(BaseModel):
+    name: str
+
+
+@router.post("/runs/{session_id}/rooms/{kind}", dependencies=[Depends(_live_rooms)])
+async def join_deep_research_room(
+    session_id: str, kind: Kind, body: JoinRoom, user_id: str = "default"
+) -> rooms.RoomPass:
+    """The owner's pass to one of the run's rooms."""
+    return _room_pass(await deep_research.join_room(
+        user_id=user_id, session_id=session_id, kind=kind, identity=user_id, name=body.name.strip() or "You"))
+
+
+class Guest(BaseModel):
+    email: str
+    #: The owner's name, as the invitation says it.
+    invited_by: str = ""
+
+    @field_validator("email")
+    @classmethod
+    def _address(cls, value: str) -> str:
+        address = value.strip().lower()
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", address):
+            raise ValueError("That isn't an email address")
+        return address
+
+
+@router.post("/runs/{session_id}/guests")
+async def invite_deep_research_guest(session_id: str, body: Guest, user_id: str = "default") -> deep_research.RunMeta:
+    """Invite an Oubli user to the run's rooms: they show in their Squad when they are signed in with that address."""
+    meta = await deep_research.set_guest(user_id=user_id, session_id=session_id, email=body.email,
+                                         invited_by=body.invited_by.strip() or "Someone")
+    if meta is None:
+        raise HTTPException(status_code=404, detail="Deep Research run not found")
+    return meta
+
+
+@router.delete("/runs/{session_id}/guests/{email}")
+async def remove_deep_research_guest(session_id: str, email: str, user_id: str = "default") -> deep_research.RunMeta:
+    """Take an invitation back."""
+    meta = await deep_research.set_guest(user_id=user_id, session_id=session_id, email=email, invited_by=None)
+    if meta is None:
+        raise HTTPException(status_code=404, detail="Deep Research run not found")
+    return meta
+
+
+async def _account(identity: Annotated[ProjectIdentity, Depends(project_identity)]) -> ProjectIdentity:
+    if identity.guest or not identity.email:
+        raise HTTPException(status_code=401, detail="Sign in to Oubli to join a room")
+    return identity
+
+
+@router.get("/invitations")
+async def list_deep_research_invitations(
+    account: Annotated[ProjectIdentity, Depends(_account)],
+) -> dict[str, list[rooms.OpenInvitation]]:
+    """The runs the signed-in account was invited to, each with the rooms it has."""
+    return {"invitations": [
+        {**invitation, "rooms": rooms.shared_rooms(deep_research.artifacts_dir(invitation["session_id"]))}
+        for invitation in await rooms.invitations(account.email)]}
+
+
+@router.post("/invitations/{session_id}/rooms/{kind}", dependencies=[Depends(_live_rooms)])
+async def join_invited_room(
+    session_id: str, kind: Literal["screening", "round_table"], body: JoinRoom, account: Annotated[ProjectIdentity, Depends(_account)]
+) -> rooms.RoomPass:
+    """An invited account's pass to one of the run's rooms (404 without an invitation)."""
+    invitation = next((item for item in await rooms.invitations(account.email) if item["session_id"] == session_id), None)
+    return _room_pass(None if invitation is None else await deep_research.join_room(
+        user_id=invitation["owner"], session_id=session_id, kind=kind, identity=account.user_id,
+        name=body.name.strip() or account.email.split("@")[0]))
 
 
 class SteerRequest(BaseModel):

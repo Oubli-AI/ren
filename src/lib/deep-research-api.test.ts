@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  BUILD_OUTCOMES,
   DeepResearchSSEParser,
-  REPORT_OUTCOMES,
   SQUAD_OUTCOMES,
   cancelDeepResearchRun,
   deleteDeepResearchRun,
@@ -122,7 +120,7 @@ test('the REST helpers call /deep-research/* and read the run back', async () =>
   assert.deepEqual(status.depths, ['high'])
 
   const started = await startDeepResearchRun(
-    { query: '  Solid-state battery supply chain 2026  ', user_id: 'user-7', depth: 'max', outcome: 'deck', context: ' Focus ' },
+    { query: '  Solid-state battery supply chain 2026  ', user_id: 'user-7', depth: 'max', outcomes: ['report', 'deck'], context: ' Focus ' },
     options,
   )
   assert.deepEqual([started.session_id, started.depth, started.status, started.active], ['dr-101', 'max', 'running', true])
@@ -131,7 +129,7 @@ test('the REST helpers call /deep-research/* and read the run back', async () =>
     query: 'Solid-state battery supply chain 2026',
     user_id: 'user-7',
     depth: 'max',
-    outcome: 'deck',
+    outcomes: ['report', 'deck'],
     context: 'Focus',
     provider: null,
     model_id: null,
@@ -153,6 +151,9 @@ test('the REST helpers call /deep-research/* and read the run back', async () =>
     slidev_preview_url: '/deep-research/runs/dr-101/artifacts/slides/',
     slidev_pdf_url: '/deep-research/runs/dr-101/artifacts/slides.pdf',
     slidev_markdown_url: '/deep-research/runs/dr-101/artifacts/slides.md',
+    podcast_url: null,
+    podcast_audio_url: null,
+    round_table_url: null,
   })
 
   // A cancel answers the run's meta; the events folded so far stay.
@@ -172,7 +173,7 @@ test('the REST helpers call /deep-research/* and read the run back', async () =>
   const saved = await saveReportDocument('dr-101', 'doc-9', 'user-7', options, opened)
   const saveCall = calls[calls.length - 1]
   assert.ok(saveCall)
-  assert.deepEqual(JSON.parse(saveCall.body), { document_id: 'doc-9' })
+  assert.deepEqual(JSON.parse(saveCall.body), { document_id: 'doc-9', sheet: false })
   assert.equal(saved.document_id, 'doc-9')
   assert.equal(saved.report_markdown, '# Dossier')
 
@@ -193,7 +194,7 @@ test('the build outcomes come from the backend, and a run carries the app it lis
     description: 'Tide times for a saved beach.',
     created_at: 1795300000.5,
   }
-  const built = { ...meta, outcome: 'mobile_app', status: 'completed', active: false }
+  const built = { ...meta, outcomes: ['website', 'mobile_app'], status: 'completed', active: false }
   const fetcher: typeof fetch = async (input, init) => {
     const url = String(input)
     if (url.endsWith('/deep-research/status')) {
@@ -201,32 +202,32 @@ test('the build outcomes come from the backend, and a run carries the app it lis
         available: true,
         default_selection: meta.selection,
         depths: ['medium'],
-        outcomes: [...SQUAD_OUTCOMES, 'podcast'],
+        outcomes: [...SQUAD_OUTCOMES, 'hologram'],
+        unavailable: { podcast: 'Needs a Deepgram key.' },
       })
     }
     if (url.includes('/runs/dr-101/cancel')) return jsonResponse(built)
-    if (init?.method === 'POST') return jsonResponse({ ...built, application: { ...application, kind: 'ios' } })
-    return jsonResponse({ ...built, events: [], files: [], application, grid_json: '{"title": "Tides", "sheets": []}' })
+    if (init?.method === 'POST') return jsonResponse({ ...built, applications: { mobile_app: { ...application, kind: 'ios' } } })
+    return jsonResponse({ ...built, events: [], files: [], applications: { mobile_app: application }, grid_json: '{"title": "Tides", "sheets": []}' })
   }
   const options = { baseUrl: 'http://localhost:8765/', fetcher }
 
-  // The picker offers what the backend lists, and knows which of those OpenCode builds.
+  // The picker offers what the backend lists, and says what the others need.
   const status = await fetchDeepResearchStatus(options)
   assert.deepEqual(status.outcomes, SQUAD_OUTCOMES)
-  assert.deepEqual(BUILD_OUTCOMES, ['web_app', 'website', 'mobile_app'])
-  assert.deepEqual(REPORT_OUTCOMES, ['report', 'deck'])
+  assert.deepEqual(status.unavailable, { podcast: 'Needs a Deepgram key.' })
 
   const opened = await getDeepResearchRun('dr-101', 'user-7', options)
-  assert.equal(opened.outcome, 'mobile_app')
-  assert.deepEqual(opened.application, { ...application })
-  assert.equal(emptyDeepResearchSnapshot('dr-102').application, null)
+  assert.deepEqual(opened.outcomes, ['website', 'mobile_app'])
+  assert.deepEqual(opened.applications, { mobile_app: application })
+  assert.deepEqual(emptyDeepResearchSnapshot('dr-102').applications, {})
   // A spreadsheet's run carries grid.json as its team wrote it.
   assert.equal(opened.grid_json, '{"title": "Tides", "sheets": []}')
   assert.equal(emptyDeepResearchSnapshot('dr-102').grid_json, '')
 
   // A meta without the app keeps the one the run had; an app of a kind Oubli doesn't list is none.
-  assert.deepEqual((await cancelDeepResearchRun('dr-101', 'user-7', options, opened)).application, application)
-  assert.equal((await saveReportDocument('dr-101', 'doc-9', 'user-7', options, opened)).application, null)
+  assert.deepEqual((await cancelDeepResearchRun('dr-101', 'user-7', options, opened)).applications, { mobile_app: application })
+  assert.deepEqual((await saveReportDocument('dr-101', 'doc-9', 'user-7', options, opened)).applications, {})
 })
 
 test('the SSE parser takes any chunk split and streamDeepResearchEvents ends on the run frame', async () => {
@@ -471,4 +472,71 @@ test('a depth kept or sent as ultra is max; the levels are fast to max', () => {
   assert.equal(researchDepth('ultra'), 'max')
   assert.equal(researchDepth('xhigh'), 'xhigh')
   assert.equal(researchDepth('exhaustive'), undefined)
+})
+
+test('a team is drawn from its plan, its agents keep every tool call, and a plan told again loses nothing', () => {
+  const inTeam = (data: Record<string, unknown>) => ({
+    tool_stream_event: { tool_use: { toolUseId: 'team-1', name: 'form_team' }, data },
+  })
+  const inStep = (node: string, event: Record<string, unknown>) => ({ type: 'multiagent_node_stream', node_id: node, event })
+  const step = (name: string, rest: Record<string, unknown> = {}) => ({
+    name, description: `Does ${name}`, system_prompt: 'You are the expert.', user_prompt: 'Do it.', tools: ['web_search'],
+    skill: '', makes: '', formation: '', specialist: '', starts_after: [], sign_off: false, ...rest,
+  })
+  const plan = [
+    inTeam({
+      type: 'formation_planned', path: [], name: 'filing_review', kind: 'workflow', connections: [
+        { from_step: 'check', to_step: 'research', when_output_contains: 'REDO' },
+      ],
+      steps: [step('research', { formation: 'desk' }), step('check', { sign_off: true }), step('write', { makes: 'report', skill: 'docx' })],
+    }),
+    inTeam({ type: 'formation_planned', path: ['research'], name: 'desk', kind: 'swarm', connections: [], steps: [step('finder'), step('checker')] }),
+  ]
+  const events = [
+    ...plan,
+    inTeam({ type: 'multiagent_node_start', node_id: 'research', node_type: 'multiagent' }),
+    inTeam(inStep('research', { type: 'multiagent_node_start', node_id: 'finder', node_type: 'agent' })),
+    inTeam(inStep('research', inStep('finder', { data: 'Looking.' }))),
+    inTeam(inStep('research', inStep('finder', {
+      message: { role: 'assistant', content: [{ toolUse: { toolUseId: 't-1', name: 'web_search', input: { query: 'filings' } } }] },
+    }))),
+    inTeam(inStep('research', inStep('finder', {
+      message: { role: 'user', content: [{ toolResult: { toolUseId: 't-1', status: 'success', content: [{ text: 'Ten filings.' }] } }] },
+    }))),
+    inTeam(inStep('research', inStep('finder', {
+      message: { role: 'assistant', content: [{ toolUse: { toolUseId: 's-1', name: 'use_skill', input: { agent_type: 'pdf', task: 'Read it' } } }] },
+    }))),
+    inTeam(inStep('research', { type: 'multiagent_handoff', from_node_ids: ['finder'], to_node_ids: ['checker'], message: 'Check these ten.' })),
+    inTeam({ type: 'multiagent_node_interrupt', node_id: 'check' }),
+    inTeam({ type: 'sign_off', path: [], node_id: 'check', approved: true, answer: 'Yes' }),
+  ]
+  const state = run([...events, ...plan])
+
+  const team = state.formation.nodes[0]
+  assert.ok(team)
+  assert.equal(state.formation.nodes.length, 1)
+  assert.deepEqual([team.id, team.label, team.kind], ['team-1', 'Filing Review', 'workflow'])
+  assert.deepEqual(team.children?.map((child) => [child.id, child.kind, child.skill, child.design?.makes, child.design?.sign_off]), [
+    ['research', 'swarm', undefined, '', false],
+    ['check', 'agent', undefined, '', true],
+    ['write', 'agent', 'docx', 'report', false],
+  ])
+  assert.deepEqual(team.edges, [
+    { from: 'research', to: 'check' }, { from: 'check', to: 'write' }, { from: 'check', to: 'research', when: 'REDO' },
+  ])
+  const desk = team.children?.[0]
+  assert.deepEqual(desk?.children?.map((child) => child.id), ['finder', 'checker'])
+  // The swarm's own handoff is the line between its agents.
+  assert.deepEqual(desk?.edges, [{ from: 'finder', to: 'checker' }])
+  assert.deepEqual(state.handoffs.map((h) => [h.from_node, h.to_node, h.message]), [['finder', 'checker', 'Check these ten.']])
+
+  const finder = state.nodes['team-1/research/finder']
+  assert.ok(finder)
+  assert.deepEqual(finder.tools.map((tool) => [tool.tool_name, tool.input, tool.status, tool.output]), [
+    ['web_search', { query: 'filings' }, 'completed', 'Ten filings.'],
+  ])
+  assert.deepEqual(finder.activity.map((part) => part.kind), ['text', 'tool', 'skill'])
+  assert.deepEqual(finder.skill_invocations.map((skill) => [skill.skill_name, skill.task]), [['pdf', 'Read it']])
+  assert.deepEqual(state.nodes['team-1/check']?.sign_off, { approved: true, answer: 'Yes' })
+  assert.equal(state.nodes['lead'], undefined)
 })
