@@ -17,7 +17,7 @@ xAI's tools run with everything they offer: image search and image understanding
 on `x_search`, code execution, image generation and inline citations. When the profile has a home place, `web_search` gets it and
 its country as `user_location_city` / `user_location_country`. xAI returns no result per tool call, so the answer's Chain of
 Thought shows each call with what it asked for, then the sources the answer cites (`ChainOfThoughtSearchResult`) and the
-pictures it embeds (`ChainOfThoughtImage`) as steps of their own. A picture Grok makes with image generation does not reach
+pictures it found (`ChainOfThoughtImage`: those the answer embeds and those of the Images tab) as steps of their own. A picture Grok makes with image generation does not reach
 Strands, so it is not shown.
 
 | Source | Detail |
@@ -79,8 +79,10 @@ search store (`ron-search` localStorage, level only).
   components, here and in the agent panel, the voice agent and the Squad. It also reads xAI's own tool calls
   (`serverToolStep`; `splitServerToolCalls` for the `[xAI Tool: …]` lines `strands_xai` writes into the text), the inline
   citations and the pictures in an answer.
-- A step's pictures are AI Elements `Image`s in `ChainOfThoughtImage`, side by side at one height, scrolling when more than fit.
-  Pictures in the answer's text stay Streamdown's own (with its download button), laid out by `src/index.css`.
+- The steps are composed as AI Elements' own example (https://elements.ai-sdk.dev/components/chain-of-thought): `defaultOpen`,
+  `ChainOfThoughtHeader`, a sentence and an icon per step, `active` for the one running, and the pictures of an answer in one
+  step, side by side (each an `Image` in `ChainOfThoughtImage` with its caption; one under another on a phone). In the agent panel a model call's reasoning, searches,
+  sources and pictures are one Chain of Thought above its answer (`ServerResearch`).
 - Result clicks open a NEW tab via `window.electron.tabs.create(url)`.
 
 ## Electron

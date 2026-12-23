@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import type { DiscoverItem } from './discover-feed'
 
-const { answerImages, extractSearchView, inlineCitations, isSearchToolCall, serverToolStep, splitServerToolCalls } = await import('./search-view.ts')
+const { answerImages, extractSearchView, itemImages, inlineCitations, isSearchToolCall, serverToolStep, splitServerToolCalls, reasoningSteps } = await import('./search-view.ts')
 
 test('a Quickwit search shows the words it searched for and its documents', () => {
   const input = { index: 'scholarly', body: { query: { bool: { must: [{ multi_match: { query: 'regenerative braking', fields: ['title', 'abstract'], type: 'best_fields' } }] } }, sort: ['_score'] } }
@@ -42,12 +43,20 @@ test('Semantic Scholar tools: one paper per text block, and snippets under their
   assert.deepEqual(snippets.results, [{ label: 'Bilayer graphene', url: undefined, hint: 'The gap opens.' }])
 })
 
-test("xAI's own tool calls: their query, handle or page as badges, a viewed picture as an image", () => {
+test("xAI's own tool calls: a sentence from their query or page, the page as a badge, a viewed picture as an image", () => {
   const step = (name: string, args: object) => serverToolStep({ id: 'c', name, arguments: JSON.stringify(args) })
-  assert.deepEqual([step('search_images', { query: 'starship' }).label, step('search_images', { query: 'starship' }).pills], ['Image search', ['starship']])
-  assert.deepEqual(step('browse_page', { url: 'https://www.spacex.com/vehicles', instructions: 'Find the height' }),
-    { id: 'c', label: 'Read page', description: 'Find the height', pills: ['spacex.com'], images: [] })
+  assert.equal(step('web_search', { query: 'starship height', num_results: 5 }).label, 'Searching the web for “starship height”')
+  assert.equal(step('search_images', { image_description: 'starship' }).label, 'Searching for pictures of “starship”')
+  assert.equal(step('x_keyword_search', {}).label, 'Searching X')
+  assert.deepEqual([step('web_fetch', { url: 'https://www.nps.gov/arch', prompt: 'Trail facts' }).label, step('web_fetch', { url: 'https://www.nps.gov/arch', prompt: 'Trail facts' }).description], ['Reading nps.gov', 'Trail facts'])
+  assert.deepEqual(step('browse_page', { url: 'https://www.spacex.com/vehicles/', instructions: 'Find the height' }),
+    { label: 'Reading spacex.com', description: 'Find the height', pills: [{ label: 'spacex.com/vehicles', url: 'https://www.spacex.com/vehicles/' }], images: [] })
   assert.deepEqual(step('view_image', { image_url: 'https://i.example/1.jpg' }).images, [{ url: 'https://i.example/1.jpg' }])
+})
+
+test('reasoning splits at its bold headings', () => {
+  assert.deepEqual(reasoningSteps('First.\n\n**Checking the park**\n\nTrail facts.\n\n**Photos**\n'),
+    [{ body: 'First.' }, { label: 'Checking the park', body: 'Trail facts.' }, { label: 'Photos', body: '' }])
 })
 
 test("strands_xai's tool lines leave the answer's text and become its calls", () => {
@@ -63,4 +72,11 @@ test("an answer's Markdown pictures and inline citations", () => {
   assert.deepEqual(answerImages(text), [{ url: 'https://a.example/ship_(1).jpg', caption: 'Starship on the pad' }])
   assert.deepEqual(inlineCitations(text), [
     { label: 'spacex.com', url: 'https://spacex.com/s' }, { label: 'en.wikipedia.org', url: 'https://en.wikipedia.org/wiki/XAI_(company)' }])
+})
+
+test("an Images tab's pictures", () => {
+  const item: DiscoverItem = { kind: 'image', id: 'i', title: 'The arch', url: 'https://a.example/page', source: 'a.example', description: '',
+    thumbnail: 'https://a.example/arch.jpg', favicon: null, published: null, age: null }
+  assert.deepEqual(itemImages([item, { ...item, thumbnail: null }]), [{ url: 'https://a.example/arch.jpg', caption: 'The arch', originUrl: 'https://a.example/page' }])
+  assert.deepEqual(itemImages(), [])
 })

@@ -1355,31 +1355,17 @@ body > div[dir] {
   .oubli-forget { animation: none; opacity: 0; }
   .oubli-settle { animation: none; }
 }
-/* Pictures in an answer (Streamdown's `image-wrapper`): one stands alone, two share a row at one height, more scroll sideways. */
-p:has(> [data-streamdown='image-wrapper']) {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.5rem;
-  margin-block: 1.25rem;
-  overflow-x: auto;
-}
-p:has(> [data-streamdown='image-wrapper']:only-child) {
-  display: block;
-}
-p > [data-streamdown='image-wrapper'] {
-  min-width: 0;
-  margin: 0;
-}
-p > [data-streamdown='image-wrapper']:nth-child(n + 3),
-p > [data-streamdown='image-wrapper']:has(~ [data-streamdown='image-wrapper']:nth-child(3)) {
-  flex-shrink: 0;
-}
-p > [data-streamdown='image-wrapper'] > img {
-  width: auto;
-  max-height: 22rem;
-  margin: 0;
-  border-radius: 12px;
-}
-p > [data-streamdown='image-wrapper']:not(:only-child) > img {
-  max-height: 15rem;
+
+/* Pictures an answer puts together (Streamdown's `image-wrapper`): a row of squares, as in its Chain of Thought. */
+@media (min-width: 640px) {
+  p > [data-streamdown='image-wrapper']:not(:only-child) {
+    margin: 0.25rem 0.25rem 0.25rem 0;
+  }
+  p > [data-streamdown='image-wrapper']:not(:only-child) > img {
+    width: 150px;
+    max-height: none;
+    margin: 0;
+    aspect-ratio: 1;
+    object-fit: cover;
+  }
 }

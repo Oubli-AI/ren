@@ -325,7 +325,7 @@ test('the agent\'s tool calls keep their results, and a follow-up archives them 
     { event: 'agent.tool_result', data: { id: 't1', status: 'success', output: [{ text: '{}' }] } },
     { event: 'agent.delta', data: { text: 'Found it.' } },
   ])
-  assert.deepEqual(state.agent.tools, [{ ...use, status: 'success', output: [{ text: '{}' }] }])
+  assert.deepEqual(state.agent.tools, [{ ...use, status: 'success', output: [{ text: '{}' }], thought: 0, said: 0 }])
   const next = beginFollowUpState(state, 'And since?')
   assert.deepEqual(next.turns[0]?.tools, state.agent.tools)
   assert.deepEqual(next.agent.tools, [])
