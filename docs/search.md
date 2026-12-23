@@ -79,8 +79,10 @@ search store (`ron-search` localStorage, level only).
   components, here and in the agent panel, the voice agent and the Squad. It also reads xAI's own tool calls
   (`serverToolStep`; `splitServerToolCalls` for the `[xAI Tool: …]` lines `strands_xai` writes into the text), the inline
   citations and the pictures in an answer.
-- A step's pictures are AI Elements `Image`s in `ChainOfThoughtImage`, side by side at one height, scrolling when more than fit.
-  Pictures in the answer's text stay Streamdown's own (with its download button), laid out by `src/index.css`.
+- The steps are composed as AI Elements' own example (https://elements.ai-sdk.dev/components/chain-of-thought): `defaultOpen`,
+  `ChainOfThoughtHeader`, a sentence and an icon per step, `active` for the one running, and each picture of an answer in a
+  step of its own (`Image` in `ChainOfThoughtImage` with its caption). In the agent panel a model call's reasoning, searches,
+  sources and pictures are one Chain of Thought above its answer (`ServerResearch`).
 - Result clicks open a NEW tab via `window.electron.tabs.create(url)`.
 
 ## Electron

@@ -9,7 +9,7 @@
  * face above their answers, and a native `PromptInput` composer carries the conversation.
  */
 import type { ReactNode } from 'react'
-import { CornerDownRight, SearchIcon, WrenchIcon } from 'lucide-react'
+import { CornerDownRight, WrenchIcon } from 'lucide-react'
 import { ChainOfThought, ChainOfThoughtContent, ChainOfThoughtHeader, ChainOfThoughtStep } from '@/components/ai-elements/chain-of-thought'
 import {
   PromptInput,
@@ -23,7 +23,7 @@ import {
 import { MessageResponse } from '@/components/ai-elements/message'
 import { OubliMark } from '@/components/brand'
 import type { AgentRunState, Citation, SearchConversationTurn } from '@/lib/search-api'
-import { AnswerResultSteps, SearchSteps, ServerToolCallStep } from '@/components/shared/SearchSteps'
+import { AnswerResultSteps, ReasoningSteps, SearchSteps, ServerToolCallStep } from '@/components/shared/SearchSteps'
 import { answerImages, citationLabel, extractSearchView, isSearchToolCall } from '@/lib/search-view'
 import { AnswerSkeleton, LiveText, SourceErrorNotice } from './primitives'
 import { Favicon } from './ResultRow'
@@ -36,7 +36,7 @@ const PROSE = [
   '[&_p]:text-[15.5px] [&_p]:leading-[1.75] [&_p]:text-ink dark:[&_p]:text-ink-inverse',
   '[&_h1]:text-2xl [&_h2]:text-xl [&_h3]:text-lg [&_h4]:text-base',
   'marker:text-blurple-600 dark:marker:text-blurple-400',
-  '[&_img]:bg-surface-0',
+  '[&_img]:my-3 [&_img]:max-h-56 [&_img]:w-auto [&_img]:rounded-lg [&_img]:border [&_img]:border-surface-200 [&_img]:bg-surface-0 [&_img]:object-contain dark:[&_img]:border-surface-800',
 ].join(' ')
 
 function Caret() {
@@ -83,36 +83,28 @@ function FollowUpQuestion({ question }: { question: string }) {
  */
 function AnswerChain({ run, streaming }: { run: Pick<AgentRunState, 'text' | 'reasoning' | 'tools' | 'citations'>; streaming: boolean }) {
   const shown = new Set<string | undefined>()
-  const steps = run.tools.map((step) => {
+  const steps = run.tools.map((step, index) => {
     const running = streaming && step.status === null
     // Strands' own tools carry their input as an object; xAI's as the JSON text xAI sent.
     if (typeof step.input === 'string') {
-      return <ServerToolCallStep key={step.id} call={{ id: step.id, name: step.name, arguments: step.input }} active={running && !run.text} />
+      return <ServerToolCallStep key={step.id} call={{ id: step.id, name: step.name, arguments: step.input }} active={running && !run.text && index === run.tools.length - 1} />
     }
     if (!isSearchToolCall(step.name, step.input)) {
       return <ChainOfThoughtStep key={step.id} icon={WrenchIcon} label={step.name.replace(/_/g, ' ')} status={running ? 'active' : 'complete'} />
     }
     const view = extractSearchView({ name: step.name, input: step.input, output: step.output, finished: !running, status: step.status ?? undefined })
     view.results.forEach((result) => shown.add(result.url))
-    return (
-      <ChainOfThoughtStep key={step.id} icon={SearchIcon} label={view.title} description={view.description} status={running ? 'active' : 'complete'}>
-        <SearchSteps view={view} />
-      </ChainOfThoughtStep>
-    )
+    return <SearchSteps key={step.id} view={view} />
   })
   const sources = run.citations.filter((citation) => !shown.has(citation.url))
     .map((citation) => ({ label: citationLabel(citation.title, citation.url), url: citation.url }))
   const images = answerImages(run.text)
   if (!run.reasoning && !steps.length && !sources.length && !images.length) return null
   return (
-    <ChainOfThought className="mb-5" isStreaming={streaming}>
+    <ChainOfThought className="mb-5" defaultOpen>
       <ChainOfThoughtHeader />
       <ChainOfThoughtContent>
-        {run.reasoning && (
-          <ChainOfThoughtStep label="Reasoning" status={streaming ? 'active' : 'complete'}>
-            <p className="max-h-56 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed scrollbar-thin">{run.reasoning}</p>
-          </ChainOfThoughtStep>
-        )}
+        <ReasoningSteps text={run.reasoning} active={streaming && !run.text && !steps.length} />
         {steps}
         <AnswerResultSteps sources={sources} images={images} />
       </ChainOfThoughtContent>
