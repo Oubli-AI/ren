@@ -6,13 +6,13 @@ Built exclusively on the native ``strands_harness`` configuration system:
 - Every config is normalized with ``define_harness_agent_config``, converted to factory arguments
   with ``harness_agent_kwargs_from_config(config, base_dir=REPO_ROOT)``, and instantiated via
   ``create_harness()``.
-- The first answer to a query is Exa's streamed answer (``web_search.exa_answer``), or Brave Answers
-  (``BraveAnswersClient.stream``) while ``RON_BRAVE_TOOLS=1``, forwarded as ``agent.*`` events with its
-  citations; no model of Ron's is involved.
-- The Search Agent (follow-up conversation) and the Shopping agent default to GLM-5.3-Flash on
-  NVIDIA NIM (``nim/z-ai/glm-5.3-flash``) with the web tools (``web_tools()``: Exa, Bright Data,
-  Apify's ``places_search``) and ``http_request`` (Brave's while ``RON_BRAVE_TOOLS=1``), and progressive reasoning effort
-  per research level mapped onto the efforts the model accepts (``resolve_search_effort``).
+- The Search Agent runs every search on xAI's ``grok-4.7`` (``strands_xai.xAIModel``) with xAI's own server-side tools
+  (``xai_tools``: web and image search, X search, code execution, image generation). It writes the answer, then
+  returns the page's tabs as Strands structured output (``SearchPage``).
+- On another ``RON_SEARCH_PROVIDER`` the Search Agent searches with ``web_tools()`` and answers follow-ups, and a new
+  search is Exa's streamed answer (``web_search.exa_answer``), or Brave Answers (``BraveAnswersClient.stream``) while
+  ``RON_BRAVE_TOOLS=1``, beside the Shopping agent.
+- Reasoning effort follows the research level, mapped onto the efforts the model accepts (``resolve_search_effort``).
 - The Search Agent delegates shopping and store discovery to its native ``subagent`` tool
   (``strands.vended_tools.subagent.make_subagent`` with the ``"shopping"`` ``Preset``), whose
   builder calls ``create_harness()`` to find both online retailer product links and local
@@ -35,7 +35,9 @@ from pathlib import Path
 from typing import Any, Literal, TypedDict
 from urllib.parse import quote_plus, urlsplit
 
+from pydantic import BaseModel, Field
 from strands import Agent
+from strands.agent.agent_result import AgentResult
 from strands.memory import MemoryManager
 from strands.memory.types import MemoryStore
 from strands.multiagent.spec import AgentSpec, Choice, Fixed, Preset
@@ -53,7 +55,7 @@ from strands_harness import (
 
 from agent.api.core import config as app_config
 from agent.api.core.brave_answers_tool import answers_client
-from agent.api.core.brave_search import BraveSearchError
+from agent.api.core.brave_search import BraveSearchError, DiscoverItem, FeedSection
 from agent.api.core.clock import ensure_pacific_clock
 from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory
 from agent.api.core.panel_agent import (
@@ -93,10 +95,87 @@ SEARCH_PAGE_FOLDER = "search-page"
 SHOPPING_FOLDER = "shopping"
 
 
-_MARKDOWN_LINK_RE = re.compile(r"\[([^\[\]\n]{2,160})\]\(\s*(https?://[^\s)]+)\s*\)")
+_MARKDOWN_LINK_RE = re.compile(r"(?<!!)\[([^\[\]\n]{2,160})\]\(\s*(https?://[^\s)]+)\s*\)")
 _PRICE_RE = re.compile(r"\$\d[\d,]*(?:\.\d{2})?(?:\s*[–-]\s*\$\d[\d,]*(?:\.\d{2})?)?")
 _RATING_RE = re.compile(r"(\d\.\d)\s*(?:/\s*5|\★|stars?)", re.IGNORECASE)
 _PHONE_RE = re.compile(r"(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}")
+
+
+#: ``strands_xai`` streams each server-side tool call as one text delta in this form (``xAIModel._format_chunk``).
+_XAI_TOOL_RE = re.compile(r"\n\[xAI Tool: ([\w.]+)\((.*)\)\]\n", re.DOTALL)
+
+
+class WebResult(BaseModel):
+    title: str
+    url: str
+    description: str = Field(description="One or two sentences on what the page says")
+
+
+class NewsResult(WebResult):
+    published: str | None = Field(default=None, description="Publication date as the source gives it")
+
+
+class ImageResult(BaseModel):
+    title: str
+    image_url: str
+    page_url: str
+
+
+class VideoResult(WebResult):
+    creator: str | None = None
+    duration: str | None = None
+    published: str | None = Field(default=None, description="Publication date as the source gives it")
+
+
+class PlaceResult(BaseModel):
+    name: str
+    url: str
+    address: str | None = None
+    phone: str | None = None
+    rating: float | None = None
+    review_count: int | None = None
+    category: str | None = None
+    latitude: float | None = Field(default=None, description="Only when a source states it")
+    longitude: float | None = Field(default=None, description="Only when a source states it")
+
+
+class SearchPage(BaseModel):
+    """The results page's tabs. Write the full answer as text first, then call this once with every relevant result your
+    searches found, best first. Only results a search returned, with their URLs as returned; leave a list empty when the
+    query has no such results."""
+
+    web: list[WebResult]
+    news: list[NewsResult]
+    images: list[ImageResult]
+    videos: list[VideoResult]
+    places: list[PlaceResult]
+
+    def sections(self, q: str) -> list[FeedSection]:
+        """One result section per tab."""
+        def item(kind: Literal["web", "article", "video"], r: WebResult, **fields: Any) -> DiscoverItem:
+            return DiscoverItem(kind=kind, id=f"{kind}:{r.url}", title=r.title, url=r.url, source=_hostname(r.url),
+                                description=r.description, **fields)
+
+        items = {
+            "web": [item("web", r) for r in self.web],
+            "news": [item("article", r, published=r.published, age=r.published) for r in self.news],
+            "images": [DiscoverItem(kind="image", id=f"image:{r.image_url}", title=r.title, url=r.page_url,
+                                    source=_hostname(r.page_url), thumbnail=r.image_url, image={"url": r.image_url})
+                       for r in self.images],
+            "videos": [item("video", r, published=r.published, age=r.published,
+                            video={"creator": r.creator, "duration": r.duration}) for r in self.videos],
+            "places": [DiscoverItem(kind="place", id=f"place:{r.name}:{r.address}", title=r.name, url=r.url,
+                                    source=_hostname(r.url), description=r.category or "",
+                                    place={**r.model_dump(exclude={"name", "url", "category"}),
+                                           "categories": [r.category] if r.category else []})
+                       for r in self.places],
+        }
+        return [FeedSection(kind=kind, q=q, status="ok", items=found) for kind, found in items.items()]
+
+
+def agentic(provider: str | None = None) -> bool:
+    """True when the Search Agent itself runs every search with its provider's own tools (xAI)."""
+    return (provider or app_config.RON_SEARCH_PROVIDER).strip().lower() == "xai"
 
 
 class SearchAgentError(Exception):
@@ -199,7 +278,8 @@ def build_harness_from_config(
         merged["instructions"] = f"{base_inst}\n\n{instructions_suffix.strip()}" if base_inst else instructions_suffix.strip()
     from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, web_tools
 
-    if QUICKWIT_PROMPT:
+    own_tools = agentic(provider)
+    if QUICKWIT_PROMPT and not own_tools:
         merged["instructions"] = f"{merged.get('instructions') or ''}{QUICKWIT_PROMPT}"
     if memory:
         merged["instructions"] = f"{merged.get('instructions') or ''}{MEMORY_PROTOCOL}"
@@ -240,8 +320,8 @@ def build_harness_from_config(
 
     existing = list(kwargs.get("tools", []))
     seen = {getattr(t, "tool_name", None) for t in existing if getattr(t, "tool_name", None)}
-    added = [*web_tools(), *hosted_web_clients(), installed_http_request(), *ptc_tools,
-             *extra_tools]
+    searching = [] if own_tools else [*web_tools(), *hosted_web_clients()]
+    added = [*searching, installed_http_request(), *ptc_tools, *extra_tools]
     kwargs["tools"] = [*existing, *(t for t in added if getattr(t, "tool_name", None) not in seen)]
     kwargs["plugins"] = ensure_pacific_clock(kwargs.get("plugins"))
     kwargs.setdefault("load_tools_from_directory", False)
@@ -273,7 +353,7 @@ def _location_context_note(location: Any | None, country: str = "US") -> str:
     return (
         "## User Geographic Context\n"
         + " | ".join(parts)
-        + "\nUse this location when calling `places_search` or searching for nearby brick-and-mortar stores."
+        + "\nUse this location for anything nearby, such as places and brick-and-mortar stores."
     )
 
 
@@ -719,18 +799,16 @@ def normalize_strands_chunk(chunk: Mapping[str, Any]) -> list[dict[str, Any]]:
 
     # 1. Strands TextStreamEvent / ReasoningTextStreamEvent / CitationStreamEvent
     data_text = chunk.get("data")
+    if isinstance(data_text, str) and (call := _XAI_TOOL_RE.fullmatch(data_text)):
+        return [{"type": "tool_use", "id": data_text, "name": call[1], "input": call[2]}]
     if isinstance(data_text, str) and data_text:
         events.append({"type": "delta", "text": data_text})
     r_text_top = chunk.get("reasoningText")
     if isinstance(r_text_top, str) and r_text_top:
         events.append({"type": "reasoning", "text": r_text_top})
     top_citation = chunk.get("citation")
-    if isinstance(top_citation, Mapping) and top_citation.get("url"):
-        events.append({
-            "type": "citation",
-            "url": str(top_citation["url"]),
-            "title": str(top_citation.get("title") or _hostname(str(top_citation["url"]))),
-        })
+    if isinstance(top_citation, Mapping) and (url := ((top_citation.get("location") or {}).get("web") or {}).get("url")):
+        events.append({"type": "citation", "url": url, "title": _hostname(url)})
     if events:
         return events
 
@@ -765,7 +843,7 @@ def normalize_strands_chunk(chunk: Mapping[str, Any]) -> list[dict[str, Any]]:
     # 4. Message added event carrying the model's toolUse blocks, or their toolResult blocks
     message: Message | None = chunk.get("message")
     for block in message["content"] if message else []:
-        if "toolUse" in block:
+        if "toolUse" in block and block["toolUse"]["name"] != SearchPage.__name__:
             use = block["toolUse"]
             events.append({"type": "tool_use", "id": use["toolUseId"], "name": use["name"], "input": use["input"]})
         if "toolResult" in block:
@@ -792,14 +870,14 @@ async def stream_search_session(
     """Run the Strands Harness Search Agent (and its ``create_harness()`` shopping subagent) and yield
     ``(sse_event_name, payload)`` pairs for ``POST /search/stream``.
 
-    A new search without attachments is the answer (Exa's, or Brave Answers) beside the Shopping agent. A follow-up, or any
-    search carrying ``attachments`` (``PromptAttachment``s), runs the Search agent on the query plus one
-    block per attachment, so the attached text is read by a model with the room for it."""
+    The Search agent runs the search on the query plus one block per attachment (``PromptAttachment``s), and a new search
+    ends with its ``SearchPage`` as ``section`` events. On a provider without its own search tools, a new search
+    without attachments is the answer (Exa's, or Brave Answers) beside the Shopping agent instead."""
     resolved_provider = (provider or app_config.RON_SEARCH_PROVIDER).strip().lower()
     resolved_model_id = model_id or app_config.RON_SEARCH_AGENT_MODEL
     resolved_shopping_model = shopping_model_id or app_config.RON_SEARCH_SHOPPING_MODEL
 
-    if not follow_up and not attachments:
+    if not follow_up and not attachments and not agentic(resolved_provider):
         async for event in _stream_answer_and_shopping(
             q, session_id=session_id, shopping=shopping, country=country, location=location,
             provider=resolved_provider, shopping_model_id=resolved_shopping_model, user_id=user_id,
@@ -865,7 +943,8 @@ async def stream_search_session(
 
     async def _drive_stream() -> None:
         try:
-            async for item in agent.stream_async(prompt):
+            tabs = {"structured_output_model": SearchPage} if agentic(resolved_provider) and not follow_up else {}
+            async for item in agent.stream_async(prompt, **tabs):
                 if isinstance(item, Mapping):
                     await event_queue.put(item)
         except BaseException as exc:
@@ -901,6 +980,10 @@ async def stream_search_session(
                         yield f"shopping.{ev_type}", {k: v for k, v in sub_ev.items() if k != "type"}
                 continue
 
+            result: AgentResult | None = raw_event.get("result")
+            if result is not None and isinstance(result.structured_output, SearchPage):
+                for section in result.structured_output.sections(q):
+                    yield "section", section.model_dump()
             for ev in normalize_strands_chunk(raw_event):
                 ev_type = ev["type"]
                 if ev_type == "delta":
