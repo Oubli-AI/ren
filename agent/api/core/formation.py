@@ -1,14 +1,17 @@
-"""Squad's ``form_team`` tool: the lead's design, built on Strands' ``GraphBuilder`` and ``Swarm`` and run.
+"""Squad's ``graph`` tool: the team the lead designs, built with Strands' ``GraphBuilder`` and ``Swarm`` and run.
 
-Custom, because Strands' vended ``graph`` and ``swarm`` tools take no conditions, no loops, no user prompt, no session
-manager, no plugin and no graph inside a graph (``strands.vended_tools.graph``). Everything the tool builds is the SDK's:
+Agents as tools, with a tool of our own (https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/,
+"Creating custom agent tools"): the lead calls ``graph``, and each step is an agent, a nested formation or a saved
+specialist, as deep as the lead chooses. Strands' vended ``graph`` tool runs one acyclic graph of plain agents and takes
+"except graph tools" of the caller's; its page sends cycles and conditional edges to this SDK API. All the parts are the
+SDK's:
 
-- Graph (https://strandsagents.com/docs/user-guide/concepts/multi-agent/graph/): steps, nested formations as nodes,
-  conditional edges, feedback loops (``reset_on_revisit``, as its Feedback Loop example) and the documented "all
-  dependencies complete" condition.
-- Swarm (https://strandsagents.com/docs/user-guide/concepts/multi-agent/swarm/): agents that hand the work to each
+- Graph (https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/): steps, nested formations as nodes ("You can
+  use a Graph or Swarm as a node within another Graph"), conditional edges, feedback loops (``reset_on_revisit``, as its
+  Feedback Loop example) and the documented "all dependencies complete" condition.
+- Swarm (https://strandsagents.com/docs/user-guide/sdk/multi-agent/swarm/): agents that hand the work to each
   other with ``handoff_to_agent``.
-- Workflow (https://strandsagents.com/docs/user-guide/concepts/multi-agent/workflow/): a fixed order, as a graph in a
+- Workflow (https://strandsagents.com/docs/user-guide/sdk/multi-agent/workflow/): a fixed order, as a graph in a
   straight line whose checks can send the work back.
 - ``MultiAgentPlugin`` on every level: the planned steps before the work starts, each step's sign-off, and a workflow's
   record of every step.
@@ -43,7 +46,7 @@ from strands.types.tools import AgentTool, ToolContext
 JsonDict = dict[str, object]
 FormationKind = Literal["workflow", "graph", "swarm"]
 
-FORM_TEAM: Final[str] = "form_team"
+GRAPH: Final[str] = "graph"
 _NAME: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
 
@@ -413,7 +416,7 @@ def is_step_event(event: Mapping[str, object]) -> bool:
     return "type" in event
 
 
-def make_form_team(
+def make_graph_tool(
     *,
     crew: Callable[[], Crew],
     session: Callable[[], SnapshotSessionManager],
@@ -423,7 +426,7 @@ def make_form_team(
     record: Callable[[str, JsonDict], None],
     finished: Callable[[], str],
 ) -> AgentTool:
-    """The lead's ``form_team`` tool.
+    """The lead's ``graph`` tool.
 
     ``crew`` opens what the team's agents are made from. ``load`` and ``save`` keep the unfinished team. ``record``
     keeps each event of the team under the team's id, ``records`` is the folder of the workflows' records, and
@@ -431,18 +434,22 @@ def make_form_team(
     says and does is in the record.
     """
 
-    @tool(name=FORM_TEAM, context=True)
-    async def form_team(
+    @tool(name=GRAPH, context=True)
+    async def graph(
         tool_context: ToolContext, task: str = "", start: str = "", formations: list[Formation] | None = None,
     ) -> AsyncIterator[JsonDict]:
-        """Build the team you designed, run it to the end and return what each outer step reported.
+        """Run a team of agents to the end and return what each outer step reported.
+
+        You design the whole team in one call. Each step is an agent you define, a saved specialist, or a formation of
+        its own: a nested graph, workflow or swarm, which can hold more, as deep as the work needs. Steps that wait for
+        nothing run side by side, and each step reads the results of the steps connected to it.
 
         Call it without a design only to continue a team that was stopped before it finished.
 
         Args:
             task: The user's request with what you learned from them. Every step reads it.
             start: The outer formation, by name.
-            formations: The outer formation and every nested one, each listed once.
+            formations: The outer formation and every nested one, each listed once. A step holds one by its name.
         """
         members = await asyncio.to_thread(crew)
         try:
@@ -498,7 +505,7 @@ def make_form_team(
         steps = "\n\n".join(f"## {name}\n{step}" for name, step in (result.results if result is not None else {}).items())
         yield {"status": "success", "content": [{"text": f"{refusal}{steps}\n\n{finished()}"}]}
 
-    return form_team
+    return graph
 
 
 def _team(call: str, task: str, start: str, formations: list[Formation] | None, saved: SavedTeam | None,

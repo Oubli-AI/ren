@@ -1,10 +1,10 @@
 """Squad's agents: the lead, which only designs the team, and the agents it designs.
 
 The lead is a ``create_harness`` agent on the panel's runtime, like the Build Agent: the user talks with it, and it
-keeps three things: ``form_team`` (``core/formation.py``), Strands' ``handoff_to_user`` as ``ask_user``, and its
-memory. Its instructions list every tool, skill and saved specialist it can give an agent. Each agent of a team is a
-``create_harness`` agent too, with ``subagent``, ``use_skill``, the skills and the tools the lead gave it, or a saved
-specialist over A2A (``strands.agent.a2a_agent.A2AAgent``).
+keeps four things: ``graph`` (``core/formation.py``), the ``swarm`` skill, Strands' ``handoff_to_user`` as
+``ask_user``, and its memory. Its instructions list every tool, skill and saved specialist it can give an agent. Each
+agent of a team is a ``create_harness`` agent too, with ``subagent``, ``use_skill``, the skills and the tools the lead
+gave it, or a saved specialist over A2A (``strands.agent.a2a_agent.A2AAgent``).
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ from agent.api.core.clock import ensure_pacific_clock
 from agent.api.core.context_agent import computer_client, register_application_tool
 from agent.api.core.deep_research import BUILD_OUTCOMES, VALID_DEPTHS, VALID_OUTCOMES, Outcome, Run
 from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
-from agent.api.core.formation import SavedTeam, Step, make_form_team
+from agent.api.core.formation import SavedTeam, Step, make_graph_tool
 from agent.api.core.panel_storage import get_user_session_storage
 from agent.api.core.panel_tools import installed_http_request
 from agent.api.core.podcast import record_podcast_tool
@@ -47,17 +47,22 @@ from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, web_to
 
 logger = logging.getLogger(__name__)
 
-#: The lead's instructions, as Tim approved them (2026-12-23).
+#: The lead's own skills, which teach it to design: `swarm`.
+LEAD_SKILLS_DIR: Final[Path] = Path(__file__).resolve().parents[2] / "skills" / "squad"
+
+#: The lead's instructions, as Tim approved them (2026-12-23), with the `graph` tool and the swarm skill he asked for.
 LEAD_INSTRUCTIONS: Final[str] = """You are Squad's lead. You design the team that does the work. You never do the work yourself.
 
 Talk with the user. Ask when the answer would change the team. Otherwise, design it.
 
 Design one formation that goes all the way from the request to every output the user chose. Give each output its own agent, or its own nested team, whose job is to make that output and save it finished. Do not stop at research and leave the rest for later.
 
+Build it with one call to `graph`. Each step is an agent, or a graph, workflow or swarm of its own, nested as deep as the work needs.
+
 Choose the shape from the work:
 - Workflow: a regulated or strict process, where every step must happen in a set order, be checked and leave a record.
 - Graph: the order is known, and some steps can run side by side. Connect every step that needs another step's result.
-- Swarm: specialists need to pass work back and forth, and the order isn't known ahead.
+- Swarm: specialists need to pass work back and forth, and the order isn't known ahead. Load the swarm skill before you design one.
 - Nested team: a step is a team's job of its own.
 - Condition or loop: a result decides what happens next, or work goes back until a check passes.
 
@@ -285,13 +290,13 @@ def lead_instructions(run: Run, tools: dict[str, str], skills: list[Skill], spec
         f"a quota.\n\nWorkspace: {deep_research.artifacts_dir(run.meta['session_id']).resolve()}. Every agent works in it.",
         f"## Tools you can give an agent\nEvery agent already has subagent, use_skill and the skills. The step that makes "
         f"an output already has that output's own tools.\n{listed}",
-        "## Skills\n" + "\n".join(f"- {skill.name}: {skill.description}" for skill in skills),
+        "## Skills you can give an agent\n" + "\n".join(f"- {skill.name}: {skill.description}" for skill in skills),
     ]
     if specialists:
         parts.append("## Saved specialists\n" + "\n".join(f"- {ident}: {about}" for ident, about in specialists.items()))
     if run.team is not None:
         parts.append("## Unfinished team\nA team of this run was stopped before it finished. To continue it where it "
-                     "stopped, call `form_team` without a design.")
+                     "stopped, call `graph` without a design.")
     return "\n\n".join(parts) + MEMORY_PROTOCOL
 
 
@@ -316,7 +321,7 @@ def create_squad_lead(run: Run, *, model: Model, specialists: dict[str, str], ho
         done = [outcome for outcome in run.meta["outcomes"] if outcome not in missing]
         return f"Made: {', '.join(done) or 'nothing yet'}. Not made yet: {', '.join(missing) or 'nothing'}."
 
-    form_team = make_form_team(
+    graph = make_graph_tool(
         crew=lambda: SquadCrew(run, model, skills, specialists, [*interventions]),
         # Its own session beside the lead's: each formation of a team saves there under its own id.
         session=lambda: SnapshotSessionManager(f"{session_id}-team", storage=storage),
@@ -332,8 +337,9 @@ def create_squad_lead(run: Run, *, model: Model, specialists: dict[str, str], ho
     instructions = lead_instructions(run, tools, skills, specialists)
     agent = create_harness(
         name="squad", description="Squad's lead: designs the team that does the work", model=model,
-        instructions=instructions, tools=[form_team, make_handoff_to_user(name="ask_user")],
-        builtin_tools={"*": False}, builtin_plugins=[], skills=False, plugins=ensure_pacific_clock([*plugins]),
+        instructions=instructions, tools=[graph, make_handoff_to_user(name="ask_user")],
+        builtin_tools={"*": False}, builtin_plugins=[], skills=[str(LEAD_SKILLS_DIR)],
+        plugins=ensure_pacific_clock([*plugins]),
         memory=brain_memory(user_id, "deep-research"), interventions=[*interventions], session=False,
         mcp_servers=None, caching=False, background_tasks=False, load_tools_from_directory=False, sort_tools=True,
         **_context_kwargs("auto", lambda _role: model, model), **agent_kwargs,

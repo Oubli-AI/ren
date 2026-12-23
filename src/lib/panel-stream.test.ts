@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   CHAIN_TOOLS, PanelReplayOverflow, PanelSSEParser, emptyPanelState, groupThinkParts, hydratePanelSession, parsePanelEvent, readPanelStream, reconcilePanelSession, isBrowserUnavailable, isHitlApproval, repairToolTitle, isNativePart, reducePanelEvent, resolveBrowserSelection, shouldFollowPanel,
-  FORM_TEAM, teamSteps, fixerSummary, interruptQuestion, plainText, runningAgents, toolDisplayName, toolResultDisplay, toolResultText,
+  isTeamCall, teamSteps, fixerSummary, interruptQuestion, plainText, runningAgents, toolDisplayName, toolResultDisplay, toolResultText,
   type NativePart, type PanelEvent, type PanelPart, type ToolPart,
 } from './panel-stream.ts'
 
@@ -1102,10 +1102,13 @@ test("a Squad team's card lists its outer steps, in the design's order, with who
   const node = (id: string, phase: 'start' | 'stop', path: string[] = []): PanelPart =>
     ({ kind: 'activity', key: `${id}-${phase}`, path: ['team-1', ...path], text: id, node: { id, phase } })
   const tool: ToolPart = {
-    kind: 'tool', key: 't', id: 'team-1', name: FORM_TEAM, path: [], finished: false, progress: [], input: {
+    kind: 'tool', key: 't', id: 'team-1', name: 'graph', path: [], finished: false, progress: [], input: {
       start: 'main', formations: [{ name: 'panel', steps: [{ name: 'expert' }] }, { name: 'main', steps: [{ name: 'debate' }, { name: 'writer' }] }],
     },
   }
+  assert.ok(isTeamCall(tool) && isTeamCall({ name: 'graph', input: {} }) && isTeamCall({ name: 'form_team', input: {} }))
+  // Another agent's graph is Strands' own tool.
+  assert.ok(!isTeamCall({ name: 'graph', input: { task: 't', nodes: [], edges: [] } }) && !isTeamCall({ name: 'swarm', input: {} }))
   const parts = [node('debate', 'start'), node('expert', 'start', ['debate'])]
   assert.deepEqual(teamSteps(tool, parts), { name: 'main', steps: [
     { name: 'debate', state: 'working', inside: ['expert'] }, { name: 'writer', state: 'waiting', inside: [] },

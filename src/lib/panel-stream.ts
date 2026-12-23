@@ -151,8 +151,10 @@ export function runningAgents(message: PanelMessage | undefined): RunningAgent[]
   return agents
 }
 
-/** Squad's lead's tool that forms and runs a team (`FORM_TEAM` in `agent/api/core/formation.py`). */
-export const FORM_TEAM = 'form_team'
+/** A team Squad's lead runs with its `graph` tool (`agent/api/core/formation.py`; `form_team` in chats saved before it
+ * had that name). Other agents' `graph` is Strands' own, whose input has `nodes`. */
+export const isTeamCall = (tool: Pick<ToolPart, 'name' | 'input'>): boolean =>
+  tool.name === 'form_team' || (tool.name === 'graph' && !('nodes' in record(tool.input)))
 export interface TeamStep {
   name: string
   state: 'waiting' | 'working' | 'done'
@@ -160,7 +162,7 @@ export interface TeamStep {
   inside: string[]
 }
 
-/** The outer steps of the team a `form_team` call runs: those of its design, in order, and how far each is. */
+/** The outer steps of the team a team's call runs: those of its design, in order, and how far each is. */
 export function teamSteps(tool: ToolPart, parts: readonly PanelPart[]): { name: string; steps: TeamStep[] } {
   const design = record(tool.input)
   const formations = Array.isArray(design["formations"]) ? design["formations"].map(record) : []

@@ -1,6 +1,6 @@
 """Offline tests for Squad's runs: the lead on the panel's runtime, the team it designs, the kept events and the files.
 
-The lead and its team run on ``ScriptedModel``, a Strands ``Model`` that calls ``form_team`` where a real lead would, so
+The lead and its team run on ``ScriptedModel``, a Strands ``Model`` that calls ``graph`` where a real lead would, so
 nothing leaves the machine. The formations themselves are covered in ``test_formation.py``.
 """
 
@@ -101,7 +101,7 @@ class ScriptedModel(Model):
         yield {}
 
     def lead(self, messages: Any, called: bool) -> Iterator[StreamEvent]:
-        return _text("The run is done.") if called else _tool_use("team-1", "form_team", self.design)
+        return _text("The run is done.") if called else _tool_use("team-1", "graph", self.design)
 
     @override
     async def stream(
@@ -112,11 +112,11 @@ class ScriptedModel(Model):
         names = {spec["name"] for spec in tool_specs or ()}
         calls = [block["toolUse"]["name"] for message in messages if message["role"] == "assistant"
                  for block in message["content"] if "toolUse" in block]
-        if "form_team" in names:
+        if "graph" in names:
             self.lead_prompts.append(system_prompt or "")
             self.lead_messages = json.dumps(messages)
             self.tools["lead"] = names
-            events = self.lead(messages, "form_team" in calls)
+            events = self.lead(messages, "graph" in calls)
         else:
             found = _NODE_RE.search(system_prompt or "")
             name = found.group(1) if found else "agent"
@@ -227,18 +227,19 @@ async def test_the_lead_can_only_design_and_its_agents_are_harness_agents(
     meta = await deep_research.start_run(user_id="u1", query="Grid storage", depth="high")
     run = await _wait_until_done("u1", meta["session_id"])
     assert run["status"] == "completed", run["error"]
-    # Form a team, ask the user, its memory, and what Strands' context manager reads offloaded results with.
-    assert {"form_team", "ask_user"} <= scripted.tools["lead"]
-    assert not {"shell", "read", "write", "edit", "subagent", "use_skill", "skills", "http_request", "graph", "swarm",
+    # Run a team, its skills, ask the user, its memory, and what Strands' context manager reads offloaded results with.
+    assert {"graph", "skills", "ask_user"} <= scripted.tools["lead"]
+    assert not {"shell", "read", "write", "edit", "subagent", "use_skill", "http_request", "swarm",
                 "programmatic_tool_caller", "todo_write"} & scripted.tools["lead"]
     prompt = scripted.lead_prompts[0]
     assert squad.LEAD_INSTRUCTIONS in prompt and "Research depth: high" in prompt and "- report: " in prompt
+    assert "<name>swarm</name>" in prompt
     # It reads every tool and skill it can hand out.
     assert "- shell: " in prompt and "- http_request: " in prompt and "- slidev: " in prompt
     # Every agent hands its work on and follows skills; it has the tools it was given and no others.
     harness = {"subagent", "use_skill", "skills", "todo_write"}
     assert harness | {"http_request"} <= scripted.tools["researcher"]
-    assert not {"shell", "write", "form_team", "ask_user"} & scripted.tools["researcher"]
+    assert not {"shell", "write", "graph", "ask_user"} & scripted.tools["researcher"]
     # The one that makes the report has the files, its format and its drawing tool.
     assert harness | {"shell", "read", "write", "edit", "render_workflow"} <= scripted.tools["writer"]
     assert deep_research.OUTCOME_FILES["report"] in scripted.prompts["writer"]
@@ -260,7 +261,7 @@ async def test_a_design_that_cannot_be_built_goes_back_to_the_lead(
         @override
         def lead(self, messages: Any, called: bool) -> Iterator[StreamEvent]:
             turn = sum("toolUse" in block for message in messages for block in message["content"])
-            return (_tool_use(f"team-{turn}", "form_team", self.designs[turn]) if turn < len(self.designs)
+            return (_tool_use(f"team-{turn}", "graph", self.designs[turn]) if turn < len(self.designs)
                     else _text("Done."))
 
     monkeypatch.setattr(app_config, "DEEPGRAM_API_KEY", "")
@@ -397,7 +398,7 @@ class FailsOnceModel(ScriptedModel):
         self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None, **kwargs: Any
     ) -> AsyncIterator[StreamEvent]:
         told = "stopped" in json.dumps(messages[-1]) or "503" in json.dumps(messages)
-        if "form_team" in {spec["name"] for spec in tool_specs or ()} and self.nodes and not told:
+        if "graph" in {spec["name"] for spec in tool_specs or ()} and self.nodes and not told:
             self.failures += 1
             raise RuntimeError("503 Service Unavailable")
         async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
@@ -560,7 +561,7 @@ async def test_a_run_keeps_its_teams_events_and_reopens_from_storage(
 
     events = run["events"]
     assert isinstance(events, list)
-    assert {event["tool_stream_event"]["tool_use"]["name"] for event in events} == {"form_team"}
+    assert {event["tool_stream_event"]["tool_use"]["name"] for event in events} == {deep_research.TEAM_EVENT}
     team = [event["tool_stream_event"]["data"] for event in events]
     # The whole planned team first, then each step with its tool calls and their results.
     assert team[0]["type"] == "formation_planned" and [step["name"] for step in team[0]["steps"]] == ["researcher", "writer"]
@@ -695,7 +696,7 @@ async def test_a_restart_continues_the_lead_and_its_team_where_they_stopped(
         @override
         def lead(self, messages: Any, called: bool) -> Iterator[StreamEvent]:
             interrupted = "Tool was interrupted." in json.dumps(messages[-1])
-            return _tool_use("team-2", "form_team", {}) if interrupted else super().lead(messages, called)
+            return _tool_use("team-2", "graph", {}) if interrupted else super().lead(messages, called)
 
         @override
         async def stream(

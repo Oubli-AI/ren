@@ -30,7 +30,7 @@ from strands.types.exceptions import StorageError
 
 from agent.api.core import config as app_config
 from agent.api.core.context_agent import OPENCODE_BUILD, Application
-from agent.api.core.formation import FORM_TEAM, JsonDict, SavedTeam, is_step_event
+from agent.api.core.formation import JsonDict, SavedTeam, is_step_event
 from agent.api.core.grid import GRID_JSON, GRID_MARKDOWN, grid_block_html, grid_from_json
 from agent.api.core.media_understanding import EMBED_TABS_MARKDOWN, markdown_to_html
 from agent.api.core.panel_agent import (
@@ -73,6 +73,9 @@ DEFAULT_OUTCOME: Final[Outcome] = "report"
 DEEP_RESEARCH_SKILLS_DIR: Final[Path] = (
     Path(__file__).resolve().parents[2] / "skills" / "deep-research" / ".agents" / "skills"
 )
+
+#: The name a run's record keeps its teams' events under. The page reads saved runs by it.
+TEAM_EVENT: Final[str] = "form_team"
 
 #: A run's id, which is also its conversation's, starts with this.
 RUN_ID_PREFIX: Final[str] = "dr-"
@@ -265,7 +268,7 @@ async def _checkpoint(run: Run) -> None:
 
 def record_event(run: Run, team_id: str, event: JsonDict) -> None:
     """Keep one event of a team, as the lead's tool stream carries it."""
-    run.events.append({"tool_stream_event": {"tool_use": {"toolUseId": team_id, "name": FORM_TEAM}, "data": event}})
+    run.events.append({"tool_stream_event": {"tool_use": {"toolUseId": team_id, "name": TEAM_EVENT}, "data": event}})
     _announce(run)
     # Saved when a step starts or ends, as Strands saves the team itself (``multi_agent_save_latest_on="node"``). The
     # save runs beside the team, one at a time, so a slow bucket never holds the run's events.

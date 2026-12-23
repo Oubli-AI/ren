@@ -1,4 +1,4 @@
-"""Squad's ``form_team`` tool on the real SDK with a scripted model: nesting, joins, loops, workflow, sign-off, resume."""
+"""Squad's ``graph`` tool on the real SDK with a scripted model: nesting, joins, loops, workflow, sign-off, resume."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from strands.storage import InMemoryStorage
 from strands.types.streaming import StreamEvent
 from strands.vended_tools import make_handoff_to_user
 
-from agent.api.core.formation import Formation, JsonDict, SavedTeam, Step, design_problem, make_form_team
+from agent.api.core.formation import Formation, JsonDict, SavedTeam, Step, design_problem, make_graph_tool
 
 _NAME = re.compile(r"You are (\w+)\.")
 
@@ -95,7 +95,7 @@ class AnyFailure(ModelRetryStrategy):
 
 
 class Bench:
-    """A lead with ``form_team`` whose session, unfinished team and events outlive it, as a run's do."""
+    """A lead with ``graph`` whose session, unfinished team and events outlive it, as a run's do."""
 
     def __init__(self, model: Scripted, records: Path) -> None:
         self.model, self.records, self.storage, self.closed = model, records, InMemoryStorage(), 0
@@ -123,13 +123,13 @@ class Bench:
                      tools=[tools[name] for name in step.tools], callback_handler=None, retry_strategy=AnyFailure())
 
     def lead(self) -> Agent:
-        form_team = make_form_team(
+        graph = make_graph_tool(
             crew=lambda: self, records=self.records,
             session=lambda: SnapshotSessionManager("run", storage=self.storage),
             load=lambda: self.saved, save=self._save,
             record=lambda _team, event: self.events.append(event), finished=lambda: "Made: everything.",
         )
-        return Agent(model=self.model, system_prompt="You are lead.", tools=[form_team],
+        return Agent(model=self.model, system_prompt="You are lead.", tools=[graph],
                      callback_handler=self._stream,
                      session_manager=SnapshotSessionManager("run", storage=self.storage), agent_id="lead")
 
@@ -171,7 +171,7 @@ NESTED: dict[str, Any] = {"task": "THE TASK", "start": "main", "formations": [
 
 def nested_script(name: str, turn: int, last: str) -> Iterator[StreamEvent]:
     if name == "lead":
-        return _say("All done.") if "toolResult" in last else _call("t1", "form_team", NESTED)
+        return _say("All done.") if "toolResult" in last else _call("t1", "graph", NESTED)
     if name == "web" and "toolResult" not in last:
         return _call(f"w{turn}", "lookup", {"question": "tides"})
     if name == "pro" and "toolResult" not in last:
@@ -233,7 +233,7 @@ WORKFLOW: dict[str, Any] = {"task": "T", "start": "wf", "formations": [
 
 def workflow_script(name: str, turn: int, last: str) -> Iterator[StreamEvent]:
     if name == "lead":
-        return _say("Done.") if "toolResult" in last else _call("t1", "form_team", WORKFLOW)
+        return _say("Done.") if "toolResult" in last else _call("t1", "graph", WORKFLOW)
     if name == "review":
         return _say("SEND BACK" if turn == 1 else "Correct.")
     return _say(f"{name} done.")
@@ -274,7 +274,7 @@ async def test_a_step_work_comes_back_to_asks_for_its_sign_off_each_time(tmp_pat
 
     def script(name: str, turn: int, last: str) -> Iterator[StreamEvent]:
         if name == "lead":
-            return _say("Done.") if "toolResult" in last else _call("t1", "form_team", design)
+            return _say("Done.") if "toolResult" in last else _call("t1", "graph", design)
         return _say("SEND BACK" if name == "review" and turn == 1 else f"{name} done.")
 
     model = Scripted(script)
@@ -308,7 +308,7 @@ async def test_a_stopped_team_continues_with_the_step_it_was_in(
 
     def script(name: str, turn: int, last: str) -> Iterator[StreamEvent]:
         if name == "lead":
-            return _say("Done.") if "toolResult" in last else _call(f"t{turn}", "form_team", design if turn == 1 else {})
+            return _say("Done.") if "toolResult" in last else _call(f"t{turn}", "graph", design if turn == 1 else {})
         if name == "check":
             return _say("SEND BACK" if turn == 1 else "PASSED")
         return _say(f"{name} done.")
