@@ -32,7 +32,7 @@ from strands.vended_plugins.skills import AgentSkills, Skill
 from strands.vended_plugins.todos import Todos
 from strands.vended_tools import make_handoff_to_user
 from strands.vended_tools.subagent import make_subagent
-from strands.vended_tools.subagent.subagent import DEFAULT_SUBAGENT_DESCRIPTION
+from strands.vended_tools.subagent.types import DEFAULT_SUBAGENT_DESCRIPTION
 from strands_harness import BuiltinToolsConfig, build_system_prompt, create_harness
 
 from agent.api.core import deep_research
