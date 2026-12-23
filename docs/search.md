@@ -80,8 +80,8 @@ search store (`ron-search` localStorage, level only).
   (`serverToolStep`; `splitServerToolCalls` for the `[xAI Tool: …]` lines `strands_xai` writes into the text), the inline
   citations and the pictures in an answer.
 - The steps are composed as AI Elements' own example (https://elements.ai-sdk.dev/components/chain-of-thought): `defaultOpen`,
-  `ChainOfThoughtHeader`, a sentence and an icon per step, `active` for the one running, and each picture of an answer in a
-  step of its own (`Image` in `ChainOfThoughtImage` with its caption). In the agent panel a model call's reasoning, searches,
+  `ChainOfThoughtHeader`, a sentence and an icon per step, `active` for the one running, and the pictures of an answer in one
+  step, side by side (each an `Image` in `ChainOfThoughtImage` with its caption; one under another on a phone). In the agent panel a model call's reasoning, searches,
   sources and pictures are one Chain of Thought above its answer (`ServerResearch`).
 - Result clicks open a NEW tab via `window.electron.tabs.create(url)`.
 
