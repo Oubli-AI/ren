@@ -1,14 +1,14 @@
 ---
 name: swarm
-description: Strands' own guidance on swarms, teams whose agents hand off to each other, and how the tools take them. Load it before you call `swarm` or put a swarm in a graph.
+description: Strands' own guidance on swarms, teams whose agents hand off to each other, and on its `swarm` tool. Load it before you call `swarm` or give it to an agent.
 allowed-tools: graph swarm
 metadata:
-  source: https://strandsagents.com/docs/user-guide/sdk/multi-agent/swarm/
+  source: https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/swarm/
 ---
 
 # Swarm
 
-Every quoted line is from the Strands docs, word for word. The last section says how the tools take it.
+Every quoted line is from the Strands docs, word for word.
 
 ## When to use one
 
@@ -52,13 +52,13 @@ From [Swarm](https://strandsagents.com/docs/user-guide/sdk/multi-agent/swarm/), 
 > - **Create specialized agents**: Define clear roles for each agent in your Swarm
 > - **Use descriptive agent names**: Names should reflect the agent's specialty
 > - **Include diverse expertise**: Ensure your Swarm has agents with complementary skills
-> - **Provide agent descriptions**: Add descriptions to your agents to help other agents understand their capabilities
 
-## How the tools take it
+## The `swarm` tool
 
-- `swarm` runs one swarm as the whole team. In `graph`, a swarm is a formation of kind `swarm`, and a step holds it by its name in `formation`.
-- The first agent listed receives the request first.
-- A swarm's steps are agents, not teams or saved specialists, and it has no connections.
-- An agent that gets the work again starts with a new conversation.
-- What follows the swarm receives the last answer of every agent that worked.
-- The swarm keeps Strands' default limit of 20 agent turns. At the limit it stops, and in a graph the steps that wait for it don't run.
+From [Swarm tool](https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/swarm/):
+
+> Lets your agent spin up a team of specialised sub-agents that collaborate autonomously via handoffs to solve a complex task.
+
+From [the tool's own description](https://github.com/strands-agents/harness-sdk/blob/main/strands-py/src/strands/vended_tools/swarm/swarm.py):
+
+> Agents get their own handoff tool and cannot start another swarm; your other tools are passed through. The `entry_point` agent (default: the first in `agents`) receives the task and starts the work. The run ends when an agent finishes without handing off.

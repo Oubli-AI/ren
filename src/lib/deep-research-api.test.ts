@@ -540,3 +540,42 @@ test('a team is drawn from its plan, its agents keep every tool call, and a plan
   assert.deepEqual(state.nodes['team-1/check']?.sign_off, { approved: true, answer: 'Yes' })
   assert.equal(state.nodes['lead'], undefined)
 })
+
+test("Strands' own graph is drawn from its call, a swarm an agent starts stands beside that agent, and the next team follows", () => {
+  const call = (id: string, name: string, data: Record<string, unknown>, input?: Record<string, unknown>) => ({
+    tool_stream_event: { tool_use: { toolUseId: id, name, ...(input ? { input } : {}) }, data },
+  })
+  const inNode = (node: string, event: Record<string, unknown>) => ({ type: 'multiagent_node_stream', node_id: node, event })
+  const start = (node: string) => ({ type: 'multiagent_node_start', node_id: node, node_type: 'agent' })
+  const swarm = { task: 'Find it', agents: [{ name: 'finder', instructions: 'Find.' }, { name: 'checker', instructions: 'Check.' }] }
+  const state = run([
+    call('g-1', 'graph', start('research'), {
+      task: 'A filing review',
+      nodes: [
+        { name: 'research', instructions: 'You run the research desk.', tools: ['swarm'] },
+        { name: 'write', instructions: 'You write.', agent_type: 'report', tools: ['web_search'] },
+        { name: 'read', instructions: 'You read.', agent_type: 'pdf' },
+      ],
+      edges: [{ from_node: 'research', to_node: 'write' }],
+    }),
+    call('g-1', 'graph', inNode('research', { message: { role: 'assistant', content: [{ toolUse: { toolUseId: 's-1', name: 'swarm', input: swarm } }] } })),
+    call('g-1', 'graph', inNode('research', call('s-1', 'swarm', start('finder')))),
+    call('g-1', 'graph', inNode('research', call('s-1', 'swarm', { type: 'multiagent_handoff', from_node_ids: ['finder'], to_node_ids: ['checker'], message: 'Ten.' }))),
+    call('s-2', 'swarm', start('editor'), { task: 'Edit', agents: [{ name: 'editor', instructions: 'Edit.' }] }),
+  ])
+  assert.deepEqual(state.formation.nodes.map((node) => [node.id, node.kind]), [['g-1', 'graph'], ['s-2', 'swarm']])
+  assert.deepEqual(state.formation.edges, [{ from: 'g-1', to: 's-2' }])
+  const graph = state.formation.nodes[0]
+  assert.deepEqual(graph?.children?.map((node) => [node.id, node.kind, node.skill, node.design?.makes, node.design?.system_prompt, node.design?.tools]), [
+    ['research', 'agent', undefined, '', 'You run the research desk.', ['swarm']],
+    ['write', 'agent', undefined, 'report', 'You write.', ['web_search']],
+    ['read', 'agent', 'pdf', '', 'You read.', []],
+    ['s-1', 'swarm', undefined, undefined, undefined, undefined],
+  ])
+  assert.deepEqual(graph?.edges, [{ from: 'research', to: 'write' }, { from: 'research', to: 's-1' }])
+  const desk = graph?.children?.[3]
+  assert.deepEqual(desk?.children?.map((node) => node.id), ['finder', 'checker'])
+  assert.deepEqual(desk?.edges, [{ from: 'finder', to: 'checker' }])
+  assert.equal(state.nodes['g-1/s-1/finder']?.status, 'executing')
+  assert.equal(state.nodes['lead'], undefined)
+})

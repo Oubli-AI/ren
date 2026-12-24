@@ -1,11 +1,12 @@
 """Squad's agents: the lead, which only designs the team, and the agents it designs.
 
 The lead is a ``create_harness`` agent on the panel's runtime, like the Build Agent: the user talks with it, and it
-keeps ``graph`` and ``swarm`` (``core/formation.py``) with a skill for each, ``tool_catalog``, which shows it every tool
-it can give an agent, Strands' ``handoff_to_user`` as ``ask_user``, and its memory. Each agent of a team is a
-``create_harness`` agent too, or a saved specialist over A2A (``strands.agent.a2a_agent.A2AAgent``). It has Strands'
-``subagent`` on Grok with xAI's own tools, for research, and ``python_repl``, which runs Python here, and otherwise the tools the lead
-chose for its role; never a tool that starts a team.
+keeps Strands' own ``graph`` and ``swarm`` tools with a skill for each, ``tool_catalog``, which shows it every tool it
+can give an agent, Strands' ``handoff_to_user`` as ``ask_user``, and its memory. Each agent of a team is a
+``create_harness`` agent too, made by the ``builder`` those tools take. It has Strands' ``subagent`` on Grok with xAI's own
+tools, for research, and ``python_repl``, which runs Python here, and otherwise the tools the lead chose for its role.
+Strands takes ``graph`` off a graph's agents and ``swarm`` off a swarm's, so a team inside a team is the other kind,
+started by the agent whose part it is.
 """
 
 from __future__ import annotations
@@ -14,24 +15,22 @@ import asyncio
 from collections.abc import Container, Sequence
 import json
 import logging
+import math
 from dataclasses import replace
 from pathlib import Path
 import sys
 from typing import Any, Final, override
 from uuid import UUID, uuid4
 
-from strands import Agent, ModelRetryStrategy, tool
-from strands.agent.a2a_agent import A2AAgent
+from strands import Agent, tool
 from strands.hooks import AfterInvocationEvent, BeforeInvocationEvent, HookProvider, HookRegistry
 from strands.models import Model
-from strands.multiagent import Fixed
-from strands.session import SnapshotSessionManager
+from strands.multiagent import AgentSpec, Choice, Fixed, Preset
 from strands.tools.mcp import MCPClient
-from strands.types.exceptions import ContextWindowOverflowException
 from strands.types.tools import AgentTool
 from strands.vended_plugins.skills import AgentSkills, Skill
 from strands.vended_plugins.todos import Todos
-from strands.vended_tools import make_handoff_to_user, python_repl
+from strands.vended_tools import make_a2a_client, make_graph, make_handoff_to_user, make_swarm, python_repl
 from strands.vended_tools.subagent import make_subagent
 from strands.vended_tools.subagent.types import GENERALIST
 from strands_harness import BuiltinToolsConfig, build_system_prompt, create_harness
@@ -43,11 +42,10 @@ from agent.api.core.context_agent import computer_client, register_application_t
 from agent.api.core.deep_research import BUILD_OUTCOMES, VALID_DEPTHS, VALID_OUTCOMES, Outcome, Run
 from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
 from agent.api.core.document_skills import _library_tools
-from agent.api.core.formation import SavedTeam, Step, make_team_tools
+from agent.api.core.formation import keep_teams
 from agent.api.core.music_generation import music_generation_tools
 from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, build_model, xai_reasoning_efforts
 from agent.api.core.panel_browser import default_browser, live_browser_client
-from agent.api.core.panel_storage import get_user_session_storage
 from agent.api.core.panel_tools import UNFUNDED_TOOL_NAMES, installed_http_request, load_library_tool
 from agent.api.core.podcast import record_podcast_tool
 from agent.api.core.provider_clients import mcp_client_connected
@@ -69,14 +67,14 @@ LEAD_INSTRUCTIONS: Final[str] = """You are Squad's lead. The user tells you what
 ## What you have
 
 - `tool_catalog` shows every tool you can give an agent. You can read about them, but only the agents can use them.
-- `graph` runs a team you design. Each step is an agent, a saved specialist, or a team of its own: a graph, a workflow or a swarm, nested as deep as the work needs.
-- `swarm` runs a single team whose agents hand the work to each other.
-- The graph skill and the swarm skill explain how to design each. Load the one you need before you design, or both when you put a swarm in a graph.
+- `graph` runs a team in the order you connect it.
+- `swarm` runs a team whose agents hand the work to each other.
+- The graph skill and the swarm skill explain how to design each. Load the one you need before you design, or both when an agent will start a team of its own.
 - `ask_user` asks the user a question and waits for the answer.
-- Squad's outputs, from a report to a podcast or a live round table, are listed below, with what each one's agent does and what it needs from you.
+- Squad's outputs, from a report to a podcast or a live round table, are roles you can give an agent, with its `agent_type`. Each role says what its agent does and what it needs from you.
 - Your memory holds what you have learned about this user.
 
-The skills and saved specialists you can use are listed below. The tools are in the catalog.
+The skills are roles too. The tools are in the catalog.
 
 ## What an agent has
 
@@ -85,32 +83,29 @@ Every agent you define has:
 - `python_repl`, which runs Python on Oubli's server, where the run's files are.
 - Its own to-do list.
 
-An agent that makes an output also has the file tools and that output's own tools. An agent that follows a skill also has the file tools. A swarm's agents can hand off to each other. Anything else, you give it. A saved specialist comes with its own tools.
-
-Agents can't start teams. If a step needs a team, nest one there.
+An agent that makes an output also has the file tools and that output's own tools. An agent that follows a skill also has the file tools. A swarm's agents can hand off to each other. Anything else, you give it in its `tools`. List them for every agent: without the list, an agent that has no role gets every tool there is.
 
 ## How to work
 
 **Understand the request.** If an answer would change the team or the result, ask. If a sensible person would simply decide, decide, and tell the user what you assumed.
 
 **Choose the shape.** Let the work decide it:
-- A graph when you know the order. Connect each step to the steps whose results it needs. Steps that don't depend on each other run at the same time.
-- A workflow when every step must happen in a set order, be checked and leave a record, as in regulated work.
-- A swarm when each finding decides who should work next.
-- A nested team when one step is really a team's job.
-- A condition or a loop when a result decides what comes next, or when the work may need another pass.
+- A graph when you know the order. Steps that don't depend on each other run at the same time. Connect each step to the steps right before it. A step runs when any step connected to it finishes, so a connection from further back would run it again. It reads the results of the steps connected to it; for anything earlier, have that step save a file, and name the file in the instructions.
+- A swarm when each finding decides who should work next, or when the work may need another pass and a reviewer can hand it back.
+- A team inside a team when one agent's part is really a team's job. Give an agent of a graph `swarm`, or an agent of a swarm `graph`, and describe that team in its instructions. It starts the team itself, and it gets the catalog too.
 
-These combine. Many requests need one or two agents, and some need several teams. Add an agent when it brings a different skill, a fresh pair of eyes or time saved by working side by side. In the first team, `makes` names the step that makes each output the user chose.
+These combine. Many requests need one or two agents, and some need several teams, one after the other. Add an agent when it brings a different skill, a fresh pair of eyes or time saved by working side by side. In the first team, give each output the user chose an agent of its own, with that output as its `agent_type`.
 
 **Choose the tools.** Before you design a team, open `tool_catalog` and go through the whole list. Then read the full entry of each tool that might fit. For each agent, ask what its role and goal require it to do, and give it the tools for that. Too few and it can't finish; too many and it loses time choosing. Agents in one team will usually have different tools. If two tools do the same thing, pick the one that fits better. If nothing fits, see whether `shell`, `http_request` or a skill can do it, and tell the user if something important can't be done.
 
-Some tools act outside the workspace: they send, call, post, buy, order, publish or delete. Give one only when the user's request calls for it, and set `sign_off` on that step so that the user approves it first.
+Some tools act outside the workspace: they send, call, post, buy, order, publish or delete. Give one only when the user's request calls for it, together with `ask_user`, so that the agent shows the user what it is about to do and has their yes first.
 
-**Choose skills.** When a skill covers an agent's whole job, set it as the agent's `skill`. When an agent may need several, give it `use_skill`.
+**Choose skills.** When a skill covers an agent's whole job, set it as the agent's `agent_type`. When an agent may need several, or makes an output as well, give it `use_skill`.
 
-**Write each agent's instructions.** An agent sees its system prompt, its user prompt, the task, and the results of the steps connected to it. It doesn't see your conversation with the user, so tell it what matters from there.
-- The system prompt is who the agent is, written as an expert in that field would write it: its responsibility, the methods and standards of the field, common mistakes, how to check its own work and how it knows it is done. Say what each of its tools is for. In a swarm, say when to hand off and to whom.
-- The user prompt is the assignment: what the team is making, this agent's part in it, the questions its part needs answered, what is already known, what its teammates are finding out so nothing is looked up twice, what to produce and where to save it. How it gets there is up to the agent.
+**Write each agent's instructions.** An agent sees its own `instructions`, the team's `task`, and the results of the steps connected to it. It doesn't see your conversation with the user, so tell it what matters from there.
+- `task` goes to the whole team. It is the background: what the team is making and what you learned from the user. Say in it that each agent does the part in its own instructions.
+- `instructions` say who the agent is, written as an expert in that field would write it: its responsibility, the methods and standards of the field, common mistakes, how to check its own work and how it knows it is done. Say what each of its tools is for. In a swarm, say when to hand off and to whom.
+- They also hold its assignment: this agent's part in what the team is making, the questions its part needs answered, what is already known, what its teammates are finding out so nothing is looked up twice, what to produce and where to save it. How it gets there is up to the agent.
 
 **Decide how much checking the work needs.** Good research answers the question with evidence that holds up; length doesn't make it better. Let agents judge when they have enough. Agents check their own work as they go. Where a mistake could do harm, such as health, money or law, a second pair of eyes on the few claims that matter can help.
 
@@ -124,7 +119,7 @@ BUILTINS: Final[dict[str, str]] = {
     "edit": "Change part of a file.",
     "programmatic_tool_caller": "Call its other tools from Python, for many calls or large results.",
     "use_skill": "Open any of Oubli's skills, or hand a task to an agent that follows one. An agent whose whole job is one "
-                 "skill gets it through `skill` instead.",
+                 "skill gets it through `agent_type` instead.",
 }
 #: The ones an agent that makes an output, or follows a skill with scripts, always has.
 FILE_TOOLS: Final[frozenset[str]] = frozenset({"shell", "read", "write", "edit"})
@@ -132,8 +127,9 @@ FILE_TOOLS: Final[frozenset[str]] = frozenset({"shell", "read", "write", "edit"}
 #: https://docs.x.ai/developers/models/grok-4.7). Left out, xAI stops an answer at 128,000 ("set a larger value to allow longer
 #: generations", https://docs.x.ai/developers/rest-api-reference/inference/chat-completions).
 GROK_MAX_TOKENS: Final = 500_000
-#: Library tools no agent of a team gets: they start agents or teams, load such a tool by path, or (`handoff_to_user`)
-#: wait for a terminal the server doesn't have; `ask_user` is the one that reaches the user.
+#: Library tools no agent of a team gets: they start agents or teams another way than Strands' `graph` and `swarm`, load
+#: such a tool by path, or (`handoff_to_user`) wait for a terminal the server doesn't have; `ask_user` is the one that
+#: reaches the user.
 NOT_FOR_AGENTS: Final[frozenset[str]] = frozenset({
     "graph", "swarm", "agent_graph", "workflow", "use_agent", "load_tool", "handoff_to_user"})
 #: Every output there is, as the lead is told of it: what the user gets, what its agent does, what to give that agent.
@@ -164,16 +160,6 @@ OUTCOMES: Final[dict[Outcome, str]] = {
 }
 
 
-class AnyModelFailure(ModelRetryStrategy):
-    """The SDK's own waits and tries for any failed model call, not only a throttled one (``is_retryable`` is the
-    documented way to widen it): without it one agent's failure stops the whole graph. A full context window is the conversation
-    manager's to reduce. The lead has the runtime's restart instead (``SessionRun._respawn``)."""
-
-    @override
-    def is_retryable(self, exception: Exception) -> bool:
-        return not isinstance(exception, ContextWindowOverflowException)
-
-
 def _clients(user_id: str) -> list[MCPClient]:
     from agent.api.core.connections import connection_clients
     from agent.api.core.mcp_apps import mcp_app_clients
@@ -184,7 +170,7 @@ def _clients(user_id: str) -> list[MCPClient]:
     return [client for client in clients if mcp_client_connected(client)]
 
 
-def _tools(user_id: str, clients: Sequence[MCPClient]) -> dict[str, AgentTool]:
+def _tools(user_id: str, clients: Sequence[MCPClient], specialists: dict[str, str]) -> dict[str, AgentTool]:
     """The connected and built tools a lead can give an agent, by name. Each client keeps its own loaded
     (``ToolProvider.load_tools``)."""
     from agent.api.endpoints.library import library_tools
@@ -196,6 +182,8 @@ def _tools(user_id: str, clients: Sequence[MCPClient]) -> dict[str, AgentTool]:
         installed_http_request(), python_repl, render_workflow, make_handoff_to_user(name="ask_user"),
         *music_generation_tools(user_id), *VibeTools(user_id).tools, *library_tools(user_id), *asyncio.run(loaded()),
     ]
+    if specialists:
+        named.append(make_a2a_client(allowed_endpoints=[*specialists]))
     return {tool.tool_name: tool for tool in named}
 
 
@@ -212,12 +200,12 @@ def _load(user_id: str, item: dict[str, Any]) -> AgentTool:
     return load_library_tool(root, path, item["name"], active_revision_file(user_id, item["name"], path))
 
 
-def make_tool_catalog(user_id: str) -> AgentTool:
+def make_tool_catalog(crew: SquadCrew) -> AgentTool:
     """The lead's ``tool_catalog``: it reads every tool there is to give, and can use none of them itself."""
 
     @tool
     def tool_catalog(names: list[str] | None = None) -> str:
-        """See every tool you can give an agent. Nothing here is yours to use.
+        """See every tool you can give an agent. It only shows them.
 
         Without names, it lists all of them with a line on each. With names, it gives each one's full description and
         input, and says so when one can't run now.
@@ -225,8 +213,7 @@ def make_tool_catalog(user_id: str) -> AgentTool:
         Args:
             names: The tools to read in full.
         """
-        tools = _tools(user_id, _clients(user_id))
-        library = _library(BUILTINS.keys() | tools.keys())
+        tools, library = crew.tools, crew.library
         if not names:
             groups: dict[str, list[str]] = {"files, code and skills": [f"- {name}: {text}" for name, text in BUILTINS.items()],
                                             "connected": [f"- {name}: {_summary(item.tool_spec['description'])}"
@@ -238,11 +225,9 @@ def make_tool_catalog(user_id: str) -> AgentTool:
         for name in names:
             if name in BUILTINS:
                 text = BUILTINS[name]
-            elif name in tools:
-                text = _full(tools[name])
-            elif name in library:
+            elif name in tools or name in library:
                 try:
-                    text = _full(_load(user_id, library[name]))
+                    text = _full(crew.tool(name))
                 except Exception as error:
                     text = f"Can't run now: {error}"
             else:
@@ -279,14 +264,14 @@ def _summary(description: str) -> str:
 
 
 async def saved_specialists(user_id: str) -> dict[str, str]:
-    """The user's saved specialists, by id: name and description."""
+    """The user's saved specialists, by address: name and description."""
     from agent.api.core.a2a_tools import a2a_enabled
     from agent.api.core.harness_agents import (
-        RESEARCH_SPECIALIST_DESCRIPTION, RESEARCH_SPECIALIST_ID, RESEARCH_SPECIALIST_NAME, harness_table)
+        RESEARCH_SPECIALIST_DESCRIPTION, RESEARCH_SPECIALIST_ID, RESEARCH_SPECIALIST_NAME, agent_url, harness_table)
 
     if not a2a_enabled():
         return {}
-    found = {RESEARCH_SPECIALIST_ID: f"{RESEARCH_SPECIALIST_NAME}. {RESEARCH_SPECIALIST_DESCRIPTION}"}
+    found = {agent_url(RESEARCH_SPECIALIST_ID): f"{RESEARCH_SPECIALIST_NAME}. {RESEARCH_SPECIALIST_DESCRIPTION}"}
     try:
         owner = str(UUID(user_id))
         rows = (await (await harness_table()).select("id,name,description").eq("owner_id", owner).execute()).data
@@ -295,11 +280,15 @@ async def saved_specialists(user_id: str) -> dict[str, str]:
     except Exception:
         logger.warning("user=<%s> | saved specialists not read; the lead has the built-in one", user_id, exc_info=True)
         return found
-    return found | {str(row["id"]): f"{row['name']}. {row['description']}" for row in rows}
+    return found | {agent_url(row["id"]): f"{row['name']}. {row['description']}" for row in rows}
 
 
 class SquadCrew:
-    """What one team's agents are made from: every tool and skill, held open until the team is done."""
+    """What the agents of the lead's teams are made from. ``graph`` and ``swarm`` are Strands' own tools, with a role
+    (``Preset``) for each output and skill, a choice of tools, and ``build``, the ``builder`` they take
+    (https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/graph/)."""
+
+    _subagent: AgentTool
 
     def __init__(self, run: Run, model: Model, skills: list[Skill], specialists: dict[str, str],
                  interventions: list[Any]) -> None:
@@ -308,79 +297,92 @@ class SquadCrew:
         self._skills = {skill.name: skill for skill in skills}
         self._specialists = specialists
         self._id = f"squad-{uuid4().hex}"
+        self._held: list[MCPClient] | None = None
+        self._computer: list[MCPClient] = []
+        self._holding = asyncio.Lock()
+        self.tools = _tools(self._user_id, _clients(self._user_id), specialists)
+        self.library = _library(BUILTINS.keys() | self.tools.keys())
+        self.catalog = make_tool_catalog(self)
+        files = sorted(FILE_TOOLS)
+        roles = {"generalist": replace(GENERALIST, tools=[python_repl.tool_name]),
+                 **{outcome: Preset(description=OUTCOMES[outcome], tools=files)
+                    for outcome in deep_research.available_outcomes()},
+                 **{skill.name: Preset(description=skill.description, tools=files) for skill in skills}}
+        given = sorted({*BUILTINS, *self.tools, *self.library})
+        # No time limit (Strands' defaults are 15 and 5 minutes); a swarm's are its own unless they are set.
+        self.graph: AgentTool = make_graph(builder=self.build, presets=roles, tools=Choice([*given, "swarm"], multiple=True),
+                                           execution_timeout=None, node_timeout=None)
+        self.swarm: AgentTool = make_swarm(builder=self.build, presets=roles, tools=Choice([*given, "graph"], multiple=True),
+                                           execution_timeout=math.inf, node_timeout=math.inf)
+
+    def _hold(self) -> list[MCPClient]:
         self._subagent = grok_subagent()
-        self._held = _clients(self._user_id)
+        clients = _clients(self._user_id)
         computer = computer_client(wait=False)
         self._computer = [computer] if computer is not None and mcp_client_connected(computer) else []
-        # A pooled client can be replaced while the team works; it stays open for the agents that have its tools.
-        for client in [*self._held, *self._computer]:
+        # A pooled client can be replaced while a team works; it stays open for the agents that have its tools.
+        held = [*clients, *self._computer]
+        for client in held:
             client.add_consumer(self._id)
-        self._tools = _tools(self._user_id, self._held)
-        self._library = _library(BUILTINS.keys() | self._tools.keys())
+        self.tools |= _tools(self._user_id, clients, self._specialists)
+        return held
 
-    def close(self) -> None:
-        for client in [*self._held, *self._computer]:
-            client.remove_consumer(self._id)
+    async def close(self) -> None:
+        """Let go of the connected tools, once the lead's turn is over."""
+        held, self._held = self._held, None
+        for client in held or []:
+            await asyncio.to_thread(client.remove_consumer, self._id)
 
-    def _tool(self, name: str) -> AgentTool | None:
-        """A tool by name, a library one loaded the first time it is asked for; ``None`` for a built-in of the harness."""
-        if name not in self._tools and name in self._library:
-            self._tools[name] = _load(self._user_id, self._library[name])
-        return self._tools.get(name)
+    def tool(self, name: str) -> AgentTool:
+        """A tool by name, a library one loaded the first time it is asked for."""
+        if name not in self.tools:
+            self.tools[name] = _load(self._user_id, self.library[name])
+        return self.tools[name]
 
-    def problem(self, steps: list[Step]) -> str | None:
-        available = deep_research.available_outcomes()
-        for step in steps:
-            unknown = [name for name in step.tools
-                       if name not in self._tools and name not in BUILTINS and name not in self._library]
-            if unknown:
-                return f"{step.name} has tools that aren't in the tool catalog: {', '.join(unknown)}."
-            for name in step.tools:
+    def _given(self, spec: AgentSpec) -> list[AgentTool]:
+        """The tools the lead chose for an agent, but for the harness's built-in ones."""
+        teams = {"graph": self.graph, "swarm": self.swarm}
+        given: list[AgentTool] = []
+        for name in dict.fromkeys([python_repl.tool_name, *(spec.tools or [])]):
+            if name in teams:
+                given += [teams[name], self.catalog]
+            elif name not in BUILTINS:
                 try:
-                    self._tool(name)
+                    given.append(self.tool(name))
                 except Exception as error:
-                    return f"{step.name} has {name}, which can't run now: {error}"
-            if step.skill and step.skill not in self._skills:
-                return f"{step.name} has a skill that doesn't exist: {step.skill}."
-            if step.specialist and step.specialist not in self._specialists:
-                return f"{step.name} has a specialist that doesn't exist: {step.specialist}."
-            if step.makes and step.makes not in available:
-                return f"{step.name} makes {step.makes}, which is not one of {', '.join(available)}."
-        makes = {step.makes for step in steps}
-        left = [outcome for outcome in deep_research.missing_outcomes(self._run) if outcome not in makes]
-        # The first team goes all the way to every output; a later one makes what is missing or changes.
-        if left and not self._run.events:
-            return f"No step makes {', '.join(left)}. Give each output its own step, with `makes`."
-        return None
+                    raise ValueError(f"{spec.name} has {name}, which can't run now: {error}") from error
+        return given
 
-    def build(self, step: Step) -> Agent | A2AAgent:
+    async def build(self, spec: AgentSpec) -> Agent:
+        async with self._holding:
+            if self._held is None:
+                self._held = await asyncio.to_thread(self._hold)
+        return await asyncio.to_thread(self._build, spec)
+
+    def _build(self, spec: AgentSpec) -> Agent:
         from agent.api.core.build_agent import _context_kwargs
         from agent.api.core.use_skill import knowledge_base, with_use_skill
 
-        if step.specialist:
-            from agent.api.core.harness_agents import agent_url
-
-            return A2AAgent(agent_url(step.specialist), name=step.name, description=step.description)
-        outcome: Outcome | None = next((name for name in VALID_OUTCOMES if name == step.makes), None)
-        skill = self._skills[step.skill] if step.skill else None
-        given = (self._tool(name) for name in dict.fromkeys([python_repl.tool_name, *step.tools]))
-        tools: list[AgentTool | MCPClient] = [self._subagent, *(tool for tool in given if tool is not None)]
-        chosen = {name for name in step.tools if name in BUILTINS}
-        parts = [skill.instructions or "" if skill is not None else "", step.system_prompt]
+        outcome: Outcome | None = next((name for name in VALID_OUTCOMES if name == spec.agent_type), None)
+        skill = self._skills.get(spec.agent_type or "")
+        given = spec.tools or []
+        tools: list[AgentTool | MCPClient] = [self._subagent, *self._given(spec)]
+        chosen = {name for name in given if name in BUILTINS}
+        parts = [skill.instructions or "" if skill is not None else "", spec.instructions or ""]
         if outcome is not None or skill is not None:
             chosen |= FILE_TOOLS
         if outcome is not None:
             deep_research.add_outcome(self._run, outcome)
             parts.append("## What you make\n" + deep_research.outcome_note(outcome, self._user_id, self._run.meta["outcomes"]))
-            tools += self._outcome_tools(outcome, step.tools)
+            tools += self._outcome_tools(outcome, given)
         workspace = deep_research.artifacts_dir(self._run.meta["session_id"]).resolve()
         parts.append(f"## Workspace\nEvery file of this run is in {workspace}. Save files there, under absolute paths.\n"
                      "Grok's own code runs at xAI and can't open these files; `python_repl` runs here and can.\n"
                      f"- Python: {sys.executable}")
         instructions = "\n\n".join(part for part in parts if part)
-        if any(name.startswith("local_") for name in step.tools):
+        if any(name.startswith("local_") for name in given):
             instructions += local_prompt_section(staged=False)
-        if any(name.startswith("quickwit_") for name in step.tools):
+        if any(name.startswith("quickwit_") for name in given):
             instructions += QUICKWIT_PROMPT
         builtin: BuiltinToolsConfig = {
             "*": False, "shell": "shell" in chosen, "read": "read" in chosen,
@@ -398,13 +400,12 @@ class SquadCrew:
             # A tool streams to the page only in the foreground (``ToolExecutor._execute_background``).
             "background_tasks": False,
             "load_tools_from_directory": False, "sort_tools": True, "callback_handler": None,
-            "retry_strategy": AnyModelFailure(),
         }
         if "use_skill" in chosen:
             harness["tools"] = with_use_skill(create_harness, harness, skills)
         references = knowledge_base(skill) if skill is not None else None
         return create_harness(
-            **harness, name=step.name, description=step.description, instructions=instructions, session=False,
+            **harness, name=spec.name, instructions=instructions, session=False,
             memory={"stores": [references]} if references is not None else False,
             **_context_kwargs("auto", lambda _role: self._model, self._model),
         )
@@ -423,10 +424,10 @@ class SquadCrew:
 
 
 class RunStatusHook(HookProvider):
-    """Keeps the run's status in step with its lead's turns."""
+    """Keeps the run's status in step with its lead's turns, and the connected tools open only while it works."""
 
-    def __init__(self, run: Run) -> None:
-        self._run = run
+    def __init__(self, run: Run, crew: SquadCrew) -> None:
+        self._run, self._crew = run, crew
 
     @override
     def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
@@ -437,29 +438,27 @@ class RunStatusHook(HookProvider):
         deep_research.lead_started(self._run)
 
     async def _stopped(self, event: AfterInvocationEvent) -> None:
+        await self._crew.close()
         await deep_research.lead_stopped(self._run, event.result)
 
 
-def lead_instructions(run: Run, skills: list[Skill], specialists: dict[str, str]) -> str:
-    """The instructions, then every output there is, this run's outputs, depth and workspace, and the skills and specialists."""
-    missing = deep_research.unavailable_outcomes()
-    outputs = "\n".join(f"- **{outcome}**: {about}" + (f" Can't be made now: {missing[outcome]}" if outcome in missing else "")
-                        for outcome, about in OUTCOMES.items())
+def lead_instructions(run: Run, specialists: dict[str, str]) -> str:
+    """The instructions, then this run's outputs, depth and workspace, and the saved specialists."""
+    missing = "".join(f"\n- {outcome}: {reason}" for outcome, reason in deep_research.unavailable_outcomes().items())
     parts = [
         LEAD_INSTRUCTIONS,
-        "## Outputs\nEverything Squad can make. Name one in a step's `makes`, and its agent gets that output's instructions, "
-        "format and tools; you write the rest of its prompt. The user chose some for this run. When they ask for another one "
-        f"later, run a team with a step that makes it. When one can't be made now, tell them why.\n{outputs}",
+        "## Outputs\nThe roles named report, deck, datagrid, web_app, website, mobile_app, podcast and round_table are what "
+        "Squad can make. Such an agent gets that output's instructions, format and tools; you write the rest of its "
+        "instructions. The user chose some for this run. When they ask for another one later, run a team with an agent that "
+        "makes it." + (f" These can't be made now; tell them why when they ask:{missing}" if missing else ""),
         f"## This run\nThe user chose: {', '.join(run.meta['outcomes'])}.\n\n"
         f"Research depth: {run.meta['depth']}, on the scale {', '.join(VALID_DEPTHS)}. It says how far to go; it is not "
         f"a quota.\n\nWorkspace: {deep_research.artifacts_dir(run.meta['session_id']).resolve()}. Every agent works in it.",
-        "## Skills you can give an agent\n" + "\n".join(f"- {skill.name}: {skill.description}" for skill in skills),
     ]
     if specialists:
-        parts.append("## Saved specialists\n" + "\n".join(f"- {ident}: {about}" for ident, about in specialists.items()))
-    if run.team is not None:
-        parts.append("## Unfinished team\nA team of this run was stopped before it finished. To continue it where it "
-                     "stopped, call `graph` without a design.")
+        parts.append("## Saved specialists\nAgents the user saved. Give an agent `a2a_client` and the address in its "
+                     "instructions, and it asks the specialist.\n"
+                     + "\n".join(f"- {address}: {about}" for address, about in specialists.items()))
     return "\n\n".join(parts) + MEMORY_PROTOCOL
 
 
@@ -473,39 +472,20 @@ def create_squad_lead(run: Run, *, model: Model, specialists: dict[str, str], ho
     user_id, session_id = run.meta["user_id"], run.meta["session_id"]
     workspace = deep_research.artifacts_dir(session_id).resolve()
     workspace.mkdir(parents=True, exist_ok=True)
-    storage = get_user_session_storage(user_id)
-    skills = agent_skills(user_id, "deep-research")
-
-    async def save_team(team: SavedTeam | None) -> None:
-        await deep_research.save_team(run, team)
-
-    def finished() -> str:
-        missing = deep_research.missing_outcomes(run)
-        done = [outcome for outcome in run.meta["outcomes"] if outcome not in missing]
-        return f"Made: {', '.join(done) or 'nothing yet'}. Not made yet: {', '.join(missing) or 'nothing'}."
-
-    teams = make_team_tools(
-        crew=lambda: SquadCrew(run, model, skills, specialists, [*interventions]),
-        # Its own session beside the lead's: each formation of a team saves there under its own id.
-        session=lambda: SnapshotSessionManager(f"{session_id}-team", storage=storage),
-        load=lambda: run.team,
-        save=save_team,
-        records=Path(workspace) / "records",
-        record=lambda team_id, event: deep_research.record_event(run, team_id, event),
-        finished=finished,
-    )
-    instructions = lead_instructions(run, skills, specialists)
+    crew = SquadCrew(run, model, agent_skills(user_id, "deep-research"), specialists, [*interventions])
+    instructions = lead_instructions(run, specialists)
     agent = create_harness(
         name="squad", description="Squad's lead: designs the team that does the work", model=model,
-        instructions=instructions, tools=[*teams, make_tool_catalog(user_id), make_handoff_to_user(name="ask_user")],
+        instructions=instructions, tools=[crew.graph, crew.swarm, crew.catalog, make_handoff_to_user(name="ask_user")],
         builtin_tools={"*": False}, builtin_plugins=[], skills=[str(LEAD_SKILLS_DIR)],
         plugins=ensure_pacific_clock([*plugins]),
         memory=brain_memory(user_id, "deep-research"), interventions=[*interventions], session=False,
         mcp_servers=None, caching=False, background_tasks=False, load_tools_from_directory=False, sort_tools=True,
         **_context_kwargs("auto", lambda _role: model, model), **agent_kwargs,
     )
-    for hook in (RunStatusHook(run), *hooks):
+    for hook in (RunStatusHook(run, crew), *hooks):
         agent.hooks.add_hook(hook)
+    keep_teams(agent, lambda event: deep_research.record_event(run, event))
     # SnapshotSessionManager restores the saved prompt on construction (Agent.load_snapshot); this run's is current.
     agent.system_prompt = build_system_prompt(instructions)
     return agent
