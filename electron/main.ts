@@ -1,4 +1,4 @@
-import { app, BaseWindow, BrowserWindow, clipboard, desktopCapturer, globalShortcut, ipcMain, Menu, NativeImage, nativeImage, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, WebContentsView } from 'electron'
+import { app, BaseWindow, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, NativeImage, nativeImage, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, WebContentsView } from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -1103,9 +1103,25 @@ class TabsManager {
     tab.view.webContents.on('will-navigate', (event) => {
       if (!isAllowedTabUrl(event.url)) event.preventDefault()
     })
-    // Oubli's own tabs leave a page that asks "Leave this page?" (Electron: will-prevent-unload, preventDefault
-    // ignores the beforeunload handler); the person's tabs still ask.
-    if (tab.owner === 'agent') tab.view.webContents.on('will-prevent-unload', (event) => event.preventDefault())
+    // A page that asks "Leave this page?" (Electron: will-prevent-unload, preventDefault ignores the beforeunload
+    // handler): Oubli's own tabs leave; the person's tabs ask with Electron's own example
+    // (electronjs.org/docs/latest/api/web-contents#event-will-prevent-unload).
+    tab.view.webContents.on('will-prevent-unload', (event) => {
+      if (tab.owner === 'agent') return event.preventDefault()
+      if (!mainWindow || mainWindow.isDestroyed()) return
+      const choice = dialog.showMessageBoxSync(mainWindow, {
+        type: 'question',
+        buttons: ['Leave', 'Stay'],
+        title: 'Do you want to leave this site?',
+        message: 'Changes you made may not be saved.',
+        defaultId: 0,
+        cancelId: 1,
+      })
+      const leave = choice === 0
+      if (leave) {
+        event.preventDefault()
+      }
+    })
 
     const syncNavigation = (url: string) => {
       tab.url = url
