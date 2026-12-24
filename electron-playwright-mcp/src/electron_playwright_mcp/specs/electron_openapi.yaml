@@ -8,7 +8,7 @@ info:
     core Electron functionality—application lifecycle control and BrowserWindow operations—
     to REST endpoints. The Electron docs show how to create a `BrowserWindow`, load
     remote URLs or local files, and control window properties such as showing/hiding and
-    background color【722120267235024†L93-L114】.  Using this interface, a client can launch or
+    background color.  Using this interface, a client can launch or
     quit the app, create windows, load content, and manage windows at runtime.
 
 servers:
@@ -31,7 +31,7 @@ paths:
       summary: Check if the Electron app is ready.
       description: |
         Returns a boolean indicating whether the `ready` event has been emitted. The
-        Electron docs explain that you can call `app.isReady()` to check this state【454334348324955†L121-L136】.
+        Electron docs explain that you can call `app.isReady()` to check this state.
       responses:
         "200":
           description: Ready state returned.
@@ -48,7 +48,7 @@ paths:
       summary: Retrieve versions.
       description: |
         Returns versions of Node.js, Chrome and Electron.  The quick start example shows
-        displaying these versions in the DOM【739805885346178†L95-L161】.
+        displaying these versions in the DOM.
       responses:
         "200":
           description: Version information.
@@ -70,7 +70,7 @@ paths:
       description: |
         Creates a new BrowserWindow with optional configuration.  The Electron docs show
         that you create a window by instantiating `BrowserWindow` with width and height
-        options【722120267235024†L93-L114】.
+        options.
       requestBody:
         required: true
         content:
@@ -95,13 +95,13 @@ paths:
                   description: Whether to show the window immediately.
                 backgroundColor:
                   type: string
-                  description: Background color (e.g., "#2e2c29")【722120267235024†L155-L166】.
+                  description: Background color (e.g., "#2e2c29").
                 parentId:
                   type: integer
-                  description: Identifier of a parent window to create a child window【722120267235024†L183-L197】.
+                  description: Identifier of a parent window to create a child window.
                 modal:
                   type: boolean
-                  description: Whether the window is modal【722120267235024†L199-L204】.
+                  description: Whether the window is modal.
       responses:
         "201":
           description: Window created.
@@ -118,7 +118,7 @@ paths:
     post:
       summary: Load a remote URL in a window.
       description: |
-        Loads the specified URL into the existing BrowserWindow【722120267235024†L102-L110】.
+        Loads the specified URL into the existing BrowserWindow.
       parameters:
         - name: id
           in: path
@@ -142,7 +142,7 @@ paths:
     post:
       summary: Load a local HTML file in a window.
       description: |
-        Loads a local HTML file into the existing BrowserWindow【722120267235024†L112-L115】.
+        Loads a local HTML file into the existing BrowserWindow.
       parameters:
         - name: id
           in: path
@@ -168,7 +168,7 @@ paths:
       summary: Show a hidden window.
       description: |
         Shows a BrowserWindow that was created with `show: false`. The docs describe
-        using the `ready-to-show` event to show the window【722120267235024†L129-L143】.
+        using the `ready-to-show` event to show the window.
       parameters:
         - name: id
           in: path
@@ -214,7 +214,7 @@ paths:
       summary: Set the background color of a window.
       description: |
         Sets the background color of a BrowserWindow.  Examples in the docs show using
-        `setBackgroundColor` with CSS color values【722120267235024†L159-L178】.
+        `setBackgroundColor` with CSS color values.
       parameters:
         - name: id
           in: path
@@ -230,7 +230,7 @@ paths:
               properties:
                 color:
                   type: string
-                  description: Color value (hex, rgb, or named)【722120267235024†L159-L178】.
+                  description: Color value (hex, rgb, or named).
       responses:
         "200":
           description: Background color set.

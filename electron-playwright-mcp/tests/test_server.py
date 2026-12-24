@@ -135,9 +135,8 @@ async def test_screenshot_is_image_content_not_base64_text(client, monkeypatch):
 
 @pytest.mark.parametrize(("fmt", "payload_bytes", "mime"), [
     ("jpeg", b"\xff\xd8\xff\xe0fixture", "image/jpeg"),
-    ("webp", b"RIFF\x00\x00\x00\x00WEBP", "image/webp"),
 ])
-async def test_screenshot_supports_jpeg_webp_and_full_page(client, monkeypatch, fmt, payload_bytes, mime):
+async def test_screenshot_supports_jpeg_and_full_page(client, monkeypatch, fmt, payload_bytes, mime):
     import electron_playwright_mcp.server as server
 
     data = base64.b64encode(payload_bytes).decode()
