@@ -1,13 +1,18 @@
-"""Squad's ``form_team`` tool: the lead's design, built on Strands' ``GraphBuilder`` and ``Swarm`` and run.
+"""Squad's ``graph`` and ``swarm`` tools: the team the lead designs, built with Strands' ``GraphBuilder`` and ``Swarm``.
 
-Custom, because Strands' vended ``graph`` and ``swarm`` tools take no conditions, no loops, no user prompt, no session
-manager, no plugin and no graph inside a graph (``strands.vended_tools.graph``). Everything the tool builds is the SDK's:
+Agents as tools, with tools of our own (https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/,
+"Creating custom agent tools"): the lead calls ``graph``, and each step is an agent, a nested formation or a saved
+specialist, as deep as the lead chooses; or it calls ``swarm`` when the whole team is one swarm. Only the lead has them:
+an agent of a team starts no team of its own. Strands' vended ``graph`` tool runs one acyclic graph of plain agents and takes
+"except graph tools" of the caller's; its page sends cycles and conditional edges to this SDK API. All the parts are the
+SDK's:
 
-- Graph (https://strandsagents.com/docs/user-guide/concepts/multi-agent/graph/): steps, nested formations as nodes,
-  conditional edges, feedback loops (``reset_on_revisit``) and the documented "all dependencies complete" condition.
-- Swarm (https://strandsagents.com/docs/user-guide/concepts/multi-agent/swarm/): agents that hand the work to each
+- Graph (https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/): steps, nested formations as nodes ("You can
+  use a Graph or Swarm as a node within another Graph"), conditional edges, feedback loops (``reset_on_revisit``, as its
+  Feedback Loop example) and the documented "all dependencies complete" condition.
+- Swarm (https://strandsagents.com/docs/user-guide/sdk/multi-agent/swarm/): agents that hand the work to each
   other with ``handoff_to_agent``.
-- Workflow (https://strandsagents.com/docs/user-guide/concepts/multi-agent/workflow/): a fixed order, as a graph in a
+- Workflow (https://strandsagents.com/docs/user-guide/sdk/multi-agent/workflow/): a fixed order, as a graph in a
   straight line whose checks can send the work back.
 - ``MultiAgentPlugin`` on every level: the planned steps before the work starts, each step's sign-off, and a workflow's
   record of every step.
@@ -19,6 +24,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from datetime import datetime, timezone
+import math
 import re
 from pathlib import Path
 from typing import Final, Literal, Protocol, override
@@ -34,7 +40,6 @@ from strands.multiagent.base import MultiAgentBase, MultiAgentResult, NodeResult
 from strands.multiagent.graph import Graph, GraphState
 from strands.plugins import MultiAgentPlugin, hook
 from strands.session import SnapshotSessionManager
-from strands.types.content import ContentBlock
 from strands.types.interrupt import InterruptResponseContent
 from strands.types.session import encode_bytes_values
 from strands.types.tools import AgentTool, ToolContext
@@ -42,28 +47,35 @@ from strands.types.tools import AgentTool, ToolContext
 JsonDict = dict[str, object]
 FormationKind = Literal["workflow", "graph", "swarm"]
 
-FORM_TEAM: Final[str] = "form_team"
+GRAPH: Final[str] = "graph"
+SWARM: Final[str] = "swarm"
 _NAME: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
 
-class Step(BaseModel):
-    """One step of a formation: an agent, a nested formation, or a saved specialist."""
+class Member(BaseModel):
+    """One agent of a team."""
 
     name: str = Field(description="Unique in the whole design. Letters, digits, - and _.")
-    description: str = Field("", description="What this step is responsible for, in one sentence.")
+    description: str = Field("", description="What it is responsible for, in one sentence. In a swarm, the others choose "
+                                             "who to hand to by it.")
     system_prompt: str = Field("", description="Who the agent is and how it works.")
     user_prompt: str = Field("", description="The agent's assignment.")
-    tools: list[str] = Field([], description="The tools this agent gets, by name.")
+    tools: list[str] = Field([], description="The tools its role and goal need, by their names in the tool catalog.")
     skill: str = Field("", description="The skill this agent follows, by name. Its instructions, references and scripts "
                                        "come with it.")
-    makes: str = Field("", description="The chosen output this agent makes and saves. It gets that output's file "
+    makes: str = Field("", description="The output this agent makes and saves, by name. It gets that output's file "
                                        "format and tools.")
+    sign_off: bool = Field(False, description="The user approves before it starts. A no stops the team there.")
+
+
+class Step(Member):
+    """One step of a formation: an agent, a nested formation, or a saved specialist."""
+
     formation: str = Field("", description="Instead of an agent: the formation that does this step, by name.")
     specialist: str = Field("", description="Instead of an agent: the saved specialist that does this step, by id. It "
                                             "reads the task and the results of the steps before it.")
     starts_after: Literal["all", "any"] = Field(
         "all", description="Start when all the steps connected to it are done, or any one of them.")
-    sign_off: bool = Field(False, description="The user approves before this step starts. A no stops the formation there.")
 
 
 class Connection(BaseModel):
@@ -106,13 +118,6 @@ class SavedTeam(BaseModel):
     formations: list[Formation]
     questions: list[Question] = []
     asked: int = 0
-
-
-class TeamStore:
-    """Where the unfinished team is kept, so a new lead can continue it."""
-
-    def __init__(self, load: Callable[[], SavedTeam | None], save: Callable[[SavedTeam | None], Awaitable[None]]) -> None:
-        self.load, self.save = load, save
 
 
 def now() -> str:
@@ -209,8 +214,6 @@ class TeamReport(MultiAgentPlugin):
         self.formation, self.path, self.events = formation, path, events
         self._record_file = records / f"{formation.name}.md" if formation.kind == "workflow" else None
         self.steps = {step.name: step for step in formation.steps}
-        #: What each step returned, for the same step's next run when work is sent back to it.
-        self.earlier: dict[str, str] = {}
         self.refused: str | None = None
 
     @property
@@ -259,20 +262,16 @@ class TeamReport(MultiAgentPlugin):
         if isinstance(event.source, (Graph, Swarm)):
             result = event.source.state.results.get(event.node_id)
             if result is not None and result.status == Status.COMPLETED:
-                self.earlier[event.node_id] = str(result)
                 self._write(f"Finished {now()}\n\n{result}")
 
 
-def _assign(agent: Agent, step: Step, report: TeamReport) -> None:
+def _assign(agent: Agent, step: Step) -> None:
     """The step's user prompt, ahead of what the formation sends it (``BeforeInvocationEvent.messages`` is writable)."""
 
     def brief(event: BeforeInvocationEvent) -> None:
         if not event.messages or not any("text" in block for block in event.messages[-1]["content"]):
             return
-        blocks: list[ContentBlock] = [{"text": step.user_prompt}]
-        if step.name in report.earlier:
-            blocks.append({"text": f"The work came back to you. Your earlier result:\n{report.earlier[step.name]}"})
-        event.messages[-1]["content"][:0] = blocks
+        event.messages[-1]["content"] = [{"text": step.user_prompt}, *event.messages[-1]["content"]]
 
     agent.hooks.add_callback(BeforeInvocationEvent, brief)
 
@@ -294,11 +293,9 @@ class Crew(Protocol):
 class Team:
     """The design as Strands objects: the outer ``Graph`` or ``Swarm`` and the report of every level."""
 
-    def __init__(self, saved: SavedTeam, crew: Crew, session: SnapshotSessionManager, records: Path,
-                 *, execution_timeout: float, node_timeout: float) -> None:
+    def __init__(self, saved: SavedTeam, crew: Crew, session: SnapshotSessionManager, records: Path) -> None:
         self._design = {formation.name: formation for formation in saved.formations}
         self._id, self._crew, self._session, self._records = saved.id, crew, session, records
-        self._execution_timeout, self._node_timeout = execution_timeout, node_timeout
         self.events: list[JsonDict] = []
         self.reports: list[TeamReport] = []
         self.formation: MultiAgentBase = self._build(saved.start, [])
@@ -314,10 +311,10 @@ class Team:
         self.events.clear()
         return events
 
-    def _agent(self, step: Step, report: TeamReport) -> Agent | A2AAgent:
+    def _agent(self, step: Step) -> Agent | A2AAgent:
         agent = self._crew.build(step)
         if isinstance(agent, Agent):
-            _assign(agent, step, report)
+            _assign(agent, step)
         return agent
 
     def _build(self, name: str, path: list[str]) -> MultiAgentBase:
@@ -326,13 +323,13 @@ class Team:
         self.reports.append(report)
         ident = f"{self._id}-{name}"
         if formation.kind == "swarm":
-            agents = [agent for step in formation.steps if isinstance(agent := self._agent(step, report), Agent)]
+            agents = [agent for step in formation.steps if isinstance(agent := self._agent(step), Agent)]
             return Swarm(agents, id=ident, session_manager=self._session, plugins=[report],
-                         execution_timeout=self._execution_timeout, node_timeout=self._node_timeout)
+                         execution_timeout=math.inf, node_timeout=math.inf)
         builder = GraphBuilder()
         for step in formation.steps:
             builder.add_node(self._build(step.formation, [*path, step.name]) if step.formation
-                             else self._agent(step, report), step.name)
+                             else self._agent(step), step.name)
         order = {step.name: position for position, step in enumerate(formation.steps)}
         waiting: set[str] = set()
         for source, target, condition in _connections(formation):
@@ -342,9 +339,8 @@ class Team:
         for step in formation.steps:
             if step.name not in waiting:
                 builder.set_entry_point(step.name)
-        return (builder.reset_on_revisit(True).set_graph_id(ident).set_session_manager(self._session)
-                .set_plugins([report]).set_execution_timeout(self._execution_timeout)
-                .set_node_timeout(self._node_timeout).build())
+        return (builder.set_graph_id(ident).set_session_manager(self._session).set_plugins([report])
+                .reset_on_revisit(True).build())
 
 
 def _tool_use(value: object) -> JsonDict | None:
@@ -420,71 +416,77 @@ def filter_event(event: Mapping[str, object]) -> JsonDict | None:
     return _filter_agent_event(event)
 
 
-def _is_step_event(event: Mapping[str, object]) -> bool:
+def is_step_event(event: Mapping[str, object]) -> bool:
     """True for a formation's own events, however deep: steps starting and ending, handoffs, plans and sign-offs."""
     if event.get("type") == "multiagent_node_stream":
         inner = event.get("event")
-        return isinstance(inner, Mapping) and _is_step_event(inner)
+        return isinstance(inner, Mapping) and is_step_event(inner)
     return "type" in event
 
 
-def _inlined(schema: object, definitions: Mapping[str, object]) -> object:
-    """A JSON schema with its ``$ref``s written out: not every provider reads references in a tool's schema."""
-    if isinstance(schema, Mapping):
-        reference = schema.get("$ref")
-        if isinstance(reference, str):
-            return _inlined(definitions[reference.rsplit("/", 1)[-1]], definitions)
-        return {str(key): _inlined(value, definitions) for key, value in schema.items() if key not in ("$defs", "title")}
-    if isinstance(schema, list):
-        return [_inlined(item, definitions) for item in schema]
-    return schema
-
-
-class TeamDesign(BaseModel):
-    """``form_team``'s input."""
-
-    task: str = Field("", description="The user's request with what you learned from them. Every step reads it.")
-    start: str = Field("", description="The outer formation, by name.")
-    formations: list[Formation] = Field([], description="The outer formation and every nested one, each listed once. "
-                                                         "Leave everything out to continue the unfinished team.")
-
-
-def inline_schema(model: type[BaseModel]) -> dict[str, object]:
-    """``model``'s fields as a tool's ``inputSchema``, with no references."""
-    schema = model.model_json_schema()
-    properties = _inlined(schema["properties"], schema.get("$defs", {}))
-    return {"json": {"type": "object", "properties": properties, "required": schema.get("required", [])}}
-
-
-def make_form_team(
+def make_team_tools(
     *,
     crew: Callable[[], Crew],
     session: Callable[[], SnapshotSessionManager],
-    store: TeamStore,
+    load: Callable[[], SavedTeam | None],
+    save: Callable[[SavedTeam | None], Awaitable[None]],
     records: Path,
     record: Callable[[str, JsonDict], None],
     finished: Callable[[], str],
-    execution_timeout: float,
-    node_timeout: float,
-) -> AgentTool:
-    """The lead's ``form_team`` tool.
+) -> list[AgentTool]:
+    """The lead's ``graph`` and ``swarm`` tools.
 
-    ``crew`` opens what the team's agents are made from. ``record`` keeps each event of the team under the team's id,
-    ``records`` is the folder of the workflows' records, and ``finished`` tells the lead what the run has made. The
-    lead's own stream carries only the steps; what each agent says and does is in the record.
+    ``crew`` opens what the team's agents are made from. ``load`` and ``save`` keep the unfinished team. ``record``
+    keeps each event of the team under the team's id, ``records`` is the folder of the workflows' records, and
+    ``finished`` tells the lead what the run has made. The lead's own stream carries only the steps; what each agent
+    says and does is in the record.
     """
 
-    @tool(name=FORM_TEAM, context=True, inputSchema=inline_schema(TeamDesign))
-    async def form_team(
+    @tool(name=GRAPH, context=True)
+    async def graph(
         tool_context: ToolContext, task: str = "", start: str = "", formations: list[Formation] | None = None,
     ) -> AsyncIterator[JsonDict]:
-        """Build the team you designed, run it to the end and return what each outer step reported.
+        """Run a team of agents to the end and return what each outer step reported.
+
+        You design the whole team in one call. Each step is an agent you define, a saved specialist, or a formation of
+        its own: a nested graph, workflow or swarm, which can hold more, as deep as the work needs. Steps that wait for
+        nothing run side by side, and each step reads the results of the steps connected to it.
 
         Call it without a design only to continue a team that was stopped before it finished.
+
+        Args:
+            task: The user's request with what you learned from them. Every step reads it.
+            start: The outer formation, by name.
+            formations: The outer formation and every nested one, each listed once. A step holds one by its name.
         """
+        async for event in _form(tool_context, task, start, formations):
+            yield event
+
+    @tool(name=SWARM, context=True)
+    async def swarm(tool_context: ToolContext, task: str, name: str, agents: list[Member]) -> AsyncIterator[JsonDict]:
+        """Run one swarm to the end and return what each agent reported.
+
+        The agents decide who works next: one works at a time and hands the work to another, until one answers without
+        handing off. Use it when the whole team is a single swarm. When a swarm is only part of the work, put it in a
+        ``graph`` as a formation of kind swarm.
+
+        Args:
+            task: The user's request with what you learned from them. Every agent reads it.
+            name: The swarm's name. Letters, digits, - and _.
+            agents: The one that starts comes first.
+        """
+        steps = [Step.model_validate(Member.model_validate(agent).model_dump()) for agent in agents]
+        async for event in _form(tool_context, task, name, [Formation(name=name, kind="swarm", steps=steps, connections=[])]):
+            yield event
+
+    async def _form(tool_context: ToolContext, task: str, start: str,
+                    formations: list[Formation] | None) -> AsyncIterator[JsonDict]:
         members = await asyncio.to_thread(crew)
         try:
-            saved = await _saved_team(tool_context.tool_use["toolUseId"], task, start, formations, store, members)
+            # The crew looks at each tool it is asked for, and a library tool is imported to be looked at.
+            saved = await asyncio.to_thread(_team, tool_context.tool_use["toolUseId"], task, start, formations, load(),
+                                            members)
+            await save(saved)
             async for event in _run(tool_context, saved, members):
                 yield event
         finally:
@@ -498,13 +500,12 @@ def make_form_team(
                     for question in questions]
 
         given: str | list[InterruptResponseContent] = answers(saved.questions) if saved.questions else saved.task
-        team = await asyncio.to_thread(Team, saved, members, session(), records, execution_timeout=execution_timeout,
-                                       node_timeout=node_timeout)
+        team = await asyncio.to_thread(Team, saved, members, session(), records)
 
         def keep(events: list[JsonDict]) -> list[JsonDict]:
             for event in events:
                 record(saved.id, event)
-            return [event for event in events if _is_step_event(event)]
+            return [event for event in events if is_step_event(event)]
 
         result: MultiAgentResult | None = None
         refusal = ""
@@ -521,28 +522,30 @@ def make_form_team(
                 saved.questions = [Question(id=item.id, name=f"{item.id}-{saved.asked + position}", reason=item.reason)
                                    for position, item in enumerate(result.interrupts)]
                 saved.asked += len(saved.questions)
-                await store.save(saved)
+                await save(saved)
                 given = answers(saved.questions)
         except InterruptException:
             raise
         except Exception as error:
             if team.refused is None:
-                await store.save(None)
+                await save(None)
                 raise
             refusal = f"{error} Nothing after it ran.\n\n"
         for step_event in keep(team.drain()):
             yield step_event
-        await store.save(None)
+        await save(None)
+        if result is not None and result.status != Status.COMPLETED:
+            # A swarm at the SDK's 20 agent turns, or a step that failed: Strands ends the team there without raising.
+            refusal = "The team stopped before it was finished: a swarm reached 20 agent turns, or a step failed.\n\n"
         steps = "\n\n".join(f"## {name}\n{step}" for name, step in (result.results if result is not None else {}).items())
         yield {"status": "success", "content": [{"text": f"{refusal}{steps}\n\n{finished()}"}]}
 
-    return form_team
+    return [graph, swarm]
 
 
-async def _saved_team(call: str, task: str, start: str, formations: list[Formation] | None, store: TeamStore,
-                      crew: Crew) -> SavedTeam:
+def _team(call: str, task: str, start: str, formations: list[Formation] | None, saved: SavedTeam | None,
+          crew: Crew) -> SavedTeam:
     """The team this call runs: the one it designs, or the one that has not finished."""
-    saved = store.load()
     if saved is not None and saved.call == call:
         return saved
     if formations:
@@ -555,5 +558,4 @@ async def _saved_team(call: str, task: str, start: str, formations: list[Formati
         raise ValueError("There is no unfinished team. Give the team's design.")
     else:
         saved.call = call
-    await store.save(saved)
     return saved

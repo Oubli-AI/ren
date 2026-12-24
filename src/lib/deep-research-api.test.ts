@@ -139,7 +139,7 @@ test('the REST helpers call /deep-research/* and read the run back', async () =>
   const runs = await listDeepResearchRuns('user-7', options)
   assert.deepEqual(runs.map((item) => [item.session_id, item.status]), [['dr-101', 'completed']])
   assert.ok(calls[2])
-  assert.match(calls[2].url, /user_id=user-7&limit=50$/)
+  assert.match(calls[2].url, /user_id=user-7$/)
 
   const opened = await getDeepResearchRun('dr-101', 'user-7', options)
   assert.ok(opened.nodes["research_swarm"])

@@ -1,4 +1,4 @@
-"""Squad's ``form_team`` tool on the real SDK with a scripted model: nesting, joins, loops, workflow, sign-off, resume."""
+"""Squad's ``graph`` and ``swarm`` tools on the real SDK with a scripted model: nesting, joins, loops, workflow, sign-off, resume."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from strands.storage import InMemoryStorage
 from strands.types.streaming import StreamEvent
 from strands.vended_tools import make_handoff_to_user
 
-from agent.api.core.formation import Formation, JsonDict, SavedTeam, Step, TeamStore, design_problem, make_form_team
+from agent.api.core.formation import Formation, JsonDict, SavedTeam, Step, design_problem, make_team_tools
 
 _NAME = re.compile(r"You are (\w+)\.")
 
@@ -95,7 +95,7 @@ class AnyFailure(ModelRetryStrategy):
 
 
 class Bench:
-    """A lead with ``form_team`` whose session, unfinished team and events outlive it, as a run's do."""
+    """A lead with ``graph`` and ``swarm`` whose session, unfinished team and events outlive it, as a run's do."""
 
     def __init__(self, model: Scripted, records: Path) -> None:
         self.model, self.records, self.storage, self.closed = model, records, InMemoryStorage(), 0
@@ -123,14 +123,13 @@ class Bench:
                      tools=[tools[name] for name in step.tools], callback_handler=None, retry_strategy=AnyFailure())
 
     def lead(self) -> Agent:
-        form_team = make_form_team(
+        teams = make_team_tools(
             crew=lambda: self, records=self.records,
             session=lambda: SnapshotSessionManager("run", storage=self.storage),
-            store=TeamStore(lambda: self.saved, self._save),
+            load=lambda: self.saved, save=self._save,
             record=lambda _team, event: self.events.append(event), finished=lambda: "Made: everything.",
-            execution_timeout=float("inf"), node_timeout=float("inf"),
         )
-        return Agent(model=self.model, system_prompt="You are lead.", tools=[form_team],
+        return Agent(model=self.model, system_prompt="You are lead.", tools=[*teams],
                      callback_handler=self._stream,
                      session_manager=SnapshotSessionManager("run", storage=self.storage), agent_id="lead")
 
@@ -172,7 +171,7 @@ NESTED: dict[str, Any] = {"task": "THE TASK", "start": "main", "formations": [
 
 def nested_script(name: str, turn: int, last: str) -> Iterator[StreamEvent]:
     if name == "lead":
-        return _say("All done.") if "toolResult" in last else _call("t1", "form_team", NESTED)
+        return _say("All done.") if "toolResult" in last else _call("t1", "graph", NESTED)
     if name == "web" and "toolResult" not in last:
         return _call(f"w{turn}", "lookup", {"question": "tides"})
     if name == "pro" and "toolResult" not in last:
@@ -202,9 +201,9 @@ async def test_a_nested_team_joins_loops_hands_off_and_asks_across_a_restart(tmp
     # The question's answer reached the deepest agent, and nothing that had finished ran again for it.
     assert "West." in model.seen["con"]
     assert model.runs["scope"] == 1 and model.runs["report"] == 1 and model.runs["podcast"] == 1 and model.runs["final"] == 1
-    # The check sent the research back once; its agents started from their earlier results.
+    # The check sent the research back once; its agents started anew, as in the docs.
     assert model.runs["check"] == 2 and model.runs["join"] == 2
-    assert "Your earlier result" in model.seen["join"] and "join finding 1." in model.seen["join"]
+    assert "ASSIGN-web" not in model.seen["join"]
     assert "name the source" in model.seen["papers"]
     # Joins wait for every step before them, and each agent reads its assignment and the task.
     assert model.order.index("final") > max(model.order.index("report"), model.order.index("podcast"))
@@ -234,7 +233,7 @@ WORKFLOW: dict[str, Any] = {"task": "T", "start": "wf", "formations": [
 
 def workflow_script(name: str, turn: int, last: str) -> Iterator[StreamEvent]:
     if name == "lead":
-        return _say("Done.") if "toolResult" in last else _call("t1", "form_team", WORKFLOW)
+        return _say("Done.") if "toolResult" in last else _call("t1", "graph", WORKFLOW)
     if name == "review":
         return _say("SEND BACK" if turn == 1 else "Correct.")
     return _say(f"{name} done.")
@@ -275,7 +274,7 @@ async def test_a_step_work_comes_back_to_asks_for_its_sign_off_each_time(tmp_pat
 
     def script(name: str, turn: int, last: str) -> Iterator[StreamEvent]:
         if name == "lead":
-            return _say("Done.") if "toolResult" in last else _call("t1", "form_team", design)
+            return _say("Done.") if "toolResult" in last else _call("t1", "graph", design)
         return _say("SEND BACK" if name == "review" and turn == 1 else f"{name} done.")
 
     model = Scripted(script)
@@ -289,18 +288,29 @@ async def test_a_step_work_comes_back_to_asks_for_its_sign_off_each_time(tmp_pat
 
 
 @pytest.mark.asyncio
-async def test_a_stopped_team_continues_with_the_step_it_was_in(tmp_path: Path) -> None:
-    design = {"task": "T", "start": "main", "formations": [
+@pytest.mark.parametrize(("stops_in", "formations", "runs"), [
+    (("late", 1), [
         {"name": "main", "kind": "graph", "steps": [step("first"), {"name": "inner", "formation": "inner"}, step("last")],
          "connections": [link("first", "inner"), link("inner", "last")]},
-        {"name": "inner", "kind": "graph", "steps": [step("early"), step("late")], "connections": [link("early", "late")]}]}
+        {"name": "inner", "kind": "graph", "steps": [step("early"), step("late")], "connections": [link("early", "late")]},
+    ], {"first": 1, "early": 1, "late": 2, "last": 1}),
+    (("draft", 2), [
+        {"name": "main", "kind": "graph", "steps": [step("plan"), step("draft"), step("check"), step("last")],
+         "connections": [link("plan", "draft"), link("draft", "check"), link("check", "draft", "SEND BACK"),
+                         link("check", "last", "PASSED")]},
+    ], {"plan": 1, "draft": 3, "check": 2, "last": 1}),
+], ids=["nested", "sent back"])
+async def test_a_stopped_team_continues_with_the_step_it_was_in(
+    stops_in: tuple[str, int], formations: list[dict[str, Any]], runs: dict[str, int], tmp_path: Path,
+) -> None:
+    design = {"task": "T", "start": "main", "formations": formations}
     gate = asyncio.Event()
 
     def script(name: str, turn: int, last: str) -> Iterator[StreamEvent]:
         if name == "lead":
-            return _say("Done.") if "toolResult" in last else _call(f"t{turn}", "form_team", design if turn == 1 else {})
-        if name == "late" and turn == 1:
-            gate.set()
+            return _say("Done.") if "toolResult" in last else _call(f"t{turn}", "graph", design if turn == 1 else {})
+        if name == "check":
+            return _say("SEND BACK" if turn == 1 else "PASSED")
         return _say(f"{name} done.")
 
     class Hangs(Scripted):
@@ -308,7 +318,8 @@ async def test_a_stopped_team_continues_with_the_step_it_was_in(tmp_path: Path) 
         async def stream(self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None,
                          **kwargs: Any) -> AsyncIterator[StreamEvent]:
             async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
-                if self.order[-1] == "late" and self.runs["late"] == 1:
+                if (self.order[-1], self.runs[self.order[-1]]) == stops_in:
+                    gate.set()
                     await asyncio.sleep(3600)
                 yield event
 
@@ -321,7 +332,7 @@ async def test_a_stopped_team_continues_with_the_step_it_was_in(tmp_path: Path) 
     assert bench.saved is not None and bench.saved.id == "t1"
     await bench.lead().invoke_async("Continue.")
     assert bench.saved is None
-    assert (model.runs["first"], model.runs["early"], model.runs["late"], model.runs["last"]) == (1, 1, 2, 1)
+    assert {name: model.runs[name] for name in runs} == runs
 
 
 def _design(*steps: dict[str, Any], kind: str = "graph", connections: list[dict[str, str]] | None = None) -> list[Formation]:
@@ -346,10 +357,100 @@ def test_a_design_that_cannot_run_says_what_is_wrong() -> None:
         assert expected in (design_problem(design, "main") or ""), expected
 
 
-def test_the_design_reaches_a_model_without_references(tmp_path: Path) -> None:
-    lead = Bench(Scripted(workflow_script), tmp_path).lead()
-    spec = lead.tool_registry.get_all_tool_specs()[0]
-    text = json.dumps(spec)
-    assert "$ref" not in text and "$defs" not in text
-    steps = spec["inputSchema"]["json"]["properties"]["formations"]["items"]["properties"]["steps"]["items"]
-    assert {"name", "system_prompt", "user_prompt", "tools", "skill", "makes", "sign_off"} <= set(steps["properties"])
+@pytest.mark.asyncio
+async def test_the_swarm_tool_runs_one_swarm_whose_agents_hand_off(tmp_path: Path) -> None:
+    agents = [step("finder", description="Finds sources."), step("checker", description="Checks them.", sign_off=True)]
+
+    def script(name: str, turn: int, last: str) -> Iterator[StreamEvent]:
+        if name == "lead":
+            return _say("Done.") if "toolResult" in last else _call(
+                "t1", "swarm", {"task": "THE TASK", "name": "desk", "agents": agents})
+        if name == "finder" and "toolResult" not in last:
+            return _call("h1", "handoff_to_agent", {"agent_name": "checker", "message": "Check this."})
+        return _say(f"{name} done.")
+
+    model = Scripted(script)
+    bench = Bench(model, tmp_path)
+    paused = await bench.lead().invoke_async("Go.")
+    assert [item.reason for item in paused.interrupts or ()] == ['Approve "checker"? Checks them.']
+    done = await _answer(bench, (paused.interrupts or [])[0], "yes")
+    assert done.stop_reason == "end_turn" and bench.saved is None
+    assert [name for name in model.order if name != "lead"][-1] == "checker" and model.runs["checker"] == 1
+    assert "ASSIGN-checker" in model.seen["checker"] and "THE TASK" in model.seen["checker"]
+    assert "checker done." in model.seen["lead"] and "Made: everything." in model.seen["lead"]
+    assert [(event["name"], event["kind"]) for event in bench.kinds("formation_planned")][0] == ("desk", "swarm")
+    # An agent of a team hands off; it has no team tool of its own.
+    assert model.tools["finder"] == {"handoff_to_agent"} and {"graph", "swarm"} <= model.tools["lead"]
+
+
+def _graph(*steps: dict[str, Any], links: list[dict[str, str]], nested: dict[str, Any] | None = None) -> dict[str, Any]:
+    main = {"name": "main", "kind": "graph", "steps": list(steps), "connections": links}
+    return {"task": "THE TASK", "start": "main", "formations": [main, *([nested] if nested is not None else [])]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("design", "says", "order"), [
+    # The words are found anywhere, in capitals or not; without them nothing follows.
+    (_graph(step("a"), step("b"), links=[link("a", "b", "pass")]), {"a": "It did NOT PASS."}, "a b"),
+    (_graph(step("a"), step("b"), links=[link("a", "b", "pass")]), {"a": "No."}, "a"),
+    # Where branches meet, `all` waits for the one that never ran.
+    (_graph(step("a"), step("x"), step("y"), step("end", starts_after="any"), links=[
+        link("a", "x", "GO_X"), link("a", "y", "GO_Y"), link("x", "end"), link("y", "end")]), {"a": "GO_X"}, "a x end"),
+    (_graph(step("a"), step("x"), step("y"), step("end"), links=[
+        link("a", "x", "GO_X"), link("a", "y", "GO_Y"), link("x", "end"), link("y", "end")]), {"a": "GO_X"}, "a x"),
+    # With `any`, a step runs again when another before it finishes.
+    (_graph(step("a"), step("b"), step("end", starts_after="any"), links=[link("a", "b"), link("a", "end"), link("b", "end")]),
+     {}, "a b end end"),
+], ids=["words", "no words", "branches any", "branches all", "any again"])
+async def test_what_the_graph_skill_says_about_connections(
+    design: dict[str, Any], says: dict[str, str], order: str, tmp_path: Path
+) -> None:
+    def script(name: str, turn: int, last: str) -> Iterator[StreamEvent]:
+        if name == "lead":
+            return _say("Done.") if "toolResult" in last else _call("t1", "graph", design)
+        return _say(says.get(name, f"{name} done."))
+
+    model = Scripted(script)
+    await Bench(model, tmp_path).lead().invoke_async("Go.")
+    assert sorted(model.order[1:-1]) == sorted(order.split())
+
+
+@pytest.mark.asyncio
+async def test_work_sent_back_to_a_nested_graph_is_all_new_when_the_check_reads_it(tmp_path: Path) -> None:
+    part = {"name": "part", "kind": "graph", "steps": [step("a"), step("b"), step("c"), step("d")],
+            "connections": [link("a", "b"), link("b", "c"), link("a", "d")]}
+    design = _graph({"name": "work", "formation": "part"}, step("check"),
+                    links=[link("work", "check"), link("check", "work", "SEND_BACK")], nested=part)
+    read: list[str] = []
+
+    def script(name: str, turn: int, last: str) -> Iterator[StreamEvent]:
+        if name == "lead":
+            return _say("Done.") if "toolResult" in last else _call("t1", "graph", design)
+        if name == "check":
+            read.append(last)
+            return _say("SEND_BACK" if turn == 1 else "Fine.")
+        return _say(f"{name} round {turn}.")
+
+    model = Scripted(script)
+    await Bench(model, tmp_path).lead().invoke_async("Go.")
+    assert model.runs["check"] == 2 and "round 1" not in read[1]
+    assert all(f"{name} round 2." in read[1] for name in "abcd")
+
+
+@pytest.mark.asyncio
+async def test_a_swarm_out_of_turns_says_so_and_stops_what_waits_for_it(tmp_path: Path) -> None:
+    desk = {"name": "desk", "kind": "swarm", "steps": [step("one"), step("two")]}
+    design = _graph({"name": "talk", "formation": "desk"}, step("after"), links=[link("talk", "after")], nested=desk)
+
+    def script(name: str, turn: int, last: str) -> Iterator[StreamEvent]:
+        if name == "lead":
+            return _say("Done.") if "toolResult" in last else _call("t1", "graph", design)
+        if "toolResult" in last:
+            return _say("Handed on.")
+        return _call(f"{name}{turn}", "handoff_to_agent", {"agent_name": "two" if name == "one" else "one", "message": "You."})
+
+    model = Scripted(script)
+    bench = Bench(model, tmp_path)
+    await bench.lead().invoke_async("Go.")
+    assert model.runs["after"] == 0 and len(bench.kinds("multiagent_node_start")) == 21
+    assert "The team stopped before it was finished" in model.seen["lead"]

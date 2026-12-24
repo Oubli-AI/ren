@@ -21,7 +21,6 @@ import logging
 from pathlib import Path
 import re
 import shutil
-import time
 from typing import TYPE_CHECKING, Final, Literal, NotRequired, TypedDict
 import uuid
 
@@ -31,7 +30,7 @@ from strands.types.exceptions import StorageError
 
 from agent.api.core import config as app_config
 from agent.api.core.context_agent import OPENCODE_BUILD, Application
-from agent.api.core.formation import FORM_TEAM, JsonDict, SavedTeam
+from agent.api.core.formation import JsonDict, SavedTeam, is_step_event
 from agent.api.core.grid import GRID_JSON, GRID_MARKDOWN, grid_block_html, grid_from_json
 from agent.api.core.media_understanding import EMBED_TABS_MARKDOWN, markdown_to_html
 from agent.api.core.panel_agent import (
@@ -75,10 +74,12 @@ DEEP_RESEARCH_SKILLS_DIR: Final[Path] = (
     Path(__file__).resolve().parents[2] / "skills" / "deep-research" / ".agents" / "skills"
 )
 
+#: The name a run's record keeps its teams' events under. The page reads saved runs by it.
+TEAM_EVENT: Final[str] = "form_team"
+
 #: A run's id, which is also its conversation's, starts with this.
 RUN_ID_PREFIX: Final[str] = "dr-"
 _RUNS_PREFIX: Final[str] = "deep_research/runs"
-_SAVE_INTERVAL_SECONDS: Final[float] = 5.0
 
 #: The files Oubli reads from a run's workspace (``get_run``, ``report_document`` and the run page) and their formats.
 _REPORT_FILE: Final[str] = (
@@ -194,7 +195,6 @@ class Run:
     changed: asyncio.Event = field(default_factory=asyncio.Event)
     #: The team that has started and not finished, which a new lead continues.
     team: SavedTeam | None = None
-    saved_at: float = 0.0
     saving: asyncio.Task[None] | None = None
 
 
@@ -247,7 +247,6 @@ def _run_key(session_id: str, name: str) -> str:
 async def _save(run: Run) -> None:
     storage = get_user_session_storage(run.meta["user_id"])
     session_id = run.meta["session_id"]
-    run.saved_at = time.monotonic()
     await storage.write(_run_key(session_id, "events.json"), json.dumps(run.events, default=str).encode())
     team = None if run.team is None else run.team.model_dump()
     await storage.write(_run_key(session_id, "run.json"), json.dumps({**run.meta, "team": team}).encode())
@@ -269,10 +268,11 @@ async def _checkpoint(run: Run) -> None:
 
 def record_event(run: Run, team_id: str, event: JsonDict) -> None:
     """Keep one event of a team, as the lead's tool stream carries it."""
-    run.events.append({"tool_stream_event": {"tool_use": {"toolUseId": team_id, "name": FORM_TEAM}, "data": event}})
+    run.events.append({"tool_stream_event": {"tool_use": {"toolUseId": team_id, "name": TEAM_EVENT}, "data": event}})
     _announce(run)
-    # The save runs beside the team, one at a time, so a slow bucket never holds the run's events.
-    if (run.saving is None or run.saving.done()) and time.monotonic() - run.saved_at > _SAVE_INTERVAL_SECONDS:
+    # Saved when a step starts or ends, as Strands saves the team itself (``multi_agent_save_latest_on="node"``). The
+    # save runs beside the team, one at a time, so a slow bucket never holds the run's events.
+    if is_step_event(event) and (run.saving is None or run.saving.done()):
         run.saving = asyncio.create_task(_checkpoint(run))
 
 
@@ -386,7 +386,7 @@ async def start_run(
             "user_id": user_id,
             "query": query,
             "context": context,
-            "title": query.splitlines()[0][:96],
+            "title": query.splitlines()[0],
             "depth": depth,
             "outcome": chosen[0],
             "outcomes": chosen,
@@ -492,7 +492,7 @@ def _workflow_block(match: re.Match[str]) -> str:
         graph = workflow_graph(value["steps"], value.get("connections"))
     except (ValueError, KeyError, TypeError):
         return match.group(0)
-    title = str(value.get("title") or "Workflow").strip()[:120] or "Workflow"
+    title = str(value.get("title") or "Workflow").strip() or "Workflow"
     return workflow_block_html(title, graph)
 
 
@@ -590,7 +590,7 @@ async def set_guest(*, user_id: str, session_id: str, email: str, invited_by: st
     return run.meta
 
 
-async def list_runs(*, user_id: str, limit: int = 50) -> list[RunMeta]:
+async def list_runs(*, user_id: str) -> list[RunMeta]:
     """The user's runs, newest first."""
     keys = await get_user_session_storage(user_id).list(f"{_RUNS_PREFIX}/")
     session_ids = {key.split("/")[-2] for key in keys if key.endswith("/run.json")}
@@ -601,7 +601,7 @@ async def list_runs(*, user_id: str, limit: int = 50) -> list[RunMeta]:
             run = await load_run(user_id, session_id)
         if run is not None:
             metas.append(run.meta)
-    return sorted(metas, key=lambda meta: meta["created_at"], reverse=True)[:limit]
+    return sorted(metas, key=lambda meta: meta["created_at"], reverse=True)
 
 
 async def stream_events(*, user_id: str, session_id: str, after: int = 0) -> AsyncIterator[str]:

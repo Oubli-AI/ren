@@ -7,21 +7,23 @@ from typing import Final, Literal
 
 from pydantic import BaseModel
 
-#: A round table talks by itself until someone speaks. A podcast's hosts only answer the listener whose own player
-#: stopped; in a screening they play the episode in the room, for everyone there, and answer whoever stops them.
+#: A round table talks by itself until someone speaks. A podcast's hosts only talk with the listener whose own player
+#: stopped; in a screening they play the episode in the room, for everyone there, and talk with whoever joins them.
 Kind = Literal["podcast", "screening", "round_table"]
 #: The worker's name in LiveKit, which a room's token asks for.
 AGENT_NAME: Final[str] = "oubli-rooms"
-#: The worker's participant attribute that names who has the floor: a seat's name, a person's identity or ``NOBODY``.
+#: The worker's participant attribute that names the speaker who has the floor, or ``NOBODY``.
 FLOOR: Final[str] = "oubli.floor"
-#: Its value when nobody has the floor: LiveKit deletes an attribute that is set to "".
+#: The one that names the person in the conversation, by identity, or ``NOBODY``.
+GUEST: Final[str] = "oubli.guest"
+#: Their value when there is none: LiveKit deletes an attribute that is set to "".
 NOBODY: Final[str] = "-"
 
 
 class RoomModel(BaseModel):
     """The run's model, as its LiveKit plugin takes it."""
 
-    plugin: Literal["mistralai", "anthropic", "google", "openai"]
+    plugin: Literal["mistralai", "anthropic", "google", "openai", "xai", "deepseek"]
     model: str
     #: The environment variables that can hold its key, the first one set wins.
     key_names: list[str]
@@ -80,7 +82,7 @@ def transcript_file(kind: Kind) -> str:
 
 
 class Stopped(BaseModel):
-    """What the app sends when someone starts to speak."""
+    """What the app sends when someone joins the conversation."""
 
     #: The episode's line that was playing, from 0.
     line: int | None = None

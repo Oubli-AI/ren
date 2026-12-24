@@ -140,12 +140,9 @@ async def start_deep_research_run(body: StartDeepResearchRequest) -> deep_resear
 
 
 @router.get("/runs")
-async def list_deep_research_runs(
-    user_id: str = "default",
-    limit: Annotated[int, Query(ge=1, le=200)] = 50,
-) -> dict[str, list[deep_research.RunMeta]]:
+async def list_deep_research_runs(user_id: str = "default") -> dict[str, list[deep_research.RunMeta]]:
     """The user's runs, newest first."""
-    return {"runs": await deep_research.list_runs(user_id=user_id, limit=limit)}
+    return {"runs": await deep_research.list_runs(user_id=user_id)}
 
 
 @router.get("/runs/{session_id}")
@@ -242,7 +239,7 @@ async def join_deep_research_room(
 ) -> rooms.RoomPass:
     """The owner's pass to one of the run's rooms."""
     return _room_pass(await deep_research.join_room(
-        user_id=user_id, session_id=session_id, kind=kind, identity=user_id, name=body.name.strip() or "You"))
+        user_id=user_id, session_id=session_id, kind=kind, identity=user_id, name=body.name.strip()))
 
 
 class Guest(BaseModel):

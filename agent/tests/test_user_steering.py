@@ -133,8 +133,8 @@ def test_the_panel_tracks_a_teams_nested_agents_and_refuses_a_finished_one():
         manager = manager_for(factory_for(OfflineModel(entered=entered, release=release)))
         session = await manager.start("u", "team", "go")
         await entered.wait()
-        # An agent in a nested formation, as ``form_team`` streams it.
-        start = {"tool_stream_event": {"tool_use": {"toolUseId": "team-1", "name": "form_team"}, "data": {
+        # An agent in a nested formation, as ``graph`` streams it.
+        start = {"tool_stream_event": {"tool_use": {"toolUseId": "team-1", "name": "graph"}, "data": {
             "type": "multiagent_node_stream", "node_id": "research",
             "event": {"type": "multiagent_node_start", "node_id": "analyst"}}}}
         await session._translate(start)

@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from strands import tool
 from strands.types.tools import AgentTool
 
-from agent.api.core.formation import JsonDict, inline_schema
+from agent.api.core.formation import JsonDict
 from agent.api.core.podcast import Evidence, Speaker, cast_problem
 
 FOLDER: Final[str] = "round_table"
@@ -34,8 +34,8 @@ class RoundTable(BaseModel):
     topic: str = Field(min_length=1)
     moderator: Speaker
     experts: list[Expert]
-    questions: list[str] = Field(description="What the table takes up, in order.")
-    evidence: list[Evidence] = Field(description="The checked findings anyone at the table can point to.")
+    questions: list[str]
+    evidence: list[Evidence]
 
 
 def read_table(workspace: Path) -> RoundTable | None:
@@ -46,11 +46,19 @@ def read_table(workspace: Path) -> RoundTable | None:
 def prepare_round_table_tool(workspace: Path) -> AgentTool:
     """``prepare_round_table``, saving into one run's workspace."""
 
-    @tool(inputSchema=inline_schema(RoundTable))
+    @tool
     def prepare_round_table(
         topic: str, moderator: Speaker, experts: list[Expert], questions: list[str], evidence: list[Evidence],
     ) -> JsonDict:
-        """Save the round table: its moderator, its experts and their positions, its questions and its evidence."""
+        """Save the round table.
+
+        Args:
+            topic: What the table is about.
+            moderator: Who leads it.
+            experts: Two or more people who hold different positions.
+            questions: What the table takes up, in order.
+            evidence: The checked findings anyone at the table can point to.
+        """
         table = RoundTable.model_validate({"topic": topic, "moderator": moderator, "experts": experts,
                                            "questions": questions, "evidence": evidence})
         problem = cast_problem([table.moderator, *table.experts], table.evidence)
