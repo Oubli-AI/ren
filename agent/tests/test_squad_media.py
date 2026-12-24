@@ -13,7 +13,8 @@ from strands.types.tools import AgentTool, ToolUse
 
 from agent.api.core import podcast, round_table
 
-HOSTS = [{"name": "Ana", "voice": "flux-sienna-en", "about": "Asks."}, {"name": "Ben", "voice": "flux-cole-en", "about": "Explains."}]
+HOSTS = [{"name": "Ana", "voice": "flux-sienna-en", "about": "Asks.", "character": "maya"},
+         {"name": "Ben", "voice": "flux-cole-en", "about": "Explains.", "character": "kenji"}]
 
 
 async def _call(tool: AgentTool, tool_input: dict[str, Any]) -> tuple[list[Any], str, str]:
@@ -75,6 +76,7 @@ async def test_each_host_speaks_in_their_own_voice_and_only_changed_lines_are_re
     ({"hosts": [HOSTS[0], {**HOSTS[1], "voice": "aura-2-thalia-en"}]}, "not one of the voices"),
     ({"hosts": [{**host, "character": "maya"} for host in HOSTS]}, "a different person on the stage"),
     ({"hosts": [HOSTS[0], {**HOSTS[1], "character": "fox"}]}, "a different person on the stage"),
+    ({"hosts": [HOSTS[0], {**HOSTS[1], "character": ""}]}, "a different person on the stage"),
     ({"lines": [{"host": "Cy", "text": "Hello."}]}, "not one of the hosts"),
     ({"lines": []}, "no lines"),
 ])
@@ -88,7 +90,8 @@ async def test_a_script_that_cannot_be_recorded_says_why(
 
 @pytest.mark.asyncio
 async def test_the_round_table_is_saved_with_its_positions_and_evidence(tmp_path: Path) -> None:
-    table = {"topic": "Tidal power", "moderator": {"name": "Mo", "voice": "flux-heather-en", "about": "Keeps it fair."},
+    table = {"topic": "Tidal power", "moderator": {"name": "Mo", "voice": "flux-heather-en", "about": "Keeps it fair.",
+                                                     "character": "eleanor"},
              "experts": [{**HOSTS[0], "position": "Build it."}, {**HOSTS[1], "position": "Too costly."}],
              "questions": ["Is it worth it?"],
              "evidence": [{"id": "cost", "claim": "It costs more.", "source": "IEA", "url": "https://example.com"}]}
