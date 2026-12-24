@@ -1106,7 +1106,8 @@ class TabsManager {
     // A page that asks "Leave this page?" (Electron: will-prevent-unload, preventDefault ignores the beforeunload
     // handler): Oubli's own tabs leave; the person's tabs ask with Electron's own example
     // (electronjs.org/docs/latest/api/web-contents#event-will-prevent-unload).
-    tab.view.webContents.on('will-prevent-unload', (event) => {
+    const contents = tab.view.webContents
+    contents.on('will-prevent-unload', (event) => {
       if (tab.owner === 'agent') return event.preventDefault()
       if (!mainWindow || mainWindow.isDestroyed()) return
       const choice = dialog.showMessageBoxSync(mainWindow, {
@@ -1120,7 +1121,12 @@ class TabsManager {
       const leave = choice === 0
       if (leave) {
         event.preventDefault()
+        return
       }
+      // Stay: the tab keeps its page, so it shows that page's address again.
+      tab.url = contents.getURL()
+      this.emitTabsUpdated()
+      if (this._activeTabId === tab.id) mainWindow.webContents.send('browser:url-changed', tab.url)
     })
 
     const syncNavigation = (url: string) => {
