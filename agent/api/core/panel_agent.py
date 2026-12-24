@@ -1247,8 +1247,9 @@ def create_panel_agent(
                 *sorted(DEEP_RESEARCH_TOOL_NAMES),
             ]))
             background["never"] = never
-            if "always" not in background:
-                background.setdefault("agentic", ["*"])
+            # Grok's web_search always runs in the background (Strands' ``always`` policy); the model chooses for the rest.
+            background["always"] = list(dict.fromkeys([*background.get("always", []), "web_search"]))
+            background.setdefault("agentic", ["*"])
             kwargs["background_tasks"] = background
         # Built by strands_harness create_harness (harness/configure docs): shell, read, write, edit,
         # programmatic_tool_caller and subagent come directly from the harness (never EnvironmentContext,

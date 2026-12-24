@@ -761,15 +761,26 @@ def test_the_pages_grok_finds_are_saved_for_the_next_search(monkeypatch, quickwi
 
 
 def test_every_agents_web_search_is_a_grok_agent_with_xais_own_tools(grok):
-    from agent.api.core.web_tools import web_search
+    from agent.api.core.web_tools import search_for_mcp, web_search
+
+    streamed: list[object] = []
+
+    async def answer(query: str) -> object:
+        """Strands' tool streaming: every value but the last is progress, the last is the tool's result."""
+        values = [value async for value in web_search(query)]
+        streamed.extend(values[:-1])
+        return values[-1]
 
     async def two_at_once():
         async with grok():
-            return await asyncio.gather(web_search("best e-bikes?"), web_search("e-bike rules in Utah?"))
+            return await asyncio.gather(answer("best e-bikes?"), answer("e-bike rules in Utah?"),
+                                        search_for_mcp("e-bikes for the ElevenLabs agents?"))
 
-    for answer in asyncio.run(two_at_once()):
-        assert "The Verve+ is best.[[1]](https://trek.com/verve)" in answer
-    assert len(grok.requests) == 2
+    for found in asyncio.run(two_at_once()):
+        assert isinstance(found, str) and "The Verve+ is best.[[1]](https://trek.com/verve)" in found
+    # The Grok agent's own events stream out while it searches.
+    assert any(isinstance(event, dict) and "data" in event for event in streamed)
+    assert len(grok.requests) == 3
     for request in grok.requests:
         assert request.model == "grok-4.7"
         assert {t.WhichOneof("tool") for t in request.tools} == {"web_search", "x_search", "code_execution", "image_generation"}

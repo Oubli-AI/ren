@@ -255,6 +255,8 @@ async def test_the_lead_can_only_design_and_its_agents_are_harness_agents(
     assert run["status"] == "completed", run["error"]
     # Run a team, see the tools there are, its skills, ask the user, and its memory.
     assert {"graph", "swarm", "tool_catalog", "skills", "ask_user"} <= scripted.tools["lead"]
+    # The lead and its team choose background per call (Strands' agentic policy).
+    assert "strands_manage_background_task" in scripted.tools["lead"]
     assert not {"shell", "read", "write", "edit", "subagent", "use_skill", "http_request",
                 "programmatic_tool_caller", "todo_write"} & scripted.tools["lead"]
     prompt = scripted.lead_prompts[0]
@@ -276,9 +278,10 @@ async def test_the_lead_can_only_design_and_its_agents_are_harness_agents(
         # A team inside a team is the other kind: Strands takes a graph's own tool off its agents, and a swarm's.
         assert {"http_request", "calculator", "use_skill"} <= {*given} and {"graph", "swarm"} - {*given} == {name}
     # Every agent can research, and has the tools it was given and no others.
-    assert scripted.tools["researcher"] == {"subagent", "python_repl", "todo_write", "http_request"}
+    assert scripted.tools["researcher"] == {"subagent", "python_repl", "todo_write", "http_request", "manage_background_task"}
     # The one that makes the report has the files, its format and its drawing tool.
-    assert scripted.tools["writer"] == {"subagent", "python_repl", "todo_write", "shell", "read", "write", "edit", "render_workflow"}
+    assert scripted.tools["writer"] == {"subagent", "python_repl", "todo_write", "shell", "read", "write", "edit", "render_workflow",
+                                       "manage_background_task"}
     assert deep_research.OUTCOME_FILES["report"] in scripted.prompts["writer"]
 
 
@@ -371,8 +374,8 @@ async def test_a_library_tool_and_use_skill_come_only_when_the_lead_gives_them(
     meta = await deep_research.start_run(user_id="u1", query="EVs")
     run = await _wait_until_done("u1", meta["session_id"])
     assert run["status"] == "completed", run["error"]
-    assert model.tools["counter"] == {"subagent", "python_repl", "todo_write", "calculator"}
-    assert model.tools["designer"] == {"subagent", "python_repl", "todo_write", "use_skill", "skills"}
+    assert model.tools["counter"] == {"subagent", "python_repl", "todo_write", "calculator", "manage_background_task"}
+    assert model.tools["designer"] == {"subagent", "python_repl", "todo_write", "use_skill", "skills", "manage_background_task"}
     # The skills an agent sees are Oubli's library, not the lead's own on swarms.
     assert "<name>swarm</name>" not in model.prompts["designer"]
 
