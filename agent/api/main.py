@@ -12,6 +12,7 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastmcp import Client
 from fastmcp.server.providers.proxy import FastMCPProxy
+from strands.telemetry import StrandsTelemetry
 
 from agent.api.core import public_tunnel
 from agent.api.core.config import CORS_ORIGINS, GLOBE_MCP_URL, RON_MEMORY_DREAMING, SESSION_STORAGE_DIR
@@ -49,6 +50,11 @@ from agent.api.core.teaching import get_teaching_service, mcp_app as skills_mcp_
 async def lifespan(app: FastAPI):
     import logging
     logging.basicConfig(level=logging.INFO)
+    # Strands' own tracing (strandsagents.com/docs/user-guide/sdk/observability-evaluation/traces): every agent's spans
+    # go through OpenTelemetry's batch processor, on its own thread, to the OTLP endpoint the host sets. Set up first,
+    # so it is the one global tracer provider that the evals exporter below joins.
+    if os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT"):
+        StrandsTelemetry().setup_otlp_exporter()
     SESSION_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
     await init_provider_clients()
     # Storage is the authority: a misconfigured HF bucket/token fails here, at boot,

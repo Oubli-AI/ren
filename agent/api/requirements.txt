@@ -45,7 +45,7 @@ google-genai==3.11.1
 
 # Strands Agent Framework
 # Run bash deploy/prepare-strands.sh first; install requirements from the repo root.
--e ./agent/api/core/harness-sdk/strands-py[a2a,mistral,openai,anthropic]
+-e ./agent/api/core/harness-sdk/strands-py[a2a,mistral,openai,anthropic,otel]
 -e ./agent/api/core/harness-sdk/harness-py
 strands-agents-evals==1.4.0
 huggingface_hub==1.20.1
