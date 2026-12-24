@@ -223,6 +223,13 @@ with MCPClient(lambda: stdio_client(params)) as client:
     assert.equal((await wc.session.cookies.get({ name: 'sid' }))[0]?.value, 'abc');
     assert.equal((await wc.session.cookies.get({ name: 'later' }))[0]?.value, 'keep');
 
+    // Tabs opened and closed back to back: each new tab is found, a closed one is passed over.
+    for (let i = 0; i < 10; i++) {
+      await call('/tabs', { action: 'new', url });
+      assert.equal((await call('/snapshot')).title, 'Fixture');
+      await call('/tabs', { action: 'close' });
+    }
+
     const badRowLayout = await request('/tabs', { action: 'split', layout: '1x2' });
     assert.equal(badRowLayout.status, 400);
 

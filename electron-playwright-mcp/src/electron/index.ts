@@ -910,22 +910,33 @@ function playwright(config: RuntimeConfig): Promise<Browser> {
  *  (electronjs.org/docs/latest/api/web-contents#webcontentsfromdevtoolstargetidtargetid), as Playwright's own
  *  Electron support does. */
 const pages = new WeakMap<Electron.WebContents, Page>();
+const matched = new WeakSet<Page>();
 async function pageFor(tab: Electron.WebContents, config: RuntimeConfig): Promise<Page> {
   const known = pages.get(tab);
   if (known && !known.isClosed()) return known;
   const browser = await playwright(config);
   for (;;) {
+    // A tab opened a moment ago reaches Playwright as its next page. The wait starts before the known pages are read,
+    // so a page that arrives while they are read is not missed.
+    const next = Promise.race(browser.contexts().map((context) => context.waitForEvent("page")));
+    next.catch(() => undefined);
     for (const page of browser.contexts().flatMap((context) => context.pages())) {
-      const session = await page.context().newCDPSession(page);
-      const { targetInfo } = await session.send("Target.getTargetInfo");
-      await session.detach();
-      const owner = electronWebContents.fromDevToolsTargetId(targetInfo.targetId);
-      if (owner) pages.set(owner, page);
+      if (matched.has(page)) continue;
+      try {
+        const session = await page.context().newCDPSession(page);
+        const { targetInfo } = await session.send("Target.getTargetInfo");
+        await session.detach();
+        const owner = electronWebContents.fromDevToolsTargetId(targetInfo.targetId);
+        matched.add(page);
+        if (owner) pages.set(owner, page);
+      } catch (error) {
+        // A tab closed a moment ago can still be listed; it has no target to ask.
+        if (!page.isClosed()) throw error;
+      }
     }
     const found = pages.get(tab);
     if (found && !found.isClosed()) return found;
-    // A tab opened a moment ago reaches Playwright as its next page.
-    await Promise.race(browser.contexts().map((context) => context.waitForEvent("page")));
+    await next;
   }
 }
 
