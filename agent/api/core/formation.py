@@ -266,12 +266,13 @@ class TeamReport(MultiAgentPlugin):
 
 
 def _assign(agent: Agent, step: Step) -> None:
-    """The step's user prompt, ahead of what the formation sends it (``BeforeInvocationEvent.messages`` is writable)."""
+    """The step's user prompt, after what the formation sends it, so its own part is the last thing the agent reads
+    (``BeforeInvocationEvent.messages`` is writable)."""
 
     def brief(event: BeforeInvocationEvent) -> None:
         if not event.messages or not any("text" in block for block in event.messages[-1]["content"]):
             return
-        event.messages[-1]["content"] = [{"text": step.user_prompt}, *event.messages[-1]["content"]]
+        event.messages[-1]["content"] = [*event.messages[-1]["content"], {"text": step.user_prompt}]
 
     agent.hooks.add_callback(BeforeInvocationEvent, brief)
 
@@ -455,7 +456,8 @@ def make_team_tools(
         Call it without a design only to continue a team that was stopped before it finished.
 
         Args:
-            task: The user's request with what you learned from them. Every step reads it.
+            task: What the whole team is making and what you learned from the user. Every step reads it as background,
+                before its own assignment.
             start: The outer formation, by name.
             formations: The outer formation and every nested one, each listed once. A step holds one by its name.
         """
@@ -471,7 +473,8 @@ def make_team_tools(
         ``graph`` as a formation of kind swarm.
 
         Args:
-            task: The user's request with what you learned from them. Every agent reads it.
+            task: What the whole team is making and what you learned from the user. Every agent reads it as background,
+                before its own assignment.
             name: The swarm's name. Letters, digits, - and _.
             agents: The one that starts comes first.
         """
