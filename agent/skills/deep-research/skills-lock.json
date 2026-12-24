@@ -1,12 +1,6 @@
 {
   "version": 2,
   "skills": {
-    "citation-management": {
-      "source": "K-Dense-AI/scientific-agent-skills",
-      "sourceType": "github",
-      "skillPath": "skills/citation-management/SKILL.md",
-      "computedHash": "3b3bb7b57f41f5e6fdab85f7f3081df0cceedf37b377e3125cd87c14552e8650"
-    },
     "copy-editing": {
       "source": "coreyhaines31/marketingskills",
       "sourceType": "github",
@@ -55,12 +49,6 @@
       "skillPath": "skills/scientific-critical-thinking/SKILL.md",
       "computedHash": "a79ae9c13bfd7fc39770c4500ee4b2ecf2808c1d77e4561071bee6f166efd1ec"
     },
-    "scientific-slides": {
-      "source": "K-Dense-AI/scientific-agent-skills",
-      "sourceType": "github",
-      "skillPath": "skills/scientific-slides/SKILL.md",
-      "computedHash": "6acaa92260aab991ed7d0b59547aa32470e552cc8c911c365240c800d9688268"
-    },
     "scientific-visualization": {
       "source": "K-Dense-AI/scientific-agent-skills",
       "sourceType": "github",
@@ -84,12 +72,6 @@
       "sourceType": "github",
       "skillPath": "skills/theme-factory/SKILL.md",
       "computedHash": "f426a07c06316201360be19324f2689c5bd3ab2d1669848c9383c321efa4386f"
-    },
-    "verification-before-completion": {
-      "source": "obra/superpowers",
-      "sourceType": "github",
-      "skillPath": "skills/verification-before-completion/SKILL.md",
-      "computedHash": "09b0e3a4689c1c38a3b8fc6ef57a1d4165aa33c0013d546dbde9dd348941a319"
     }
   }
 }

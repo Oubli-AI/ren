@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, field_validator
 
 from agent.api.core import config as app_config
-from agent.api.core import deep_research, rooms
+from agent.api.core import deep_research, podcast, rooms
 from agent.api.core.projects import ProjectIdentity, project_identity
 from agent.rooms.cast import Kind
 
@@ -169,6 +169,15 @@ async def get_deep_research_artifact(session_id: str, artifact_path: str, downlo
     if download:
         headers["Content-Disposition"] = _content_disposition_attachment(resolved.name)
     return FileResponse(resolved, media_type=_artifact_media_type(resolved), headers=headers)
+
+
+@router.get("/characters/{name}.glb")
+async def get_squad_character(name: str) -> FileResponse:
+    """The 3D model of someone on Squad's stage."""
+    if name not in podcast.CHARACTERS:
+        raise HTTPException(status_code=404, detail="No such character")
+    return FileResponse(podcast.CHARACTER_FILES / f"{name}.glb", media_type="model/gltf-binary",
+                        headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
 @router.get("/runs/{session_id}/events")

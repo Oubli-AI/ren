@@ -73,6 +73,8 @@ async def test_each_host_speaks_in_their_own_voice_and_only_changed_lines_are_re
     ({"hosts": HOSTS[:1]}, "two or more people"),
     ({"hosts": [HOSTS[0], {**HOSTS[1], "voice": "flux-sienna-en"}]}, "a voice of their own"),
     ({"hosts": [HOSTS[0], {**HOSTS[1], "voice": "aura-2-thalia-en"}]}, "not one of the voices"),
+    ({"hosts": [{**host, "character": "maya"} for host in HOSTS]}, "a different person on the stage"),
+    ({"hosts": [HOSTS[0], {**HOSTS[1], "character": "fox"}]}, "a different person on the stage"),
     ({"lines": [{"host": "Cy", "text": "Hello."}]}, "not one of the hosts"),
     ({"lines": []}, "no lines"),
 ])
@@ -100,3 +102,7 @@ async def test_the_round_table_is_saved_with_its_positions_and_evidence(tmp_path
                            ({"moderator": {**HOSTS[0], "name": "Mo"}}, "a voice of their own")):
         _, status, text = await _call(tool, {**table, **change})
         assert status == "error" and reason in text
+
+
+def test_every_character_has_its_model_on_the_server() -> None:
+    assert {path.stem for path in podcast.CHARACTER_FILES.glob("*.glb")} == set(podcast.CHARACTERS)

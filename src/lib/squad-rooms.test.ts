@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { citations, conversation, fetchEpisode, fetchInvitations, inviteGuest, joinRoom, transcriptOf } from './squad-rooms.ts'
+import { citations, conversation, fetchEpisode, fetchInvitations, inviteGuest, joinRoom, lastSentence, roundTableOf, transcriptOf } from './squad-rooms.ts'
 
 const evidence = [{ id: 'e1', claim: 'The Moon pulls.', source: 'NOAA', url: 'https://example.com' }]
 
@@ -28,6 +28,13 @@ test('a segment is one turn, in its latest words, after what was said before', (
   ]
   assert.deepEqual(conversation(before, heard).map((said) => [said.speaker, said.text, said.person]), [
     ['Mo', 'Welcome.', false], ['Ana', 'Costs fall.', false], ['Dana', 'How much?', true]])
+})
+
+test('the stage shows who everyone is, and the sentence being said', () => {
+  const table = roundTableOf({ topic: 'Tides', moderator: { name: 'Mo', character: 'eleanor' }, experts: [{ name: 'Ana', position: 'Build it.' }] })
+  assert.deepEqual([table.moderator.character, table.experts[0]?.character], ['eleanor', undefined])
+  assert.equal(lastSentence('It rises twice. The Moon '), 'The Moon')
+  assert.equal(lastSentence(''), '')
 })
 
 test('the owner joins by id and an invited account by its session', async () => {
