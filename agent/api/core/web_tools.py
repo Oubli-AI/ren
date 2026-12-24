@@ -6,7 +6,7 @@ documentation writes it, an ``Agent`` built and called inside an ``@tool``
 (strandsagents.com, multi-agent, agents as tools), and joins where ``XAI_API_KEY`` is set.
 
 The hosted MCP servers are Strands ``MCPClient``s. Quickwit's own MCP server (quickwit.io/docs/reference/mcp-api), at
-``RON_QUICKWIT_URL``, searches Oubli's indexes: scholarly works, entertainment and places. Ai2's MCP server over
+``RON_QUICKWIT_URL``, searches Oubli's indexes: the web, official sites, scholarly works, entertainment and places. Ai2's MCP server over
 Semantic Scholar's papers (allenai.org/asta/resources/mcp) needs no key; ``ASTA_API_KEY`` raises its limit. Firecrawl's
 (https://mcp.firecrawl.dev/v2/mcp-oauth) signs in with OAuth: FastMCP's ``OAuth`` is the client's ``auth_provider``, its
 tokens kept on disk, on with ``RON_FIRECRAWL_MCP=1`` and a sign-in. Deepgram's own MCP server

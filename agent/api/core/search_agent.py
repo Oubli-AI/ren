@@ -145,7 +145,6 @@ class SearchPage(BaseModel):
     """The results page's tabs: every relevant result your searches found, best first. Only results a search
     returned, with their URLs as returned; leave a list empty when the query has no such results."""
 
-    web: list[WebResult]
     news: list[NewsResult]
     images: list[ImageResult]
     videos: list[VideoResult]
@@ -153,12 +152,11 @@ class SearchPage(BaseModel):
 
     def sections(self, q: str) -> list[FeedSection]:
         """One result section per tab."""
-        def item(kind: Literal["web", "article", "video"], r: WebResult, **fields: Any) -> DiscoverItem:
+        def item(kind: Literal["article", "video"], r: WebResult, **fields: Any) -> DiscoverItem:
             return DiscoverItem(kind=kind, id=f"{kind}:{r.url}", title=r.title, url=r.url, source=_hostname(r.url),
                                 description=r.description, **fields)
 
         items = {
-            "web": [item("web", r) for r in self.web],
             "news": [item("article", r, published=r.published, age=r.published) for r in self.news],
             "images": [DiscoverItem(kind="image", id=f"image:{r.image_url}", title=r.title, url=r.page_url,
                                     source=_hostname(r.page_url), thumbnail=r.image_url, image={"url": r.image_url})
@@ -174,9 +172,9 @@ class SearchPage(BaseModel):
         return [FeedSection(kind=kind, q=q, status="ok", items=found) for kind, found in items.items()]
 
 
-#: Asks for the tabs once the answer is written.
-TABS_PROMPT = ("Fill the results page's tabs for my question. Search first for the news, pictures, videos and places "
-               "you haven't looked for yet.")
+#: Asks for the tabs once the answer is written: what Oubli's own engine, a stored copy of the web, can't have.
+TABS_PROMPT = ("Fill the results page's tabs for my question: the latest news, pictures, videos and places. Oubli's own "
+               "engine already finds the web pages and the older news. Search first for the tabs you haven't looked for yet.")
 
 
 def agentic(provider: str | None = None) -> bool:

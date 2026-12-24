@@ -98,6 +98,10 @@ SCHOLARLY_HIT = {
 }
 ENTERTAINMENT_HIT = {"title": "Tons of Money (1924 film)", "url": "https://en.wikipedia.org/wiki/Tons_of_Money_(1924_film)",
                      "kind": "film", "summary": "A 1924 British silent comedy film.", "text": "…"}
+PAGE_HIT = {"url": "https://bikes.example/guide", "site": "bikes.example", "title": "E-bike guide", "summary": "How to pick one.",
+            "crawled": "2026-09-14T00:00:00Z", "news": False}
+STORY_HIT = {**PAGE_HIT, "url": "https://news.example/old", "site": "news.example", "title": "E-bikes on the Beltline", "news": True}
+SITE_HIT = {"url": "https://www.trekbikes.com/", "site": "trekbikes.com", "title": "Trek", "sitelinks": 21}
 
 
 @pytest.fixture
@@ -109,7 +113,8 @@ def quickwit(monkeypatch) -> list[tuple[str, dict]]:
 
     async def post(url, headers, body, params=None):
         asked.append((url, body))
-        source = SCHOLARLY_HIT if "/scholarly/" in url else ENTERTAINMENT_HIT
+        source = {"scholarly": SCHOLARLY_HIT, "entertainment": ENTERTAINMENT_HIT, "sites": SITE_HIT,
+                  "web": STORY_HIT if "bool" in body["query"] else PAGE_HIT}[url.split("/")[-2]]
         return {"hits": {"total": {"value": 1, "relation": "eq"}, "hits": [{"_index": "x", "_score": 9.1, "_source": source}]}}
 
     monkeypatch.setattr(sa.app_config, "QUICKWIT_URL", "http://quickwit:7280")
@@ -134,6 +139,25 @@ def test_quickwit_sections_are_ranked_and_keep_what_the_page_shows(quickwit):
     assert paper.work == {"type": "article", "topic": "Electric Vehicles", "cited_by_count": 12, "pdf_url": "https://example.org/x.pdf",
                           "database": "OpenAlex"}
     assert (film.kind, film.description, film.work) == ("entertainment", "A 1924 British silent comedy film.", {"type": "film"})
+
+
+def test_the_engine_finds_websites_and_older_news(quickwit):
+    from agent.api.core.web_search import run_web_section
+
+    async def section(kind):
+        return await run_web_section(bs.SectionRequest(kind=kind, q="Trek", count=20), None, "US")
+
+    web, news = asyncio.run(section("web")), asyncio.run(section("news"))
+    pages = {"multi_match": {"query": "Trek", "fields": ["title", "site", "text"]}}
+    engine = "http://quickwit:7280/api/v1/_elastic"
+    assert sorted(quickwit, key=lambda asked: (asked[0], asked[1]["size"])) == [
+        (f"{engine}/sites/_search", {"query": {"match": {"names": "Trek"}}, "sort": [{"sitelinks": "desc"}], "size": 1}),
+        (f"{engine}/web/_search", {"query": pages, "sort": ["_score"], "size": 20}),
+        (f"{engine}/web/_search", {"query": {"bool": {"must": [pages], "filter": [{"term": {"news": "true"}}]}},
+                                   "sort": ["_score"], "size": 20})]
+    assert [(item.kind, item.title, item.source, item.age) for item in web.items] == [
+        ("web", "Trek", "trekbikes.com", None), ("web", "E-bike guide", "bikes.example", "Saved Sep 14, 2026")]
+    assert [(item.kind, item.title) for item in news.items] == [("article", "E-bikes on the Beltline")]
 
 
 def test_scholarly_puts_semantic_scholar_first_and_says_when_it_fails(monkeypatch, quickwit):
@@ -541,7 +565,6 @@ def test_a_failing_answer_lane_does_not_stop_shopping(monkeypatch):
 
 
 PAGE = {
-    "web": [{"title": "Trek Verve+", "url": "https://trek.com/verve", "description": "A commuter e-bike."}],
     "news": [{"title": "E-bike rules change", "url": "https://news.example/ebikes", "description": "New rules.",
               "published": "2026-12-20"}],
     "images": [{"title": "Verve+ in blue", "image_url": "https://trek.com/verve.jpg", "page_url": "https://trek.com/verve"}],
@@ -650,11 +673,14 @@ def test_grok_runs_the_search_with_its_own_tools_and_fills_the_tabs(grok, quickw
         ("search_images", {"query": "e-bikes"})]
     assert first["agent.done"][0]["usage"] == {"input_tokens": 20, "output_tokens": 10, "total_tokens": 30}
     assert first["agent.citation"] == [{"url": "https://trek.com/verve", "title": "trek.com"}]
-    # Its structured output fills the five tabs; Quickwit fills its two; Brave is never asked.
+    # Quickwit fills its three tabs and the older news, before Grok's structured output fills the rest; Brave is never asked.
     sections = {s["kind"]: s for s in first["section"]}
-    assert set(sections) == set(search_ep.SECTION_COUNTS) and len(first["section"]) == 7
+    assert set(sections) == set(search_ep.SECTION_COUNTS)
+    assert [[item["title"] for item in s["items"]] for s in first["section"] if s["kind"] == "news"] == [
+        ["E-bikes on the Beltline"], ["E-bike rules change", "E-bikes on the Beltline"]]
+    assert [item["title"] for item in sections["web"]["items"]] == ["Trek", "E-bike guide"]
     assert {kind: sections[kind]["items"][0]["title"] for kind in PAGE} == {
-        "web": "Trek Verve+", "news": "E-bike rules change", "images": "Verve+ in blue", "videos": "Verve+ review",
+        "news": "E-bike rules change", "images": "Verve+ in blue", "videos": "Verve+ review",
         "places": "Trek Salt Lake City"}
     assert sections["images"]["items"][0]["image"] == {"url": "https://trek.com/verve.jpg"}
     assert sections["places"]["items"][0]["place"]["address"] == "1 Main St"
@@ -715,6 +741,7 @@ def test_a_refused_grok_search_says_why_on_every_tab_it_fills(grok, quickwit):
     (events,) = search_on(grok, {"q": "best e-bikes"})
     assert "no credits" in events["source_error"][0]["message"]
     sections = {s["kind"]: s for s in events["section"]}
-    assert {k for k, s in sections.items() if s["status"] == "error"} == set(PAGE)
-    assert all("no credits" in sections[kind]["error"]["message"] for kind in PAGE)
+    assert {k for k, s in sections.items() if s["status"] == "error"} == PAGE.keys() - {"news"}
+    assert all("no credits" in sections[kind]["error"]["message"] for kind in PAGE.keys() - {"news"})
+    assert [item["title"] for item in sections["news"]["items"]] == ["E-bikes on the Beltline"], "the engine's stay"
     assert len(grok.requests) == 1
