@@ -10,7 +10,8 @@ if _project_root not in sys.path:
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastmcp.server import create_proxy
+from fastmcp import Client
+from fastmcp.server.providers.proxy import FastMCPProxy
 
 from agent.api.core import public_tunnel
 from agent.api.core.config import CORS_ORIGINS, GLOBE_MCP_URL, RON_MEMORY_DREAMING, SESSION_STORAGE_DIR
@@ -243,7 +244,8 @@ connections_mcp_app = connections.server.http_app(path="/")
 app.mount("/connections/mcp", connections_mcp_app)
 # God's Eye View's own MCP server, which answers only its own machine, for Oubli's pages and the ElevenLabs agents: FastMCP's
 # own proxy (https://gofastmcp.com/servers/providers/proxy), stateless with JSON answers as that server's own transport is.
-globe_mcp_app = create_proxy(GLOBE_MCP_URL).http_app(path="/mcp", stateless_http=True, json_response=True) if GLOBE_MCP_URL else None
+# Its client is a plain one because create_proxy's sends the caller's headers on, and the globe refuses Caddy's.
+globe_mcp_app = FastMCPProxy(client_factory=lambda: Client(GLOBE_MCP_URL), name="globe").http_app(path="/mcp", stateless_http=True, json_response=True) if GLOBE_MCP_URL else None
 if globe_mcp_app is not None:
     app.mount("/globe", globe_mcp_app)
 app.include_router(connections.router, tags=["connections"])
