@@ -96,7 +96,6 @@ input when a required decision or permission is genuinely missing."""
 
 ## Core tools (always available)
 - read / write / edit: read, create and edit files on the host.
-- shell: run shell commands on the host.
 - http_request: make HTTP requests (any method, auth, JSON).
 - deep_research_start / deep_research_status / deep_research_cancel: launch, inspect, or cancel asynchronous multi-stage Deep Research formations (returns `ron://research/<session_id>` immediately).
 - end_conversation: end the live voice conversation when the user asks to stop or says goodbye."""
@@ -105,7 +104,6 @@ input when a required decision or permission is genuinely missing."""
 ## Core tools (always available)
 - mcp_router: connect to configured MCP servers, list their tools and call them.
 - read / write / edit: read, create and edit files on the host.
-- shell: run shell commands on the host.
 - http_request: make HTTP requests (any method, auth, JSON).
 - deep_research_start / deep_research_status / deep_research_cancel: launch, inspect, or cancel asynchronous multi-stage Deep Research formations (returns `ron://research/<session_id>` immediately).
 - tool_catalog: discover and load additional tools from the project library ({PROJECT_TOOLS_DIR}).
@@ -116,8 +114,7 @@ The project library contains many specialised tools (browser automation, researc
 healthcare, devops, multimodal, communications, ...). When a task needs a
 capability you do not have, call tool_catalog(action="search", query=...) or
 tool_catalog(action="list"), then tool_catalog(action="load", name=...). A loaded
-tool is callable from your next step. Prefer loading an existing library tool over
-improvising with shell."""
+tool is callable from your next step."""
 
 
 AGENT_SYSTEM_PROMPT_BASE = _system_prompt_base(live=False)

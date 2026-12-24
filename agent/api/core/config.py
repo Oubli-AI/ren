@@ -201,9 +201,8 @@ XAI_COLLECTION_IDS = [
 # so this must be set before xai_sdk is first imported.
 os.environ.setdefault("XAI_SDK_DISABLE_TRACING", "1")
 
-# Host tools (installed strands_tools shell/editor/environment/http_request and the vendored
-# library) gate every mutating action behind a prompt_toolkit "[y/*]" confirmation on stdin
-# unless BYPASS_TOOL_CONSENT=true. The API has no TTY (systemd on the VPS, a detached npm
+# Library tools (strands_tools editor/environment and the vendored library; not Strands' own shell)
+# gate every mutating action behind a prompt_toolkit "[y/*]" confirmation on stdin unless BYPASS_TOOL_CONSENT=true. The API has no TTY (systemd on the VPS, a detached npm
 # script locally), so without the bypass each such call dies with
 # "[Errno 22] Invalid argument" and every agent -- text, Live, issue, fixer -- reports an
 # unexplained tool error. AGENTS.md already declares these tools unsandboxed host execution
@@ -211,12 +210,6 @@ os.environ.setdefault("XAI_SDK_DISABLE_TRACING", "1")
 # process environment to opt out (RON_TOOL_CONSENT=prompt), e.g. for an interactive REPL.
 if os.getenv("RON_TOOL_CONSENT", "bypass").lower() != "prompt":
     os.environ.setdefault("BYPASS_TOOL_CONSENT", "true")
-    # The installed `shell` tool runs every command in a PTY (`pty.fork`) and the child inherits this
-    # environment. With a terminal attached, git log/diff/show, man and friends start a pager, git may
-    # open an editor or ask for credentials, and each waits for a keypress nobody will press until
-    # SHELL_DEFAULT_TIMEOUT (900 s): a Build run hung on `git commit ... && git log --oneline`.
-    # Agents read output; nothing in their shells pages, edits or prompts.
-    os.environ.update({"PAGER": "cat", "GIT_PAGER": "cat", "GIT_EDITOR": "true", "GIT_TERMINAL_PROMPT": "0"})
 
 # Bedrock Knowledge Base memory.
 # strands_tools.memory reads STRANDS_KNOWLEDGE_BASE_ID and strands_tools.retrieve reads

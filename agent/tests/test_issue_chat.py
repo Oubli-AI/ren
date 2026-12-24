@@ -27,8 +27,8 @@ from agent.api.core.projects import ProjectIdentity
 WORKSPACE = {"X-Ron-Workspace": "e" * 64}
 OTHER_WORKSPACE = {"X-Ron-Workspace": "f" * 64}
 
-#: Host shell/file/fetch/delegation tools the harness would add by default, plus the panel's host tools.
-FORBIDDEN_TOOLS = {"shell", "read", "write", "edit", "web_fetch", "programmatic_tool_caller", "subagent",
+#: Host shell/file/fetch tools the harness would add by default, plus the panel's host tools (``subagent`` stays).
+FORBIDDEN_TOOLS = {"shell", "read", "write", "edit", "web_fetch", "programmatic_tool_caller",
                    "editor", "environment", "mcp_client", "tool_catalog", "ask_user", "create_harness"}
 
 
@@ -197,7 +197,7 @@ def test_issue_chat_streams_its_own_harness_agent_with_the_callers_access(monkey
             call = harness_calls[0]
             from strands.vended_plugins.todos import Todos
 
-            assert call["builtin_tools"] == {"*": False} and call["builtin_plugins"] == []
+            assert call["builtin_tools"] == {"*": False, "subagent": True} and call["builtin_plugins"] == []
             assert any(isinstance(plugin, Todos) for plugin in call["plugins"])
             from strands.vended_plugins.skills import AgentSkills
 
@@ -259,6 +259,7 @@ def test_options_reach_the_harness_agent(harness_calls):
     assert call["checkpointing"] is True and call["context_manager"] is False
     assert call["background_tasks"] == {
         "agentic": ["*"],
+        "always": ["web_search"],
         "wait_for_completion": True,
         "never": ["todo_write", "deep_research_cancel", "deep_research_start", "deep_research_status"],
     }
