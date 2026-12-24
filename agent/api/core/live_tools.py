@@ -47,7 +47,7 @@ from agent.api.core.panel_browser import is_browser_tool, live_browser_client, s
 from agent.api.core.provider_clients import is_lifespan_mcp_client, mcp_client_connected
 
 #: Native Strands vended host tools the text agent also registers.
-LIVE_HOST_TOOLS = ("read", "write", "edit", "shell", "http_request")
+LIVE_HOST_TOOLS = ("read", "write", "edit", "shell", "http_request", "python_repl")
 
 def live_system_prompt(browser: str) -> str:
     """The text agent's full prompt for ``browser`` plus the Live deltas (``chat.live_system_prompt``).
@@ -72,7 +72,7 @@ def live_host_tools(tools_dir: Path) -> list[AgentTool]:
     themselves.
     """
     from strands.vended_tools import edit, read, shell, write
-    from agent.api.core.panel_tools import installed_http_request
+    from agent.api.core.panel_tools import installed_http_request, python_repl
 
     vended_host: dict[str, AgentTool] = {
         "read": read,
@@ -80,6 +80,7 @@ def live_host_tools(tools_dir: Path) -> list[AgentTool]:
         "edit": edit,
         "shell": shell,
         "http_request": installed_http_request(),
+        "python_repl": python_repl,
     }
     tools: list[AgentTool] = [vended_host[name] for name in LIVE_HOST_TOOLS]
     # The Grok search agent, as the text agent carries it.
