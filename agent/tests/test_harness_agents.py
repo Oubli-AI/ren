@@ -158,6 +158,7 @@ async def test_ron_providers_are_built_by_build_model_and_passed_as_the_model_in
     agent = build_specialist({**config, "model": "mistral/mistral-large-latest"}, OWNER, connect_mcp=False)
     assert isinstance(agent.model, RonModel) and built == [("mistral", "mistral-large-latest")]
     assert "use_skill" in agent.tool_names, "every specialist carries the use_skill agent tool"
+    assert agent._background_tasks._policy["web_search"] == "always", "Grok's search runs in the background"
     agent.cleanup()
     stored = await create_harness_tools(OWNER, table=table, host=HarnessA2AHost(table))[0](config=config)
     assert stored["config"]["model"] == "mistral/mistral-large-latest", "an omitted model is Ron's default provider"
@@ -303,6 +304,7 @@ def test_builtin_research_specialist_is_read_only_and_requires_citations() -> No
     try:
         tools = set(agent.tool_registry.registry)
         assert {"read", "shell", "web_fetch", "subagent"} <= tools
+        assert agent._background_tasks._policy["web_search"] == "always"
         assert "write" not in tools
         assert "edit" not in tools
         assert "file:line" in (agent.system_prompt or "")

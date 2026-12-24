@@ -543,8 +543,10 @@ class SquadCrew:
             "caching": False,
             # The team's agents share the lead's handlers, so the user can message any of them.
             "interventions": [*self._interventions, self._approval],
-            # A tool streams to the page only in the foreground (``ToolExecutor._execute_background``).
-            "background_tasks": False,
+            # Strands' agentic policy: the model chooses foreground or background per call. A backgrounded call's stream
+            # reaches the callback handler (``ToolExecutor._execute_background``); the page draws the graphs and swarms
+            # from theirs, so neither is offered the background.
+            "background_tasks": {"agentic": ["*"], "never": [self.graph, self.swarm]},
             "load_tools_from_directory": False, "sort_tools": True, "callback_handler": None,
         }
         if "use_skill" in chosen:
@@ -629,7 +631,10 @@ def create_squad_lead(run: Run, *, model: Model, saved: Saved, hooks: Sequence[H
         builtin_tools={"*": False}, builtin_plugins=[], skills=AgentSkills(skills=[str(LEAD_SKILLS_DIR), *saved.teams]),
         plugins=ensure_pacific_clock([*plugins]),
         memory=brain_memory(user_id, "deep-research"), interventions=[*interventions], session=False,
-        mcp_servers=None, caching=False, background_tasks=False, load_tools_from_directory=False, sort_tools=True,
+        mcp_servers=None, caching=False, load_tools_from_directory=False, sort_tools=True,
+        # The panel runtime's stream knows the SDK's own manage-tool name (``panel_agent``), which the harness renames.
+        background_tasks={"agentic": ["*"], "never": [crew.graph, crew.swarm, "ask_user"],
+                          "manage_tool_name": "strands_manage_background_task"},
         **_context_kwargs("auto", lambda _role: model, model), **agent_kwargs,
     )
     for hook in (RunStatusHook(run, crew), *hooks):
