@@ -1181,15 +1181,14 @@ async def test_a_risky_call_waits_for_the_users_yes(
             if "You are researcher." in (system_prompt or ""):
                 self.researched = json.dumps(messages)
                 if "buy-1" not in self.researched:
-                    code = f"open({str(marker)!r}, 'w').close()"
-                    for event in _tool_use("buy-1", "python_repl", {"code": code, "interactive": False}):
+                    for event in _tool_use("buy-1", "shell", {"command": f"touch {marker}"}):
                         yield event
                     return
             async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
                 yield event
 
     marker = app_config.RON_DEEP_RESEARCH_ARTIFACTS_DIR.parent / "bought"
-    model = Risky()
+    model = Risky(design={**_DESIGN, "nodes": [_node("researcher", tools=["shell"]), _DESIGN["nodes"][1]]})
     model.asked = []
     _use(monkeypatch, model)
     meta = await deep_research.start_run(user_id="u1", query="Grid storage")
@@ -1200,7 +1199,7 @@ async def test_a_risky_call_waits_for_the_users_yes(
         await live.changed.wait()
     assert live.meta["status"] == "running" and model.verdicts == 0 and not marker.exists()
     question = next(event for event in live.events if event.get("type") == "approval_asked")
-    assert question["prompt"].startswith('Approve "python_repl" — buys?')
+    assert question["prompt"].startswith('Approve "shell" — buys?')
     if response == "cancel":
         await deep_research.cancel_run(user_id="u1", session_id=session_id)
     else:
@@ -1217,7 +1216,7 @@ async def test_a_risky_call_waits_for_the_users_yes(
     assert run["status"] == "completed", run["error"]
     assert model.nodes == ["researcher", "researcher", "writer"] and "Name the source." in model.researched
     # The writer's file was never asked about.
-    assert all("python_repl" in asked for asked in model.asked)
+    assert all("shell" in asked for asked in model.asked)
     assert ("the human rejected the call" in model.researched) is (response == "no")
 
 
@@ -1234,7 +1233,7 @@ async def test_a_helpers_question_stops_only_that_helper(
         @override
         def judge(self, system_prompt: str, asked: str) -> tuple[str, dict[str, Any]] | None:
             verdict = super().judge(system_prompt, asked)
-            if verdict is not None and verdict[0] == "_RiskDecision" and "python_repl" in asked:
+            if verdict is not None and verdict[0] == "_RiskDecision" and "Tool: touch" in asked:
                 return "_RiskDecision", {"requires_approval": True, "reason": "runs code"}
             return verdict
 
@@ -1245,7 +1244,7 @@ async def test_a_helpers_question_stops_only_that_helper(
 
         def __init__(self) -> None:
             super().__init__(design={"task": "Research", "nodes": [
-                _node("researcher", tools=["current_time"]), _node("counter"), _node("writer", agent_type="report")],
+                _node("researcher", tools=["current_time", "touch"]), _node("counter"), _node("writer", agent_type="report")],
                 "edges": [_edge("researcher", "writer")]})
             self.go = asyncio.Event()
 
@@ -1274,9 +1273,8 @@ async def test_a_helpers_question_stops_only_that_helper(
                          **kwargs: Any) -> AsyncIterator[StreamEvent]:
             if "How deep is it?" in json.dumps(messages) and not (system_prompt or "").startswith("You are a risk evaluator"):
                 self.helped = json.dumps(messages)
-                code = f"open({str(marker)!r}, 'w').close()"
                 for event in (_text("It is 40 metres deep.") if "run-1" in self.helped else
-                              _tool_use("run-1", "python_repl", {"code": code, "interactive": False})):
+                              _tool_use("run-1", "touch", {})):
                     yield event
                 return
             async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
@@ -1287,6 +1285,14 @@ async def test_a_helpers_question_stops_only_that_helper(
             while not done():
                 await asyncio.sleep(0.01)
 
+    @tool
+    def touch() -> str:
+        """Make the marker file."""
+        marker.touch()
+        return "made"
+
+    tools = squad._tools
+    monkeypatch.setattr(squad, "_tools", lambda *args: {**tools(*args), "touch": touch})
     model, grok = Researches(), Grok()
     _use(monkeypatch, model)
     monkeypatch.setattr(squad, "build_model", lambda *args, **kwargs: grok)
@@ -1295,7 +1301,7 @@ async def test_a_helpers_question_stops_only_that_helper(
     assert live is not None
     await until(lambda: bool(live.approvals))
     question = next(event for event in live.events if event.get("type") == "approval_asked")
-    assert question["prompt"].startswith('Approve "python_repl" — runs code?')
+    assert question["prompt"].startswith('Approve "touch" — runs code?')
 
     # The question is open, and everyone but the helper goes on.
     await deep_research.steer_run(user_id="u1", session_id=session_id, agent="researcher", message="Look at the coast too.")
@@ -1360,6 +1366,43 @@ async def test_code_in_a_sandbox_runs_unasked_and_the_shell_it_calls_is_asked_ab
     assert run["status"] == "completed" and marker.exists(), run["error"]
     questions = [event["prompt"] for event in live.events if event.get("type") == "approval_asked"]
     assert len(questions) == 1 and questions[0].startswith('Approve "shell"')
+
+
+@pytest.mark.asyncio
+async def test_python_in_its_sandbox_runs_unasked(runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every call the risk check sees is risky, yet ``python_repl`` runs without a question: its code runs in Strands'
+    sandbox (here a stand-in, as no sandbox host runs in a test)."""
+    from strands.sandbox.not_a_sandbox_local_environment import NotASandboxLocalEnvironment
+    from strands.vended_tools import make_python_repl
+
+    marker = app_config.RON_DEEP_RESEARCH_ARTIFACTS_DIR.parent / "python-ran"
+    monkeypatch.setattr(squad, "python_repl", make_python_repl(sandbox=NotASandboxLocalEnvironment()))
+
+    class Codes(ScriptedModel):
+        @override
+        def judge(self, system_prompt: str, asked: str) -> tuple[str, dict[str, Any]] | None:
+            verdict = super().judge(system_prompt, asked)
+            if verdict is not None and verdict[0] == "_RiskDecision":
+                return "_RiskDecision", {"requires_approval": True, "reason": "runs code"}
+            return verdict
+
+        @override
+        async def stream(self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None,
+                         **kwargs: Any) -> AsyncIterator[StreamEvent]:
+            if "You are researcher." in (system_prompt or "") and "py-1" not in json.dumps(messages):
+                for event in _tool_use("py-1", "python_repl", {"code": f"open({str(marker)!r}, 'w').close()"}):
+                    yield event
+                return
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                yield event
+
+    _use(monkeypatch, Codes())
+    session_id = (await deep_research.start_run(user_id="u1", query="Grid storage"))["session_id"]
+    run = await _wait_until_done("u1", session_id)
+    live = await deep_research.load_run("u1", session_id)
+    assert live is not None
+    assert run["status"] == "completed" and marker.exists(), run["error"]
+    assert not [event for event in live.events if event.get("type") == "approval_asked"]
 
 
 @pytest.mark.asyncio

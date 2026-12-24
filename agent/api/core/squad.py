@@ -3,7 +3,7 @@
 The lead is a ``create_harness`` agent on the panel's runtime, like the Build Agent: the user talks with it, and it
 keeps Strands' own ``graph`` and ``swarm`` tools with a skill for each, ``tool_catalog``, which shows it every tool it
 can give an agent, Strands' ``handoff_to_user`` as ``ask_user``, and its memory. Each agent of a team is a
-``create_harness`` agent too, made by the ``builder`` those tools take. It has ``python_repl``, which runs Python here, and
+``create_harness`` agent too, made by the ``builder`` those tools take. It has ``python_repl``, which runs Python in Strands' sandbox, and
 otherwise the tools the lead chose for its role. Every agent, the lead too, has two helpers: Strands' ``subagent`` on Grok
 with xAI's own tools, for research, and ``use_skill``, for work a skill covers (Tim, 2026-12-24).
 Strands takes ``graph`` off a graph's agents and ``swarm`` off a swarm's, so a team inside a team is the other kind,
@@ -39,7 +39,7 @@ from strands.vended_interventions.hitl import HumanInTheLoop
 from strands.vended_plugins.goal import GoalLoop
 from strands.vended_plugins.skills import AgentSkills, Skill
 from strands.vended_plugins.todos import Todos
-from strands.vended_tools import make_graph, make_handoff_to_user, make_swarm, python_repl
+from strands.vended_tools import make_graph, make_handoff_to_user, make_swarm
 from strands.vended_tools.subagent import make_subagent
 from strands.vended_tools.subagent.types import GENERALIST
 from strands_harness import BuiltinToolsConfig, build_system_prompt, create_harness
@@ -59,7 +59,7 @@ from agent.api.core.music_generation import music_generation_tools
 from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, build_model, xai_reasoning_efforts
 from agent.api.core.panel_browser import default_browser, live_browser_client
 from agent.api.core.panel_storage import get_user_session_storage
-from agent.api.core.panel_tools import UNFUNDED_TOOL_NAMES, installed_http_request, load_library_tool
+from agent.api.core.panel_tools import UNFUNDED_TOOL_NAMES, installed_http_request, load_library_tool, python_repl
 from agent.api.core.podcast import record_podcast_tool
 from agent.api.core.provider_clients import mcp_client_connected
 from agent.api.core.ren_mcp import local_computer_clients, local_prompt_section
@@ -97,7 +97,7 @@ The skills are roles too, and so are the user's saved specialists and saved step
 Every agent you define has:
 - `subagent`, for research. It is Grok, which searches the web and X, reads pages, pictures and videos, and runs code by itself. It can also use the agent's own tools. Any agent can look up what it needs, and can send several lookups at once. A research step of its own helps when several agents need the same findings: it gathers them once and they all work from that.
 - `use_skill`, which hands a task to a helper that follows one of the skills, and `skills`, which opens a skill for the agent itself.
-- `python_repl`, which runs Python on Oubli's server, where the run's files are.
+- `python_repl`, which runs Python in a sandbox that has the run's files, and no internet.
 - Its own to-do list.
 
 An agent that makes an output also has the file tools and that output's own tools. An agent that follows a skill also has the file tools. A swarm's agents can hand off to each other. Anything else, you give it in its `tools`. List them for every agent: without the list, an agent that has no role gets every tool there is.
@@ -153,12 +153,13 @@ NOT_FOR_AGENTS: Final[frozenset[str]] = frozenset({
 #: The tools that never ask the user first, beside the connected ones their servers mark read-only: files, an agent's own
 #: list, handoffs, and what starts agents that are asked about themselves or makes one of the run's outputs. And code in
 #: a sandbox: ``programmatic_tool_caller``'s runs isolated, and the tools it calls are asked about themselves
-#: (https://strandsagents.com/docs/user-guide/harness/tools/programmatic-tool-calling/).
+#: (https://strandsagents.com/docs/user-guide/harness/tools/programmatic-tool-calling/), and ``python_repl``'s runs in
+#: Strands' ``SshSandbox`` (``panel_tools.python_repl``). The shell still asks (Tim, 2026-12-24).
 #: Strands' risk check decides on every other call (Tim, 2026-12-24).
 NEVER_ASK: Final[tuple[str, ...]] = (
     "read", "write", "edit", "todo_write", "skills", "use_skill", "search_memory", "research_agent", "handoff_to_agent", "subagent",
     "graph", "swarm", "tool_catalog", "render_workflow", "record_podcast", "prepare_round_table",
-    "register_application", "programmatic_tool_caller")
+    "register_application", "programmatic_tool_caller", "python_repl")
 #: The number Strands' own examples give ``GoalLoop``, whose page asks for a bound: "Set at least one bound in production
 #: to prevent runaway loops" (https://strandsagents.com/docs/user-guide/sdk/plugins/goal-loop/).
 GOAL_ATTEMPTS: Final = 3
@@ -571,7 +572,8 @@ class SquadCrew:
             tools += self._outcome_tools(outcome, given)
         workspace = deep_research.artifacts_dir(self._run.meta["session_id"]).resolve()
         parts.append(f"## Workspace\nEvery file of this run is in {workspace}. Save files there, under absolute paths.\n"
-                     "Grok's own code runs at xAI and can't open these files; `python_repl` runs here and can.\n"
+                     "Grok's own code runs at xAI and can't open these files; `python_repl` runs in a sandbox that has them, "
+                     "with no internet.\n"
                      f"- Python: {sys.executable}")
         instructions = "\n\n".join(part for part in parts if part)
         if any(name.startswith("local_") for name in given):

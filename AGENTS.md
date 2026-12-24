@@ -170,6 +170,7 @@ tools, Squad, spreadsheets, Build, voice, providers and the browser.
 - Projects API uses Supabase RLS with bearer tokens; guest workspaces use an `x-ron-workspace` 64-hex header hashed (sha256 → uuid5) into an identity, persisted in local SQLite (`guest_projects.py`).
 - Electron IPC handlers validate the sender origin (`validateIpcSender`); the renderer window is sandboxed and automation is reachable only via localhost MCP servers.
 - Core agent tools (`shell`, `editor`, `http_request`) execute on the host with no sandbox — treat agent output as trusted code execution.
+- Every agent's `python_repl` is Strands' own bound to Strands' `SshSandbox` (`panel_tools.python_repl`, `RON_PYTHON_SANDBOX_HOST` and `RON_PYTHON_SANDBOX_KEY`): on the server, the `python-sandbox` container, with only Squad's working files, none of Oubli's keys and no network of its own. It never runs Python here, and Squad doesn't ask before it; the shell still asks.
 - On the VPS only SSH is public; the API binds `127.0.0.1:8765` and tunnel listeners stay on loopback. Chromium's sandbox stays enabled on the server (setuid chrome-sandbox via the two sudoers rules written by `vps-bootstrap.sh`).
 
 ## Deployment

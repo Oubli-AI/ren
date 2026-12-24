@@ -35,7 +35,11 @@ from strands.tools.mcp import MCPClient, MCPServerConfig
 from strands.tools.mcp.mcp_agent_tool import MCPAgentTool
 from strands.tools.registry import ToolRegistry
 from strands.types.tools import AgentTool, ToolContext
+from strands.sandbox.ssh import SshSandbox
 from strands.vended_plugins.skills import AgentSkills
+from strands.vended_tools import make_python_repl
+
+from agent.api.core import config as app_config
 
 ModelFactory: TypeAlias = Callable[[str], Model]
 AsyncToolLoader: TypeAlias = Callable[[], Awaitable[Sequence[AgentTool]]]
@@ -49,7 +53,7 @@ __all__ = [
     "serializable_event", "skills_from_env",
     "accept_browser_elicitation",
     "CORE_TOOL_NAMES", "DOCUMENT_TOOL_NAMES", "PANEL_EXTRA_CORE_TOOL_NAMES", "VENDORED_PACKAGE",
-    "build_core_tools", "create_tool_catalog", "installed_http_request", "installed_mcp_router",
+    "build_core_tools", "create_tool_catalog", "installed_http_request", "installed_mcp_router", "python_repl",
     "import_vendored_module", "import_vendored_revision", "load_library_tool", "scan_vendored_tools", "stamp_source",
 ]
 
@@ -58,13 +62,13 @@ __all__ = [
 #: appended by `create_tool_catalog`; `ask_user` is native `make_handoff_to_user`).
 CORE_TOOL_NAMES = (
     "mcp_router", "read", "write", "edit", "shell", "http_request",
-    "render_ui", "render_workflow", "programmatic_tool_caller", "tool_catalog",
+    "render_ui", "render_workflow", "programmatic_tool_caller", "tool_catalog", "python_repl",
 )
 
 #: Core tools NOT supplied by `create_harness` `builtin_tools` (used when `create_harness` enables
 #: `read`/`write`/`edit`/`shell`/`programmatic_tool_caller` natively).
 PANEL_EXTRA_CORE_TOOL_NAMES = (
-    "mcp_router", "http_request", "research_agent", "render_ui", "render_workflow",
+    "mcp_router", "http_request", "research_agent", "render_ui", "render_workflow", "python_repl",
 )
 
 #: Library tools whose services refuse Oubli's accounts (no credit or suspended, 2026-12-23), kept out of the catalog.
@@ -827,6 +831,14 @@ def installed_http_request() -> AgentTool:
     return http_request
 
 
+#: The one ``python_repl`` every agent has: Strands' own, bound to Strands' ``SshSandbox``, so every agent's Python runs
+#: on the sandbox host and never here (https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/python-repl/,
+#: https://strandsagents.com/docs/user-guide/sdk/sandbox/available-sandboxes/).
+python_repl: AgentTool = make_python_repl(sandbox=SshSandbox(
+    app_config.RON_PYTHON_SANDBOX_HOST, identity_file=app_config.RON_PYTHON_SANDBOX_KEY,
+    working_dir=str(app_config.RON_DEEP_RESEARCH_ARTIFACTS_DIR)))
+
+
 def installed_mcp_router(servers: Mapping[str, MCPServerConfig] | None = None) -> AgentTool | None:
     """Strands' native ``mcp_router`` over configured MCP servers (``mcp.json`` + browser servers)."""
     from strands.vended_tools import make_mcp_router
@@ -841,8 +853,8 @@ def installed_mcp_router(servers: Mapping[str, MCPServerConfig] | None = None) -
 def build_core_tools(project_tools_dir: Path, *, names: Sequence[str] | None = None) -> list[AgentTool]:
     """Native core tool set (minus `tool_catalog`, which needs the catalog).
 
-    File, shell, HTTP, and MCP routing operations use Strands' native vended tools
-    (``read``, ``write``, ``edit``, ``shell``, ``http_request``, ``mcp_router``).
+    File, shell, HTTP, Python and MCP routing operations use Strands' native vended tools
+    (``read``, ``write``, ``edit``, ``shell``, ``http_request``, ``python_repl`` in its sandbox, ``mcp_router``).
     When ``names`` is given (e.g. ``DOCUMENT_TOOL_NAMES`` or ``PANEL_EXTRA_CORE_TOOL_NAMES``),
     only matching tools are built.
     """
@@ -859,6 +871,8 @@ def build_core_tools(project_tools_dir: Path, *, names: Sequence[str] | None = N
             tools.append(router)
     if allowed is None or "http_request" in allowed:
         tools.append(installed_http_request())
+    if allowed is None or python_repl.tool_name in allowed:
+        tools.append(python_repl)
     if allowed is None or "research_agent" in allowed:
         from agent.api.core.web_tools import web_tools
 

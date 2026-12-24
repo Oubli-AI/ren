@@ -309,6 +309,11 @@ RON_DEEP_RESEARCH_ARTIFACTS_DIR: Path = Path(
     os.getenv("RON_DEEP_RESEARCH_ARTIFACTS_DIR", "").strip()
     or (Path.home() / ".ron" / "deep-research" / "artifacts")
 ).expanduser()
+#: Where every agent's ``python_repl`` runs: Strands' ``SshSandbox`` (``user@host``, key login only), in that host's
+#: copy of the artifacts directory (https://strandsagents.com/docs/user-guide/sdk/sandbox/available-sandboxes/).
+RON_PYTHON_SANDBOX_HOST: str = os.getenv("RON_PYTHON_SANDBOX_HOST", "").strip()
+#: The private key ``SshSandbox`` logs in with (its ``identity_file``).
+RON_PYTHON_SANDBOX_KEY: str | None = os.getenv("RON_PYTHON_SANDBOX_KEY", "").strip() or None
 
 
 def deep_research_enabled() -> bool:

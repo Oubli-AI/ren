@@ -524,6 +524,33 @@ def test_core_file_and_shell_tools_are_native_strands_vended_tools(tmp_path):
     assert core["shell"] is shell
 
 
+def test_every_agents_python_runs_over_ssh_in_strands_sandbox_never_here(tmp_path, monkeypatch):
+    """``python_repl`` is Strands' own, bound to Strands' ``SshSandbox``: a call starts ``ssh`` to the configured host and
+    folder, and no Python runs in this process's machine. Every agent's core tools carry it; the library's copy is gone."""
+    from agent.api.core import config
+    from agent.api.core.panel_tools import CORE_TOOL_NAMES, PANEL_EXTRA_CORE_TOOL_NAMES, python_repl
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "ssh-calls"
+    (bin_dir / "ssh").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {calls}\necho from-sandbox\n')
+    (bin_dir / "ssh").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    marker = tmp_path / "ran-here"
+
+    agent = Agent(tools=[python_repl], callback_handler=None)
+    result = agent.tool.python_repl(code=f"open({str(marker)!r}, 'w')")
+    assert result["status"] == "success" and "from-sandbox" in json.dumps(result) and not marker.exists()
+    argv = calls.read_text().splitlines()
+    assert argv[argv.index("--") + 1] == config.RON_PYTHON_SANDBOX_HOST
+    assert argv[argv.index("--") + 2].startswith(f"cd {config.RON_DEEP_RESEARCH_ARTIFACTS_DIR} && base64 -d")
+    assert "| python3" in argv[argv.index("--") + 2]
+    library = tmp_path / "lib"
+    library.mkdir()
+    assert python_repl in build_core_tools(library) and python_repl in build_core_tools(library, names=PANEL_EXTRA_CORE_TOOL_NAMES)
+    assert "python_repl" in CORE_TOOL_NAMES
+
+
 def test_tool_catalog_loads_configured_mcp_servers_by_name(tmp_path):
     """tool_catalog(action=load, name=<configured server>) stages that server via stage_mcp_server."""
     library = tmp_path / "lib"
