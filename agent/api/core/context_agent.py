@@ -36,6 +36,8 @@ tools. When it is set the prompt tells the agent to add it to the specialist's `
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
 import re
 import secrets
@@ -71,6 +73,8 @@ CONTEXT_KINDS: Final[tuple[str, ...]] = ("search", "article", "link", "image", "
                                          "document", "screenshot", "recording", "file", "note")
 InterestCategory = Literal["technology", "design", "ai", "privacy", "productivity", "learning",
                            "entertainment", "news", "other"]
+
+logger = logging.getLogger(__name__)
 
 _ID = re.compile(r"^ctx-[0-9a-f]{11}[0-9a-f]{4}$")
 _META = re.compile(r"^- (kind|source|title|added|file): (.*)$")
@@ -580,12 +584,11 @@ def context_agent_tools(user_id: str) -> list[AgentTool | MCPClient]:
     client: the computer joins as one, never as the tools of a client the agent doesn't own."""
     tools: list[AgentTool | MCPClient] = [
         update_interest_graph, recommend_agent, recommend_project, draft_reply, schedule_agent_tool(user_id)]
-    from agent.api.core.provider_clients import mcp_client_connected
-
-    # Never waits on the computer while it connects (Tim, 2026-12-23): it joins the next agent built once connected.
+    # The app tools are always there when the computer is configured (Tim, 2026-12-24). The computer's pooled MCPClient
+    # connects in the background and joins the agents built once it has (provider_clients.connected_mcp_clients), so no
+    # turn waits on it (Tim, 2026-12-23).
     computer = computer_client(wait=False)
-    return ([*tools, recommend_app, computer, register_application_tool(user_id)]
-            if computer is not None and mcp_client_connected(computer) else tools)
+    return [*tools, recommend_app, computer, register_application_tool(user_id)] if computer is not None else tools
 
 
 # --------------------------------------------------------------------------- context items
@@ -753,8 +756,122 @@ def interest_graph_from_result(content: list[dict[str, Any]]) -> list[dict[str, 
     return None
 
 
+# --------------------------------------------------------------------------- the phone, read by the server
+
+
+#: How often the server looks at the phone (Tim, 2026-12-24: once an hour).
+PHONE_CHECK_EVERY: Final = 60 * 60
+#: The phone tool that answers everything that happened on the phone since a time (ren-mobile ``activity_since``).
+PHONE_ACTIVITY_TOOL: Final = "activity_since"
+#: The lists of an ``activity_since`` answer that are activity; location and steps alone are not.
+PHONE_ACTIVITY_KINDS: Final = ("notifications", "actions", "apps", "calls", "sms", "photos")
+
+
+def phone_check_state() -> dict[str, int]:
+    """When the server last read the phone up to (``since``, epoch ms) and when it looks next (``next``, epoch s)."""
+    import json
+
+    path = app_config.SESSION_STORAGE_DIR / "context-phone.json"
+    try:
+        saved = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {"since": 0, "next": 0}
+    return {"since": int(saved.get("since") or 0), "next": int(saved.get("next") or 0)}
+
+
+def save_phone_check_state(state: dict[str, int]) -> None:
+    import json
+
+    path = app_config.SESSION_STORAGE_DIR / "context-phone.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(state))
+
+
+def phone_activity_message(since: int) -> str:
+    """The message that starts a Context Agent turn the server began because the phone had something new."""
+    when = datetime.fromtimestamp(since / 1000, UTC).isoformat() if since else "the beginning of the phone's record"
+    return (
+        f"[phone] The server looked at the user's phone and it has new activity since {when}. The user did not send "
+        "this and is not watching. Load `phone` (`tool_catalog(action=\"load\", name=\"phone\")`) and read it with "
+        f"`phone_{PHONE_ACTIVITY_TOOL}(since={since})`: the notifications that arrived, what the user tapped and typed in "
+        "their apps, the apps they used and for how long, their calls and texts, new photos, where the phone is and their "
+        "steps. Handle it like a \"[phone]\" report and each notification like a \"[notification]\"."
+    )
+
+
+async def check_phone(scheduler: Any) -> int:
+    """One of the scheduler's ``also_due`` checks: once every ``PHONE_CHECK_EVERY`` the server asks the phone, through
+    the hub and without a model, what happened since it last looked, and starts a Context Agent turn for the phone's
+    signed-in user only when there is something. Returns how many turns started.
+
+    Custom (Tim, 2026-12-24): Strands has no scheduler, and its ``MCPClient`` acts only on tools-list-changed
+    notifications (``MCPClient._handle_session_message``), so the phone can't push into an agent.
+    """
+    import json
+    import uuid
+
+    from agent.api.core.ren_mcp import hub_client_factory, hub_server_config
+
+    now = time.time()
+    state = phone_check_state()
+    if not app_config.CONTEXT_PHONE_CHECKS or now < state["next"] or not hub_server_config():
+        return 0
+    state["next"] = int(now) + PHONE_CHECK_EVERY
+    save_phone_check_state(state)
+    client = hub_client_factory()()
+    try:
+        await asyncio.to_thread(client.start)
+        try:
+            result = await client.call_tool_async(f"phone-check-{uuid.uuid4().hex}", PHONE_ACTIVITY_TOOL,
+                                                  {"since": state["since"]})
+        finally:
+            await asyncio.to_thread(client.stop, None, None, None)
+    except Exception as error:
+        logger.info("error=<%s> | the phone could not be read; the next look starts from the same time", error)
+        return 0
+    text = "".join(block.get("text", "") for block in result.get("content", []) if isinstance(block, dict))
+    if result.get("status") != "success":
+        logger.info("answer=<%s> | the phone could not be read; the next look starts from the same time", text[:300])
+        return 0
+    activity = json.loads(text)
+    user_id = str(activity.get("user_id") or "")
+    if not any(activity.get(kind) for kind in PHONE_ACTIVITY_KINDS):
+        state["since"] = int(activity["until"])
+        save_phone_check_state(state)
+        return 0
+    if not user_id:
+        logger.info("the phone has new activity but no signed-in Oubli account; the next look starts from the same time")
+        return 0
+    from agent.api.core.panel_agent import default_selection
+    from agent.api.core.projects import bind_identity, service_project_identity
+    from agent.api.endpoints.chat import RuntimeOptions
+
+    manager = scheduler.manager
+    session_id = f"context-{user_id}"
+    existing = await manager.get(user_id, session_id)
+    if existing is not None and existing.active:
+        logger.info("user=<%s> | the Context Agent is busy; the next look starts from the same time", user_id)
+        return 0
+    chosen = default_selection()
+    if chosen is None:
+        raise RuntimeError("No chat model provider is configured on the Oubli API host.")
+    if (identity := service_project_identity(user_id)) is not None:
+        bind_identity(user_id, session_id, identity)
+    await manager.start(
+        user_id, session_id, phone_activity_message(state["since"]), action="message",
+        selection=None if existing is not None else {
+            "destination": "context", "provider": chosen[0], "model_id": chosen[1], "reasoning_effort": None,
+            "browser": "cloud"},
+        options=None if existing is not None else RuntimeOptions().model_dump(),
+    )
+    logger.info("user=<%s>, since=<%s> | the phone has new activity; Context Agent turn started", user_id, state["since"])
+    state["since"] = int(activity["until"])
+    save_phone_check_state(state)
+    return 1
+
+
 __all__ = ["CONTEXT_AGENT_PROMPT", "CONTEXT_KINDS", "CONTEXT_STORE", "CONTEXT_STORE_DESCRIPTION", "Interest",
-           "add_item", "agent_tools_mcp_url", "context_agent_prompt", "context_agent_tools", "context_store",
+           "add_item", "agent_tools_mcp_url", "check_phone", "context_agent_prompt", "context_agent_tools", "context_store",
            "delete_item", "draft_reply", "interest_graph_from_result", "item_markdown", "list_items", "new_item_id",
            "parse_item", "read_file", "read_item", "recommend_agent", "recommend_app", "recommend_project",
            "thread_markdown", "update_interest_graph"]

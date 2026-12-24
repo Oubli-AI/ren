@@ -140,9 +140,13 @@ def test_opencode_and_the_computer_join_only_when_the_computer_is_configured(mon
     assert names == ["update_interest_graph", "recommend_agent", "recommend_project", "draft_reply", "schedule_agent"]
     monkeypatch.setattr(ctx.app_config, "COMPUTER_MCP_URL", "https://computer.example.com/mcp")
     monkeypatch.setattr(ctx.app_config, "COMPUTER_MCP_TOKEN", "token")
-    # The computer joins once connected: the agent never waits on it (Tim, 2026-12-23).
+    # The app tools are always there once the computer is configured (Tim, 2026-12-24); the computer's client joins the
+    # agent only once connected, so no turn waits on it (Tim, 2026-12-23; provider_clients.connected_mcp_clients).
     from agent.api.core import provider_clients
-    assert [t.tool_name for t in ctx.context_agent_tools("default")] == names
+    offline = ctx.context_agent_tools("default")
+    assert [t.tool_name for t in offline if not isinstance(t, MCPClient)] == [
+        *names, "recommend_app", "register_application"]
+    assert provider_clients.connected_mcp_clients(offline) == [t for t in offline if not isinstance(t, MCPClient)]
     monkeypatch.setattr(provider_clients, "mcp_client_connected", lambda client: True)
     assert "REN_USER_ID=u1 opencode run --standalone --auto" in ctx.context_agent_prompt("u1")
     assert 'Collaborating with OpenCode on "[review]"' in ctx.context_agent_prompt("u1")
@@ -410,3 +414,110 @@ def test_a_page_pins_under_applications_and_replaces_its_own_pin(client: TestCli
     client.post("/context/applications", json={**pin, "name": "Budget 2027"})
     listed = client.get("/context/applications", params={"user_id": user}).json()["applications"]
     assert [item["name"] for item in listed] == ["Budget 2027"]
+
+
+class _Hub:
+    """The hub's MCPClient as check_phone uses it: started, one direct call_tool_async, stopped."""
+
+    def __init__(self, answer: dict[str, Any], status: str = "success") -> None:
+        self.answer, self.status, self.calls, self.open = answer, status, [], False
+
+    def start(self) -> None:
+        self.open = True
+
+    def stop(self, *_: object) -> None:
+        self.open = False
+
+    async def call_tool_async(self, tool_use_id: str, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        assert self.open
+        self.calls.append((name, arguments))
+        return {"toolUseId": tool_use_id, "status": self.status, "content": [{"text": json.dumps(self.answer)}]}
+
+
+class _Runtime:
+    def __init__(self, existing: Any = None) -> None:
+        self.existing, self.started = existing, []
+
+    async def get(self, user_id: str, session_id: str) -> Any:
+        return self.existing
+
+    async def start(self, user_id: str, session_id: str, message: str, **kwargs: Any) -> None:
+        self.started.append((user_id, session_id, message, kwargs))
+
+
+class _Scheduler:
+    def __init__(self, manager: _Runtime) -> None:
+        self.manager = manager
+
+
+def _phone(monkeypatch: pytest.MonkeyPatch, tmp_path: Any, hub: _Hub, *, enabled: bool = True) -> None:
+    from agent.api.core import panel_agent, ren_mcp
+
+    monkeypatch.setattr(ctx.app_config, "SESSION_STORAGE_DIR", tmp_path)
+    monkeypatch.setattr(ctx.app_config, "CONTEXT_PHONE_CHECKS", enabled)
+    monkeypatch.setattr(ren_mcp, "hub_server_config", lambda: {"phone": {"url": "wss://hub"}})
+    monkeypatch.setattr(ren_mcp, "hub_client_factory", lambda: lambda: hub)
+    monkeypatch.setattr(panel_agent, "default_selection", lambda: ("mistral", "mistral-5-flash"))
+
+
+QUIET = {"user_id": "u1", "since": 0, "until": 5000, "notifications": [], "actions": [], "apps": [], "calls": [],
+         "sms": [], "photos": [], "location": {"latitude": 40.7}, "steps": {"steps_since_restart": 12}, "not_allowed": []}
+
+
+def test_the_phone_check_is_off_until_switched_on(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    hub, runtime = _Hub(QUIET), _Runtime()
+    _phone(monkeypatch, tmp_path, hub, enabled=False)
+    assert asyncio.run(ctx.check_phone(_Scheduler(runtime))) == 0
+    assert hub.calls == [] and not (tmp_path / "context-phone.json").exists()
+
+
+def test_a_quiet_phone_runs_no_model_and_moves_the_marker(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    hub, runtime = _Hub(QUIET), _Runtime()
+    _phone(monkeypatch, tmp_path, hub)
+    assert asyncio.run(ctx.check_phone(_Scheduler(runtime))) == 0
+    assert hub.calls == [("activity_since", {"since": 0})] and not hub.open
+    assert runtime.started == []
+    state = ctx.phone_check_state()
+    assert state["since"] == 5000 and state["next"] > 0
+    # Not due again until the hour is up.
+    assert asyncio.run(ctx.check_phone(_Scheduler(runtime))) == 0
+    assert len(hub.calls) == 1
+
+
+def test_news_on_the_phone_wakes_that_users_context_agent(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    news = {**QUIET, "notifications": [{"app": "Messages", "title": "Dana", "text": "Run at 7?"}]}
+    hub, runtime = _Hub(news), _Runtime()
+    _phone(monkeypatch, tmp_path, hub)
+    assert asyncio.run(ctx.check_phone(_Scheduler(runtime))) == 1
+    [(user_id, session_id, message, kwargs)] = runtime.started
+    assert (user_id, session_id) == ("u1", "context-u1")
+    assert message.startswith("[phone]") and "phone_activity_since(since=0)" in message
+    assert kwargs["selection"] == {"destination": "context", "provider": "mistral", "model_id": "mistral-5-flash",
+                                   "reasoning_effort": None, "browser": "cloud"}
+    assert ctx.phone_check_state()["since"] == 5000
+
+
+def test_an_existing_conversation_keeps_its_selection(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    news = {**QUIET, "sms": [{"from": "Dana", "text": "hi"}]}
+    hub = _Hub(news)
+    runtime = _Runtime(existing=type("Run", (), {"active": False})())
+    _phone(monkeypatch, tmp_path, hub)
+    assert asyncio.run(ctx.check_phone(_Scheduler(runtime))) == 1
+    assert runtime.started[0][3]["selection"] is None and runtime.started[0][3]["options"] is None
+
+
+def test_a_busy_agent_or_an_unread_phone_keeps_the_marker(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    news = {**QUIET, "actions": [{"kind": "tap", "text": "Send"}]}
+    runtime = _Runtime(existing=type("Run", (), {"active": True})())
+    _phone(monkeypatch, tmp_path, _Hub(news))
+    assert asyncio.run(ctx.check_phone(_Scheduler(runtime))) == 0
+    assert runtime.started == [] and ctx.phone_check_state()["since"] == 0
+    (tmp_path / "context-phone.json").unlink()
+    _phone(monkeypatch, tmp_path, _Hub({}, status="error"))
+    assert asyncio.run(ctx.check_phone(_Scheduler(_Runtime()))) == 0
+    assert ctx.phone_check_state()["since"] == 0
+    # A phone signed out of Oubli has no Context Agent to wake.
+    (tmp_path / "context-phone.json").unlink()
+    _phone(monkeypatch, tmp_path, _Hub({**news, "user_id": ""}))
+    assert asyncio.run(ctx.check_phone(_Scheduler(_Runtime()))) == 0
+    assert ctx.phone_check_state()["since"] == 0
