@@ -1,0 +1,14 @@
+{
+  "dispatch_rule":
+    {
+      "trunk_ids": [],
+      "rule": {
+        "dispatch_rule_direct": {
+          "room_name": "safe-room",
+          "pin": "12345"
+        }
+      },
+      "name": "My dispatch rule"
+    }
+}
+

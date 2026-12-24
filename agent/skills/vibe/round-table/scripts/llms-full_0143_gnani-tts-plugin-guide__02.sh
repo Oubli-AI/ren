@@ -1,0 +1,2 @@
+GNANI_API_KEY=<your-gnani-api-key>
+

@@ -1,0 +1,10 @@
+{
+  "sequence_number": 1,
+  "timestamp": 1717000000000,
+  "control_values": {
+    "steering": 0.5,
+    "throttle": 0.5
+  },
+  "control_lease_id": "lease_7f3a"
+}
+

@@ -1,0 +1,11 @@
+graph LR
+client[App/Phone] <==LiveKit WebRTC==> agents[Agent]
+agents <==WebSocket==> rtapi[Realtime API]
+
+client <-.Realtime voice.-> agents
+agents -.Synced text.-> client
+agents <-.Forwarded tools.-> client
+
+agents <-."Voice buffer".-> rtapi
+rtapi -."Transcriptions".-> agents
+rtapi <-."Tool calls".-> agents

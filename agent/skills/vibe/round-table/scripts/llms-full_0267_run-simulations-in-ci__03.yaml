@@ -1,0 +1,10 @@
+on:
+  # Adds a Run workflow button on the Actions tab, for an audio pass on demand.
+  workflow_dispatch:
+  # Runs automatically at 06:00 UTC every day.
+  schedule:
+    - cron: '0 6 * * *'
+
+# ... same steps, with:
+#   run: lk agent simulate audio --scenarios scenarios.yaml --concurrency 5
+

@@ -1,0 +1,8 @@
+{
+  "projectId": string,
+  "email": string,
+  "role": int32,
+  "inviteToken": string,
+  "expiresAt": timestamp
+}
+

@@ -1,0 +1,10 @@
+{
+  "sip_number": "+15105550100",
+  "sip_trunk_id": "<trunk-id>",
+  "sip_call_to": "+12135550100",
+  "room_name": "open-room",
+  "participant_identity": "sip-test",
+  "participant_name": "Test call participant",
+  "wait_until_answered": true
+}
+

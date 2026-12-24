@@ -1,0 +1,11 @@
+scenarios:
+  - label: Confirm a delivery window
+    instructions: >
+      You are Jordan Reyes. You answer the phone expecting a delivery
+      confirmation call and want the window moved to the afternoon.
+    agent_expectations: Delivery window moved to the afternoon and confirmed back
+    userdata:
+      dial_info:
+        phone_number: "+15105550142"
+        customer_id: cus_8812
+

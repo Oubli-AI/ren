@@ -1,0 +1,12 @@
+{
+  "name": "My trunk",
+  "numbers": [
+    "+15105550100"
+  ],
+  "krisp_enabled": true,
+  "allowed_numbers": [
+    "+13105550100",
+    "+17145550100"
+  ]
+}
+

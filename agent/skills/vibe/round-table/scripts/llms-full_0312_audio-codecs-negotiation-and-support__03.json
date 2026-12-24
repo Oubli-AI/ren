@@ -1,0 +1,7 @@
+{
+  "media": {
+    "only_listed_codecs": true,
+    "codecs": [{ "name": "PCMU" }]
+  }
+}
+

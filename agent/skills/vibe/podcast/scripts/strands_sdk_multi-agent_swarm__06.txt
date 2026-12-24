@@ -1,0 +1,16 @@
+Handoff Message: The user needs help with Python debugging - I've identified the issue but need someone with more expertise to fix it.
+
+User Request: My Python script is throwing a KeyError when processing JSON data from an API
+
+Previous agents who worked on this: data_analyst → code_reviewer
+
+Shared knowledge from previous agents:
+• data_analyst: {"issue_location": "line 42", "error_type": "missing key validation", "suggested_fix": "add key existence check"}
+• code_reviewer: {"code_quality": "good overall structure", "security_notes": "API key should be in environment variable"}
+
+Other agents available for collaboration:
+Agent name: data_analyst. Agent description: Analyzes data and provides deeper insights
+Agent name: code_reviewer.
+Agent name: security_specialist. Agent description: Focuses on secure coding practices and vulnerability assessment
+
+You have access to swarm coordination tools if you need help from other agents.

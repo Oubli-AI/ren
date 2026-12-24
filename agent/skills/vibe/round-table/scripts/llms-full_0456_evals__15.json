@@ -1,0 +1,126 @@
+{
+  "eval": {
+    "evalId": "EVAL_7mQx2KpR9vWb",
+    "name": "Confirms the order number",
+    "description": "Checks that the agent repeats the order number back to the caller before it gives the status.",
+    "active": true,
+    "publishedRevision": 3,
+    "hasDraft": false,
+    "agents": [
+      "support-agent"
+    ],
+    "usesJudge": true,
+    "scopeKey": "",
+    "updatedAt": "2026-01-15T09:12:30Z",
+    "updatedBy": "LIYM4YkVTydCfM4Jm1kXpq",
+    "updatedSource": "EVAL_SOURCE_API"
+  },
+  "revision": {
+    "revision": 3,
+    "definition": {
+      "scope": {
+        "agents": [
+          "support-agent"
+        ]
+      },
+      "run": {
+        "when": {
+          "intent": [
+            "LBL_4nTd8WqLs2Xc"
+          ],
+          "min_user_turns": 2
+        }
+      },
+      "pass_threshold": 0.8,
+      "criteria": [
+        {
+          "id": "confirmed_order_number",
+          "question": "Did the agent repeat the order number back to the caller before it gave the order status?",
+          "points": 50,
+          "auto_fail": true
+        },
+        {
+          "id": "looked_up_order",
+          "type": "rule",
+          "rule": {
+            "in": [
+              "lookup_order",
+              {
+                "var": "tool_calls"
+              }
+            ]
+          },
+          "points": 50
+        }
+      ]
+    },
+    "resolvedDefinition": {
+      "inputs": {
+        "transcript": true,
+        "metrics": true,
+        "tool_calls": true,
+        "agent_instructions": true,
+        "handoffs": true
+      },
+      "judge": {
+        "review_level": "balanced",
+        "cheap": {
+          "model": "perplexity-flash/pplx-decider-flash-v1.2",
+          "confidence": "probability"
+        },
+        "panel": {
+          "members": [
+            "perplexity-flash/pplx-decider-flash-v1.2",
+            "microsoft-eu/decision-1",
+            "omnijev/onejev-1.6-4b"
+          ],
+          "decide": "majority",
+          "on_split": "uncertain"
+        }
+      },
+      "scope": {
+        "agents": [
+          "support-agent"
+        ]
+      },
+      "run": {
+        "when": {
+          "intent": [
+            "LBL_4nTd8WqLs2Xc"
+          ],
+          "min_user_turns": 2
+        }
+      },
+      "pass_threshold": 0.8,
+      "criteria": [
+        {
+          "id": "confirmed_order_number",
+          "question": "Did the agent repeat the order number back to the caller before it gave the order status?",
+          "points": 50,
+          "auto_fail": true
+        },
+        {
+          "id": "looked_up_order",
+          "type": "rule",
+          "rule": {
+            "in": [
+              "lookup_order",
+              {
+                "var": "tool_calls"
+              }
+            ]
+          },
+          "points": 50
+        }
+      ]
+    },
+    "evalVersion": "860cfcc525c427fcb419b55e7fdd9827337803ab20f80a8d72ab094ebd15f54e",
+    "changesScores": true,
+    "message": "Give both criteria equal points again",
+    "publishedBy": "LIYM4YkVTydCfM4Jm1kXpq",
+    "source": "EVAL_SOURCE_API",
+    "publishedAt": "2026-01-15T09:12:30Z",
+    "restoredFrom": 1
+  }
+}
+

@@ -1,0 +1,12 @@
+{
+"name": "My outbound trunk",
+"address": "<sip-trunking-provider-endpoint>",
+"transport": "SIP_TRANSPORT_TLS",
+"numbers": [
+   "*"
+],
+"auth_username": "<username>",
+"auth_password": "<password>",
+"media_encryption": "SIP_MEDIA_ENCRYPT_ALLOW"
+}
+

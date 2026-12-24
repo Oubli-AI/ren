@@ -1,0 +1,10 @@
+{
+  "trunk": {
+    "name": "Demo inbound trunk",
+    "numbers": ["+15105550100"],
+    "headers_to_attributes": {
+      "X-<custom_key_value>": "<custom_attribute_name>",
+    }
+  }
+}
+

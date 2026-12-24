@@ -1,0 +1,5 @@
+.agent/skills/
+  release-notes/
+    SKILL.md
+  incident-review/
+    SKILL.md

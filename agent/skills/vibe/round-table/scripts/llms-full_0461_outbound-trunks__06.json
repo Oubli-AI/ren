@@ -1,0 +1,24 @@
+{
+  "trunk": {
+    "sipTrunkId": "ST_Lb6sQv2JhYfE",
+    "name": "Support outbound",
+    "metadata": "",
+    "address": "sip.example.com",
+    "destinationCountry": "US",
+    "transport": "SIP_TRANSPORT_AUTO",
+    "numbers": [
+      "+14155550188"
+    ],
+    "authUsername": "acme-outbound",
+    "authPassword": "********",
+    "headers": {},
+    "headersToAttributes": {},
+    "attributesToHeaders": {},
+    "includeHeaders": "SIP_NO_HEADERS",
+    "mediaEncryption": "SIP_MEDIA_ENCRYPT_DISABLE",
+    "fromHost": "",
+    "createdAt": "2025-11-12T10:04:31Z",
+    "updatedAt": "2025-11-12T10:04:31Z"
+  }
+}
+

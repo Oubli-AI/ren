@@ -1,0 +1,22 @@
+# data: receive only, raw by default
+obs.on_state(cb) / obs.on_video_frame(track, cb)
+obs.get_state() / obs.get_video_frame(track)
+obs.on_action(cb) / obs.get_action()         # default subscription: "active"
+obs.on_observation(cb) / obs.get_observation() / obs.on_drop(cb)   # only with set_observation_sync(True)
+
+# control plane
+obs.active_operator() / await obs.set_active_operator(identity)   # None takes control from everyone
+obs.operators() / obs.observers() / obs.robot_identity() / obs.local_identity()
+obs.on_operator_joined(cb) / obs.on_operator_left(cb)
+obs.on_active_operator_changed(cb)
+
+# recording
+obs.record_to(sink, max_queued_frames=64, metrics_interval_s=1.0) / obs.stop_recording()
+obs.metrics().observer          # recording, frames_written, frames_dropped, queued
+
+# time sync, keypoints
+obs.now_us() / obs.on_time_synced(cb)
+await obs.send_keypoint(type, payload=None, timestamp_us=None) / obs.on_keypoint(cb)
+
+# rpc, metrics, lifecycle: as on the operator
+

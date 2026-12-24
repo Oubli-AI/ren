@@ -1,0 +1,7 @@
+//...
+<ParticipantTile>
+  <ParticipantName />
+  <ConnectionQualityIndicator />
+</ParticipantTile>
+//...
+

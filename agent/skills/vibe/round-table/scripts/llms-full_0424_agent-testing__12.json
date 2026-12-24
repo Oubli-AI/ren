@@ -1,0 +1,20 @@
+{
+  "text": "Book me a table for two tonight",
+  "heard": "Book me a table for two tonight",
+  "events": [
+    {
+      "type": "tool_call",
+      "name": "check_availability",
+      "arguments": "{\"party_size\": 2, \"date\": \"2026-09-23\"}",
+      "output": "{\"times\": [\"19:00\", \"20:30\"]}"
+    },
+    {
+      "type": "message",
+      "role": "assistant",
+      "text": "I have tables at 7 and 8:30 tonight. Which works for you?"
+    }
+  ],
+  "reply": "I have tables at 7 and 8:30 tonight. Which works for you?",
+  "duration_ms": 2140
+}
+

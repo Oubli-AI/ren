@@ -1,0 +1,3 @@
+      - name: Run simulations
+        run: lk agent simulate text --scenarios scenarios.yaml --samples 3 --concurrency 5
+

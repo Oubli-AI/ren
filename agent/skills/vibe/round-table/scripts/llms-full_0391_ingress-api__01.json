@@ -1,0 +1,9 @@
+{
+    "input_type": 0 for RTMP, 1 for WHIP
+    "name": "Name of the ingress goes here",
+    "room_name": "Name of the room to connect to",
+    "participant_identity": "Unique identity for the room participant the Ingress service will connect as",
+    "participant_name": "Name displayed in the room for the participant",
+    "enable_transcoding": true // Transcode the input stream. Can only be false for WHIP,
+}
+

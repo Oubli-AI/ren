@@ -1,0 +1,13 @@
+stateDiagram-v2
+  direction LR
+
+  [*] --> Idle : Connected
+  Idle --> Generating : Speak (SpeechStarted)
+  Generating --> Generating : Speak (append)
+  Generating --> Finalizing : Flush
+  Finalizing --> Idle : SpeechMetadata (no pending turn)
+  Finalizing --> Generating : SpeechMetadata (pending turn → SpeechStarted)
+  Idle --> Closing : Close
+  Generating --> Closing : Close
+  Finalizing --> Closing : Close
+  Closing --> [*] : SessionMetadata

@@ -1,0 +1,11 @@
+{
+  ...
+  "video": {
+    "room": "myroom",
+    "roomJoin": true,
+    "canSubscribe": true,
+    "canPublish": true,
+    "canPublishSources": ["camera"]
+  }
+}
+

@@ -1,0 +1,22 @@
+{
+  "items": [
+    {
+      "id": "g6XsddOuxpVhFTCdEAqBCL",
+      "name": "order-events",
+      "url": "https://example.com/hooks/livekit",
+      "signingKey": "APIeU7rRlbo7Xp1",
+      "filterParams": {
+        "includeEvents": [
+          "room_started",
+          "room_finished"
+        ],
+        "excludeEvents": []
+      }
+    }
+  ],
+  "pageInfo": {
+    "nextCursor": "",
+    "hasMore": false
+  }
+}
+

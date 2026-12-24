@@ -1,0 +1,4 @@
+flowchart TD
+greeting("User: 'What's the weather in Tokyo?'") --> tool_call("ToolCall: lookup_weather(location='Tokyo')")
+tool_call --> tool_output("ToolOutput: 'sunny with a temperature of 70 degrees.'")
+tool_output --> response("Agent: 'The weather in Tokyo is sunny with a temperature of 70 degrees.'")

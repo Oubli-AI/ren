@@ -1,0 +1,7 @@
+[data-lk-quality='excellent'] {
+  background-color: green;
+}
+[data-lk-quality='poor'] {
+  background-color: red;
+}
+

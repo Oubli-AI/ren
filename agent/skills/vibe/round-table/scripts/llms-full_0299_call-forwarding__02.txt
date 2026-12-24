@@ -1,0 +1,2 @@
+sip:+14155551234@<trunk-id>.zt.plivo.com
+

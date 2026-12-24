@@ -1,0 +1,68 @@
+{
+  "definition": {
+    "inputs": {
+      "transcript": true,
+      "metrics": true,
+      "tool_calls": true,
+      "agent_instructions": true,
+      "handoffs": true
+    },
+    "judge": {
+      "review_level": "balanced",
+      "cheap": {
+        "model": "perplexity-flash/pplx-decider-flash-v1.2",
+        "confidence": "probability"
+      },
+      "panel": {
+        "members": [
+          "perplexity-flash/pplx-decider-flash-v1.2",
+          "microsoft-eu/decision-1",
+          "omnijev/onejev-1.6-4b"
+        ],
+        "decide": "majority",
+        "on_split": "uncertain"
+      }
+    },
+    "scope": {
+      "agents": [
+        "support-agent"
+      ]
+    },
+    "run": {
+      "when": {
+        "intent": [
+          "LBL_4nTd8WqLs2Xc"
+        ],
+        "min_user_turns": 2
+      }
+    },
+    "pass_threshold": 0.8,
+    "criteria": [
+      {
+        "id": "confirmed_order_number",
+        "question": "Did the agent repeat the order number back to the caller before it gave the order status?",
+        "points": 60,
+        "auto_fail": true
+      },
+      {
+        "id": "looked_up_order",
+        "type": "rule",
+        "rule": {
+          "in": [
+            "lookup_order",
+            {
+              "var": "tool_calls"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "violations": [
+    {
+      "path": "criteria[1].points",
+      "message": "required"
+    }
+  ]
+}
+

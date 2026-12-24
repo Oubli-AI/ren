@@ -1,0 +1,26 @@
+{
+  "id": string,
+  "projectId": string,
+  "status": SimulationRun.Status,
+  "agentDescription": string,
+  "error": string,
+  "createdAt": timestamp,
+  "jobs": Array<Job>,
+  "agentName": string,
+  "scenarioGroup": ScenarioGroup,
+  "endedAt": timestamp,
+  "jobCount": int32,
+  "passedCount": int32,
+  "failedCount": int32,
+  "numSimulations": int32,
+  "usage": SimulationRun.Usage,
+  "concurrency": int32,
+  "mode": SimulationMode,
+  "metrics": RunMetrics,
+  "summaryZstd": string (byte),
+  "issueCount": int32,
+  "ci": CI,
+  "sampling": SamplingOptions,
+  "personaModel": string
+}
+

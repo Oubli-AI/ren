@@ -1,0 +1,85 @@
+{
+  "agent": {
+    "id": "ab_6wq2nfk8t3r",
+    "projectId": "p_f9779j5lpvh",
+    "name": "order-status",
+    "cloudAgentId": "CA_Tf8wLq3NzX5d",
+    "versionId": "abv_m4x9pc2hz7k",
+    "config": {
+      "builderAgentMode": "prompt_instructions",
+      "instructions": "You help callers check the status of their orders. Ask for the order number, then look it up.",
+      "greetUser": true,
+      "greetingInstructions": "Greet {{metadata.customer_name}} and ask for their order number.",
+      "allowGreetingInterrupt": true,
+      "metadata": {
+        "customer_name": {
+          "type": "string",
+          "name": "customer_name",
+          "default": "there"
+        }
+      },
+      "modelMode": "pipeline",
+      "stt": "deepgram/nova-3",
+      "sttLanguage": "en",
+      "keytermDetection": true,
+      "keyterms": "Acme, Acme Express",
+      "llm": "google/gemma-4-31b-it",
+      "llmReasoningEffort": "none",
+      "tts": "cartesia/sonic-3",
+      "ttsLanguage": "en",
+      "ttsVoiceType": "default",
+      "ttsVoice": "9626c31c-bec5-4cca-baa8-f8ba9e84c8bc",
+      "expressive": true,
+      "noiseCancellation": "quail-vf-s",
+      "backgroundAudio": "none",
+      "httpTools": [
+        {
+          "name": "get_order",
+          "description": "Look up an order by its number.",
+          "method": "GET",
+          "url": "https://api.example.com/orders/:order_id",
+          "parameters": [
+            {
+              "name": "order_id",
+              "description": "The order number.",
+              "type": "string",
+              "required": true
+            }
+          ],
+          "headers": [
+            {
+              "name": "Authorization",
+              "value": "Bearer {{secrets.ORDERS_API_KEY}}"
+            }
+          ],
+          "silent": false
+        }
+      ],
+      "clientTools": [],
+      "mcpServers": [],
+      "endCallTool": {
+        "enabled": true,
+        "description": "The caller has no more questions.",
+        "instructions": "Thank the caller and say goodbye.",
+        "deleteRoom": false
+      },
+      "endOfCall": {
+        "enabled": false,
+        "url": "",
+        "headers": [],
+        "llm": "openai/gpt-5.2-chat-latest",
+        "reasoningEffort": "low",
+        "summaryInstructions": ""
+      },
+      "dataCollectionFields": []
+    },
+    "deployment": {
+      "status": "DEPLOYMENT_STATUS_RUNNING",
+      "versionId": "abv_m4x9pc2hz7k",
+      "deployedAt": "2026-01-13T10:32:58Z"
+    },
+    "createdAt": "2026-01-12T15:04:22Z",
+    "updatedAt": "2026-01-13T10:31:47Z"
+  }
+}
+

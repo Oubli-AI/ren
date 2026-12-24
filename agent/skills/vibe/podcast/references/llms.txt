@@ -1,0 +1,124 @@
+# Deepgram docs
+
+Instructions for AI Agents:
+
+- For clean Markdown of any page, append `.md` to the page URL
+- For section-specific indexes, append `/llms.txt` to any section URL
+
+## Docs
+
+- [Welcome to Deepgram's docs](https://developers.deepgram.com/home.md): Deepgram developer documentation — APIs, SDKs, and tools for speech-to-text, text-to-speech, voice agents, and audio intelligence.
+- [Ask AI](https://developers.deepgram.com/ask-ai.md): Get instant answers about Deepgram's products, APIs, and documentation
+- [Support](https://developers.deepgram.com/support.md): Every way to get help with Deepgram, starting with the fastest.
+- [Support](https://developers.deepgram.com/support/llms.txt): section index (llms.txt) listing 1 page
+- [Changelog](https://developers.deepgram.com/changelog/llms.txt)
+- [Command-line interface](https://developers.deepgram.com/developer-tools/cli/llms.txt): section index (llms.txt) listing 13 pages
+- [Developer Tools](https://developers.deepgram.com/developer-tools/llms.txt): section index (llms.txt) listing 1 page
+- [Trust & Security](https://developers.deepgram.com/trust-security/llms.txt): section index (llms.txt) listing 4 pages
+- [SDKs](https://developers.deepgram.com/sdks/llms.txt): section index (llms.txt) listing 1 page
+- [Fundamentals](https://developers.deepgram.com/guides/fundamentals/llms.txt): section index (llms.txt) listing 6 pages
+- [Deep dives](https://developers.deepgram.com/guides/deep-dives/llms.txt): section index (llms.txt) listing 13 pages
+- [Use cases](https://developers.deepgram.com/guides/use-cases/llms.txt): section index (llms.txt) listing 3 pages
+- [Integrations](https://developers.deepgram.com/guides/integrations/llms.txt): section index (llms.txt) listing 13 pages
+- [Guides](https://developers.deepgram.com/guides/llms.txt): section index (llms.txt) listing 1 page
+- [Migrating](https://developers.deepgram.com/docs/switching-to-deepgram/llms.txt): section index (llms.txt) listing 13 pages
+- [API reference](https://developers.deepgram.com/reference/llms.txt): section index (llms.txt) listing 6 pages
+- [Get started](https://developers.deepgram.com/voice-agent/get-started/llms.txt): section index (llms.txt) listing 5 pages
+- [Build a Voice Agent](https://developers.deepgram.com/docs/build-a-voice-agent/llms.txt): section index (llms.txt) listing 4 pages
+- [Configure](https://developers.deepgram.com/voice-agent/configure/llms.txt): section index (llms.txt) listing 10 pages
+- [Function calling](https://developers.deepgram.com/voice-agent/build/function-calling/llms.txt): section index (llms.txt) listing 5 pages
+- [Browser Agent](https://developers.deepgram.com/voice-agent/build/browser-agent/llms.txt): section index (llms.txt) listing 5 pages
+- [Build](https://developers.deepgram.com/voice-agent/build/llms.txt): section index (llms.txt) listing 1 page
+- [Telephony agents](https://developers.deepgram.com/voice-agent/connect/telephony-agents/llms.txt): section index (llms.txt) listing 4 pages
+- [Telephony integrations](https://developers.deepgram.com/voice-agent/connect/telephony-integrations/llms.txt): section index (llms.txt) listing 5 pages
+- [Inputs: client messages](https://developers.deepgram.com/voice-agent/controls/inputs-client-messages/llms.txt): section index (llms.txt) listing 10 pages
+- [Outputs: server events](https://developers.deepgram.com/voice-agent/controls/outputs-server-events/llms.txt): section index (llms.txt) listing 12 pages
+- [Optimize](https://developers.deepgram.com/voice-agent/optimize/llms.txt): section index (llms.txt) listing 6 pages
+- [Speech-to-text](https://developers.deepgram.com/speech-to-text/llms.txt): section index (llms.txt) listing 2 pages
+- [Pre-recorded audio](https://developers.deepgram.com/speech-to-text/pre-recorded-audio/llms.txt): section index (llms.txt) listing 3 pages
+- [Tips and Tricks](https://developers.deepgram.com/speech-to-text/pre-recorded-audio/tips-and-tricks/llms.txt): section index (llms.txt) listing 8 pages
+- [Conversational STT for voice agents (Flux STT)](https://developers.deepgram.com/speech-to-text/streaming-audio/conversational-stt-for-voice-agents-flux/llms.txt): section index (llms.txt) listing 8 pages
+- [Control messages](https://developers.deepgram.com/speech-to-text/streaming-audio/conversational-stt-for-voice-agents-flux/control-messages/llms.txt): section index (llms.txt) listing 3 pages
+- [Migrating](https://developers.deepgram.com/speech-to-text/streaming-audio/conversational-stt-for-voice-agents-flux/migrating/llms.txt): section index (llms.txt) listing 2 pages
+- [Tips & Tricks](https://developers.deepgram.com/speech-to-text/streaming-audio/conversational-stt-for-voice-agents-flux/tips-tricks/llms.txt): section index (llms.txt) listing 2 pages
+- [Transcription (Nova-3)](https://developers.deepgram.com/speech-to-text/streaming-audio/transcription-nova-3/llms.txt): section index (llms.txt) listing 4 pages
+- [Control messages](https://developers.deepgram.com/speech-to-text/streaming-audio/transcription-nova-3/control-messages/llms.txt): section index (llms.txt) listing 4 pages
+- [Speech detection](https://developers.deepgram.com/speech-to-text/streaming-audio/transcription-nova-3/speech-detection/llms.txt): section index (llms.txt) listing 4 pages
+- [Tips and Tricks](https://developers.deepgram.com/speech-to-text/streaming-audio/transcription-nova-3/tips-and-tricks/llms.txt): section index (llms.txt) listing 8 pages
+- [Streaming audio](https://developers.deepgram.com/speech-to-text/streaming-audio/llms.txt): section index (llms.txt) listing 1 page
+- [Models and languages](https://developers.deepgram.com/speech-to-text/models-and-languages/llms.txt): section index (llms.txt) listing 7 pages
+- [Formatting](https://developers.deepgram.com/speech-to-text/formatting/llms.txt): section index (llms.txt) listing 13 pages
+- [Custom vocabulary](https://developers.deepgram.com/speech-to-text/custom-vocabulary/llms.txt): section index (llms.txt) listing 4 pages
+- [Media Input Settings](https://developers.deepgram.com/docs/media-input-settings/llms.txt): section index (llms.txt) listing 4 pages
+- [Results processing](https://developers.deepgram.com/speech-to-text/results-processing/llms.txt): section index (llms.txt) listing 5 pages
+- [Text-to-speech](https://developers.deepgram.com/text-to-speech/llms.txt): section index (llms.txt) listing 2 pages
+- [Flux TTS](https://developers.deepgram.com/text-to-speech/flux-tts/llms.txt): section index (llms.txt) listing 6 pages
+- [Streaming (WebSocket)](https://developers.deepgram.com/text-to-speech/flux-tts/streaming-web-socket/llms.txt): section index (llms.txt) listing 3 pages
+- [Control messages](https://developers.deepgram.com/text-to-speech/flux-tts/streaming-web-socket/control-messages/llms.txt): section index (llms.txt) listing 2 pages
+- [Cross-turn context & state](https://developers.deepgram.com/text-to-speech/flux-tts/streaming-web-socket/cross-turn-context-state/llms.txt): section index (llms.txt) listing 2 pages
+- [Batch (REST)](https://developers.deepgram.com/text-to-speech/flux-tts/batch-rest/llms.txt): section index (llms.txt) listing 1 page
+- [Aura](https://developers.deepgram.com/text-to-speech/aura/llms.txt): section index (llms.txt) listing 3 pages
+- [Streaming (WebSocket)](https://developers.deepgram.com/docs/tts-websocket/llms.txt): section index (llms.txt) listing 3 pages
+- [Control messages](https://developers.deepgram.com/text-to-speech/aura/docs/tts-websocket/control-messages/llms.txt): section index (llms.txt) listing 3 pages
+- [Batch (REST)](https://developers.deepgram.com/docs/tts-rest/llms.txt): section index (llms.txt) listing 3 pages
+- [Steering](https://developers.deepgram.com/text-to-speech/steering/llms.txt): section index (llms.txt) listing 2 pages
+- [Media Output Settings](https://developers.deepgram.com/docs/tts-media-output-settings/llms.txt): section index (llms.txt) listing 4 pages
+- [Results processing](https://developers.deepgram.com/text-to-speech/results-processing/llms.txt): section index (llms.txt) listing 3 pages
+- [Tips and Tricks](https://developers.deepgram.com/text-to-speech/tips-and-tricks/llms.txt): section index (llms.txt) listing 9 pages
+- [Get started](https://developers.deepgram.com/llm/get-started/llms.txt): section index (llms.txt) listing 2 pages
+- [Models](https://developers.deepgram.com/llm/models/llms.txt): section index (llms.txt) listing 1 page
+- [Configure](https://developers.deepgram.com/llm/configure/llms.txt): section index (llms.txt) listing 1 page
+- [Build with Deepgram](https://developers.deepgram.com/llm/build-with-deepgram/llms.txt): section index (llms.txt) listing 2 pages
+- [Tips and tricks](https://developers.deepgram.com/llm/tips-and-tricks/llms.txt): section index (llms.txt) listing 1 page
+- [Data and privacy](https://developers.deepgram.com/llm/data-and-privacy/llms.txt): section index (llms.txt) listing 1 page
+- [Audio Intelligence](https://developers.deepgram.com/intelligence/audio-intelligence/llms.txt): section index (llms.txt) listing 7 pages
+- [Text Intelligence](https://developers.deepgram.com/intelligence/text-intelligence/llms.txt): section index (llms.txt) listing 7 pages
+- [Results processing](https://developers.deepgram.com/intelligence/results-processing/llms.txt): section index (llms.txt) listing 2 pages
+- [Self-hosted deployments](https://developers.deepgram.com/self-hosted/llms.txt): section index (llms.txt) listing 7 pages
+- [Get started](https://developers.deepgram.com/self-hosted/docs/amazon-sagemaker/get-started/llms.txt): section index (llms.txt) listing 5 pages
+- [Configure](https://developers.deepgram.com/self-hosted/docs/amazon-sagemaker/configure/llms.txt): section index (llms.txt) listing 1 page
+- [Manage endpoints](https://developers.deepgram.com/self-hosted/docs/amazon-sagemaker/manage-endpoints/llms.txt): section index (llms.txt) listing 5 pages
+- [Auto-scaling](https://developers.deepgram.com/docs/auto-scaling-sagemaker/llms.txt): section index (llms.txt) listing 2 pages
+- [Monitor & secure](https://developers.deepgram.com/self-hosted/docs/amazon-sagemaker/monitor-secure/llms.txt): section index (llms.txt) listing 3 pages
+- [Observability](https://developers.deepgram.com/docs/observability-sagemaker/llms.txt): section index (llms.txt) listing 2 pages
+- [Security and compliance](https://developers.deepgram.com/docs/security-and-compliance-sagemaker/llms.txt): section index (llms.txt) listing 1 page
+- [Amazon SageMaker](https://developers.deepgram.com/docs/amazon-sagemaker/llms.txt): section index (llms.txt) listing 1 page
+- [Platform options](https://developers.deepgram.com/self-hosted/docs/dockerpodman/platform-options/llms.txt): section index (llms.txt) listing 5 pages
+- [Docker/Podman](https://developers.deepgram.com/docs/dockerpodman/llms.txt): section index (llms.txt) listing 1 page
+- [Platform options](https://developers.deepgram.com/self-hosted/docs/kubernetes/platform-options/llms.txt): section index (llms.txt) listing 4 pages
+- [Kubernetes](https://developers.deepgram.com/docs/kubernetes/llms.txt): section index (llms.txt) listing 2 pages
+- [Deployment](https://developers.deepgram.com/self-hosted/deployment/llms.txt): section index (llms.txt) listing 9 pages
+- [Modal](https://developers.deepgram.com/self-hosted/partner-deployment/modal/llms.txt): section index (llms.txt) listing 3 pages
+- [Scaling and deployment strategies](https://developers.deepgram.com/docs/scaling-and-deployment-strategies/llms.txt): section index (llms.txt) listing 9 pages
+- [Features](https://developers.deepgram.com/self-hosted/features/llms.txt): section index (llms.txt) listing 1 page
+- [Self-Hosted Add Ons](https://developers.deepgram.com/docs/self-hosted-add-ons/llms.txt): section index (llms.txt) listing 3 pages
+- [Tools](https://developers.deepgram.com/self-hosted/tools/llms.txt): section index (llms.txt) listing 2 pages
+- [Voice Agent](https://developers.deepgram.com/reference/voice-agent/llms.txt): section index (llms.txt) listing 2 API reference pages
+- [Agent configurations](https://developers.deepgram.com/reference/voice-agent/agent-configurations/llms.txt): section index (llms.txt) listing 5 API reference pages
+- [Agent variables](https://developers.deepgram.com/reference/voice-agent/agent-variables/llms.txt): section index (llms.txt) listing 5 API reference pages
+- [Speech-to-text](https://developers.deepgram.com/reference/speech-to-text/llms.txt): section index (llms.txt) listing 3 API reference pages
+- [Text-to-speech](https://developers.deepgram.com/reference/text-to-speech/llms.txt): section index (llms.txt) listing 3 API reference pages
+- [Text Intelligence](https://developers.deepgram.com/reference/text-intelligence/llms.txt): section index (llms.txt) listing 1 API reference page
+- [Projects](https://developers.deepgram.com/reference/manage/projects/llms.txt): section index (llms.txt) listing 7 API reference pages
+- [Models](https://developers.deepgram.com/reference/manage/models/llms.txt): section index (llms.txt) listing 2 API reference pages
+- [Keys](https://developers.deepgram.com/reference/manage/keys/llms.txt): section index (llms.txt) listing 4 API reference pages
+- [Members](https://developers.deepgram.com/reference/manage/members/llms.txt): section index (llms.txt) listing 4 API reference pages
+- [Invites](https://developers.deepgram.com/reference/manage/invites/llms.txt): section index (llms.txt) listing 3 API reference pages
+- [Requests](https://developers.deepgram.com/reference/manage/requests/llms.txt): section index (llms.txt) listing 2 API reference pages
+- [Usage](https://developers.deepgram.com/reference/manage/usage/llms.txt): section index (llms.txt) listing 3 API reference pages
+- [Billing](https://developers.deepgram.com/reference/manage/billing/llms.txt): section index (llms.txt) listing 5 API reference pages
+- [Self-Hosted](https://developers.deepgram.com/reference/self-hosted/llms.txt): section index (llms.txt) listing 4 API reference pages
+- [Auth](https://developers.deepgram.com/reference/auth/llms.txt): section index (llms.txt) listing 1 API reference page
+- [Audio](https://developers.deepgram.com/reference/speak/v-2/audio/llms.txt): section index (llms.txt) listing 1 API reference page
+
+
+## OpenAPI Specification
+
+- [OpenAPI JSON](https://developers.deepgram.com/openapi.json): whole OpenAPI 3.1 definition, JSON format (large, covers every endpoint. For one endpoint, open its page from API Docs or a section index instead)
+- [OpenAPI YAML](https://developers.deepgram.com/openapi.yaml): whole OpenAPI 3.1 definition, YAML format (large, covers every endpoint. For one endpoint, open its page from API Docs or a section index instead)
+
+
+## AsyncAPI Specification
+
+- [AsyncAPI JSON](https://developers.deepgram.com/asyncapi.json): raw AsyncAPI 2.6.0 specification for the WebSocket channels, JSON format
+- [AsyncAPI YAML](https://developers.deepgram.com/asyncapi.yaml): raw AsyncAPI 2.6.0 specification for the WebSocket channels, YAML format

@@ -1,0 +1,28 @@
+{
+  "items": [
+    {
+      "id": "f47f38b6-0de6-29a5-9938-4878e4d9b710",
+      "timestamp": "2026-01-15T01:39:02.318Z",
+      "level": "LOG_LEVEL_INFO",
+      "severityText": "INFO",
+      "logger": "support-agent",
+      "message": "Looked up order 48213",
+      "bodyFields": {},
+      "attributes": {
+        "code.file.path": "/app/src/agent.py",
+        "code.function.name": "lookup_order",
+        "job_id": "AJ_3kPq8vRtNmXw",
+        "room_id": "RM_u52jUOHjoTIF"
+      },
+      "traceId": "05678c82d9ec6c04939cd5c036a35364",
+      "spanId": "0d69aaf02b760616",
+      "sessionId": "RM_u52jUOHjoTIF",
+      "source": "LOG_SOURCE_AGENT"
+    }
+  ],
+  "pageInfo": {
+    "nextCursor": "",
+    "hasMore": false
+  }
+}
+

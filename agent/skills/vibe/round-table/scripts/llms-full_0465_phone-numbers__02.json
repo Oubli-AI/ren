@@ -1,0 +1,31 @@
+{
+  "items": [
+    {
+      "id": "PN_PPN_7kWq2mRtXv4N",
+      "name": "Support line",
+      "e164Format": "+14155550123",
+      "countryCode": "US",
+      "areaCode": "415",
+      "numberType": "PHONE_NUMBER_TYPE_LOCAL",
+      "locality": "San Francisco",
+      "region": "CA",
+      "spamScore": 0,
+      "capabilities": [
+        "voice"
+      ],
+      "status": "PHONE_NUMBER_STATUS_ACTIVE",
+      "inboundStatus": "PHONE_NUMBER_IN_STATUS_ACTIVE",
+      "outboundStatus": "PHONE_NUMBER_OUT_STATUS_ACTIVE",
+      "assignedAt": "2025-11-10T17:22:05Z",
+      "sipDispatchRuleId": "SDR_Hq3tVnL8bKpZ",
+      "sipDispatchRuleIds": [
+        "SDR_Hq3tVnL8bKpZ"
+      ]
+    }
+  ],
+  "pageInfo": {
+    "nextCursor": "",
+    "hasMore": false
+  }
+}
+

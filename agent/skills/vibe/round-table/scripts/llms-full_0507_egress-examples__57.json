@@ -1,0 +1,14 @@
+{
+  "room_name": "my-room",
+  "media": {
+    "audio": {
+      "routes": [
+        { "participant_kind": "AGENT", "channel": "AUDIO_CHANNEL_LEFT" },
+        { "participant_kind": "STANDARD", "channel": "AUDIO_CHANNEL_RIGHT" }
+      ]
+    }
+  },
+  "outputs": [{ "file": { "file_type": "OGG", "filepath": "conversation.ogg" } }],
+  "storage": { "s3": { "bucket": "my-bucket" } }
+}
+

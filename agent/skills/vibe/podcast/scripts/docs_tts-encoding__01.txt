@@ -1,0 +1,1 @@
+https://api.deepgram.com/v1/speak?encoding=linear16

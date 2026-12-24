@@ -1,0 +1,12 @@
+sequenceDiagram
+participant User
+participant Agent
+participant Subagent
+User->>Agent: Asks a question that needs analysis
+Agent->>Subagent: Delegates through an async tool
+Agent->>User: Acknowledges without answering
+Note over User,Agent: Conversation continues
+User->>Agent: Asks something else
+Agent->>User: Answers directly
+Subagent->>Agent: Returns the analysis
+Agent->>User: Delivers it as a follow-up reply

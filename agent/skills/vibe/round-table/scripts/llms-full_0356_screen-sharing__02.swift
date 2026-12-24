@@ -1,0 +1,2 @@
+localParticipant.setScreenShare(enabled: true)
+

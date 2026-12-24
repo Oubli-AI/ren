@@ -1,0 +1,2 @@
+LIVEKIT_LOG_LEVEL=debug
+

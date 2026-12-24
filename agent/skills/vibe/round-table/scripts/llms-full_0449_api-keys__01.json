@@ -1,0 +1,10 @@
+{
+  "apiKey": string,
+  "createdAt": timestamp,
+  "updatedAt": timestamp,
+  "description": string,
+  "ownerId": string,
+  "ownerEmail": string,
+  "agentId": string
+}
+

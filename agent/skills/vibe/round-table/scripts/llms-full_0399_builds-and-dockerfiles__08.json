@@ -1,0 +1,8 @@
+{
+  "scripts": {
+    // ... other scripts ...
+    "start": "node src/agent.ts start"
+  },
+  // ... other config ...
+}
+

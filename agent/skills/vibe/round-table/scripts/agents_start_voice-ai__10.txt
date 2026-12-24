@@ -1,0 +1,2 @@
+Turn this agent into a patient Spanish tutor. Speak mostly in Spanish, and switch to English when I get stuck. Add a simulation scenario that checks it switches languages, and update the existing scenarios to fit the new role.
+

@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "path": "criteria[confirmed_order_number].points",
+      "kind": "EVAL_FIELD_CHANGE_KIND_CHANGED",
+      "oldValue": 50,
+      "newValue": 60
+    }
+  ]
+}
+

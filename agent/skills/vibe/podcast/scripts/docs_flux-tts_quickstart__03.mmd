@@ -1,0 +1,23 @@
+%%{init: {
+    "themeCSS": "text.actor, text.actor tspan { fill: var(--rb-text-1); stroke: none; }",
+    "themeVariables": {
+        "actorBkg": "color-mix(in srgb, var(--rb-link) 10%, var(--rb-card))",
+        "actorBorder": "var(--rb-ink-glass)",
+        "actorTextColor": "var(--rb-text-1)",
+        "actorLineColor": "var(--rb-text-3)",
+        "signalColor": "var(--rb-ink-glass)",
+        "signalTextColor": "var(--rb-text-1)"
+    }
+}}%%
+sequenceDiagram
+    autonumber
+    participant Client
+    participant Flux as Flux TTS (/v2/speak)
+
+    Client->>Flux: Speak {"text": "Hello! How can I help you today?"}
+    Flux-->>Client: SpeechStarted {speech_id}
+    Flux-->>Client: audio frames (streaming)
+    Client->>Flux: Flush
+    Flux-->>Client: Flushed {speech_id}
+    Flux-->>Client: remaining audio frames
+    Flux-->>Client: SpeechMetadata {speech_id, duration, char counts}
