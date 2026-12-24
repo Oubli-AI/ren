@@ -85,7 +85,7 @@ def test_live_outside_an_issue_has_no_issue_tools(monkeypatch: pytest.MonkeyPatc
     with TestClient(app).websocket_connect("/bidi") as socket:
         socket.send_json({"type": "context", "context": {}})
         assert socket.receive_json()["type"] == "ready"
-    assert list(live[0]["extra_tools"]) == []
+    assert list(live[0]["extra_tools"]) == [bidi.matrix_show]
 
 
 def socket_from(origin: str) -> WebSocket:
@@ -102,6 +102,11 @@ def test_the_deployments_page_origin_may_open_live(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(config, "CORS_ORIGINS", ["https://appassets.androidplatform.net"])
     assert live_io.local_origin(socket_from("https://appassets.androidplatform.net"))
     assert not live_io.local_origin(socket_from("https://example.com"))
+
+
+def test_oubli_apps_own_pages_may_open_live() -> None:
+    assert live_io.local_origin(socket_from("ron-app://shell"))
+    assert not live_io.local_origin(socket_from("ron-app://other"))
 
 
 def test_live_from_the_phone_has_the_phones_tools_and_any_google_voice(live: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
