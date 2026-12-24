@@ -9,7 +9,7 @@ can stop for the user's question and pick the script up from the start of the li
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 import hashlib
 from pathlib import Path
 from typing import Final
@@ -17,6 +17,7 @@ from typing import Final
 from pydantic import BaseModel, Field
 from strands import tool
 from strands.types.tools import AgentTool
+from strands.vended_plugins.skills import Skill
 
 from agent.api.core import config as app_config
 from agent.api.core.formation import JsonDict
@@ -48,12 +49,9 @@ CHARACTERS: Final[dict[str, str]] = {
 CHARACTER_FILES: Final[Path] = app_config.REPO_ROOT / "agent" / "assets" / "characters"
 CHARACTER_LIST: Final[str] = "; ".join(f"{name} ({about})" for name, about in CHARACTERS.items())
 
-PODCAST_NOTE: Final[str] = (
-    "Write a podcast episode with two or more hosts from the checked research, and record it with `record_podcast`. "
-    "The hosts talk with each other the way people do: they ask, react, disagree and explain, and every fact is one the "
-    "research supports. Write only the words they say. Oubli plays the episode, and the user can stop it to ask the "
-    "hosts something."
-)
+#: The skills Vibe's helpers follow; Squad's podcast and round table agents get the same text.
+SKILLS: Final[Path] = app_config.REPO_ROOT / "agent" / "skills" / "vibe"
+PODCAST_NOTE: Final[str] = Skill.from_file(SKILLS / "podcast", strict=True).instructions
 
 
 class Speaker(BaseModel):
@@ -124,8 +122,9 @@ def read_episode(workspace: Path) -> Episode | None:
     return Episode.model_validate_json(path.read_text(encoding="utf-8")) if path.is_file() else None
 
 
-def record_podcast_tool(workspace: Path) -> AgentTool:
-    """``record_podcast``, saving into one run's workspace."""
+def record_podcast_tool(workspace: Path, saved: Callable[[str], Awaitable[str]] | None = None) -> AgentTool:
+    """``record_podcast``, saving into one run's workspace; ``saved`` gets the episode's title once it is, and what it
+    returns ends the result."""
 
     @tool
     async def record_podcast(
@@ -170,7 +169,8 @@ def record_podcast_tool(workspace: Path) -> AgentTool:
         (workspace / EPISODE_JSON).write_text(episode.model_dump_json(indent=1), encoding="utf-8")
         # MP3 is a stream of frames, so the lines in a row are one MP3.
         (workspace / EPISODE_AUDIO).write_bytes(b"".join((folder / line.file).read_bytes() for line in recorded))
+        kept = "" if saved is None else " " + await saved(script.title)
         yield {"status": "success", "content": [
-            {"text": f"{script.title} is recorded: {len(recorded)} lines, in {workspace / EPISODE_AUDIO}."}]}
+            {"text": f"{script.title} is recorded: {len(recorded)} lines, in {workspace / EPISODE_AUDIO}.{kept}"}]}
 
     return record_podcast

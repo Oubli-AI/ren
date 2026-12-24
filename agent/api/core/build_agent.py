@@ -20,6 +20,8 @@ import logging
 from pathlib import Path
 from typing import Any, Literal
 
+from strands.types.tools import AgentTool
+
 from agent.api.core.clock import ensure_pacific_clock
 from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
 from agent.api.core.panel_agent import build_model, compression_threshold
@@ -132,6 +134,29 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
     vibe = destination == "vibe"
     instructions = build_agent_prompt(workspace).strip() + (VIBE_PROMPT if vibe else "") + QUICKWIT_PROMPT + MEMORY_PROTOCOL
     skills = agent_skills(user_id, destination) + (Skill.from_directory(GEMINI_SKILLS) if vibe else [])
+    # Vibe's podcast and round table, kept as a finished Squad run whose page plays them and holds the live room.
+    made: list[AgentTool] = []
+    if vibe:
+        from agent.api.core import deep_research
+        from agent.api.core.podcast import SKILLS, record_podcast_tool
+        from agent.api.core.round_table import prepare_round_table_tool
+
+        skills += Skill.from_directory(SKILLS)
+        run_id = deep_research.kept_run_id(user_id, session_id)
+        missing = deep_research.unavailable_outcomes()
+
+        async def saved_podcast(title: str) -> str:
+            await deep_research.keep_made(user_id=user_id, session_id=run_id, outcome="podcast", title=title)
+            return f"It plays in Squad, as \"{title}\", where the user can stop it to ask the hosts."
+
+        async def saved_table(title: str) -> str:
+            await deep_research.keep_made(user_id=user_id, session_id=run_id, outcome="round_table", title=title)
+            return f"Its live room opens in Squad, as \"{title}\", where the user can invite Oubli users."
+
+        made = [
+            *([] if "podcast" in missing else [record_podcast_tool(deep_research.artifacts_dir(run_id), saved_podcast)]),
+            *([] if "round_table" in missing else [prepare_round_table_tool(deep_research.artifacts_dir(run_id), saved_table)]),
+        ]
     # What the harness subagent and use_skill (core/use_skill.py) rebuild a child from.
     harness: dict[str, Any] = dict(
         model=model,
@@ -144,6 +169,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
             *library_tools(user_id, workspace_session_id=session_id),
             *connected_mcp_clients([*connection_clients(user_id, wait=False), *mcp_app_clients(wait=False)]),
             *(VibeTools(user_id, Path(workspace)).tools if vibe else []),
+            *made,
         ],
         plugins=ensure_pacific_clock(consumer_plugins),
         builtin_tools={
