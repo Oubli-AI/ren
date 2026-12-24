@@ -63,8 +63,27 @@ paths:
       operationId: browser_snapshot
       summary: browser_snapshot
       description: 'Playwright''s aria snapshot of the tab agents work on, in "ai" mode (https://playwright.dev/docs/api/class-page#page-aria-snapshot):
-        every element has a ref, dialogs and lists keep their structure. Scope it with target (a ref) or selector.'
+        every element has a ref, dialogs and lists keep their structure. Scope it with target (a ref) or selector. mode=ax gives Chrome''s
+        full accessibility tree (Accessibility.getFullAXTree) and mode=dom its DOM snapshot (DOMSnapshot.captureSnapshot), both raw through
+        Playwright''s CDP session (https://playwright.dev/docs/api/class-cdpsession). offset pages through the visible controls 60 at a
+        time, each as its own ai-mode snapshot with its ref; pass nextOffset back for the next 60.'
       parameters:
+      - in: query
+        name: mode
+        schema:
+          type: string
+          enum:
+          - ai
+          - ax
+          - dom
+          default: ai
+        description: 'ai (default): Playwright''s aria snapshot. ax: the raw accessibility tree. dom: the raw DOM snapshot.'
+      - in: query
+        name: offset
+        schema:
+          type: integer
+          minimum: 0
+        description: Page through the visible controls (in the selector's scope) 60 at a time, starting here.
       - in: query
         name: target
         schema:
@@ -99,7 +118,20 @@ paths:
                   url: *id001
                   title: *id002
                   tab: *id003
-                  snapshot: *id004
+                  mode:
+                    type: string
+                    description: ax or dom when that mode was asked for.
+                  snapshot:
+                    description: The ai-mode YAML tree (a string), or the raw tree or DOM snapshot (an object) for mode=ax or mode=dom.
+                  elements:
+                    type: array
+                    items:
+                      type: string
+                    description: With offset, up to 60 controls, each Playwright's ai-mode snapshot of it with its ref.
+                  nextOffset:
+                    type: integer
+                    nullable: true
+                    description: With offset, the offset of the next 60 controls, or null at the end.
   /click:
     post:
       summary: Click an element.
@@ -233,12 +265,13 @@ paths:
                   enum:
                   - png
                   - jpeg
+                  - webp
                   default: png
                 quality:
                   type: integer
                   minimum: 0
                   maximum: 100
-                  description: JPEG quality.
+                  description: JPEG or WebP quality.
                 includeSnapshot:
                   type: boolean
                   default: false
@@ -653,8 +686,8 @@ paths:
   /storage/save:
     post:
       summary: Save browser storage state.
-      description: Saves the tab's cookies with Electron's session.cookies.get and the current site's local storage with Playwright's
-        page.localStorage.
+      description: Saves the cookies with Electron's session.cookies.get, and the local and session storage of every site open in a tab
+        (the person's tabs too) with Playwright's page.localStorage and page.sessionStorage.
       requestBody:
         required: true
         content:
@@ -671,8 +704,8 @@ paths:
   /storage/restore:
     post:
       summary: Restore browser storage state.
-      description: Adds each saved cookie with Electron's session.cookies.set and the current site's saved local storage with Playwright's
-        page.localStorage.setItem. It does not clear the person's own sign-ins.
+      description: Adds each saved cookie with Electron's session.cookies.set, and each open tab's saved local and session storage
+        with Playwright's page.localStorage.setItem and page.sessionStorage.setItem. It does not clear the person's own sign-ins.
       requestBody:
         required: true
         content:

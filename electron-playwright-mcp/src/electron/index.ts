@@ -451,10 +451,48 @@ async function dispatchPlaywrightRoute(ctx: RequestContext, config: RuntimeConfi
   const page = await pageFor(webContents, config);
 
   if (ctx.req.method === "GET" && relative === "/snapshot") {
+    // The raw accessibility tree and DOM come from Chrome's own DevTools commands through Playwright's CDP session
+    // (playwright.dev/docs/api/class-cdpsession).
+    const mode = ctx.url.searchParams.get("mode");
+    if (mode === "ax" || mode === "dom") {
+      const session = await page.context().newCDPSession(page);
+      try {
+        const raw = mode === "ax"
+          ? await session.send("Accessibility.getFullAXTree")
+          : await session.send("DOMSnapshot.captureSnapshot", {
+            computedStyles: ["display", "visibility", "opacity"],
+            includePaintOrder: true,
+            includeDOMRects: true,
+          });
+        return sendJson(ctx.res, { status: "success", url: page.url(), title: await page.title(), mode, snapshot: raw });
+      } finally {
+        await session.detach();
+      }
+    }
+    const offset = ctx.url.searchParams.get("offset");
+    if (offset !== null) {
+      const start = Number(offset);
+      if (!Number.isSafeInteger(start) || start < 0) throw new Error("offset must be a non-negative integer");
+      // The page's controls 60 at a time, each as Playwright's own snapshot of it. A ref resolves against the latest snapshot
+      // of its frame (playwright.dev/docs/api/class-page#page-get-by-ref), so the scope's snapshot is taken last.
+      const selector = ctx.url.searchParams.get("selector");
+      const scope = selector ? page.locator(selector) : page;
+      const controls = await scope.locator(CONTROLS).filter({ visible: true }).all();
+      const elements: string[] = [];
+      for (const control of controls.slice(start, start + 60)) elements.push(await control.ariaSnapshot({ mode: "ai" }));
+      await scope.ariaSnapshot({ mode: "ai" });
+      return sendJson(ctx.res, {
+        url: page.url(),
+        title: await page.title(),
+        elements,
+        nextOffset: controls.length > start + 60 ? start + 60 : null,
+      });
+    }
     const target = ctx.url.searchParams.get("target");
     const depth = ctx.url.searchParams.get("depth");
     return sendJson(ctx.res, await snapshot(page, {
       target: target || undefined,
+      selector: ctx.url.searchParams.get("selector") || undefined,
       depth: depth ? Number(depth) : undefined,
       boxes: ctx.url.searchParams.get("boxes") === "true",
     }));
@@ -529,13 +567,18 @@ async function dispatchPlaywrightRoute(ctx: RequestContext, config: RuntimeConfi
 
   if (ctx.req.method === "POST" && relative === "/screenshot") {
     requireVisibleActiveTab();
-    const format = ctx.body.format === "jpeg" ? "jpeg" : "png";
+    const format = ctx.body.format === "jpeg" || ctx.body.format === "webp" ? ctx.body.format : "png";
     const quality = format === "png" ? undefined : asNumber(ctx.body.quality);
     const element = typeof ctx.body.ref === "string" ? page.getByRef(ctx.body.ref) : undefined;
     // Electron's capturePage draws a page kept off screen (Oubli's own agent tabs) without showing it; Playwright's
-    // viewport screenshot waits for a frame such a page does not draw, so Playwright takes full pages only.
+    // viewport screenshot waits for a frame such a page does not draw, so Playwright takes full pages, and WebP, which
+    // Electron's NativeImage has no encoder for (electronjs.org/docs/latest/api/native-image).
     let image: Buffer;
-    if (!element && ctx.body.fullPage === true) {
+    if (format === "webp") {
+      image = element
+        ? await element.screenshot({ type: format, quality, timeout: config.screenshotTimeoutMs })
+        : await page.screenshot({ type: format, quality, fullPage: ctx.body.fullPage === true, timeout: config.screenshotTimeoutMs });
+    } else if (!element && ctx.body.fullPage === true) {
       image = await page.screenshot({ type: format, quality, fullPage: true, timeout: config.screenshotTimeoutMs });
     } else {
       if (element) await element.scrollIntoViewIfNeeded();
@@ -619,22 +662,27 @@ async function dispatchPlaywrightRoute(ctx: RequestContext, config: RuntimeConfi
     }
   }
 
-  // Sign-ins: cookies through Electron's own session cookies (electronjs.org/docs/latest/api/cookies), local storage
-  // through Playwright's page.localStorage (playwright.dev/docs/api/class-page#page-local-storage), for the tab's site.
+  // Sign-ins: cookies through Electron's own session cookies (electronjs.org/docs/latest/api/cookies), local and session
+  // storage through Playwright's page.localStorage and page.sessionStorage (playwright.dev/docs/api/class-page#page-local-storage)
+  // for every site open in a tab, the person's included.
   if (ctx.req.method === "POST" && relative === "/storage/save") {
-    const state = {
-      cookies: await webContents.session.cookies.get({}),
-      origins: [{ origin: new URL(page.url()).origin, localStorage: await page.localStorage.items() }],
-    };
+    const browser = await playwright(config);
+    const origins = new Map<string, { origin: string; localStorage: StorageItem[]; sessionStorage: StorageItem[] }>();
+    for (const open of browser.contexts().flatMap((context) => context.pages())) {
+      const { origin } = new URL(open.url());
+      if (origin === "null" || origins.has(origin)) continue;
+      origins.set(origin, { origin, localStorage: await open.localStorage.items(), sessionStorage: await open.sessionStorage.items() });
+    }
+    const state = { cookies: await webContents.session.cookies.get({}), origins: [...origins.values()] };
     await writeFile(resolve(requireString(ctx.body.path, "path")), JSON.stringify(state));
-    return sendJson(ctx.res, { status: "saved" });
+    return sendJson(ctx.res, { status: "saved", origins: [...origins.keys()] });
   }
 
   if (ctx.req.method === "POST" && relative === "/storage/restore") {
-    // Electron's cookies.set adds or replaces one cookie, leaving the person's other sign-ins in place.
+    // Electron's cookies.set adds or replaces one cookie, and setItem one key, leaving the person's other sign-ins in place.
     const state = JSON.parse(await readFile(resolve(requireString(ctx.body.path, "path")), "utf8")) as {
       cookies: Cookie[];
-      origins: { origin: string; localStorage: { name: string; value: string }[] }[];
+      origins: { origin: string; localStorage: StorageItem[]; sessionStorage?: StorageItem[] }[];
     };
     for (const { domain, hostOnly, session: _session, ...cookie } of state.cookies) {
       const host = (domain ?? "").replace(/^\./, "");
@@ -644,9 +692,11 @@ async function dispatchPlaywrightRoute(ctx: RequestContext, config: RuntimeConfi
         ...(hostOnly ? {} : { domain }),
       });
     }
-    const origin = new URL(page.url()).origin;
-    for (const { name, value } of state.origins.find((entry) => entry.origin === origin)?.localStorage ?? []) {
-      await page.localStorage.setItem(name, value);
+    const browser = await playwright(config);
+    for (const open of browser.contexts().flatMap((context) => context.pages())) {
+      const saved = state.origins.find((entry) => entry.origin === new URL(open.url()).origin);
+      for (const { name, value } of saved?.localStorage ?? []) await open.localStorage.setItem(name, value);
+      for (const { name, value } of saved?.sessionStorage ?? []) await open.sessionStorage.setItem(name, value);
     }
     return sendJson(ctx.res, { status: "restored" });
   }
@@ -878,6 +928,10 @@ async function pageFor(tab: Electron.WebContents, config: RuntimeConfig): Promis
     await Promise.race(browser.contexts().map((context) => context.waitForEvent("page")));
   }
 }
+
+type StorageItem = { name: string; value: string };
+
+const CONTROLS = 'a[href],button,input,textarea,select,summary,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[tabindex]';
 
 async function snapshot(page: Page, options: { target?: string; selector?: string; depth?: number; boxes?: boolean } = {}) {
   const tab = tabController?.list().find((entry) => entry.active);

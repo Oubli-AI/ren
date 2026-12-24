@@ -37,6 +37,8 @@ app.whenReady().then(async () => {
     if (req.url === '/next') return res.end('<title>Next page</title><main><h1>Verified destination</h1></main>');
     if (req.url === '/flights') return res.end(FLIGHTS);
     if (req.url === '/hang') return res.write('<p>still loading');
+    if (req.url === '/many') return res.end(`<title>Many</title><main>${Array.from({ length: 70 }, (_, i) =>
+      `<button onclick="document.title = 'Clicked ${i}'">Item ${i}</button>`).join('')}</main>`);
     if (req.url === '/ads') return res.end(`<title>Ads page</title><main><h1>Usable page</h1><button>Search</button></main>
       <script>addEventListener('load', () => { const f = document.createElement('iframe'); f.src = '/hang'; document.body.append(f); });</script>`);
     res.end(`<title>Fixture</title><main><h1>Fixture page</h1>
@@ -141,6 +143,34 @@ app.whenReady().then(async () => {
     assert.equal((await call('/navigate', { direction: 'back' })).title, 'Fixture');
     const shot = await call('/screenshot', { includeBase64: true });
     assert.ok(Buffer.from(shot.data, 'base64').subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')));
+    const isWebp = (data) => { const bytes = Buffer.from(data, 'base64'); return bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP'; };
+    // WebP is Playwright's: a page kept off screen draws no frame for it, so Oubli's tab is shown first, as Watch Oubli does.
+    const hiddenStarted = Date.now();
+    assert.equal((await request('/screenshot', { format: 'webp' })).ok, false);
+    console.log(`WebP on a hidden tab refused after ${Date.now() - hiddenStarted} ms`);
+    host.showInactive();
+    const webp = await call('/screenshot', { format: 'webp', includeBase64: true });
+    assert.equal(webp.mimeType, 'image/webp');
+    assert.ok(isWebp(webp.data));
+    const back = await call('/snapshot');
+    assert.ok(isWebp((await call('/screenshot', { format: 'webp', ref: ref(back.snapshot, /link "Destination"/), includeBase64: true })).data));
+    assert.ok(isWebp((await call('/screenshot', { format: 'webp', fullPage: true, includeBase64: true })).data));
+    host.hide();
+
+    // The raw accessibility tree and DOM through Playwright's CDP session, and the controls 60 at a time.
+    const ax = await call('/snapshot?mode=ax');
+    assert.ok(ax.snapshot.nodes.some(n => n.role?.value === 'link' && n.name?.value === 'Destination'));
+    const dom = await call('/snapshot?mode=dom');
+    assert.ok(dom.snapshot.documents.length >= 1 && dom.snapshot.strings.includes('Destination'));
+    await call('/navigate', { url: `${url}/many` });
+    const first = await call('/snapshot?offset=0');
+    assert.equal(first.elements.length, 60);
+    assert.equal(first.nextOffset, 60);
+    const rest = await call('/snapshot?offset=60');
+    assert.equal(rest.elements.length, 10);
+    assert.equal(rest.nextOffset, null);
+    assert.match(rest.elements[5], /button "Item 65" \[ref=\w+\]/);
+    assert.equal((await call('/click', { ref: ref(rest.elements[5], /button "Item 65"/) })).title, 'Clicked 65');
 
     // Native Strands MCP decoding and Responses formatting, not just HTTP JSON.
     if (process.env.RON_TEST_PYTHON) {
@@ -172,16 +202,24 @@ with MCPClient(lambda: stdio_client(params)) as client:
     assert.equal((await call('/navigate', { url: `${url}/next` })).title, 'Mocked');
     await call('/network/mock', {}, 'DELETE');
     assert.equal((await call('/navigate', { url: `${url}/next` })).title, 'Next page');
-    // Sign-ins: saved and restored through Electron's cookies and Playwright's localStorage, the person's others kept.
+    // Sign-ins: saved and restored through Electron's cookies and Playwright's local and session storage, for every open
+    // site, the person's own tabs included, the person's others kept.
     const wc = target.view.webContents;
-    await wc.executeJavaScript('localStorage.setItem("signin", "yes"); document.cookie = "sid=abc; path=/"');
+    const theirs = new BrowserWindow({ show: true });
+    const theirSite = url.replace('127.0.0.1', 'localhost');
+    await theirs.loadURL(`${theirSite}/next`);
+    await theirs.webContents.executeJavaScript('localStorage.setItem("account", "theirs")');
+    await wc.executeJavaScript('localStorage.setItem("signin", "yes"); sessionStorage.setItem("step", "2"); document.cookie = "sid=abc; path=/"');
     const stateFile = require('node:path').join(require('node:os').tmpdir(), `ren-state-${Date.now()}.json`);
-    await call('/storage/save', { path: stateFile });
-    await wc.executeJavaScript('localStorage.clear()');
+    assert.deepEqual((await call('/storage/save', { path: stateFile })).origins.sort(), [url, theirSite].sort());
+    await wc.executeJavaScript('localStorage.clear(); sessionStorage.clear()');
+    await theirs.webContents.executeJavaScript('localStorage.clear()');
     await wc.session.cookies.remove(url, 'sid');
     await wc.session.cookies.set({ url, name: 'later', value: 'keep' });
     await call('/storage/restore', { path: stateFile });
     assert.equal(await wc.executeJavaScript('localStorage.getItem("signin")'), 'yes');
+    assert.equal(await wc.executeJavaScript('sessionStorage.getItem("step")'), '2');
+    assert.equal(await theirs.webContents.executeJavaScript('localStorage.getItem("account")'), 'theirs');
     assert.equal((await wc.session.cookies.get({ name: 'sid' }))[0]?.value, 'abc');
     assert.equal((await wc.session.cookies.get({ name: 'later' }))[0]?.value, 'keep');
 
@@ -190,7 +228,7 @@ with MCPClient(lambda: stdio_client(params)) as client:
 
     setActiveWebContentsSupplier(() => { throw new Error('No active test tab'); });
     assert.equal((await request('/snapshot')).ok, false); // must not fall back to a window/shell
-    console.log('Runtime: Playwright fill/type/click/snapshot on hidden agent tabs, the person\'s tab untouched, navigation, screenshots, requests, console, mocks, sign-ins passed');
+    console.log('Runtime: Playwright fill/type/click/snapshot on hidden agent tabs, the person\'s tab untouched, navigation, screenshots (WebP too), raw tree, DOM, 60 at a time, requests, console, mocks, sign-ins on every open site passed');
   } finally {
     await runtime.close();
     site.close();
