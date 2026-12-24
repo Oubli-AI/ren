@@ -17,8 +17,10 @@ test('panel and teaching derive HTTP and WebSocket routes from one base', () => 
 test('an older backend fails clearly instead of leaving the model disconnected', async () => {
   await assert.rejects(checkLiveApi('http://localhost:8765', async () => new Response('{}', { status: 404 })), /does not include.*routes/)
   await assert.rejects(checkLiveApi('http://localhost:8766', async () => { throw new Error('offline') }), /Cannot reach/)
-  await checkLiveApi('http://localhost:8766', async (url) => {
+  await checkLiveApi('http://localhost:8766', async (url, init) => {
     assert.equal(url, 'http://localhost:8766/bidi/settings')
+    // The server's pass is the ren_token cookie, which a cross-origin fetch sends only with credentials: 'include'.
+    assert.equal(init?.credentials, 'include')
     return new Response(JSON.stringify({ models: ['gemini-3.8-live-extended-thinking'] }))
   })
 })
