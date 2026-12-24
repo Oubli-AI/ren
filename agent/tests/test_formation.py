@@ -208,6 +208,8 @@ async def test_a_nested_team_joins_loops_hands_off_and_asks_across_a_restart(tmp
     # Joins wait for every step before them, and each agent reads its assignment and the task.
     assert model.order.index("final") > max(model.order.index("report"), model.order.index("podcast"))
     assert "ASSIGN-final" in model.seen["final"] and "THE TASK" in model.seen["final"]
+    # Its own part is the last thing it reads.
+    assert model.seen["final"].rindex("ASSIGN-final") > model.seen["final"].rindex("THE TASK")
     assert "report finding 1." in model.seen["final"] and "podcast finding 1." in model.seen["final"]
     assert "Made: everything." in model.seen["lead"]
 

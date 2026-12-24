@@ -1116,6 +1116,7 @@ test("a Squad team's card lists its outer steps, in the design's order, with who
   const after = [...parts, node('expert', 'stop', ['debate']), node('debate', 'stop'), node('writer', 'start')]
   assert.deepEqual(teamSteps(tool, after).steps.map(({ state, inside }) => [state, inside]), [['done', []], ['working', []]])
   assert.ok(teamSteps({ ...tool, finished: true }, after).steps.every(({ state }) => state === 'done'))
+  assert.deepEqual(teamSteps({ ...tool, finished: true, status: 'error' }, []).steps.map(({ state }) => state), ['waiting', 'waiting'])
   const swarm: ToolPart = { ...tool, name: 'swarm', input: { task: 't', name: 'desk', agents: [{ name: 'debate' }, { name: 'writer' }] } }
   assert.ok(isTeamCall(swarm))
   assert.deepEqual(teamSteps(swarm, [node('debate', 'start')]), { name: 'desk', steps: [
