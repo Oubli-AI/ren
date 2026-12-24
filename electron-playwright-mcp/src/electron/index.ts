@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, session, type BrowserWindowConstructorOptions, type Cookie, type MessageBoxOptions } from "electron";
+import { app, BrowserWindow, dialog, session, webContents as electronWebContents, type BrowserWindowConstructorOptions, type Cookie, type MessageBoxOptions } from "electron";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { mkdirSync, readFileSync } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
@@ -839,24 +839,24 @@ function playwright(config: RuntimeConfig): Promise<Browser> {
   return connection;
 }
 
-/** The Playwright page of a tab: the one whose DevTools target is the tab's own. */
+/** The Playwright page of a tab, found with Electron's own lookup from a DevTools target to its WebContents
+ *  (electronjs.org/docs/latest/api/web-contents#webcontentsfromdevtoolstargetidtargetid), as Playwright's own
+ *  Electron support does. */
 const pages = new WeakMap<Electron.WebContents, Page>();
-async function pageFor(webContents: Electron.WebContents, config: RuntimeConfig): Promise<Page> {
-  const known = pages.get(webContents);
+async function pageFor(tab: Electron.WebContents, config: RuntimeConfig): Promise<Page> {
+  const known = pages.get(tab);
   if (known && !known.isClosed()) return known;
-  if (!webContents.debugger.isAttached()) webContents.debugger.attach("1.3");
-  const { targetInfo } = await webContents.debugger.sendCommand("Target.getTargetInfo");
   const browser = await playwright(config);
   for (;;) {
     for (const page of browser.contexts().flatMap((context) => context.pages())) {
       const session = await page.context().newCDPSession(page);
-      const info = await session.send("Target.getTargetInfo");
+      const { targetInfo } = await session.send("Target.getTargetInfo");
       await session.detach();
-      if (info.targetInfo.targetId === targetInfo.targetId) {
-        pages.set(webContents, page);
-        return page;
-      }
+      const owner = electronWebContents.fromDevToolsTargetId(targetInfo.targetId);
+      if (owner) pages.set(owner, page);
     }
+    const found = pages.get(tab);
+    if (found && !found.isClosed()) return found;
     // A tab opened a moment ago reaches Playwright as its next page.
     await Promise.race(browser.contexts().map((context) => context.waitForEvent("page")));
   }
