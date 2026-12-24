@@ -374,6 +374,7 @@ class SquadCrew:
             tools += self._outcome_tools(outcome, step.tools)
         workspace = deep_research.artifacts_dir(self._run.meta["session_id"]).resolve()
         parts.append(f"## Workspace\nEvery file of this run is in {workspace}. Save files there, under absolute paths.\n"
+                     "Grok's own code runs at xAI and can't open these files.\n"
                      f"- Python: {sys.executable}")
         instructions = "\n\n".join(part for part in parts if part)
         if any(name.startswith("local_") for name in step.tools):

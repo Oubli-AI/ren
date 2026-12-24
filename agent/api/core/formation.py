@@ -359,7 +359,9 @@ def _filter_agent_event(event: Mapping[str, object]) -> JsonDict | None:
         return {"reasoningText": reasoning}
     message = event.get("message")
     if isinstance(message, Mapping):
-        return {"message": encode_bytes_values(dict(message))}
+        # A model's encrypted reasoning is for that model alone: the page can't read it, and it is most of a long run.
+        content = [block for block in message["content"] if "redactedContent" not in block.get("reasoningContent", {})]
+        return {"message": encode_bytes_values({**message, "content": content})}
     if event.get("force_stop"):
         return {"force_stop": True, "force_stop_reason": str(event.get("force_stop_reason") or "")}
     tool_stream = event.get("tool_stream_event")

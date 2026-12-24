@@ -53,7 +53,7 @@ def prepare_round_table_tool(workspace: Path) -> AgentTool:
         """Save the round table.
 
         Args:
-            topic: What the table is about.
+            topic: The table's title, in a few words.
             moderator: Who leads it.
             experts: Two or more people who hold different positions.
             questions: What the table takes up, in order.

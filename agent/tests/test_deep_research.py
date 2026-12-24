@@ -591,6 +591,13 @@ async def test_the_report_becomes_document_html_with_workflow_blocks_and_inline_
     assert await deep_research.report_document(user_id="u2", session_id=session_id) is None
 
 
+def test_filter_event_leaves_out_encrypted_reasoning() -> None:
+    said = {"text": "Two bulges."}
+    message = {"role": "assistant", "content": [{"reasoningContent": {"redactedContent": b"sealed"}}, said]}
+    assert formation.filter_event({"message": message}) == {"message": {"role": "assistant", "content": [said]}}
+    assert len(message["content"]) == 2
+
+
 def test_filter_event_keeps_documented_fields_through_nested_streams() -> None:
     agent_text = {"data": "Hello", "delta": {"text": "Hello"}, "agent": object()}
     nested = {
