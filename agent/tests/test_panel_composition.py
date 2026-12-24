@@ -517,6 +517,9 @@ def test_document_agent_conversations_are_not_projected_as_threads(offline):
 
     build(agent_scope="document")
     assert not any(isinstance(hook, ThreadProjection) for hook in constructed[-1][1]["hooks"])
+    # Every built-in but the harness's subagent stays off; use_skill sits beside it.
+    assert constructed[-1][1]["builtin_tools"] == {"*": False, "subagent": True}
+    assert constructed[-1][1]["tools"][-1].tool_name == "use_skill"
     build(agent_scope="panel")
     assert any(isinstance(hook, ThreadProjection) for hook in constructed[-1][1]["hooks"])
 

@@ -268,7 +268,7 @@ def test_native_strands_harness_configs_and_progressive_efforts(monkeypatch, tmp
         assert type(agent.model) is OpenAIResponsesModel
         assert agent.model.config["model_id"] == "mistral-5-flash"
         assert not any(name.startswith("x_") for name in agent.tool_names)
-        assert {"subagent", "use_skill"} <= set(agent.tool_names)
+        assert {"subagent", "shopping", "use_skill"} <= set(agent.tool_names)
         assert "manage_background_task" in set(agent.tool_names)
         assert {"web_search", "http_request", "web_fetch"} <= set(agent.tool_names)
         assert not any(name.startswith("brave_") for name in agent.tool_names)
@@ -457,7 +457,7 @@ def test_new_search_is_brave_answers_plus_glm_shopping_and_follow_up_is_the_glm_
         async def stream_async(self, prompt: str):
             self.prompts.append(prompt)
             yield {"data": f"Follow-up answer for: {prompt}"}
-            tool_use = {"name": "subagent", "toolUseId": "sub-1", "input": {"agent_type": "shopping"}}
+            tool_use = {"name": "shopping", "toolUseId": "sub-1", "input": {"agent_type": "shopping"}}
             yield ToolStreamEvent(tool_use, {"data": SHOPPING_REPORT})  # type: ignore[arg-type]
 
     fake_agent = FakeSearchAgent()
@@ -720,7 +720,7 @@ def test_grok_runs_the_search_with_its_own_tools_and_fills_the_tabs(grok, quickw
     assert (web.user_location.country, web.user_location.city) == ("US", "Salt Lake City")
     assert hosted == {"web_search", "x_search", "code_execution", "image_generation"}
     names = {t.function.name for t in request.tools if t.HasField("function")}
-    assert "subagent" in names
+    assert {"subagent", "shopping"} <= names
     assert "web_search" not in names and not any(n.startswith(("brave", "quickwit")) for n in names)
     assert "Salt Lake City" in request.messages[0].content[0].text
 

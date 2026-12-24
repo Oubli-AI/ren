@@ -1175,11 +1175,9 @@ def create_panel_agent(
             plugins.append(revision_notice(user_id))
 
         # Every skill (library, configured folders, taught) through Strands' AgentSkills plugin + use_skill.
-        skills: AgentSkills | None = None
-        if not is_document:
-            from agent.api.core.teaching import agent_skills
-            skills = AgentSkills(skills=list(agent_skills(user_id, agent_scope)))
-            plugins.append(skills)
+        from agent.api.core.teaching import agent_skills
+        skills = AgentSkills(skills=list(agent_skills(user_id, agent_scope)))
+        plugins.append(skills)
         if goal:
             plugins.append(GoalLoop(goal=goal, judge=JudgeConfig(model=model_factory("goal-judge"))
                                     if isinstance(goal, str) else None,
@@ -1255,9 +1253,9 @@ def create_panel_agent(
         # Built by strands_harness create_harness (harness/configure docs): shell, read, write, edit,
         # programmatic_tool_caller and subagent come directly from the harness (never EnvironmentContext,
         # which reads Oubli's own repo cwd/AGENTS.md; Todos passes via plugins=[Todos()] as the harness
-        # deprecates builtin_plugins=["todos"]). Document agents keep built-ins off.
+        # deprecates builtin_plugins=["todos"]). Document agents keep every built-in off but subagent.
         harness: dict[str, Any] = {
-            "builtin_tools": {"*": False} if is_document else {
+            "builtin_tools": {"*": False, "subagent": True} if is_document else {
                 "*": False, "shell": True, "read": True, "write": True, "edit": True,
                 "programmatic_tool_caller": True, "subagent": True,
             },
@@ -1265,16 +1263,15 @@ def create_panel_agent(
             "skills": False,
             "caching": False,
         }
-        if skills is not None:
-            # use_skill (core/use_skill.py): the harness subagent's copy, rebuilt from these same create_harness
-            # arguments; it joins the consumer tools, so the subagent's children carry it too.
-            from agent.api.core.use_skill import with_use_skill
-            kwargs["tools"] = with_use_skill(create_harness, {
-                **harness, "model": kwargs["model"], "context_manager": kwargs["context_manager"],
-                "background_tasks": kwargs["background_tasks"], "interventions": kwargs["interventions"],
-                "plugins": kwargs["plugins"], "hooks": kwargs["hooks"], "tools": kwargs["tools"],
-                "memory": False, "session": False,
-            }, skills.get_available_skills())
+        # use_skill (core/use_skill.py): the harness subagent's copy, rebuilt from these same create_harness
+        # arguments; it joins the consumer tools, so the subagent's children carry it too.
+        from agent.api.core.use_skill import with_use_skill
+        kwargs["tools"] = with_use_skill(create_harness, {
+            **harness, "model": kwargs["model"], "context_manager": kwargs["context_manager"],
+            "background_tasks": kwargs["background_tasks"], "interventions": kwargs["interventions"],
+            "plugins": kwargs["plugins"], "hooks": kwargs["hooks"], "tools": kwargs["tools"],
+            "memory": False, "session": False,
+        }, skills.get_available_skills())
         agent = create_harness(name="Ron", **harness, **kwargs)
         # SnapshotSessionManager restores the thread's saved prompt on construction (Agent.load_snapshot); the
         # Chat and Live agents share the thread, so each sets its own prompt through the SDK's system_prompt setter.
