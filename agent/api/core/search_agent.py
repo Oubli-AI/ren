@@ -386,7 +386,8 @@ def build_harness_from_config(
     configured_effort = effort_override or str(kwargs.pop("effort", "auto"))
     if resolved_provider in PROVIDERS:
         effort = resolve_search_effort(resolved_provider, raw_model, configured_effort, configured_effort)
-        kwargs["model"] = build_model(resolved_provider, raw_model, reasoning_effort=effort, user_location=user_location)
+        kwargs["model"] = build_model(resolved_provider, raw_model, reasoning_effort=effort, user_location=user_location,
+                                      hosted_web_search=own_tools)
         kwargs["effort"] = "auto"
     else:
         kwargs["model"] = f"{resolved_provider}/{raw_model}"
@@ -641,7 +642,8 @@ def get_or_create_search_session(
             effort = resolve_search_effort(resolved_provider, resolved_model_id, level, str(cfg.get("effort") or "low"))
             if resolved_provider in PROVIDERS:
                 existing.agent.model = build_model(resolved_provider, resolved_model_id, reasoning_effort=effort,
-                                                   user_location=_user_location(location, country))
+                                                   user_location=_user_location(location, country),
+                                                   hosted_web_search=agentic(resolved_provider))
             from agent.api.core.deep_research_tools import DEEP_RESEARCH_DIRECTIVE
 
             loc_note = _location_context_note(location, country)
@@ -1048,7 +1050,8 @@ async def stream_search_session(
             return
         tab_agent = Agent(
             model=build_model("xai", resolved_model_id, user_location=_user_location(location, country),
-                              reasoning_effort=resolve_search_effort(resolved_provider, resolved_model_id, level)),
+                              reasoning_effort=resolve_search_effort(resolved_provider, resolved_model_id, level),
+                              hosted_web_search=True),
             system_prompt=_location_context_note(location, country), plugins=ensure_pacific_clock(),
             callback_handler=None, load_tools_from_directory=False,
         )

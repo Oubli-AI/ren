@@ -662,6 +662,26 @@ def test_restart_recovery_rematerializes_active_revisions(library):
     assert fresh.status("alice", "flaky") == {"state": "idle", "last": None}
 
 
+def test_restart_recovery_reads_only_the_active_revisions(library, monkeypatch):
+    _, result = _verified(library)
+    asyncio.run(tool_repair.activate("alice", "flaky", result["revision"], approval_token_=result["approval_token"]))
+    storage = tool_repair.repair_storage("alice")
+    for n in range(20):  # fixes the user never switched on
+        asyncio.run(tool_repair.write_manifest("alice", {"tool_name": "other", "revision": f"20261201t0000{n:02d}-abcdef"}))
+    read: list[str] = []
+    original = type(storage).read
+
+    async def counted(self, key, *args, **kwargs):
+        read.append(key)
+        return await original(self, key, *args, **kwargs)
+
+    import shutil
+    shutil.rmtree(tool_repair._active_dir("alice"))
+    monkeypatch.setattr(type(storage), "read", counted)
+    assert asyncio.run(tool_repair.restore_active_markers("alice")) == 1
+    assert not any(key.startswith("other/") for key in read)
+
+
 def test_fixer_repairs_a_core_tool_with_a_user_scoped_adapter(library):
     """A non-library failure is repaired too: the fixer writes an adapter module that wraps the
     registered tool for THIS user; activation applies it via ToolRegistry.replace (next invocation)

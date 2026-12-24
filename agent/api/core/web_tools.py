@@ -64,7 +64,7 @@ async def web_search(query: str) -> str:
     from agent.api.core.panel_agent import build_model
 
     search_agent = Agent(
-        model=build_model("xai", app_config.RON_SEARCH_AGENT_MODEL),
+        model=build_model("xai", app_config.RON_SEARCH_AGENT_MODEL, hosted_web_search=True),
         system_prompt=SEARCH_PROMPT,
         plugins=ensure_pacific_clock(),
         callback_handler=None,

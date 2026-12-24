@@ -409,6 +409,10 @@ def bind_repair_service(service: Any) -> None:
     _REPAIR_SERVICE = service
 
 
+#: Fixer runs being resumed after a restart, held until each finishes (asyncio keeps only weak references to tasks).
+_RESUMING: set[asyncio.Task[int]] = set()
+
+
 def repair_service() -> Any:
     return _REPAIR_SERVICE
 
@@ -454,7 +458,11 @@ async def _create_runtime_agent(*, user_id, session_id, selection, options, runt
         from agent.api.core.tool_repair import ensure_active_markers_restored
 
         await ensure_active_markers_restored(user_id)
-        await service.resume_interrupted(user_id)
+        # A fixer run that a restart cut off continues in the background: the answer never waits on reading the stored
+        # fixes it looks for.
+        resuming = asyncio.get_running_loop().create_task(service.resume_interrupted(user_id))
+        _RESUMING.add(resuming)
+        resuming.add_done_callback(_RESUMING.discard)
         # The service's trigger is a native HookProvider; create_panel_agent recognises it among the
         # runtime hooks and does not add its own bare trigger.
         runtime_options = {
