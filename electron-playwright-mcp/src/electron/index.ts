@@ -5,7 +5,7 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { URL } from "node:url";
 import { randomUUID } from "node:crypto";
-import { chromium, type Browser, type Dialog, type Page } from "playwright-core";
+import { chromium, type Browser, type Page } from "playwright-core";
 
 export interface ElectronPlaywrightMcpOptions {
   envFile?: string;
@@ -840,21 +840,14 @@ function activeWebContents() {
   return activeWindow().webContents;
 }
 
-const dialogs = new WeakMap<Page, Dialog>();
-
 /** Playwright attached to this app over its own DevTools port (playwright.dev/docs/api/class-browsertype#browser-type-connect-over-cdp). */
 let connection: Promise<Browser> | undefined;
 function playwright(config: RuntimeConfig): Promise<Browser> {
   connection ??= chromium.connectOverCDP(`http://127.0.0.1:${config.remoteDebuggingPort}`).then((browser) => {
     browser.on("disconnected", () => { connection = undefined; });
-    // Playwright MCP's own tab listeners (playwright-core tools/backend/tab.ts: "dialog" -> _dialogShown, "dialogclosed"
-    // -> _dialogClosed): an open question is the page's modal state, reported instead of its snapshot and never answered
-    // here, so one on the person's own tab stays for the person (playwright.dev/docs/dialogs). Oubli's own tabs have
-    // dialogs turned off.
-    for (const context of browser.contexts()) {
-      context.on("dialog", (dialog) => { const page = dialog.page(); if (page) dialogs.set(page, dialog); });
-      context.on("dialogclosed", (dialog) => { const page = dialog.page(); if (page && dialogs.get(page) === dialog) dialogs.delete(page); });
-    }
+    // Playwright dismisses every dialog unless a listener is present (playwright.dev/docs/dialogs): with one, a question
+    // on the person's own tab stays for the person to answer. Oubli's own tabs have dialogs turned off.
+    for (const context of browser.contexts()) context.on("dialog", () => undefined);
     return browser;
   }, (error: unknown) => {
     connection = undefined;
@@ -889,9 +882,6 @@ async function pageFor(tab: Electron.WebContents, config: RuntimeConfig): Promis
 async function snapshot(page: Page, options: { target?: string; selector?: string; depth?: number; boxes?: boolean } = {}) {
   const tab = tabController?.list().find((entry) => entry.active);
   if (tab?.url.startsWith("ron://")) throw new Error(`Active tab ${tab.id} is ${tab.url}, an internal Ron page. Navigate this tab to a website or select an existing website tab; do not reconnect.`);
-  const dialog = dialogs.get(page);
-  // As Playwright MCP replies while a question is open: its modal state, in place of the page, whose scripts wait on it.
-  if (dialog) return { url: page.url(), ...(tab ? { tab } : {}), modalState: `"${dialog.type()}" dialog with message "${dialog.message()}"` };
   const scope = options.target ? page.getByRef(options.target) : options.selector ? page.locator(options.selector) : page;
   return {
     url: page.url(),

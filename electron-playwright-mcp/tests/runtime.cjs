@@ -127,14 +127,6 @@ app.whenReady().then(async () => {
     user.webContents.executeJavaScript('confirm("Leave?")').then(() => { answered = true; });
     await new Promise(resolve => setTimeout(resolve, 1000));
     assert.equal(answered, false, 'Playwright must not dismiss a question on the person\'s tab');
-    // While it is open, the person's tab reports it as its modal state, as Playwright MCP does, and it stays unanswered.
-    const agentTab = target;
-    target = undefined;
-    const modal = await call('/snapshot');
-    target = agentTab;
-    assert.equal(modal.modalState, '"confirm" dialog with message "Leave?"');
-    assert.equal(modal.snapshot, undefined);
-    assert.equal(answered, false);
 
     // Navigation, a link, history, a popup, scripts, requests, console, keys, scroll, screenshots.
     const fixture = await call('/navigate', { url });
@@ -198,7 +190,7 @@ with MCPClient(lambda: stdio_client(params)) as client:
 
     setActiveWebContentsSupplier(() => { throw new Error('No active test tab'); });
     assert.equal((await request('/snapshot')).ok, false); // must not fall back to a window/shell
-    console.log('Runtime: Playwright fill/type/click/snapshot on hidden agent tabs, the person\'s tab untouched, navigation, screenshots, requests, console, mocks, the person\'s questions, sign-ins passed');
+    console.log('Runtime: Playwright fill/type/click/snapshot on hidden agent tabs, the person\'s tab untouched, navigation, screenshots, requests, console, mocks, sign-ins passed');
   } finally {
     await runtime.close();
     site.close();
