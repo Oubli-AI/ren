@@ -1028,6 +1028,33 @@ async def test_a_teammate_whose_provider_is_too_busy_is_tried_again_and_the_team
 
 
 @pytest.mark.asyncio
+async def test_a_teammate_whose_model_call_fails_tries_again_with_its_conversation_and_the_team_goes_on(
+    runtime: PanelRuntimeManager, quick: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Fails(ScriptedModel):
+        seen: list[int] = []
+
+        @override
+        async def stream(
+            self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None, **kwargs: Any
+        ) -> AsyncIterator[StreamEvent]:
+            if "You are writer." in (system_prompt or ""):
+                self.seen.append(len(messages))
+                if len(self.seen) == 1:
+                    raise RuntimeError("500 Internal Server Error")
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                yield event
+
+    model = Fails()
+    _use(monkeypatch, model)
+    meta = await deep_research.start_run(user_id="u1", query="Grid storage")
+    run = await _wait_until_done("u1", meta["session_id"])
+    # The same writer tried again with the same conversation, and the lead's team went on to the end.
+    assert run["status"] == "completed" and model.seen[:2] == [model.seen[0]] * 2
+    assert model.nodes == ["researcher", "writer"]
+
+
+@pytest.mark.asyncio
 async def test_steps_run_in_the_order_they_are_connected(
     runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:

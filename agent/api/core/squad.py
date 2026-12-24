@@ -27,12 +27,13 @@ import sys
 from typing import Any, Final, Literal, override
 from uuid import uuid4
 
-from strands import Agent, tool
+from strands import Agent, ModelRetryStrategy, tool
 from strands.hooks import AfterInvocationEvent, AfterToolCallEvent, BeforeInvocationEvent, HookProvider, HookRegistry
 from strands.models import Model
 from strands.multiagent import AgentSpec, Choice, Fixed, Preset
 from strands.tools.decorator import DecoratedFunctionTool
 from strands.tools.mcp import MCPAgentTool, MCPClient
+from strands.types.exceptions import ContextWindowOverflowException
 from strands.types.tools import AgentTool, ToolContext
 from strands.vended_interventions.hitl import HumanInTheLoop
 from strands.vended_plugins.goal import GoalLoop
@@ -189,6 +190,18 @@ OUTCOMES: Final[dict[Outcome, str]] = {
                    "the topic, the positions worth hearing and what the user wants settled. Good positions need their own best "
                    "evidence, so a research step for each one, side by side, often helps.",
 }
+
+
+class AnyModelFailure(ModelRetryStrategy):
+    """Strands' own waits and tries for any failed model call, not only a throttled one: the retry-strategies page's
+    "subclass ``ModelRetryStrategy`` and override ``is_retryable``"
+    (https://strandsagents.com/docs/user-guide/sdk/agents/retry-strategies/). The agent tries again with its whole
+    conversation. A full context window is the conversation manager's to reduce. Each agent gets its own instance, as
+    the page asks."""
+
+    @override
+    def is_retryable(self, exception: Exception) -> bool:
+        return not isinstance(exception, ContextWindowOverflowException)
 
 
 def _clients(user_id: str) -> list[MCPClient]:
@@ -530,7 +543,7 @@ class SquadCrew:
     def _specialist(self, spec: AgentSpec, loop: GoalLoop) -> Agent:
         """A saved specialist as a step, with what the lead wrote for it after its own instructions."""
         config = self._specialists[spec.agent_type or ""]
-        given: dict[str, Any] = {"name": spec.name, "plugins": [loop],
+        given: dict[str, Any] = {"name": spec.name, "plugins": [loop], "retry_strategy": AnyModelFailure(),
                                  "interventions": [*self._interventions, self._approval]}
         agent: Agent = (build_research_specialist(self.user_id, **given) if config is None
                         else build_specialist(config, self.user_id, **given))
@@ -585,7 +598,7 @@ class SquadCrew:
         harness["tools"] = with_use_skill(self._create, harness, skills)
         references = knowledge_base(skill) if skill is not None else None
         return self._create(
-            **harness, name=spec.name, instructions=instructions, session=False,
+            **harness, name=spec.name, instructions=instructions, session=False, retry_strategy=AnyModelFailure(),
             memory={"stores": [references]} if references is not None else False,
             **_context_kwargs("auto", lambda _role: self._model, self._model),
         )
@@ -663,7 +676,7 @@ def create_squad_lead(run: Run, *, model: Model, saved: Saved, hooks: Sequence[H
         builtin_tools={"*": False}, builtin_plugins=[], skills=AgentSkills(skills=[str(LEAD_SKILLS_DIR), *saved.teams]),
         plugins=ensure_pacific_clock([*plugins]),
         memory=brain_memory(user_id, "deep-research"), interventions=[*interventions], session=False,
-        mcp_servers=None, caching=False, load_tools_from_directory=False, sort_tools=True,
+        mcp_servers=None, caching=False, load_tools_from_directory=False, sort_tools=True, retry_strategy=AnyModelFailure(),
         # The panel runtime's stream knows the SDK's own manage-tool name (``panel_agent``), which the harness renames.
         background_tasks={"agentic": ["*"], "never": [crew.graph, crew.swarm, "ask_user"],
                           "manage_tool_name": "strands_manage_background_task"},
