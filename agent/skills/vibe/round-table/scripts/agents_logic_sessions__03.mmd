@@ -1,0 +1,17 @@
+stateDiagram-v2
+initializing --> listening : session started
+listening --> thinking : user input received
+thinking --> speaking : response generated
+speaking --> listening : response complete
+speaking --> listening : interrupted
+listening --> initializing : session shutdown requested and states reset
+
+note right of initializing
+Session setup in progress
+(no media I/O yet)
+end note
+
+note right of speaking
+Agent outputs synthesized
+audio response
+end note

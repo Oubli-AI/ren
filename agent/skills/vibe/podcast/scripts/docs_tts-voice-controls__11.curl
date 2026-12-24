@@ -1,0 +1,5 @@
+curl -X POST "https://api.deepgram.com/v2/speak?model=flux-haley-en&speed=0.9" \
+     -H "Authorization: token DEEPGRAM_API_KEY" \
+     -H "Content-Type: application/json" \
+     --output appointment_reminder.mp3 \
+     -d '{"text": "Your appointment is on Tuesday at 3 PM. \\{pause:800ms\\} Reply YES to confirm."}'

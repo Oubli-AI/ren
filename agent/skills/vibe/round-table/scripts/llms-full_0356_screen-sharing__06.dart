@@ -1,0 +1,2 @@
+room.localParticipant.setScreenShareEnabled(true);
+

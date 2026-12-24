@@ -143,7 +143,8 @@ def test_media_tools_lets_a_seeing_lead_look_itself():
     assert names("mistral", "zai-glm-5-3") == ["understand_media"]
     assert names("gemini", "gemini-2.5-pro") == ["understand_media"]
     assert "view_media" in media.CONTEXT_READING and "understand_media" in media.CONTEXT_READING
-    assert media.media_model() == ("gemini", "gemini-4-hydrogen")
+    assert media.media_model() == ("mistral", "mistral-5-flash")
+    assert media.media_model(media.VIDEO_MODEL) == ("gemini", "gemini-helium")
 
 
 # --- a seeing lead gets native image blocks -------------------------------------------------------------
@@ -247,6 +248,41 @@ def test_understand_media_sends_the_image_to_glm_5_3_flash(monkeypatch, png):
     assert user["role"] == "user"
     assert {"type": "image_url", "image_url": "data:image/png;base64," + base64.b64encode(png).decode()} in user["content"]
     assert {"type": "text", "text": "Any text?"} in user["content"]
+
+
+def test_understand_media_gives_the_whole_video_to_the_video_model(monkeypatch):
+    from strands.models.gemini import GeminiModel
+
+    from agent.tests.test_dreaming import Scripted
+
+    clip = b"\x1aE\xdf\xa3webm"
+    _serve_attachment(monkeypatch, clip, "video/webm")
+
+    async def frames(_data: bytes, _media: str) -> list[tuple[str, bytes, str]]:
+        return [("frame at 00:00.5", b"\xff\xd8", "jpeg")]
+
+    watcher = Scripted("A test pattern for twelve seconds.")
+    built: list[str] = []
+
+    def build(name: str | None = None) -> Scripted:
+        built.append(name)
+        return watcher
+
+    monkeypatch.setattr(media, "sample_frames", frames)
+    monkeypatch.setattr(media, "build_media_model", build)
+    [understand_media] = media.media_tools(lambda: None, provider="openai", model_id="offline")
+
+    _, result = asyncio.run(call_tool(understand_media, {"source": ATTACHMENT}))
+
+    payload = json.loads(result["content"][0]["text"])
+    assert built == [media.VIDEO_MODEL] == ["gemini/gemini-helium"]
+    assert payload["model"] == "gemini/gemini-helium" and payload["description"] == "A test pattern for twelve seconds."
+    assert payload["images"] == [] and payload["notes"] == ["The whole video was given to gemini/gemini-helium."]
+    # The same user message, formatted by Strands' own Gemini model: the whole video as inline data.
+    user = [{"role": "user", "content": [{"text": "Video"}, {"video": {"format": "webm", "source": {"bytes": clip}}}]}]
+    [content] = GeminiModel(client_args={"api_key": "offline"}, model_id="gemini-helium")._format_request_content(user)
+    assert content.parts[1].inline_data.mime_type == "video/webm" and content.parts[1].inline_data.data == clip
+    assert '"video"' in watcher.seen[0]
 
 
 def test_a_media_model_without_image_input_is_refused(monkeypatch):

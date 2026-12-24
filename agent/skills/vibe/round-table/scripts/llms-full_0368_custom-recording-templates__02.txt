@@ -1,0 +1,9 @@
+template-default/src/
+├── App.css                  # Styles for the recording view and layouts
+├── App.tsx                  # Root component: reads the egress query parameters and renders the recording view
+├── Room.tsx                 # Main recording view: selects tracks and chooses a layout
+├── SingleSpeakerLayout.tsx  # Component used for the `single-speaker` layout
+├── SpeakerLayout.tsx        # Component used for the `speaker` layout
+├── index.css                # Global base styles for the app (body and font defaults)
+└── index.tsx                # Entry point: mounts the React app into the page
+

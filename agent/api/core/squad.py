@@ -3,8 +3,9 @@
 The lead is a ``create_harness`` agent on the panel's runtime, like the Build Agent: the user talks with it, and it
 keeps Strands' own ``graph`` and ``swarm`` tools with a skill for each, ``tool_catalog``, which shows it every tool it
 can give an agent, Strands' ``handoff_to_user`` as ``ask_user``, and its memory. Each agent of a team is a
-``create_harness`` agent too, made by the ``builder`` those tools take. It has Strands' ``subagent`` on Grok with xAI's own
-tools, for research, and ``python_repl``, which runs Python here, and otherwise the tools the lead chose for its role.
+``create_harness`` agent too, made by the ``builder`` those tools take. It has ``python_repl``, which runs Python here, and
+otherwise the tools the lead chose for its role. Every agent, the lead too, has two helpers: Strands' ``subagent`` on Grok
+with xAI's own tools, for research, and ``use_skill``, for work a skill covers (Tim, 2026-12-24).
 Strands takes ``graph`` off a graph's agents and ``swarm`` off a swarm's, so a team inside a team is the other kind,
 started by the agent whose part it is.
 
@@ -26,12 +27,13 @@ import sys
 from typing import Any, Final, Literal, override
 from uuid import uuid4
 
-from strands import Agent, tool
+from strands import Agent, ModelRetryStrategy, tool
 from strands.hooks import AfterInvocationEvent, AfterToolCallEvent, BeforeInvocationEvent, HookProvider, HookRegistry
 from strands.models import Model
 from strands.multiagent import AgentSpec, Choice, Fixed, Preset
 from strands.tools.decorator import DecoratedFunctionTool
 from strands.tools.mcp import MCPAgentTool, MCPClient
+from strands.types.exceptions import ContextWindowOverflowException
 from strands.types.tools import AgentTool, ToolContext
 from strands.vended_interventions.hitl import HumanInTheLoop
 from strands.vended_plugins.goal import GoalLoop
@@ -81,6 +83,8 @@ LEAD_INSTRUCTIONS: Final[str] = """You are Squad's lead. The user tells you what
 - `graph` runs a team in the order you connect it.
 - `swarm` runs a team whose agents hand the work to each other.
 - The graph skill and the swarm skill explain how to design each. Load the one you need before you design, or both when an agent will start a team of its own.
+- `subagent` is Grok, which searches the web and X, reads pages, pictures and videos, and runs code by itself. It can look something up for you while you plan or talk with the user.
+- `use_skill` hands a task to a helper that follows one of the skills. It has the file tools, `python_repl` and Grok. It can do a small piece of work that doesn't need a team.
 - `ask_user` asks the user a question and waits for the answer. Only you have it: have each agent put what it needs from the user in its result, then ask, and run its part again with the answer.
 - Squad's outputs, from a report to a podcast or a live round table, are roles you can give an agent, with its `agent_type`. Each role says what its agent does and what it needs from you.
 - `save_for_reuse` keeps a team, one of its steps or one agent for this user's later work.
@@ -92,6 +96,7 @@ The skills are roles too, and so are the user's saved specialists and saved step
 
 Every agent you define has:
 - `subagent`, for research. It is Grok, which searches the web and X, reads pages, pictures and videos, and runs code by itself. It can also use the agent's own tools. Any agent can look up what it needs, and can send several lookups at once. A research step of its own helps when several agents need the same findings: it gathers them once and they all work from that.
+- `use_skill`, which hands a task to a helper that follows one of the skills, and `skills`, which opens a skill for the agent itself.
 - `python_repl`, which runs Python on Oubli's server, where the run's files are.
 - Its own to-do list.
 
@@ -112,7 +117,7 @@ These combine. Many requests need one or two agents, and some need several teams
 
 Some tools act outside the workspace: they send, call, post, buy, order, publish or delete. Give one only when the user's request calls for it. Before a risky call the agent waits by itself for the user's yes or no.
 
-**Choose skills.** When a skill covers an agent's whole job, set it as the agent's `agent_type`. When an agent may need several, or makes an output as well, give it `use_skill`.
+**Choose skills.** When a skill covers an agent's whole job, set it as the agent's `agent_type`. Any agent can open the others when it needs them, so name the ones that would help in its instructions.
 
 **Write each agent's instructions.** An agent sees its own `instructions`, the team's `task`, and the results of the steps connected to it. It doesn't see your conversation with the user, so tell it what matters from there.
 - `task` goes to the whole team. It is the background: what the team is making and what you learned from the user. Say in it that each agent does the part in its own instructions.
@@ -134,8 +139,6 @@ BUILTINS: Final[dict[str, str]] = {
     "write": "Write a file.",
     "edit": "Change part of a file.",
     "programmatic_tool_caller": "Call its other tools from Python, for many calls or large results.",
-    "use_skill": "Open any of Oubli's skills, or hand a task to an agent that follows one. An agent whose whole job is one "
-                 "skill gets it through `agent_type` instead.",
 }
 #: The ones an agent that makes an output, or follows a skill with scripts, always has.
 FILE_TOOLS: Final[frozenset[str]] = frozenset({"shell", "read", "write", "edit"})
@@ -148,12 +151,14 @@ GROK_MAX_TOKENS: Final = 500_000
 NOT_FOR_AGENTS: Final[frozenset[str]] = frozenset({
     "graph", "swarm", "agent_graph", "workflow", "use_agent", "load_tool", "handoff_to_user"})
 #: The tools that never ask the user first, beside the connected ones their servers mark read-only: files, an agent's own
-#: list, handoffs, and what starts agents that are asked about themselves or makes one of the run's outputs.
+#: list, handoffs, and what starts agents that are asked about themselves or makes one of the run's outputs. And code in
+#: a sandbox: ``programmatic_tool_caller``'s runs isolated, and the tools it calls are asked about themselves
+#: (https://strandsagents.com/docs/user-guide/harness/tools/programmatic-tool-calling/).
 #: Strands' risk check decides on every other call (Tim, 2026-12-24).
 NEVER_ASK: Final[tuple[str, ...]] = (
     "read", "write", "edit", "todo_write", "skills", "use_skill", "search_memory", "web_search", "handoff_to_agent", "subagent",
     "graph", "swarm", "tool_catalog", "render_workflow", "record_podcast", "prepare_round_table",
-    "register_application")
+    "register_application", "programmatic_tool_caller")
 #: The number Strands' own examples give ``GoalLoop``, whose page asks for a bound: "Set at least one bound in production
 #: to prevent runaway loops" (https://strandsagents.com/docs/user-guide/sdk/plugins/goal-loop/).
 GOAL_ATTEMPTS: Final = 3
@@ -185,6 +190,18 @@ OUTCOMES: Final[dict[Outcome, str]] = {
                    "the topic, the positions worth hearing and what the user wants settled. Good positions need their own best "
                    "evidence, so a research step for each one, side by side, often helps.",
 }
+
+
+class AnyModelFailure(ModelRetryStrategy):
+    """Strands' own waits and tries for any failed model call, not only a throttled one: the retry-strategies page's
+    "subclass ``ModelRetryStrategy`` and override ``is_retryable``"
+    (https://strandsagents.com/docs/user-guide/sdk/agents/retry-strategies/). The agent tries again with its whole
+    conversation. A full context window is the conversation manager's to reduce. Each agent gets its own instance, as
+    the page asks."""
+
+    @override
+    def is_retryable(self, exception: Exception) -> bool:
+        return not isinstance(exception, ContextWindowOverflowException)
 
 
 def _clients(user_id: str) -> list[MCPClient]:
@@ -275,14 +292,14 @@ def _grok(effort: str | None = None) -> Model:
     return model
 
 
-def grok_subagent() -> AgentTool:
+def grok_subagent(tools: Fixed | None = None) -> AgentTool:
     """Strands' own ``subagent`` with only its model set. The harness's switch for this tool takes only a depth; its
     documentation gives this way, with the switch off, to set the model (``create_harness``, ``builtin_tools``).
     The agent chooses the reasoning effort with the tool's own ``agent_type``: the SDK's generalist, once as it is
-    (xAI's default effort) and once for each effort Grok takes."""
+    (xAI's default effort) and once for each effort Grok takes. Without ``tools`` it can use the agent's own."""
     efforts = {f"{effort}_effort": replace(GENERALIST, model=_grok(effort))
                for effort in xai_reasoning_efforts(RON_SEARCH_AGENT_MODEL)}
-    return make_subagent(model=Fixed(_grok()), presets={"generalist": GENERALIST, **efforts})
+    return make_subagent(model=Fixed(_grok()), tools=tools, presets={"generalist": GENERALIST, **efforts})
 
 
 def _summary(description: str) -> str:
@@ -376,6 +393,7 @@ class SquadCrew:
         self.user_id = run.meta["user_id"]
         self._skills = {skill.name: skill for skill in skills}
         self._loops: list[tuple[Agent, GoalLoop]] = []
+        self._agents: list[Agent] = []
         self._id = f"squad-{uuid4().hex}"
         self._held: list[MCPClient] | None = None
         self._computer: list[MCPClient] = []
@@ -417,13 +435,41 @@ class SquadCrew:
         for client in held:
             client.add_consumer(self._id)
         self.tools |= _tools(self.user_id, clients)
-        self._approval = HumanInTheLoop(ask=partial(deep_research.ask, self._run), classifier=True, allowed_tools=[*NEVER_ASK, *(
-            name for name, item in self.tools.items() if isinstance(item, MCPAgentTool)
-            and item.mcp_tool.annotations is not None and item.mcp_tool.annotations.readOnlyHint)])
+        self._approval = self._asks()
         return held
 
+    def _asks(self) -> HumanInTheLoop:
+        """Strands' question to the user before a risky call, shown on the run's page."""
+        return HumanInTheLoop(ask=partial(deep_research.ask, self._run), classifier=True, allowed_tools=[*NEVER_ASK, *(
+            name for name, item in self.tools.items() if isinstance(item, MCPAgentTool)
+            and item.mcp_tool.annotations is not None and item.mcp_tool.annotations.readOnlyHint)])
+
+    def lead_helpers(self) -> list[AgentTool]:
+        """The lead's own ``subagent`` and ``use_skill``. Grok takes none of the lead's tools, which run teams and ask the
+        user; a skill's helper has the files, Python and Grok, and is asked about like a team's agent."""
+        from agent.api.core.use_skill import with_use_skill
+
+        skills = [*self._skills.values()]
+        helpers = with_use_skill(self._create, {
+            "model": self._model, "tools": [python_repl, grok_subagent()], "builtin_plugins": [], "caching": False,
+            "builtin_tools": {"*": False, **dict.fromkeys(sorted(FILE_TOOLS), True)},
+            "skills": AgentSkills(skills=[*skills]) if skills else None, "plugins": ensure_pacific_clock([Todos()]),
+            "interventions": [*self._interventions, self._asks()], "callback_handler": None,
+        }, skills)
+        return [grok_subagent(tools=Fixed([])), *(helper for helper in helpers if helper.tool_name == "use_skill")]
+
+    def _create(self, **config: Any) -> Agent:
+        agent = create_harness(**config)
+        self._agents.append(agent)
+        return agent
+
     async def close(self) -> None:
-        """Let go of the connected tools, once the lead's turn is over."""
+        """Once the lead's turn is over, stop what its agents left in the background and let go of the connected tools.
+        Stopping the lead stops only its own background tasks ("Cancel background work",
+        https://strandsagents.com/docs/user-guide/sdk/tools/background-tasks/)."""
+        agents, self._agents = self._agents, []
+        for agent in agents:
+            await asyncio.to_thread(agent.cancel, cancel_background_tasks=True)
         held, self._held = self._held, None
         for client in held or []:
             await asyncio.to_thread(client.remove_consumer, self._id)
@@ -497,10 +543,11 @@ class SquadCrew:
     def _specialist(self, spec: AgentSpec, loop: GoalLoop) -> Agent:
         """A saved specialist as a step, with what the lead wrote for it after its own instructions."""
         config = self._specialists[spec.agent_type or ""]
-        given: dict[str, Any] = {"name": spec.name, "plugins": [loop],
+        given: dict[str, Any] = {"name": spec.name, "plugins": [loop], "retry_strategy": AnyModelFailure(),
                                  "interventions": [*self._interventions, self._approval]}
         agent: Agent = (build_research_specialist(self.user_id, **given) if config is None
                         else build_specialist(config, self.user_id, **given))
+        self._agents.append(agent)
         if spec.instructions:
             agent.system_prompt = f"{agent.system_prompt}\n\n{spec.instructions}"
         return agent
@@ -535,23 +582,23 @@ class SquadCrew:
             "write": "write" in chosen, "edit": "edit" in chosen,
             "programmatic_tool_caller": {"timeout": None} if "programmatic_tool_caller" in chosen else False,
         }
-        # Its own skill's folder, for the scripts; all of them with `use_skill`.
-        skills = [*self._skills.values()] if "use_skill" in chosen else [skill] if skill is not None else []
+        skills = [*self._skills.values()]
         harness: dict[str, Any] = {
             "model": self._model, "tools": tools, "builtin_tools": builtin, "builtin_plugins": [],
             "skills": AgentSkills(skills=[*skills]) if skills else None, "plugins": ensure_pacific_clock([Todos(), loop]),
             "caching": False,
             # The team's agents share the lead's handlers, so the user can message any of them.
             "interventions": [*self._interventions, self._approval],
-            # A tool streams to the page only in the foreground (``ToolExecutor._execute_background``).
-            "background_tasks": False,
+            # Strands' agentic policy: the model chooses foreground or background per call. A backgrounded call's stream
+            # reaches the callback handler (``ToolExecutor._execute_background``); the page draws the graphs and swarms
+            # from theirs, so neither is offered the background.
+            "background_tasks": {"agentic": ["*"], "never": [self.graph, self.swarm]},
             "load_tools_from_directory": False, "sort_tools": True, "callback_handler": None,
         }
-        if "use_skill" in chosen:
-            harness["tools"] = with_use_skill(create_harness, harness, skills)
+        harness["tools"] = with_use_skill(self._create, harness, skills)
         references = knowledge_base(skill) if skill is not None else None
-        return create_harness(
-            **harness, name=spec.name, instructions=instructions, session=False,
+        return self._create(
+            **harness, name=spec.name, instructions=instructions, session=False, retry_strategy=AnyModelFailure(),
             memory={"stores": [references]} if references is not None else False,
             **_context_kwargs("auto", lambda _role: self._model, self._model),
         )
@@ -625,11 +672,14 @@ def create_squad_lead(run: Run, *, model: Model, saved: Saved, hooks: Sequence[H
     agent = create_harness(
         name="squad", description="Squad's lead: designs the team that does the work", model=model,
         instructions=instructions, tools=[crew.graph, crew.swarm, crew.catalog, make_handoff_to_user(name="ask_user"),
-                                          make_save_tool(crew)],
+                                          make_save_tool(crew), *crew.lead_helpers()],
         builtin_tools={"*": False}, builtin_plugins=[], skills=AgentSkills(skills=[str(LEAD_SKILLS_DIR), *saved.teams]),
         plugins=ensure_pacific_clock([*plugins]),
         memory=brain_memory(user_id, "deep-research"), interventions=[*interventions], session=False,
-        mcp_servers=None, caching=False, background_tasks=False, load_tools_from_directory=False, sort_tools=True,
+        mcp_servers=None, caching=False, load_tools_from_directory=False, sort_tools=True, retry_strategy=AnyModelFailure(),
+        # The panel runtime's stream knows the SDK's own manage-tool name (``panel_agent``), which the harness renames.
+        background_tasks={"agentic": ["*"], "never": [crew.graph, crew.swarm, "ask_user"],
+                          "manage_tool_name": "strands_manage_background_task"},
         **_context_kwargs("auto", lambda _role: model, model), **agent_kwargs,
     )
     for hook in (RunStatusHook(run, crew), *hooks):

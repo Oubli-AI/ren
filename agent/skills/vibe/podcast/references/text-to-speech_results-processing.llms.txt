@@ -1,0 +1,10 @@
+> For clean Markdown of any page, append .md to the page URL.
+> For a complete documentation index, see https://developers.deepgram.com/text-to-speech/results-processing/llms.txt.
+
+# Results processing
+
+## Docs
+
+- [Tagging TTS requests](https://developers.deepgram.com/docs/tts-tagging.md): Tagging allows you to label your requests for grouping & filtering usage reports.
+- [TTS callback](https://developers.deepgram.com/docs/tts-callback.md): A text-to-speech Callback allows you to have your submitted text processed asynchronously.
+- [Audio output streaming](https://developers.deepgram.com/docs/streaming-the-audio-output.md): Start streaming your text-to-speech REST audio as soon as the first byte arrives.

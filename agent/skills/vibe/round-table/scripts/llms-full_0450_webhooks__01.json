@@ -1,0 +1,8 @@
+{
+  "id": string,
+  "name": string,
+  "url": string,
+  "signingKey": string,
+  "filterParams": FilterParams
+}
+

@@ -1,0 +1,2 @@
+After changing the agent, try it with `lk agent debugger` before calling the change done. Start the agent with `lk agent debugger start`, send user turns with `lk agent debugger say "..."`, and read the tool calls in each turn as well as the reply. Run `lk agent debugger restart` after every code edit, since a running session keeps the old code. Use `say --logs` to see a tool's traceback next to the turn that raised it, and `lk agent debugger stop` when done.
+

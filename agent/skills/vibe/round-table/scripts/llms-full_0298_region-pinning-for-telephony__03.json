@@ -1,0 +1,13 @@
+ {
+   "trunk": {
+     "hostname": "<SIP server>",
+     "auth_username": "<username>",
+     "auth_password": "<password>",
+     "destination_country": "in"
+   },
+   "sip_number": "+15105550100",
+   "sip_call_to": "<phone-number-to-dial>",
+   "room_name": "my-sip-room",
+   "participant_identity": "sip-test"
+ }
+

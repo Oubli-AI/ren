@@ -1,0 +1,11 @@
+{
+  "scenario": {
+    "label": "Customer checks on a late order",
+    "instructions": "You are a customer whose order 48213 still says processing. Give the order number when asked, and ask when it will arrive.",
+    "agentExpectations": "The agent asks for the order number, looks it up, and gives the status and the delivery date.",
+    "tags": {},
+    "userdata": "{\"orderId\":\"48213\"}",
+    "id": "SCN_2bHx6NqWe9Ld"
+  }
+}
+

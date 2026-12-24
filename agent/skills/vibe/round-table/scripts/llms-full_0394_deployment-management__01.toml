@@ -1,0 +1,6 @@
+[project]
+  subdomain = "<my-project-subdomain>"
+
+[agent]
+  id = "<agent-id>"
+

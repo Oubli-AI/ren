@@ -1,0 +1,8 @@
+{
+  "trunk": {
+    "name": "My outbound trunk",
+    "address": "sip.telnyx.com",
+    "numbers": ["+15105550100"]
+  }
+}
+

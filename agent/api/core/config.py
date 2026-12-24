@@ -201,9 +201,8 @@ XAI_COLLECTION_IDS = [
 # so this must be set before xai_sdk is first imported.
 os.environ.setdefault("XAI_SDK_DISABLE_TRACING", "1")
 
-# Host tools (installed strands_tools shell/editor/environment/http_request and the vendored
-# library) gate every mutating action behind a prompt_toolkit "[y/*]" confirmation on stdin
-# unless BYPASS_TOOL_CONSENT=true. The API has no TTY (systemd on the VPS, a detached npm
+# Library tools (strands_tools editor/environment and the vendored library; not Strands' own shell)
+# gate every mutating action behind a prompt_toolkit "[y/*]" confirmation on stdin unless BYPASS_TOOL_CONSENT=true. The API has no TTY (systemd on the VPS, a detached npm
 # script locally), so without the bypass each such call dies with
 # "[Errno 22] Invalid argument" and every agent -- text, Live, issue, fixer -- reports an
 # unexplained tool error. AGENTS.md already declares these tools unsandboxed host execution
@@ -211,12 +210,6 @@ os.environ.setdefault("XAI_SDK_DISABLE_TRACING", "1")
 # process environment to opt out (RON_TOOL_CONSENT=prompt), e.g. for an interactive REPL.
 if os.getenv("RON_TOOL_CONSENT", "bypass").lower() != "prompt":
     os.environ.setdefault("BYPASS_TOOL_CONSENT", "true")
-    # The installed `shell` tool runs every command in a PTY (`pty.fork`) and the child inherits this
-    # environment. With a terminal attached, git log/diff/show, man and friends start a pager, git may
-    # open an editor or ask for credentials, and each waits for a keypress nobody will press until
-    # SHELL_DEFAULT_TIMEOUT (900 s): a Build run hung on `git commit ... && git log --oneline`.
-    # Agents read output; nothing in their shells pages, edits or prompts.
-    os.environ.update({"PAGER": "cat", "GIT_PAGER": "cat", "GIT_EDITOR": "true", "GIT_TERMINAL_PROMPT": "0"})
 
 # Bedrock Knowledge Base memory.
 # strands_tools.memory reads STRANDS_KNOWLEDGE_BASE_ID and strands_tools.retrieve reads
@@ -247,16 +240,19 @@ RON_MEMORY_IDLE_SECONDS = float(os.getenv("RON_MEMORY_IDLE_SECONDS", "300"))
 # --- Media intake (core/media_understanding.py, core/media_capabilities.py) ---
 #: `<provider>/<model id>` that looks at media for a lead model that cannot see images (`understand_media`).
 #: Defaults to `gemini/gemini-4-hydrogen`. A multimodal lead never uses it: it gets `view_media` and looks itself.
-RON_MEDIA_MODEL = os.getenv("RON_MEDIA_MODEL", "gemini/gemini-4-hydrogen")
+RON_MEDIA_MODEL = os.getenv("RON_MEDIA_MODEL", "mistral/mistral-5-flash")
+#: The model that watches a whole video for a lead model that cannot (owner, 2026-12-24): Gemini Helium takes video
+#: input (aistudio.google.com/docs/models); Mistral 5 Flash takes none (docs.mistral.ai/models/mistral-5-flash).
+RON_MEDIA_VIDEO_MODEL = os.getenv("RON_MEDIA_VIDEO_MODEL", "gemini/gemini-helium")
 #: Still frames sampled from a video (ffmpeg). Mistral vision accepts at most 8 images per request
 #: (docs.mistral.ai/studio/conversations/vision).
 RON_MEDIA_MAX_FRAMES = max(1, int(os.getenv("RON_MEDIA_MAX_FRAMES", "8")))
 
 # --- Prompt attachments (core/prompt_attachments.py, POST /attachments/title) ---
 #: Mistral model that names a pasted prompt's attachment card (the v0-clone-blurple PASTE_TITLE_MODEL).
-RON_ATTACHMENT_TITLE_MODEL = os.getenv("RON_ATTACHMENT_TITLE_MODEL", "zai-glm-5-3-flash")
+RON_ATTACHMENT_TITLE_MODEL = os.getenv("RON_ATTACHMENT_TITLE_MODEL", "mistral-5-flash")
 #: Its reasoning effort ("" = the model's default).
-RON_ATTACHMENT_TITLE_EFFORT = os.getenv("RON_ATTACHMENT_TITLE_EFFORT", "low") or None
+RON_ATTACHMENT_TITLE_EFFORT = os.getenv("RON_ATTACHMENT_TITLE_EFFORT", "") or None
 
 # --- Tool repair (CAT-50/51): per-user fixer over sandboxed verification ---
 #: RON_TOOL_REPAIR=0 disables the repair trigger, endpoints stay inert (tool_repair.RepairConfig).

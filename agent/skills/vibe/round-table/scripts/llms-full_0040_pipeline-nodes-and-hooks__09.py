@@ -1,0 +1,7 @@
+async def on_user_turn_completed(
+    self, turn_ctx: ChatContext, new_message: ChatMessage,
+) -> None:
+    rag_content = await my_rag_lookup(new_message.text_content)
+    turn_ctx.add_message(role="assistant", content=rag_content)
+    await self.update_chat_ctx(turn_ctx)
+

@@ -1,0 +1,2 @@
+sum(livekit_egress_available) > 3
+

@@ -1,0 +1,10 @@
+graph LR
+robot["Robot"]
+livekit[LiveKit Server]
+operator["Operator"]
+
+robot -.Video .-> livekit
+livekit -.Controls.-> robot
+
+livekit -.Video .-> operator
+operator -.Controls.-> livekit

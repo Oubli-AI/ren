@@ -1,0 +1,19 @@
+{
+  "eval": {
+    "evalId": "EVAL_7mQx2KpR9vWb",
+    "name": "Confirms the order number",
+    "description": "Checks that the agent repeats the order number back to the caller before it gives the status.",
+    "active": true,
+    "publishedRevision": 2,
+    "hasDraft": false,
+    "agents": [
+      "support-agent"
+    ],
+    "usesJudge": true,
+    "scopeKey": "",
+    "updatedAt": "2026-01-12T16:20:00Z",
+    "updatedBy": "LIYM4YkVTydCfM4Jm1kXpq",
+    "updatedSource": "EVAL_SOURCE_API"
+  }
+}
+

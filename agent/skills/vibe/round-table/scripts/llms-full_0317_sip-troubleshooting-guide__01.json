@@ -1,0 +1,10 @@
+{
+  "trunk": {
+    "name": "My trunk",
+    "numbers": ["+15105550100"],
+    "media": {
+      "media_timeout": "60s"
+    }
+  }
+}
+

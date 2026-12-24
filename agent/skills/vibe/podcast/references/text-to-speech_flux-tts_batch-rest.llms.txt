@@ -1,0 +1,8 @@
+> For clean Markdown of any page, append .md to the page URL.
+> For a complete documentation index, see https://developers.deepgram.com/text-to-speech/flux-tts/batch-rest/llms.txt.
+
+# Batch (REST)
+
+## Docs
+
+- [Getting started with Flux TTS batch (REST)](https://developers.deepgram.com/docs/flux-tts/batch.md): Synthesize a complete block of text with the Flux TTS batch endpoint (POST /v2/speak) and stream the audio back in chunks, for pre-rendering fixed audio.

@@ -1,0 +1,10 @@
+{
+  "name": "My dispatch rule",
+  "metadata": "{\"is_internal\": true}",
+  "rule": {
+    "dispatch_rule_individual": {
+      "room_prefix": "call-"
+    }
+  }
+}
+

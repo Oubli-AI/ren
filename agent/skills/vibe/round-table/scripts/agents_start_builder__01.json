@@ -1,0 +1,36 @@
+{
+  "method": "POST",
+  "url": "<your configured endpoint URL>",
+  "path": "<your configured endpoint URL path>",
+  "query": {},
+  "headers": {
+    "accept": "*/*",
+    "accept-encoding": "gzip, deflate",
+    "content-length": "<content length>",
+    "content-type": "application/json",
+    "host": "<your configured endpoint URL base>",
+    "user-agent": "Python/3.13 aiohttp/3.13.3"
+  },
+  "body": {
+    "job_id": "<job_id>",
+    "room_id": "<room_id>",
+    "room": "<room>",
+    "started_at": "<timestamp>",
+    "ended_at": "<timestamp>",
+    "summary": "<the selected LLM-generated summary string>",
+    "results": { 
+      "<field name (single answer)>": {
+        "<result name>": "<value string/bool/number>",
+        ...
+      },
+      "<field name (answers list)>": [
+        {
+          "<result name>": "<value string/bool/number>",
+          ...
+        },
+        ...
+      ]
+    }
+  }
+}
+

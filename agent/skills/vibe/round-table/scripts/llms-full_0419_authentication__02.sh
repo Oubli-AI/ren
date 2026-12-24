@@ -1,0 +1,2 @@
+lk cloud auth --revoke
+

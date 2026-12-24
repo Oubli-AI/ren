@@ -1,0 +1,110 @@
+{
+  "summary": {
+    "sessions": "412",
+    "turns": "3790",
+    "interruptions": "286",
+    "inputTokens": "18420560",
+    "outputTokens": "301240",
+    "cachedInputTokens": "9875200",
+    "ttsCharacters": "1146300",
+    "e2eLatency": {
+      "p50Ms": 1180.4,
+      "p95Ms": 2105.7,
+      "p99Ms": 2930.2,
+      "meanMs": 1264.8,
+      "maxMs": 6120.5,
+      "count": "3412"
+    },
+    "llmTtft": {
+      "p50Ms": 610.2,
+      "p95Ms": 1120.6,
+      "p99Ms": 1690.3,
+      "meanMs": 662.9,
+      "maxMs": 4210.8,
+      "count": "3655"
+    },
+    "ttsTtfb": {
+      "p50Ms": 210.5,
+      "p95Ms": 395.1,
+      "p99Ms": 610.4,
+      "meanMs": 232.7,
+      "maxMs": 1840.2,
+      "count": "3655"
+    },
+    "transcriptionDelay": {
+      "p50Ms": 182.3,
+      "p95Ms": 340.9,
+      "p99Ms": 512.6,
+      "meanMs": 198.4,
+      "maxMs": 1205.7,
+      "count": "3810"
+    },
+    "endOfUtteranceDelay": {
+      "p50Ms": 395.6,
+      "p95Ms": 820.4,
+      "p99Ms": 1310.8,
+      "meanMs": 446.1,
+      "maxMs": 3020.3,
+      "count": "3810"
+    },
+    "toolDuration": {
+      "p50Ms": 140.2,
+      "p95Ms": 455.8,
+      "p99Ms": 890.1,
+      "meanMs": 190.6,
+      "maxMs": 2480.4,
+      "count": "1206"
+    },
+    "realtimeTtft": {
+      "p50Ms": 0,
+      "p95Ms": 0,
+      "p99Ms": 0,
+      "meanMs": 0,
+      "maxMs": 0,
+      "count": "0"
+    }
+  },
+  "agents": [
+    {
+      "agentId": "CA_Rk7mQx2VbN4s",
+      "agentName": "support-agent",
+      "deploymentId": "",
+      "sessions": "412",
+      "turns": "3790",
+      "interruptions": "286",
+      "inputTokens": "18420560",
+      "outputTokens": "301240",
+      "e2eLatency": {
+        "p50Ms": 1180.4,
+        "p95Ms": 2105.7,
+        "p99Ms": 2930.2,
+        "meanMs": 1264.8,
+        "maxMs": 6120.5,
+        "count": "3412"
+      }
+    }
+  ],
+  "models": [
+    {
+      "component": "MODEL_COMPONENT_LLM",
+      "provider": "livekit",
+      "model": "google/gemma-4-31b-it",
+      "requests": "4105",
+      "sessions": "412",
+      "latency": {
+        "p50Ms": 598.7,
+        "p95Ms": 1098.2,
+        "p99Ms": 1655.9,
+        "meanMs": 648.3,
+        "maxMs": 4210.8,
+        "count": "4105"
+      },
+      "inputTokens": "18420560",
+      "outputTokens": "301240",
+      "cachedInputTokens": "9875200",
+      "ttsCharacters": "0",
+      "sttAudioSeconds": 0
+    }
+  ]
+}
+

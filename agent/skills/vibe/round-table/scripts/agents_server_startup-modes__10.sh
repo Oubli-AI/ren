@@ -1,0 +1,2 @@
+lk agent console --record
+

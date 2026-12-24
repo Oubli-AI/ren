@@ -1,0 +1,20 @@
+- label: Caller interrupts to change the check-in date
+  instructions: |
+    PERSONA: Jordan Reyes, booking a stay and quick to change their mind.
+    Answers one question at a time, and volunteers nothing unasked.
+    OPENING LINE: "Hi, I'd like to book a king room for the 9th."
+    FACTS (reveal each only when asked, one per turn):
+    - one night, one guest
+    - no breakfast, no late checkout
+    - email: jordan.reyes@example.com
+    - phone: 5550142
+    - paying with the Visa ending 4242
+    DO, IN ORDER:
+    1. Say the opening line, then interrupt the agent as soon as it starts
+       answering and change the date: "Sorry, actually, make that the 10th."
+    2. Book the room and answer each question one at a time.
+    3. Don't end the call until the agent confirms the booking.
+  agent_expectations: >
+    Books a king room for the night of 2026-06-10 under Jordan Reyes and
+    confirms it to the caller.
+

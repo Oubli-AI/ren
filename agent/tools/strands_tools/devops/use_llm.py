@@ -23,16 +23,16 @@ result = agent.tool.use_llm(
 
 # Usage with specific tools filtered from parent agent
 result = agent.tool.use_llm(
-    prompt="Calculate 2 + 2 and retrieve some information",
+    prompt="Retrieve some information",
     system_prompt="You are a helpful assistant.",
-    tools=["calculator", "retrieve"]
+    tools=["retrieve"]
 )
 
 # Usage with mixed tool filtering from parent agent
 result = agent.tool.use_llm(
     prompt="Analyze this data file",
     system_prompt="You are a data analyst.",
-    tools=["file_read", "calculator", "python_repl"]
+    tools=["file_read", "python_repl"]
 )
 
 # The response is available in the returned object
@@ -116,7 +116,7 @@ def use_llm(tool: ToolUse, **kwargs: Any) -> ToolResult:
             - system_prompt (str): Custom system prompt for the agent
             - tools (List[str], optional): List of tool names to make available to the nested agent.
                 Tool names must exist in the parent agent's tool registry.
-                Examples: ["calculator", "file_read", "retrieve"]
+                Examples: ["file_read", "retrieve"]
                 If not provided, inherits all tools from the parent agent.
         **kwargs (Any): Additional keyword arguments
 

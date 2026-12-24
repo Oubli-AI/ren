@@ -20,6 +20,8 @@ import logging
 from pathlib import Path
 from typing import Any, Literal
 
+from strands.types.tools import AgentTool
+
 from agent.api.core.clock import ensure_pacific_clock
 from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
 from agent.api.core.panel_agent import build_model, compression_threshold
@@ -28,6 +30,8 @@ logger = logging.getLogger(__name__)
 
 #: Google's Gemini skills (google-gemini/gemini-skills, Apache-2.0), for the Vibe agent only.
 GEMINI_SKILLS = Path(__file__).resolve().parents[2] / "skills" / "gemini"
+#: The podcast and round table skills (Deepgram's and LiveKit's own, copied unchanged), for the Vibe agent only.
+VIBE_SKILLS = Path(__file__).resolve().parents[2] / "skills" / "vibe"
 
 VIBE_PROMPT = (
     "\nIn Vibe you build games the user can play and make pictures, clips, songs, sounds and voices. A game is a "
@@ -67,13 +71,15 @@ def _context_kwargs(context: str, side_model_factory: Any, model: Any = None) ->
 
 
 def _background(options: dict[str, Any]) -> Any:
-    """On by default with Strands' native ``agentic=['*']`` policy: the model chooses per call; ``False`` when turned off."""
+    """On by default with Strands' native ``agentic=['*']`` policy: the model chooses per call, and Grok's ``web_search``
+    always runs in the background; ``False`` when turned off."""
     if not options.get("background", True):
         return False
     from agent.api.core.deep_research_tools import DEEP_RESEARCH_TOOL_NAMES
 
     return {
         "agentic": ["*"],
+        "always": ["web_search"],
         "wait_for_completion": True,
         "never": ["todo_write", *sorted(DEEP_RESEARCH_TOOL_NAMES)],
     }
@@ -132,6 +138,34 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
     vibe = destination == "vibe"
     instructions = build_agent_prompt(workspace).strip() + (VIBE_PROMPT if vibe else "") + QUICKWIT_PROMPT + MEMORY_PROTOCOL
     skills = agent_skills(user_id, destination) + (Skill.from_directory(GEMINI_SKILLS) if vibe else [])
+    # Vibe's podcast and round table, kept as a finished Squad run whose page plays them and holds the live room.
+    made: list[AgentTool] = []
+    if vibe:
+        from agent.api.core import deep_research, studio
+        from agent.api.core.podcast import EPISODE_AUDIO, record_podcast_tool
+        from agent.api.core.round_table import TABLE_JSON, prepare_round_table_tool
+
+        skills += Skill.from_directory(VIBE_SKILLS)
+        run_id = deep_research.kept_run_id(user_id, session_id)
+        made_in = deep_research.artifacts_dir(run_id)
+        missing = deep_research.unavailable_outcomes()
+
+        async def saved_podcast(title: str) -> str:
+            await deep_research.keep_made(user_id=user_id, session_id=run_id, outcome="podcast", title=title)
+            studio.keep(user_id, "podcast", "deepgram", title, title, (made_in / EPISODE_AUDIO).read_bytes(), "audio/mpeg",
+                        run=run_id)
+            return f"It is in Vibe's Library and plays in Squad, as \"{title}\", where the user can stop it to ask the hosts."
+
+        async def saved_table(title: str) -> str:
+            await deep_research.keep_made(user_id=user_id, session_id=run_id, outcome="round_table", title=title)
+            studio.keep(user_id, "round_table", "livekit", title, title, (made_in / TABLE_JSON).read_bytes(),
+                        "application/json", run=run_id)
+            return f"It is in Vibe's Library, and its live room opens in Squad, as \"{title}\", where the user can invite Oubli users."
+
+        made = [
+            *([] if "podcast" in missing else [record_podcast_tool(made_in, saved_podcast)]),
+            *([] if "round_table" in missing else [prepare_round_table_tool(made_in, saved_table)]),
+        ]
     # What the harness subagent and use_skill (core/use_skill.py) rebuild a child from.
     harness: dict[str, Any] = dict(
         model=model,
@@ -144,6 +178,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
             *library_tools(user_id, workspace_session_id=session_id),
             *connected_mcp_clients([*connection_clients(user_id, wait=False), *mcp_app_clients(wait=False)]),
             *(VibeTools(user_id, Path(workspace)).tools if vibe else []),
+            *made,
         ],
         plugins=ensure_pacific_clock(consumer_plugins),
         builtin_tools={

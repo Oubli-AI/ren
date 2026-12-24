@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+    <Say>Connecting you to support.</Say>
+    <Connect>
+        <Stream url="<connect_url>" />
+    </Connect>
+</Response>
+

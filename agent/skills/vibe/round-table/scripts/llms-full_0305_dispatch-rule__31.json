@@ -1,0 +1,17 @@
+{
+  "dispatch_rule": {
+    "rule": {
+      "dispatch_rule_callee": {
+        "randomize": false
+      }
+    },
+    "name": "Route by ID",
+    "trunk_ids": ["<trunk-id>"],
+    "room_config": {
+      "agents": [{
+        "agent_name": "inbound-agent"
+      }]
+    }
+  }
+}
+

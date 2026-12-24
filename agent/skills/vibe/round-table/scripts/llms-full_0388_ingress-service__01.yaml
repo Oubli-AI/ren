@@ -1,0 +1,31 @@
+# Required fields
+api_key: livekit server api key. LIVEKIT_API_KEY env can be used instead
+api_secret: livekit server api secret. LIVEKIT_API_SECRET env can be used instead
+ws_url: livekit server websocket url. LIVEKIT_WS_URL can be used instead
+redis:
+  address: must be the same redis address used by your livekit server
+  username: redis username
+  password: redis password
+  db: redis db
+
+# Optional fields
+health_port: if used, will open an http port for health checks
+prometheus_port: port used to collect Prometheus metrics. Used for autoscaling
+rtmp_port: TCP port to listen for RTMP connections on (default 1935)
+whip_port: TCP port to listen for WHIP connections on (default 8080)
+http_relay_port: TCP port for communication between the main service process and session handler processes, on localhost (default 9090)
+logging:
+  level: debug, info, warn, or error (default info)
+rtc_config:
+  tcp_port: TCP port to use for ICE connections on (default disabled)
+  udp_port: UDP port to use for ICE connections on (default 7885)
+  use_external_ip: whether to use advertise the server public facing IP address for ICE connections
+  # use_external_ip should be set to true for most cloud environments where
+  # the host has a public IP address, but is not exposed to the process.
+  # LiveKit will attempt to use STUN to discover the true IP, and advertise
+  # that IP with its clients
+cpu_cost:
+  rtmp_cpu_cost: cpu resources to reserve when accepting RTMP sessions, in fraction of core count
+  whip_cpu_cost: cpu resources to reserve when accepting WHIP sessions, in fraction of core count
+  whip_bypass_transcoding_cpu_cost: cpu resources to reserve when accepting WHIP sessions with transcoding disabled, in fraction of core count
+

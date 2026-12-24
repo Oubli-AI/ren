@@ -1,0 +1,30 @@
+{
+  "defaults": {
+    "definition": {
+      "judge": {
+        "review_level": "balanced",
+        "cheap": {
+          "model": "perplexity-flash/pplx-decider-flash-v1.2",
+          "confidence": "probability"
+        },
+        "panel": {
+          "members": [
+            "perplexity-flash/pplx-decider-flash-v1.2",
+            "microsoft-eu/decision-1",
+            "omnijev/onejev-1.6-4b"
+          ],
+          "decide": "majority",
+          "on_split": "uncertain"
+        }
+      }
+    },
+    "updatedBy": "",
+    "updatedSource": "EVAL_SOURCE_UNSPECIFIED"
+  },
+  "judgeModels": [
+    "perplexity-flash/pplx-decider-flash-v1.2",
+    "microsoft-eu/decision-1",
+    "omnijev/onejev-1.6-4b"
+  ]
+}
+

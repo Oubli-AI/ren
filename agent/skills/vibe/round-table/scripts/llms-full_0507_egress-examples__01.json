@@ -1,0 +1,23 @@
+{
+  "room_name": "my-room",
+  "layout": "grid",
+  "preset": "H264_720P_30",
+  "custom_base_url": "https://my-custom-template.com",
+  "audio_only": false,
+  "segment_outputs": [
+    {
+      "filename_prefix": "path/to/my-output",
+      "playlist_name": "my-output.m3u8",
+      "live_playlist_name": "my-output-live.m3u8",
+      "segment_duration": 2,
+      "s3": {
+        "access_key": "",
+        "secret": "",
+        "region": "",
+        "bucket": "my-bucket",
+        "force_path_style": true
+      }
+    }
+  ]
+}
+

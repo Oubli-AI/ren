@@ -1,0 +1,10 @@
+sequenceDiagram
+  participant U as User
+  participant C as Client
+  participant S as Flux TTS
+  U->>C: starts speaking (barge-in detected)
+  C->>C: stop local playback immediately
+  C->>S: Interrupt {playback_offset}
+  Note over C,S: discard any audio frames still arriving
+  S-->>C: SpeechInterrupted {text_spoken, text_remaining}
+  C->>C: append text_spoken to LLM context

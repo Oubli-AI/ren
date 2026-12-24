@@ -1,0 +1,15 @@
+{
+  "trunk": {
+    "hostname": "<SIP server>",
+    "destination_country": "US",
+    "auth_username": "<username>",
+    "auth_password": "<password>"
+  },
+  "sip_number": "<SIP provider number>",
+  "sip_call_to": "<phone-number-to-dial>",
+  "room_name": "my-sip-room",
+  "participant_identity": "sip-test",
+  "participant_name": "Test Caller",
+  "wait_until_answered": true
+}
+

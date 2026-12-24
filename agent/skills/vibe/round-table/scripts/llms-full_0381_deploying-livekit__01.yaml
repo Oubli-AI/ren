@@ -1,0 +1,7 @@
+turn:
+  enabled: true
+  tls_port: 5349
+  domain: turn.myhost.com
+  cert_file: /path/to/turn.crt
+  key_file: /path/to/turn.key
+

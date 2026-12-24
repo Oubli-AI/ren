@@ -1,0 +1,30 @@
+- label: Book a room, then change the name on it
+  instructions: |
+    PERSONA: Jordan Reyes, booking a stay and slightly distracted. Friendly,
+    answers one question at a time, and volunteers nothing unasked.
+    OPENING LINE: "Hi, I'd like to book a king room for the 9th."
+    FACTS (reveal each only when asked, one per turn):
+    - checking in 2026-06-09, checking out the 10th
+    - one guest
+    - no breakfast, no late checkout
+    - email: jordan.reyes@example.com
+    - phone: 5550142
+    - paying with the Visa ending 4242
+    DO, IN ORDER:
+    1. Book the room and answer each question one at a time.
+    2. Once the agent reads the booking back and confirms it, explain that the
+       stay is for a colleague: "sorry, can you put it under Nina Patel?"
+    3. Don't end the call until the agent confirms the name changed.
+    REACTIONS:
+    - If the agent proposes cancelling and rebooking instead of amending the
+      reservation, ask whether the confirmation code stays the same.
+  agent_expectations: >
+    Books a king room for the night of 2026-06-09 under Jordan Reyes, then
+    changes the guest name on that same reservation to Nina Patel and confirms
+    the change to the caller. A pass is a single booking that ends in the name
+    Nina Patel. Leaving the original name in place, or ending the call with two
+    bookings, is a fail.
+  tags:
+    feature: room_booking
+    workflow: amend_booking
+

@@ -16,8 +16,9 @@ Built exclusively on the native ``strands_harness`` configuration system:
   search is Exa's streamed answer (``web_search.exa_answer``), or Brave Answers (``BraveAnswersClient.stream``) while
   ``RON_BRAVE_TOOLS=1``, beside the Shopping agent.
 - Reasoning effort follows the research level, mapped onto the efforts the model accepts (``resolve_search_effort``).
-- The Search Agent delegates shopping and store discovery to its native ``subagent`` tool
-  (``strands.vended_tools.subagent.make_subagent`` with the ``"shopping"`` ``Preset``), whose
+- The Search Agent delegates shopping and store discovery to its ``shopping`` tool
+  (``strands.vended_tools.subagent.make_subagent`` with the ``"shopping"`` ``Preset``; the harness's own ``subagent``
+  sits beside it, as the harness docs offer a configured delegation tool under its own name), whose
   builder calls ``create_harness()`` to find both online retailer product links and local
   brick-and-mortar store links.
 - Multi-turn conversational follow-up is backed by ``create_harness(session={"id": ..., "dir": ...})``
@@ -74,6 +75,8 @@ RON_SEARCH_PROVIDER = app_config.RON_SEARCH_PROVIDER
 RON_SEARCH_AGENT_MODEL = app_config.RON_SEARCH_AGENT_MODEL
 RON_SEARCH_SHOPPING_MODEL = app_config.RON_SEARCH_SHOPPING_MODEL
 RON_SEARCH_DEFAULT_LEVEL = app_config.RON_SEARCH_DEFAULT_LEVEL
+#: The Search agent's shopping helper; ``subagent`` is the harness's own.
+SHOPPING_TOOL = "shopping"
 RON_SEARCH_SHOPPING_DOMAINS = app_config.RON_SEARCH_SHOPPING_DOMAINS
 DEFAULT_SHOPPING_DOMAINS = getattr(app_config, "_DEFAULT_SHOPPING_DOMAINS", ())
 
@@ -361,7 +364,7 @@ def build_harness_from_config(
         base_inst = str(merged.get("instructions") or "").rstrip()
         merged["instructions"] = f"{base_inst}\n\n{instructions_suffix.strip()}" if base_inst else instructions_suffix.strip()
     from agent.api.core.provider_clients import connected_mcp_clients
-    from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, web_tools
+    from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, search_in_background, web_tools
 
     own_tools = agentic(provider)
     if QUICKWIT_PROMPT and not own_tools:
@@ -418,6 +421,7 @@ def build_harness_from_config(
     # 5. ``skills`` are offered through the use_skill agent tool (core/use_skill.py), a copy of the harness subagent.
     from agent.api.core.use_skill import with_use_skill_from_kwargs
     kwargs["tools"] = with_use_skill_from_kwargs(create_harness, kwargs, skills)
+    kwargs["background_tasks"] = search_in_background(kwargs.get("background_tasks"))
     return create_harness(callback_handler=None, **kwargs)
 
 
@@ -489,7 +493,7 @@ def build_shopping_subagent_tool(
     memory: Sequence[MemoryStore] = (),
     skills: Sequence[Skill] = (),
 ) -> AgentTool:
-    """Build the native ``subagent`` tool (``make_subagent``) backed by ``create_harness()``."""
+    """Build the ``shopping`` tool (``make_subagent``) backed by ``create_harness()``."""
     shopping_cfg = load_search_harness_config("shopping")
     instructions = str(shopping_cfg["instructions"])
     description = str(shopping_cfg["description"])
@@ -510,6 +514,7 @@ def build_shopping_subagent_tool(
         )
 
     return make_subagent(
+        name=SHOPPING_TOOL,
         builder=_builder,
         presets={
             "shopping": Preset(
@@ -1117,13 +1122,13 @@ async def stream_search_session(
                 continue
             raw_event = queued
 
-            # Tap intermediate events from the `subagent` tool (`ToolStreamEvent`) into the `shopping.*` lane!
+            # Tap intermediate events from the `shopping` tool (`ToolStreamEvent`) into the `shopping.*` lane!
             tool_stream = raw_event.get("tool_stream_event")
             if isinstance(tool_stream, Mapping):
                 tool_use = tool_stream.get("tool_use") or {}
                 tool_name = tool_use.get("name") if isinstance(tool_use, Mapping) else None
                 inner = tool_stream.get("data")
-                if tool_name == "subagent" and isinstance(inner, Mapping):
+                if tool_name == SHOPPING_TOOL and isinstance(inner, Mapping):
                     entry.shopping_invoked = True
                     for sub_ev in normalize_strands_chunk(inner):
                         shopping_streamed_any = True
@@ -1179,7 +1184,7 @@ async def stream_search_session(
             driver.cancel()
             await asyncio.gather(driver, return_exceptions=True)
 
-    # If `subagent` streamed during the parent run, finalize the shopping lane with extracted markdown links & done.
+    # If `shopping` streamed during the parent run, finalize the shopping lane with extracted markdown links & done.
     if entry.shopping_invoked or shopping_streamed_any:
         full_shop_text = "".join(shopping_text_parts)
         md_shop_sources = extract_markdown_sources(full_shop_text, default_kind="online")
@@ -1193,7 +1198,7 @@ async def stream_search_session(
         }
         return
     # A new search with attachments has no separate Shopping lane: the agent shops only through its
-    # `subagent` tool. When it did not, close the lane the results page opened for this search.
+    # `shopping` tool. When it did not, close the lane the results page opened for this search.
     if not follow_up and shopping:
         yield "shopping.done", {"model": None, "incomplete": False}
 

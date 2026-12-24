@@ -1,0 +1,5 @@
+{
+  "type": "Warning",
+  "code": "NO_ACTIVE_SPEECH",
+  "description": "There is no active turn. The request will be ignored."
+}

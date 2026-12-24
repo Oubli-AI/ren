@@ -1,0 +1,18 @@
+{
+  "items": [
+    {
+      "apiKey": "APIeU7rRlbo7Xp1",
+      "createdAt": "2025-11-04T15:02:11Z",
+      "updatedAt": "2025-11-04T15:02:11Z",
+      "description": "Server-side token minting",
+      "ownerId": "",
+      "ownerEmail": "",
+      "agentId": ""
+    }
+  ],
+  "pageInfo": {
+    "nextCursor": "",
+    "hasMore": false
+  }
+}
+

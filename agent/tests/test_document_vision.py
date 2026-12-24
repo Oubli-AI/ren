@@ -73,7 +73,7 @@ def test_text_only_lead_model_relays_goal_to_minimax_m3_1_flash_eyes(monkeypatch
         captured["effort"] = effort
         return FakeMiniMaxModel()
 
-    monkeypatch.setattr("agent.api.core.panel_agent.provider_api_key", lambda p: "test-key" if p == "nim" else "")
+    monkeypatch.setattr("agent.api.core.panel_agent.provider_api_key", lambda p: "test-key" if p == "mistral" else "")
     monkeypatch.setattr("agent.api.core.panel_agent.build_model", fake_build_model)
 
     image_blocks, note = asyncio.run(
@@ -86,13 +86,13 @@ def test_text_only_lead_model_relays_goal_to_minimax_m3_1_flash_eyes(monkeypatch
         )
     )
     assert image_blocks == []
-    assert captured["provider"] == "nim"
-    assert captured["model_id"] == "minimaxai/minimax-m3.1-flash"
+    assert captured["provider"] == "mistral"
+    assert captured["model_id"] == "mistral-5-flash"
     sent_blocks = captured["messages"][0]["content"]
     assert "image" in sent_blocks[0]
     assert "Interconnect Benchmarks" in sent_blocks[1]["text"]
     assert "Systems Architecture Breakdown" in sent_blocks[1]["text"]
-    assert note and "MiniMax M3.1 Flash acting as your eyes" in note
+    assert note and "Mistral 5 Flash acting as your eyes" in note
     assert "Title: Q4 Architecture Notes" in note
 
 
@@ -176,7 +176,7 @@ def test_document_vision_has_no_hidden_fallback_to_other_model(monkeypatch):
     monkeypatch.setattr("agent.api.core.media_understanding.build_media_model", forbidden_fallback)
     monkeypatch.setattr("agent.api.core.panel_agent.provider_api_key", lambda _p: "")
 
-    with pytest.raises(ValueError, match="NVIDIA_NIM_API_KEY"):
+    with pytest.raises(ValueError, match="MISTRAL_API_KEY"):
         asyncio.run(
             document_vision.describe_document_screen_with_minimax(
                 b"\x89PNG\r\n\x1a\n",

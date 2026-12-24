@@ -1,0 +1,2 @@
+FISH_API_KEY=<your-fish-audio-api-key>
+

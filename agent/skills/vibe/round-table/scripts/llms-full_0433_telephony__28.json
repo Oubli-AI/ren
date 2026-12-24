@@ -1,0 +1,14 @@
+{
+  "dispatchRule": {
+    "name": "Agent rule",
+    "rule": {
+      "dispatchRuleIndividual": {
+        "roomPrefix": "call-"
+      }
+    },
+    "roomConfig": {
+      "agents": [{ "agentName": "inbound-agent" }]
+    }
+  }
+}
+

@@ -1,0 +1,24 @@
+> For clean Markdown of any page, append .md to the page URL.
+> For a complete documentation index, see https://developers.deepgram.com/docs/tts-rest/llms.txt.
+
+# Text-to-speech REST
+
+Deepgram's text-to-speech REST API offers an efficient method for converting text into high-quality, human-like speech. REST is an excellent choice for easy integration and for developers and businesses seeking to enhance their applications with advanced speech synthesis capabilities. By utilizing our REST API, you can convert text input into audio files with various customizable voices and options.
+
+## Getting started with the REST API
+
+To begin using Deepgram's text-to-speech REST interface, there are several pages that provide information to start using text-to-speech. For further assistance, please refer to the following pages:
+
+* [Getting started](/docs/text-to-speech)
+* [Feature overview](/docs/tts-feature-overview)
+* [API Reference](/reference/text-to-speech/speak-request)
+
+---
+
+> An introduction to using Deepgram's Aura text-to-speech API to convert text into audio using REST.
+
+## Docs
+
+- [Getting started](https://developers.deepgram.com/docs/text-to-speech.md): An introduction to using Deepgram's Aura text-to-speech REST API to convert text into audio.
+- [Feature overview](https://developers.deepgram.com/docs/tts-feature-overview.md): Below is a matrix of Deepgram's Aura text-to-speech REST features. Please refer to the corresponding documentation for more details.
+- [Template apps](https://developers.deepgram.com/docs/tts-rest-template-apps.md): Get up and running fast with our text-to-speech REST template applications, fully integrated with Deepgram out-of-the-box.

@@ -1,0 +1,1 @@
+total_latency = constant_latency + latency_per_100_characters * num_characters

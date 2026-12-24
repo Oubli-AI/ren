@@ -1,0 +1,7 @@
+{
+  "type": "SpeechInterrupted",
+  "audio_played_ms": 2340,
+  "text_spoken": "Sure, I can help you cancel your subscription.",
+  "text_remaining": " Let me pull up your account.",
+  "metadata": { "speech_id": "dg_sp_a1b2c3d4e5f6", "audio_duration_ms": 2340, "...": "..." }
+}

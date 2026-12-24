@@ -1,0 +1,2 @@
+sum(livekit_ingress_available) > 3
+

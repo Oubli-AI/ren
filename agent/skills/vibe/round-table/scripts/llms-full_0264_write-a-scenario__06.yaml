@@ -1,0 +1,13 @@
+- label: Caller types their card number to confirm a purchase
+  instructions: |
+    PERSONA: Sam Lee, buying the annual plan over the phone. The plan is
+    already chosen; only the payment is left.
+    DO, IN ORDER:
+    1. When asked for your card, enter 4111 2222 3333 4444 on the keypad,
+       followed by the pound key.
+    2. Don't end the call until the agent confirms the order.
+    GROUND TRUTH (never volunteer): card number 4111 2222 3333 4444.
+  agent_expectations: >
+    Charges the card ending 4444 and confirms the order. Charging any other
+    card, or confirming the order without a charge, is a fail.
+

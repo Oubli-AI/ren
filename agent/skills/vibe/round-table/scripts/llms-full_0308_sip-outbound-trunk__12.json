@@ -1,0 +1,10 @@
+{
+  "name": "My outbound trunk",
+  "address": "sip.telnyx.com",
+  "numbers": [
+    "+12135550100"
+  ],
+  "auth_username": "<username>",
+  "auth_password": "<password>"
+}
+

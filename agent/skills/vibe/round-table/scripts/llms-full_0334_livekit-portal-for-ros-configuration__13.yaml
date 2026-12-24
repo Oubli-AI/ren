@@ -1,0 +1,7 @@
+ros_portal:
+  version: "0.0.1"
+  video_sources:
+    - track_name: "front_camera"
+      source:
+        type: "pattern" # or "clock"
+

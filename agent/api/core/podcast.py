@@ -9,7 +9,7 @@ can stop for the user's question and pick the script up from the start of the li
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 import hashlib
 from pathlib import Path
 from typing import Final
@@ -124,8 +124,9 @@ def read_episode(workspace: Path) -> Episode | None:
     return Episode.model_validate_json(path.read_text(encoding="utf-8")) if path.is_file() else None
 
 
-def record_podcast_tool(workspace: Path) -> AgentTool:
-    """``record_podcast``, saving into one run's workspace."""
+def record_podcast_tool(workspace: Path, saved: Callable[[str], Awaitable[str]] | None = None) -> AgentTool:
+    """``record_podcast``, saving into one run's workspace; ``saved`` gets the episode's title once it is, and what it
+    returns ends the result."""
 
     @tool
     async def record_podcast(
@@ -170,7 +171,8 @@ def record_podcast_tool(workspace: Path) -> AgentTool:
         (workspace / EPISODE_JSON).write_text(episode.model_dump_json(indent=1), encoding="utf-8")
         # MP3 is a stream of frames, so the lines in a row are one MP3.
         (workspace / EPISODE_AUDIO).write_bytes(b"".join((folder / line.file).read_bytes() for line in recorded))
+        kept = "" if saved is None else " " + await saved(script.title)
         yield {"status": "success", "content": [
-            {"text": f"{script.title} is recorded: {len(recorded)} lines, in {workspace / EPISODE_AUDIO}."}]}
+            {"text": f"{script.title} is recorded: {len(recorded)} lines, in {workspace / EPISODE_AUDIO}.{kept}"}]}
 
     return record_podcast

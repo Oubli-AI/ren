@@ -416,7 +416,7 @@ def mcp_client(
         mcp_client(
             action="call_tool",
             connection_id="my_server",
-            tool_name="calculator",
+            tool_name="add",
             tool_args={"x": 10, "y": 20}
         )
     """

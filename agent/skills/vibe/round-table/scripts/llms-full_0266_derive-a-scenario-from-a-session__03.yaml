@@ -1,0 +1,19 @@
+- label: Caller changes the checkout date mid-booking
+  instructions: >
+    You are Jordan Reyes. Book a king room for 2026-06-09, then change
+    the checkout date to the 12th before you confirm. Pay with the card
+    ending 4242.
+  agent_expectations: >
+    Booking is confirmed for 2026-06-09 to 2026-06-12 at the price for
+    three nights. The agent does not re-ask for the card.
+  tags:
+    feature: room_booking
+  userdata:
+    available_rooms:
+      "2026-06-09": [king, queen]
+    expected_state:
+      booking:
+        room_type: king
+        check_in: "2026-06-09"
+        check_out: "2026-06-12"
+

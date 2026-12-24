@@ -1,0 +1,7 @@
+webhook:
+  # The API key to use in order to sign the message
+  # This must match one of the keys LiveKit is configured with
+  api_key: 'api-key-to-sign-with'
+  urls:
+    - 'https://yourhost'
+

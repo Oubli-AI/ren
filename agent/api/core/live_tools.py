@@ -111,7 +111,7 @@ def build_live_tools(
         available = list(agent.tool_registry.registry.values()) if agent is not None else host
         return [
             value for value in available
-            if value.tool_name not in {"use_skill", "list_learned_skills", "create_harness"}
+            if value.tool_name not in {"subagent", "use_skill", "list_learned_skills", "create_harness"}
             and not value.tool_name.startswith("strands_") and not is_browser_tool(value.tool_name)
             and not value.tool_name.startswith("a2a_")
             and not is_deep_research_tool(value.tool_name)
@@ -120,11 +120,10 @@ def build_live_tools(
     learned = create_learned_skill_tools(
         user_id, agent_scope, child_model, additional_tools=skill_tools(), tool_supplier=skill_tools,
     )
-    # use_skill (core/use_skill.py): each skill as its own harness agent with the host tools.
+    # The harness's subagent and use_skill (core/use_skill.py): harness agents with the host tools.
     from agent.api.core.teaching import agent_skills
     from agent.api.core.use_skill import for_tools
-    use_skill = for_tools(child_model, skill_tools(), agent_skills(user_id, agent_scope))
-    learned = [*learned, *([use_skill] if use_skill is not None else [])]
+    learned = [*learned, *for_tools(child_model, skill_tools(), agent_skills(user_id, agent_scope))]
     # BidiAgent takes no plugins: the native manager's search_memory/add_memory over the same stores
     # as Chat are registered directly (no injection, no extraction on Live).
     from agent.api.core.a2a_tools import a2a_tools

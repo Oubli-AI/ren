@@ -1,0 +1,16 @@
+{
+  "dispatch_rule":
+    {
+      "attributes": {
+        "<key_name1>": "<value1>",
+        "<key_name2>": "<value2>"
+      },
+      "rule": {
+        "dispatch_rule_individual": {
+          "room_prefix": "call-"
+        }
+      },
+      "name": "My dispatch rule"
+    }
+}
+

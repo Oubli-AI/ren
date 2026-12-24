@@ -21,7 +21,7 @@ def test_live_tools_are_native_and_exclude_tools_bidi_cannot_run():
     names = {value.tool_name for value in tools}
     for name in (
         "read", "write", "edit", "shell", "http_request", "graph", "swarm",
-        "list_learned_skills", "use_skill", "search_memory", "add_memory", "journal",
+        "list_learned_skills", "subagent", "use_skill", "search_memory", "add_memory", "journal",
     ):
         assert name in names, name
     # think is text-only; ask_user interrupts (unsupported in bidi); tool_catalog

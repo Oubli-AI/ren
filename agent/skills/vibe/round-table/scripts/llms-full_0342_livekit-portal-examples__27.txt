@@ -1,0 +1,22 @@
+# data
+robot.send_video_frame(track, frame, width=None, height=None, timestamp_us=None)
+robot.send_state(values, timestamp_us=None)
+robot.on_action(cb)                          # active operator only
+robot.get_action()
+
+# control plane
+robot.active_operator() / await robot.set_active_operator(identity)
+robot.operators() / robot.observers() / robot.local_identity()
+robot.on_operator_joined(cb) / robot.on_operator_left(cb)
+robot.on_active_operator_changed(cb)
+
+# time sync, keypoints
+robot.now_us() / robot.on_time_synced(cb)
+await robot.send_keypoint(type, payload=None, timestamp_us=None) / robot.on_keypoint(cb)
+
+# rpc, metrics, lifecycle
+robot.register_rpc_method(name, handler) / robot.unregister_rpc_method(name)
+await robot.perform_rpc(method, payload="", destination=None, response_timeout_ms=None)
+robot.metrics() / robot.reset_metrics()
+await robot.connect(url, token) / await robot.disconnect() / robot.close()
+
