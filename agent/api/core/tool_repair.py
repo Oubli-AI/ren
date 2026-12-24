@@ -200,7 +200,7 @@ def _record_context(agent: Agent, tool_use: dict[str, Any], outcome: dict[str, A
 #: Tools of the fixer itself, Ron's control tools and the fixer's harness built-ins: a failure of one
 #: of these never starts an investigation (it would be fixer recursion or a Ron defect).
 NON_REPAIRABLE_TOOLS = frozenset({
-    "record_demonstration", "submit_repair", "todo_write", "read", "write", "edit",
+    "record_demonstration", "submit_repair", "todo_write", "shell", "read", "write", "edit",
     "tool_catalog", "ask_user", "retrieve_offloaded_content", "strands_manage_background_task",
     "a2a_client", "call_specialist",
 })
@@ -954,6 +954,8 @@ class RepairAdapter(HookProvider):
         registry.add_callback(AfterToolCallEvent, self.after_tool_call)
 
     def _active(self, tool_name: str) -> Any | None:
+        if tool_name in NON_REPAIRABLE_TOOLS:
+            return None
         found = active_adapter_file(self.user_id, tool_name)
         if found is None:
             return None
