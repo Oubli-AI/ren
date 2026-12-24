@@ -1,0 +1,14 @@
+{
+  "settings": {
+    "confidenceThreshold": 0.7,
+    "minDuration": "30s",
+    "minUserTurns": 1,
+    "tagsNone": [
+      "test-call"
+    ],
+    "updatedAt": "2026-01-06T14:55:47Z",
+    "updatedBy": "LIYM4YkVTydCfM4Jm1kXpq",
+    "updatedSource": "EVAL_SOURCE_API"
+  }
+}
+

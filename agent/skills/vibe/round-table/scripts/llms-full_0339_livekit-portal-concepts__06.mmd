@@ -1,0 +1,22 @@
+flowchart TD
+P["operator<br/><b>policy-v1</b>"]
+H["operator<br/><b>human-id</b>"]
+
+G{"gate:<br/>sender active?"}
+
+P -- actions --> G
+H -- actions --> G
+
+G -- "yes" --> OK["on_action fires"]
+G -- "no" --> DROP["dropped silently"]
+
+OK --> M["motors"]
+
+subgraph R["robot &nbsp; active_operator = policy-v1"]
+G
+OK
+DROP
+M
+end
+
+style DROP stroke-dasharray: 4 4

@@ -1,0 +1,7 @@
+{
+  "trunk": {
+    "name": "English support trunk",
+    "numbers": ["<english_phone_number>"]
+  }
+}
+

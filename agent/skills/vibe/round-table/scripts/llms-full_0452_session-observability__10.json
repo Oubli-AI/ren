@@ -1,0 +1,10 @@
+{
+  "url": "https://example-bucket.s3.us-east-1.amazonaws.com/p_f9779j5lpvh/RM_u52jUOHjoTIF/recording.ogg?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20260115%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20260115T014500Z&X-Amz-Expires=900&X-Amz-SignedHeaders=host&X-Amz-Signature=3ebb153fb24e4411400e94a9a92b0ec458c3a8473e51e03cd37d4a34c99dfda6",
+  "recordingStartedAt": "2026-01-15T01:38:54.201Z",
+  "expiresAt": "2026-01-15T02:00:00Z",
+  "dataStatus": {
+    "state": "DATA_STATE_SETTLED",
+    "retryAfterSeconds": 0
+  }
+}
+

@@ -1,0 +1,4 @@
+[operator] connected
+[operator] home -> homed
+[operator] obs #30 frame=(240, 320, 3) state={'j1': 0.84, 'j2': 0.54, 'j3': 0.1, 'gripper': False, 'mode': 1}
+

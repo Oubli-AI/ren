@@ -1,0 +1,2 @@
+Make this agent take a pizza order. When the order is complete, read it back and hand off to a separate checkout agent that confirms the delivery address. Run a full order through the agent debugger, including a change of mind.
+

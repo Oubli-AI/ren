@@ -1,0 +1,9 @@
+{
+  "kind": "data",
+  "data": {
+    "interruptResponse": {
+      "interruptId": "v1:tool_call:tu-1:a71adb48-e65d-55fa-b155-0359c9cd3b66",
+      "response": { "approved": true }
+    }
+  }
+}

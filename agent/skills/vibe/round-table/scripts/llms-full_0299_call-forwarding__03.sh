@@ -1,0 +1,4 @@
+export LIVEKIT_URL=<your LiveKit server URL>
+export LIVEKIT_API_KEY=<YOUR_API_KEY>
+export LIVEKIT_API_SECRET=<YOUR_API_SECRET>
+

@@ -1,0 +1,21 @@
+ros_portal:
+  version: "0.0.1"
+
+  topics:
+    - topic: "/test/.*"
+      direction: "bidirectional"
+
+    - topic: "/imu/data_raw"
+      direction: "out"
+      max_rate_hz: 10
+      encoding: "jsonschema"
+
+    - topic: "/remote/cmd_vel"
+      direction: "in"
+
+  services:
+    - service: "/navigate_to_pose"
+      direction: "out"
+      participant: "robot-a"
+      msg_type: "nav2_msgs/srv/NavigateToPose"
+

@@ -1,0 +1,12 @@
+{
+  "id": string,
+  "projectId": string,
+  "name": string,
+  "cloudAgentId": string,
+  "versionId": string,
+  "config": AgentConfig,
+  "deployment": Deployment,
+  "createdAt": timestamp,
+  "updatedAt": timestamp
+}
+

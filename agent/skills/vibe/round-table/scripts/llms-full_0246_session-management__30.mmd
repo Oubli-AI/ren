@@ -1,0 +1,18 @@
+flowchart TD
+Start([Frontend App]) --> Choose{Choose token<br/>generation method}
+
+Choose -->|Development| Sandbox[Token Server<br/>LiveKit Cloud]
+Choose -->|Production| Endpoint[Your Token Endpoint<br/>Standardized format]
+Choose -->|Production| Custom[Custom `TokenSource`<br/>Existing infrastructure]
+Choose -->|Manual| Manual[Generate tokens<br/>yourself]
+
+Sandbox --> TokenSourceAPI[`TokenSource`]
+Endpoint --> TokenSourceAPI
+Custom --> TokenSourceAPI
+Manual --> Direct[Room.connect<br/>Direct connection]
+
+TokenSourceAPI --> Token[Get JWT Token<br/>with agent dispatch]
+Direct --> Token
+
+Token --> Connect[Connect to<br/>LiveKit Room]
+Connect --> Agent[Agent joins<br/>and starts conversation]

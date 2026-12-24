@@ -1,0 +1,6 @@
+scenarios:
+  - id: SCN_4mTvH7yLdKpZ
+    label: Book a king room for one night
+    tags:
+      feature: room_booking
+

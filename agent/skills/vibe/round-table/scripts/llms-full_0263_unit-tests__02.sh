@@ -1,0 +1,2 @@
+pnpm add -D vitest
+

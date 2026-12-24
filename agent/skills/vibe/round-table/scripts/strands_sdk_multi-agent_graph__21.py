@@ -1,0 +1,13 @@
+builder = GraphBuilder()
+builder.add_node(coordinator, "coordinator")
+builder.add_node(worker1, "worker1")
+builder.add_node(worker2, "worker2")
+builder.add_node(worker3, "worker3")
+builder.add_node(aggregator, "aggregator")
+
+builder.add_edge("coordinator", "worker1")
+builder.add_edge("coordinator", "worker2")
+builder.add_edge("coordinator", "worker3")
+builder.add_edge("worker1", "aggregator")
+builder.add_edge("worker2", "aggregator")
+builder.add_edge("worker3", "aggregator")

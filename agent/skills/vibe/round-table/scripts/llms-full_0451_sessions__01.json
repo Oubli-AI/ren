@@ -1,0 +1,12 @@
+{
+  "sessionId": string,
+  "roomName": string,
+  "status": SessionStatus,
+  "startedAt": timestamp,
+  "endedAt": timestamp,
+  "numParticipants": int32,
+  "tags": Array<string>,
+  "hasDetailData": boolean,
+  "lastActive": timestamp
+}
+

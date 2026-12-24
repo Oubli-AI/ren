@@ -1,0 +1,80 @@
+{
+  "summary": {
+    "sessions": "186",
+    "pass": "158",
+    "fail": "19",
+    "undecided": "4",
+    "notApplicable": "0",
+    "errors": "5",
+    "failedSessions": "19",
+    "judgedSessions": "181"
+  },
+  "previousSummary": {
+    "sessions": "171",
+    "pass": "139",
+    "fail": "22",
+    "undecided": "6",
+    "notApplicable": "0",
+    "errors": "4",
+    "failedSessions": "22",
+    "judgedSessions": "167"
+  },
+  "evals": [
+    {
+      "evalId": "EVAL_7mQx2KpR9vWb",
+      "name": "Confirms the order number",
+      "deleted": false,
+      "pass": "158",
+      "fail": "19",
+      "undecided": "4",
+      "notApplicable": "0",
+      "errors": "5"
+    }
+  ],
+  "versions": [
+    {
+      "evalId": "EVAL_7mQx2KpR9vWb",
+      "evalVersion": "fe58c13c1e122cec19456ba3d3dcc3e2a0dfb31356588dd5403a782d8e26f676",
+      "firstEndedAt": "2026-01-12T16:41:07Z",
+      "lastEndedAt": "2026-01-15T01:43:12Z",
+      "pass": "158",
+      "fail": "19",
+      "undecided": "4",
+      "notApplicable": "0",
+      "errors": "5"
+    }
+  ],
+  "criteria": [
+    {
+      "evalId": "EVAL_7mQx2KpR9vWb",
+      "criterionId": "confirmed_order_number",
+      "pass": "160",
+      "fail": "17",
+      "undecided": "4",
+      "notApplicable": "0",
+      "errors": "5",
+      "failInFailedEval": "17"
+    }
+  ],
+  "criteriaTotal": "2",
+  "agents": [
+    {
+      "agentName": "support-agent",
+      "sessions": "186",
+      "pass": "158",
+      "fail": "19",
+      "undecided": "4",
+      "notApplicable": "0",
+      "errors": "5"
+    }
+  ],
+  "errors": [
+    {
+      "evalId": "EVAL_7mQx2KpR9vWb",
+      "errorCode": "judge_timeout",
+      "sessions": "5"
+    }
+  ],
+  "evalNamesUnavailable": false
+}
+

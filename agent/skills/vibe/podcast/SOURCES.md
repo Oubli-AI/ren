@@ -76,6 +76,22 @@ Everything here is copied unchanged, except the `name` and `description` lines o
 - `references/reference_text-to-speech_speak-streaming.md`: https://developers.deepgram.com/reference/text-to-speech/speak-streaming.md
 - `references/deepgram-python-sdk_README.md`: https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
 - `references/deepgram-python-sdk_reference.md`: https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `references/strands_llms.txt`: https://strandsagents.com/llms.txt
+- `references/strands_harness_configure_subagents.md`: https://strandsagents.com/docs/user-guide/harness/configure/subagents/index.md
+- `references/strands_harness_configure_skills.md`: https://strandsagents.com/docs/user-guide/harness/configure/skills/index.md
+- `references/strands_harness_configure_background-tasks.md`: https://strandsagents.com/docs/user-guide/harness/configure/background-tasks/index.md
+- `references/strands_sdk_tools_vended-tools_subagent.md`: https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/subagent/index.md
+- `references/strands_sdk_tools_vended-tools_swarm.md`: https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/swarm/index.md
+- `references/strands_sdk_tools_vended-tools_graph.md`: https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/graph/index.md
+- `references/strands_sdk_plugins_skills.md`: https://strandsagents.com/docs/user-guide/sdk/plugins/skills/index.md
+- `references/strands_sdk_multi-agent_multi-agent-patterns.md`: https://strandsagents.com/docs/user-guide/sdk/multi-agent/multi-agent-patterns/index.md
+- `references/strands_sdk_multi-agent_agents-as-tools.md`: https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `references/strands_sdk_multi-agent_swarm.md`: https://strandsagents.com/docs/user-guide/sdk/multi-agent/swarm/index.md
+- `references/strands_sdk_multi-agent_graph.md`: https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `references/strands_sdk_multi-agent_graph-components.md`: https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph-components/index.md
+- `references/strands_sdk_multi-agent_workflow.md`: https://strandsagents.com/docs/user-guide/sdk/multi-agent/workflow/index.md
+- `references/strands_sdk_multi-agent_agent-to-agent.md`: https://strandsagents.com/docs/user-guide/sdk/multi-agent/agent-to-agent/index.md
+- `references/strands_sdk_interrupts-multi-agent.md`: https://strandsagents.com/docs/user-guide/sdk/interrupts-multi-agent/index.md
 
 ## scripts/
 
@@ -362,3 +378,160 @@ Every fenced code block in the SKILL.md body and in references/, in order, with 
 - `scripts/deepgram-python-sdk_reference__48.py`: code block 48 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
 - `scripts/deepgram-python-sdk_reference__49.py`: code block 49 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
 - `scripts/deepgram-python-sdk_reference__50.py`: code block 50 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/strands_harness_configure_subagents__01.py`: code block 1 of https://strandsagents.com/docs/user-guide/harness/configure/subagents/index.md
+- `scripts/strands_harness_configure_subagents__02.ts`: code block 2 of https://strandsagents.com/docs/user-guide/harness/configure/subagents/index.md
+- `scripts/strands_harness_configure_subagents__03.rs`: code block 3 of https://strandsagents.com/docs/user-guide/harness/configure/subagents/index.md
+- `scripts/strands_harness_configure_subagents__04.py`: code block 4 of https://strandsagents.com/docs/user-guide/harness/configure/subagents/index.md
+- `scripts/strands_harness_configure_subagents__05.ts`: code block 5 of https://strandsagents.com/docs/user-guide/harness/configure/subagents/index.md
+- `scripts/strands_harness_configure_subagents__06.rs`: code block 6 of https://strandsagents.com/docs/user-guide/harness/configure/subagents/index.md
+- `scripts/strands_harness_configure_subagents__07.py`: code block 7 of https://strandsagents.com/docs/user-guide/harness/configure/subagents/index.md
+- `scripts/strands_harness_configure_subagents__08.ts`: code block 8 of https://strandsagents.com/docs/user-guide/harness/configure/subagents/index.md
+- `scripts/strands_harness_configure_subagents__09.py`: code block 9 of https://strandsagents.com/docs/user-guide/harness/configure/subagents/index.md
+- `scripts/strands_harness_configure_subagents__10.ts`: code block 10 of https://strandsagents.com/docs/user-guide/harness/configure/subagents/index.md
+- `scripts/strands_harness_configure_subagents__11.rs`: code block 11 of https://strandsagents.com/docs/user-guide/harness/configure/subagents/index.md
+- `scripts/strands_harness_configure_skills__01.py`: code block 1 of https://strandsagents.com/docs/user-guide/harness/configure/skills/index.md
+- `scripts/strands_harness_configure_skills__02.ts`: code block 2 of https://strandsagents.com/docs/user-guide/harness/configure/skills/index.md
+- `scripts/strands_harness_configure_skills__03.rs`: code block 3 of https://strandsagents.com/docs/user-guide/harness/configure/skills/index.md
+- `scripts/strands_harness_configure_skills__04.py`: code block 4 of https://strandsagents.com/docs/user-guide/harness/configure/skills/index.md
+- `scripts/strands_harness_configure_skills__05.ts`: code block 5 of https://strandsagents.com/docs/user-guide/harness/configure/skills/index.md
+- `scripts/strands_harness_configure_skills__06.rs`: code block 6 of https://strandsagents.com/docs/user-guide/harness/configure/skills/index.md
+- `scripts/strands_harness_configure_skills__07.txt`: code block 7 of https://strandsagents.com/docs/user-guide/harness/configure/skills/index.md
+- `scripts/strands_harness_configure_skills__08.py`: code block 8 of https://strandsagents.com/docs/user-guide/harness/configure/skills/index.md
+- `scripts/strands_harness_configure_skills__09.ts`: code block 9 of https://strandsagents.com/docs/user-guide/harness/configure/skills/index.md
+- `scripts/strands_harness_configure_skills__10.rs`: code block 10 of https://strandsagents.com/docs/user-guide/harness/configure/skills/index.md
+- `scripts/strands_harness_configure_skills__11.py`: code block 11 of https://strandsagents.com/docs/user-guide/harness/configure/skills/index.md
+- `scripts/strands_harness_configure_skills__12.ts`: code block 12 of https://strandsagents.com/docs/user-guide/harness/configure/skills/index.md
+- `scripts/strands_harness_configure_skills__13.rs`: code block 13 of https://strandsagents.com/docs/user-guide/harness/configure/skills/index.md
+- `scripts/strands_harness_configure_background-tasks__01.py`: code block 1 of https://strandsagents.com/docs/user-guide/harness/configure/background-tasks/index.md
+- `scripts/strands_harness_configure_background-tasks__02.ts`: code block 2 of https://strandsagents.com/docs/user-guide/harness/configure/background-tasks/index.md
+- `scripts/strands_harness_configure_background-tasks__03.rs`: code block 3 of https://strandsagents.com/docs/user-guide/harness/configure/background-tasks/index.md
+- `scripts/strands_harness_configure_background-tasks__04.py`: code block 4 of https://strandsagents.com/docs/user-guide/harness/configure/background-tasks/index.md
+- `scripts/strands_harness_configure_background-tasks__05.ts`: code block 5 of https://strandsagents.com/docs/user-guide/harness/configure/background-tasks/index.md
+- `scripts/strands_harness_configure_background-tasks__06.rs`: code block 6 of https://strandsagents.com/docs/user-guide/harness/configure/background-tasks/index.md
+- `scripts/strands_sdk_tools_vended-tools_subagent__01.ts`: code block 1 of https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/subagent/index.md
+- `scripts/strands_sdk_tools_vended-tools_subagent__02.py`: code block 2 of https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/subagent/index.md
+- `scripts/strands_sdk_tools_vended-tools_subagent__03.rs`: code block 3 of https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/subagent/index.md
+- `scripts/strands_sdk_tools_vended-tools_subagent__04.ts`: code block 4 of https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/subagent/index.md
+- `scripts/strands_sdk_tools_vended-tools_subagent__05.py`: code block 5 of https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/subagent/index.md
+- `scripts/strands_sdk_tools_vended-tools_subagent__06.rs`: code block 6 of https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/subagent/index.md
+- `scripts/strands_sdk_tools_vended-tools_swarm__01.ts`: code block 1 of https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/swarm/index.md
+- `scripts/strands_sdk_tools_vended-tools_swarm__02.ts`: code block 2 of https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/swarm/index.md
+- `scripts/strands_sdk_tools_vended-tools_swarm__03.py`: code block 3 of https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/swarm/index.md
+- `scripts/strands_sdk_tools_vended-tools_swarm__04.py`: code block 4 of https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/swarm/index.md
+- `scripts/strands_sdk_tools_vended-tools_graph__01.ts`: code block 1 of https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/graph/index.md
+- `scripts/strands_sdk_tools_vended-tools_graph__02.ts`: code block 2 of https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/graph/index.md
+- `scripts/strands_sdk_tools_vended-tools_graph__03.py`: code block 3 of https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/graph/index.md
+- `scripts/strands_sdk_tools_vended-tools_graph__04.py`: code block 4 of https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/graph/index.md
+- `scripts/strands_sdk_plugins_skills__01.xml`: code block 1 of https://strandsagents.com/docs/user-guide/sdk/plugins/skills/index.md
+- `scripts/strands_sdk_plugins_skills__02.py`: code block 2 of https://strandsagents.com/docs/user-guide/sdk/plugins/skills/index.md
+- `scripts/strands_sdk_plugins_skills__03.ts`: code block 3 of https://strandsagents.com/docs/user-guide/sdk/plugins/skills/index.md
+- `scripts/strands_sdk_plugins_skills__04.rs`: code block 4 of https://strandsagents.com/docs/user-guide/sdk/plugins/skills/index.md
+- `scripts/strands_sdk_plugins_skills__05.py`: code block 5 of https://strandsagents.com/docs/user-guide/sdk/plugins/skills/index.md
+- `scripts/strands_sdk_plugins_skills__06.ts`: code block 6 of https://strandsagents.com/docs/user-guide/sdk/plugins/skills/index.md
+- `scripts/strands_sdk_plugins_skills__07.rs`: code block 7 of https://strandsagents.com/docs/user-guide/sdk/plugins/skills/index.md
+- `scripts/strands_sdk_plugins_skills__08.py`: code block 8 of https://strandsagents.com/docs/user-guide/sdk/plugins/skills/index.md
+- `scripts/strands_sdk_plugins_skills__09.ts`: code block 9 of https://strandsagents.com/docs/user-guide/sdk/plugins/skills/index.md
+- `scripts/strands_sdk_plugins_skills__10.rs`: code block 10 of https://strandsagents.com/docs/user-guide/sdk/plugins/skills/index.md
+- `scripts/strands_sdk_plugins_skills__11.py`: code block 11 of https://strandsagents.com/docs/user-guide/sdk/plugins/skills/index.md
+- `scripts/strands_sdk_plugins_skills__12.ts`: code block 12 of https://strandsagents.com/docs/user-guide/sdk/plugins/skills/index.md
+- `scripts/strands_sdk_plugins_skills__13.rs`: code block 13 of https://strandsagents.com/docs/user-guide/sdk/plugins/skills/index.md
+- `scripts/strands_sdk_plugins_skills__14.md`: code block 14 of https://strandsagents.com/docs/user-guide/sdk/plugins/skills/index.md
+- `scripts/strands_sdk_plugins_skills__15.txt`: code block 15 of https://strandsagents.com/docs/user-guide/sdk/plugins/skills/index.md
+- `scripts/strands_sdk_multi-agent_multi-agent-patterns__01.py`: code block 1 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/multi-agent-patterns/index.md
+- `scripts/strands_sdk_multi-agent_multi-agent-patterns__02.ts`: code block 2 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/multi-agent-patterns/index.md
+- `scripts/strands_sdk_multi-agent_multi-agent-patterns__03.rs`: code block 3 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/multi-agent-patterns/index.md
+- `scripts/strands_sdk_multi-agent_multi-agent-patterns__04.py`: code block 4 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/multi-agent-patterns/index.md
+- `scripts/strands_sdk_multi-agent_multi-agent-patterns__05.ts`: code block 5 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/multi-agent-patterns/index.md
+- `scripts/strands_sdk_multi-agent_multi-agent-patterns__06.py`: code block 6 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/multi-agent-patterns/index.md
+- `scripts/strands_sdk_multi-agent_multi-agent-patterns__07.py`: code block 7 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/multi-agent-patterns/index.md
+- `scripts/strands_sdk_multi-agent_multi-agent-patterns__08.ts`: code block 8 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/multi-agent-patterns/index.md
+- `scripts/strands_sdk_multi-agent_multi-agent-patterns__09.ts`: code block 9 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/multi-agent-patterns/index.md
+- `scripts/strands_sdk_multi-agent_multi-agent-patterns__10.ts`: code block 10 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/multi-agent-patterns/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__01.py`: code block 1 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__02.ts`: code block 2 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__03.rs`: code block 3 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__04.py`: code block 4 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__05.ts`: code block 5 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__06.rs`: code block 6 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__07.py`: code block 7 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__08.ts`: code block 8 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__09.rs`: code block 9 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__10.py`: code block 10 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__11.ts`: code block 11 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__12.rs`: code block 12 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__13.py`: code block 13 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__14.ts`: code block 14 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__15.rs`: code block 15 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__16.py`: code block 16 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__17.ts`: code block 17 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__18.rs`: code block 18 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__19.py`: code block 19 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__20.ts`: code block 20 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__21.rs`: code block 21 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__22.py`: code block 22 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__23.ts`: code block 23 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__24.sh`: code block 24 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_agents-as-tools__25.rs`: code block 25 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/index.md
+- `scripts/strands_sdk_multi-agent_swarm__01.py`: code block 1 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/swarm/index.md
+- `scripts/strands_sdk_multi-agent_swarm__02.ts`: code block 2 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/swarm/index.md
+- `scripts/strands_sdk_multi-agent_swarm__03.py`: code block 3 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/swarm/index.md
+- `scripts/strands_sdk_multi-agent_swarm__04.ts`: code block 4 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/swarm/index.md
+- `scripts/strands_sdk_multi-agent_swarm__05.py`: code block 5 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/swarm/index.md
+- `scripts/strands_sdk_multi-agent_swarm__06.txt`: code block 6 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/swarm/index.md
+- `scripts/strands_sdk_multi-agent_swarm__07.py`: code block 7 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/swarm/index.md
+- `scripts/strands_sdk_multi-agent_swarm__08.ts`: code block 8 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/swarm/index.md
+- `scripts/strands_sdk_multi-agent_swarm__09.py`: code block 9 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/swarm/index.md
+- `scripts/strands_sdk_multi-agent_swarm__10.ts`: code block 10 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/swarm/index.md
+- `scripts/strands_sdk_multi-agent_graph__01.py`: code block 1 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__02.ts`: code block 2 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__03.py`: code block 3 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__04.ts`: code block 4 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__05.py`: code block 5 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__06.py`: code block 6 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__07.py`: code block 7 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__08.ts`: code block 8 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__09.py`: code block 9 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__10.ts`: code block 10 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__11.py`: code block 11 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__12.ts`: code block 12 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__13.py`: code block 13 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__14.ts`: code block 14 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__15.py`: code block 15 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__16.ts`: code block 16 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__17.py`: code block 17 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__18.ts`: code block 18 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__19.py`: code block 19 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__20.ts`: code block 20 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__21.py`: code block 21 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__22.ts`: code block 22 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__23.py`: code block 23 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__24.ts`: code block 24 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__25.py`: code block 25 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_graph__26.ts`: code block 26 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/index.md
+- `scripts/strands_sdk_multi-agent_workflow__01.py`: code block 1 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/workflow/index.md
+- `scripts/strands_sdk_multi-agent_workflow__02.ts`: code block 2 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/workflow/index.md
+- `scripts/strands_sdk_multi-agent_workflow__03.sh`: code block 3 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/workflow/index.md
+- `scripts/strands_sdk_multi-agent_workflow__04.rs`: code block 4 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/workflow/index.md
+- `scripts/strands_sdk_multi-agent_agent-to-agent__01.sh`: code block 1 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agent-to-agent/index.md
+- `scripts/strands_sdk_multi-agent_agent-to-agent__02.sh`: code block 2 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agent-to-agent/index.md
+- `scripts/strands_sdk_multi-agent_agent-to-agent__03.py`: code block 3 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agent-to-agent/index.md
+- `scripts/strands_sdk_multi-agent_agent-to-agent__04.ts`: code block 4 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agent-to-agent/index.md
+- `scripts/strands_sdk_multi-agent_agent-to-agent__05.py`: code block 5 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agent-to-agent/index.md
+- `scripts/strands_sdk_multi-agent_agent-to-agent__06.ts`: code block 6 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agent-to-agent/index.md
+- `scripts/strands_sdk_multi-agent_agent-to-agent__07.py`: code block 7 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agent-to-agent/index.md
+- `scripts/strands_sdk_multi-agent_agent-to-agent__08.ts`: code block 8 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agent-to-agent/index.md
+- `scripts/strands_sdk_multi-agent_agent-to-agent__09.py`: code block 9 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agent-to-agent/index.md
+- `scripts/strands_sdk_multi-agent_agent-to-agent__10.py`: code block 10 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agent-to-agent/index.md
+- `scripts/strands_sdk_multi-agent_agent-to-agent__11.ts`: code block 11 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agent-to-agent/index.md
+- `scripts/strands_sdk_multi-agent_agent-to-agent__12.py`: code block 12 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agent-to-agent/index.md
+- `scripts/strands_sdk_multi-agent_agent-to-agent__13.ts`: code block 13 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agent-to-agent/index.md
+- `scripts/strands_sdk_multi-agent_agent-to-agent__14.py`: code block 14 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agent-to-agent/index.md
+- `scripts/strands_sdk_multi-agent_agent-to-agent__15.ts`: code block 15 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agent-to-agent/index.md
+- `scripts/strands_sdk_multi-agent_agent-to-agent__16.json`: code block 16 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agent-to-agent/index.md
+- `scripts/strands_sdk_multi-agent_agent-to-agent__17.json`: code block 17 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agent-to-agent/index.md
+- `scripts/strands_sdk_multi-agent_agent-to-agent__18.py`: code block 18 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agent-to-agent/index.md
+- `scripts/strands_sdk_multi-agent_agent-to-agent__19.ts`: code block 19 of https://strandsagents.com/docs/user-guide/sdk/multi-agent/agent-to-agent/index.md
+- `scripts/strands_sdk_interrupts-multi-agent__01.py`: code block 1 of https://strandsagents.com/docs/user-guide/sdk/interrupts-multi-agent/index.md
+- `scripts/strands_sdk_interrupts-multi-agent__02.ts`: code block 2 of https://strandsagents.com/docs/user-guide/sdk/interrupts-multi-agent/index.md
+- `scripts/strands_sdk_interrupts-multi-agent__03.py`: code block 3 of https://strandsagents.com/docs/user-guide/sdk/interrupts-multi-agent/index.md
+- `scripts/strands_sdk_interrupts-multi-agent__04.ts`: code block 4 of https://strandsagents.com/docs/user-guide/sdk/interrupts-multi-agent/index.md

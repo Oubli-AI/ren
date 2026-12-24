@@ -1,0 +1,15 @@
+{
+  "agentId": string,
+  "enabled": boolean,
+  "allowedOrigins": Array<string>,
+  "agentName": string,
+  "theme": EmbedTheme,
+  "color": string,
+  "logoUrl": string,
+  "chatEnabled": boolean,
+  "cameraEnabled": boolean,
+  "screenShareEnabled": boolean,
+  "snippet": string,
+  "updatedAt": timestamp
+}
+

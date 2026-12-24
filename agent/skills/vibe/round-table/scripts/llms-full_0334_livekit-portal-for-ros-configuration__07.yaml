@@ -1,0 +1,7 @@
+ros_portal:
+  version: "0.0.1"
+  topics:
+    # Sends the LiveKit video track /camera/image_raw/compressed.
+    - topic: "/camera/image_raw/compressed"
+      direction: "out"
+

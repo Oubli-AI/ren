@@ -1,0 +1,12 @@
+flowchart LR
+A[connecting] --> B[initializing]
+B --> C[idle / listening / thinking / speaking]
+C --> D[disconnected]
+classDef stateConnecting fill:#1f1f1f,stroke:#404040,color:#d0d0d0
+classDef stateInitializing fill:#252525,stroke:#454545,color:#d0d0d0
+classDef stateActive fill:#0d2d3d,stroke:#1a4a5c,color:#7ec8e3
+classDef stateDisconnected fill:#0d2618,stroke:#1a4028,color:#7dd89a
+class A stateConnecting
+class B stateInitializing
+class C stateActive
+class D stateDisconnected

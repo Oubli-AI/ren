@@ -1,0 +1,37 @@
+{
+  "room_name": "my-room",
+  "identity": "participant-to-record",
+  "screen_share": false,
+  "advanced": {
+    "width": 1280,
+    "height": 720,
+    "framerate": 30,
+    "audioCodec": "AAC",
+    "audioBitrate": 128,
+    "videoCodec": "H264_HIGH",
+    "videoBitrate": 5000,
+    "keyFrameInterval": 2
+  },
+  "stream_outputs": [
+    {
+      "protocol": "SRT",
+      "urls": ["srt://my-srt-server.com:9999"]
+    }
+  ],
+  "image_outputs": [
+    {
+      "capture_interval": 5,
+      "width": 1280,
+      "height": 720,
+      "filename_prefix": "{room_name}/{publisher_identity}",
+      "filename_suffix": "IMAGE_SUFFIX_TIMESTAMP",
+      "disable_manifest": true,
+      "azure": {
+        "account_name": "my-account",
+        "account_key": "my-key",
+        "container_name": "my-container"
+      }
+    }
+  ]
+}
+

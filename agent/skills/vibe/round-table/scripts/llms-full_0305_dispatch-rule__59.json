@@ -1,0 +1,12 @@
+{
+  "name": "My replaced dispatch rule",
+  "trunk_ids": ["<trunk-id1>", "<trunk-id2>"],
+  "metadata": "{\"is_internal\": true}",
+  "rule": {
+    "dispatch_rule_direct": {
+      "room_name": "caller-room",
+      "pin": "1212"
+    }
+  }
+}
+

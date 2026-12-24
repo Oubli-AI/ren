@@ -1,0 +1,13 @@
+{
+  "dispatch_rule":
+    {
+      "rule": {
+        "dispatch_rule_callee": {
+          "room_prefix": "number-",
+          "randomize": false
+        }
+      },
+      "name": "My dispatch rule"
+    }
+}
+

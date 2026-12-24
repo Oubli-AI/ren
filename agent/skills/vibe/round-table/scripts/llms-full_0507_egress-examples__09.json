@@ -1,0 +1,21 @@
+{
+  "url": "https://my-page.com",
+  "preset": "PORTRAIT_H264_720P_30",
+  "audio_only": false,
+  "file_outputs": [
+    {
+      "filepath": "my-test-file.mp4",
+      "gcp": {
+        "credentials": "{\"type\": \"service_account\", ...}",
+        "bucket": "my-bucket"
+      }
+    }
+  ],
+  "stream_outputs": [
+    {
+      "protocol": "RTMP",
+      "urls": ["rtmps://my-rtmp-server.com/live/stream-key"]
+    }
+  ]
+}
+

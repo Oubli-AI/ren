@@ -1,0 +1,58 @@
+{
+  "evals": [
+    {
+      "evalId": "EVAL_7mQx2KpR9vWb",
+      "evalName": "Confirms the order number",
+      "jobId": "AJ_3kPq8vRtNmXw",
+      "agentName": "support-agent",
+      "evalRevision": 2,
+      "evalVersion": "fe58c13c1e122cec19456ba3d3dcc3e2a0dfb31356588dd5403a782d8e26f676",
+      "verdict": "EVAL_VERDICT_PASS",
+      "score": 1,
+      "passThreshold": 0.8,
+      "errorCode": "",
+      "scoredAt": "2026-01-15T01:44:03Z",
+      "undecidedCount": 0,
+      "criteria": [
+        {
+          "criterionId": "confirmed_order_number",
+          "parentId": "",
+          "position": 0,
+          "depth": 0,
+          "kind": "yes_no",
+          "label": "Confirmed the order number",
+          "verdict": "EVAL_VERDICT_PASS",
+          "answer": "yes",
+          "pointsPossible": 60,
+          "pointsEarned": 60,
+          "reasonCode": "",
+          "judges": [
+            {
+              "index": 0,
+              "model": "perplexity-flash/pplx-decider-flash-v1.2",
+              "outcome": "answered",
+              "answer": "yes",
+              "probability": 0.97
+            }
+          ],
+          "failureReason": "",
+          "failureItemId": "",
+          "failureExcerpt": ""
+        }
+      ]
+    }
+  ],
+  "labels": [
+    {
+      "jobId": "AJ_3kPq8vRtNmXw",
+      "agentName": "support-agent",
+      "intentId": "LBL_4nTd8WqLs2Xc",
+      "intentName": "Order status",
+      "outcomeId": "LBL_9hRk3VmPz6Jy",
+      "outcomeName": "Resolved"
+    }
+  ],
+  "evalNamesUnavailable": false,
+  "labelNamesUnavailable": false
+}
+

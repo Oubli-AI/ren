@@ -1,0 +1,7 @@
+flowchart TD
+Generate(generate frames) --> AudioFrame
+subgraph Loop
+AudioFrame -->|capture| AudioSource
+AudioSource -->|loop| AudioFrame
+end
+AudioSource --> AudioTrack

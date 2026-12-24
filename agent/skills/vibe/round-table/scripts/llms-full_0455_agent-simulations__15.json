@@ -1,0 +1,45 @@
+{
+  "summary": {
+    "passed": 10,
+    "failed": 2,
+    "goingWell": "The agent names the line item that changed and gives the amount <ref job=\"SRJ_4hVnc8RtKqmW\" item=\"item_4f21a7c9b80e\">rather than describing the invoice in general</ref>, and it offers to send the invoice without being asked.",
+    "toImprove": "Treat agreement to discuss cancellation as a question, not as permission to start one. Ask for a yes before any account change.",
+    "issues": [
+      {
+        "description": "The agent began a cancellation after the customer only asked what would happen <ref job=\"SRJ_qp7XwLs2EdBr\" item=\"item_9c3e1d5a72bf\">to the rest of the term</ref>.",
+        "suggestion": "Make the account change a separate yes/no step, and record the answer before calling the tool.",
+        "label": "Consent"
+      }
+    ],
+    "chatHistory": {
+      "SRJ_4hVnc8RtKqmW": {
+        "items": [
+          {
+            "message": {
+              "id": "item_4f21a7c9b80e",
+              "role": "ASSISTANT",
+              "content": [
+                {
+                  "text": "Your plan stayed the same. The change is session minutes: 4,210 this month against 1,100 last month, at $0.018 a minute. I can send you the invoice."
+                }
+              ],
+              "interrupted": false,
+              "extra": {},
+              "metrics": {
+                "startedSpeakingAt": "2026-01-15T01:31:02.614Z",
+                "stoppedSpeakingAt": "2026-01-15T01:31:09.127Z",
+                "llmNodeTtft": 0.412,
+                "ttsNodeTtfb": 0.238,
+                "e2eLatency": 1.18,
+                "llmNodeTps": 117.2,
+                "llmNodeTtfs": 0.627
+              },
+              "createdAt": "2026-01-15T01:31:02Z"
+            }
+          }
+        ]
+      }
+    }
+  }
+}
+

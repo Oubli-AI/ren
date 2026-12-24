@@ -1,0 +1,2 @@
+lk docs <command> [options]
+

@@ -1,0 +1,12 @@
+#import "LivekitReactNative.h"
+
+@implementation AppDelegate
+
+- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions
+{
+  // Place this above any other RN related initialization
+  [LivekitReactNative setup];
+
+  //...
+}
+

@@ -1,0 +1,2 @@
+sum(livekit_egress_available)/sum(kube_pod_labels{label_project=~"^.*egress.*"}) > 0.3
+

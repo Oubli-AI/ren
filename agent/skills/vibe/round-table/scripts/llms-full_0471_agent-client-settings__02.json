@@ -1,0 +1,9 @@
+{
+  "params": [
+    {
+      "name": "available_regions",
+      "value": "us-east,us-west,eu-central,ap-south"
+    }
+  ]
+}
+

@@ -1,0 +1,28 @@
+{
+  "items": [
+    {
+      "id": "",
+      "name": "",
+      "e164Format": "+14155550164",
+      "countryCode": "USA",
+      "areaCode": "415",
+      "numberType": "PHONE_NUMBER_TYPE_LOCAL",
+      "locality": "San Francisco",
+      "region": "CA",
+      "spamScore": 0,
+      "capabilities": [
+        "voice"
+      ],
+      "status": "PHONE_NUMBER_STATUS_ACTIVE",
+      "inboundStatus": "PHONE_NUMBER_IN_STATUS_UNSPECIFIED",
+      "outboundStatus": "PHONE_NUMBER_OUT_STATUS_UNSPECIFIED",
+      "sipDispatchRuleId": "",
+      "sipDispatchRuleIds": []
+    }
+  ],
+  "pageInfo": {
+    "nextCursor": "",
+    "hasMore": false
+  }
+}
+

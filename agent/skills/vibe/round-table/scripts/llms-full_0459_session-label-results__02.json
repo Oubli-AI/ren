@@ -1,0 +1,52 @@
+{
+  "intents": [
+    {
+      "labelId": "LBL_4nTd8WqLs2Xc",
+      "name": "Order status",
+      "rating": "SESSION_LABEL_RATING_UNSPECIFIED",
+      "deleted": false,
+      "sessions": "231",
+      "share": 0.5607
+    }
+  ],
+  "outcomes": [
+    {
+      "labelId": "LBL_9hRk3VmPz6Jy",
+      "name": "Resolved",
+      "rating": "SESSION_LABEL_RATING_GOOD",
+      "deleted": false,
+      "sessions": "298",
+      "share": 0.7233
+    }
+  ],
+  "flows": [
+    {
+      "intentId": "LBL_4nTd8WqLs2Xc",
+      "outcomeId": "LBL_9hRk3VmPz6Jy",
+      "sessions": "204"
+    }
+  ],
+  "evals": [
+    {
+      "kind": "SESSION_LABEL_KIND_INTENT",
+      "labelId": "LBL_4nTd8WqLs2Xc",
+      "evalId": "EVAL_7mQx2KpR9vWb",
+      "pass": "158",
+      "fail": "19",
+      "undecided": "4",
+      "notApplicable": "0",
+      "errors": "5"
+    }
+  ],
+  "labelNamesUnavailable": false,
+  "totals": [
+    {
+      "kind": "SESSION_LABEL_KIND_INTENT",
+      "labelId": "LBL_4nTd8WqLs2Xc",
+      "sessions": "186",
+      "decidedSessions": "177",
+      "failedSessions": "19"
+    }
+  ]
+}
+

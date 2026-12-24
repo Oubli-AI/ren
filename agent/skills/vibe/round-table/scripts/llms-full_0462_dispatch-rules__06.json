@@ -1,0 +1,53 @@
+{
+  "dispatchRule": {
+    "sipDispatchRuleId": "SDR_Hq3tVnL8bKpZ",
+    "rule": {
+      "dispatchRuleIndividual": {
+        "roomPrefix": "support-",
+        "pin": "",
+        "noRandomness": false
+      }
+    },
+    "trunkIds": [
+      "PN_PPN_7kWq2mRtXv4N"
+    ],
+    "hidePhoneNumber": false,
+    "inboundNumbers": [],
+    "numbers": [],
+    "name": "Support calls",
+    "metadata": "",
+    "attributes": {},
+    "roomPreset": "",
+    "roomConfig": {
+      "name": "",
+      "emptyTimeout": 0,
+      "departureTimeout": 0,
+      "maxParticipants": 0,
+      "metadata": "",
+      "minPlayoutDelay": 0,
+      "maxPlayoutDelay": 0,
+      "syncStreams": false,
+      "agents": [
+        {
+          "agentName": "support-agent",
+          "metadata": "",
+          "restartPolicy": "JRP_ON_FAILURE",
+          "deployment": "",
+          "attributes": {},
+          "threadId": ""
+        }
+      ],
+      "tags": {}
+    },
+    "media": {
+      "onlyListedCodecs": false,
+      "codecs": [],
+      "dropAudioDuringDtmf": false
+    },
+    "krispEnabled": true,
+    "mediaEncryption": "SIP_MEDIA_ENCRYPT_DISABLE",
+    "createdAt": "2025-11-10T17:22:05Z",
+    "updatedAt": "2025-11-10T17:22:05Z"
+  }
+}
+

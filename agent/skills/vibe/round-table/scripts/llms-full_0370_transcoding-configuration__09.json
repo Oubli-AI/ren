@@ -1,0 +1,29 @@
+{
+  "name": "Name of the egress goes here",
+  "room_name": "Name of the room to connect to",
+  "participant_identity": "Unique identity for the room participant the Ingress service will connect as",
+  "participant_name": "Name displayed in the room for the participant",
+  "video": {
+    "options": {
+"video_codec": "video codec ID from the [VideoCodec enum](https://github.com/livekit/protocol/blob/main/protobufs/livekit_models.proto)",
+      "frame_rate": "desired framerate in frame per second",
+      "layers": [
+        {
+          "quality": "ID for one of the LOW, MEDIUM or HIGH VideoQuality definitions",
+          "width": "width of the layer in pixels",
+          "height": "height of the layer in pixels",
+          "bitrate": "video bitrate for the layer in bit per second"
+        }
+      ]
+    }
+  },
+  "audio": {
+    "options": {
+"audio_codec": "audio codec ID from the [AudioCodec enum](https://github.com/livekit/protocol/blob/main/protobufs/livekit_models.proto)",
+      "bitrate": "audio bitrate for the layer in bit per second",
+      "channels": "audio channel count, 1 for mono, 2 for stereo",
+      "disable_dtx": "whether to disable the [DTX feature](https://www.rfc-editor.org/rfc/rfc6716#section-2.1.9) for the OPUS codec"
+    }
+  }
+}
+

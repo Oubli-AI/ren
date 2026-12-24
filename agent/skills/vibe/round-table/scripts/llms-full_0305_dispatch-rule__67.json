@@ -1,0 +1,16 @@
+ {
+   "name": "My replaced dispatch rule",
+   "rule": {
+     "dispatch_rule_individual": {
+       "room_prefix": "caller-room"
+     }
+   },
+   "trunk_ids": ["<trunk-id1>", "<trunk-id2>"],
+   "hide_phone_number": false,
+   "metadata": "{\"is_internal\": true}",
+   "attributes": {
+     "<replaced_key_name1>": "<replaced_value1>",
+     "<replaced_key_name2>": "<replaced_value2>",
+   }
+ }
+

@@ -1,0 +1,12 @@
+{
+  "transfer": {
+    "transferId": "STR_Mz4hBq7sVx9P",
+    "status": "STS_TRANSFER_SUCCESSFUL",
+    "reason": "STR_COMPLETED",
+    "sipStatus": {
+      "code": "SIP_STATUS_OK",
+      "status": "OK"
+    }
+  }
+}
+

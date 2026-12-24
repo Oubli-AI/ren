@@ -1,0 +1,15 @@
+{
+  "room_name": "my-room",
+  "media": { "video_track_id": "TR_VIDEO_TRACK_ID" },
+  "preset": "PASSTHROUGH",
+  "outputs": [{ "file": { "filepath": "my-track" } }],
+  "storage": {
+    "s3": {
+      "access_key": "",
+      "secret": "",
+      "region": "",
+      "bucket": "my-bucket"
+    }
+  }
+}
+

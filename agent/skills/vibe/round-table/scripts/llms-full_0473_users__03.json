@@ -1,0 +1,14 @@
+{
+  "items": [
+    {
+      "id": "LIYM4YkVTydCfM4Jm1kXpq",
+      "email": "sam@example.com",
+      "createdAt": "2025-11-03T09:12:44Z"
+    }
+  ],
+  "pageInfo": {
+    "nextCursor": "",
+    "hasMore": false
+  }
+}
+

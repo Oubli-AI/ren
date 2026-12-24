@@ -1,0 +1,59 @@
+{
+  "project": {
+    "id": "p_f9779j5lpvh",
+    "name": "acme-prod",
+    "workspaceId": "wo_72j408f3kqn",
+    "createdAt": "2025-11-03T09:16:40Z",
+    "webhooks": [],
+    "creatorId": "LIYM4YkVTydCfM4Jm1kXpq",
+    "subdomain": "acme-prod-7f3k2a9x",
+    "enableAnalytics": true,
+    "analyticsAccessKey": "AYS_9CRfFhI9ossg",
+    "enableAutoCreate": true,
+    "enableRemoteUnmute": false,
+    "enableEnhancedNoiseCancellation": true,
+    "enableHostedAgents": false,
+    "preferences": {
+      "hideOnboarding": true,
+      "discoverableByDomain": false,
+      "joinableByDomain": false,
+      "hideSampleAppGallery": false,
+      "disableTokenEndpoint": true,
+      "tokenEndpointKey": "",
+      "sfuAllowPause": true,
+      "enableEgressBackupStorage": false,
+      "featureFlags": {},
+      "enableEgressAutoRetry": false,
+      "hipaaCompliant": false,
+      "roomConfigurations": {}
+    },
+    "enabledCodecs": [
+      "audio/red",
+      "audio/opus",
+      "video/H264",
+      "video/VP8",
+      "video/VP9",
+      "video/AV1"
+    ],
+    "pinnedRegions": [],
+    "egressClusterId": "",
+    "enableSafeMode": false,
+    "enableUserDataRecording": true,
+    "enableUserDataTraining": false,
+    "userDataRegion": "us",
+    "userDataLifetimeDays": 0,
+    "enableSipCustomDomain": false,
+    "requireExplicitDispatch": false,
+    "isPrivate": true,
+    "enablePiiRedaction": false,
+    "piiRedactionCategories": [
+      "PII_REDACTION_CATEGORY_EMAIL_ADDRESS",
+      "PII_REDACTION_CATEGORY_PHONE_NUMBER",
+      "PII_REDACTION_CATEGORY_CREDIT_CARD"
+    ],
+    "enableInferenceRegionRestriction": false,
+    "url": "wss://acme-prod-7f3k2a9x.livekit.cloud",
+    "enableHostedAgentLogs": true
+  }
+}
+

@@ -1,0 +1,2 @@
+GRADIUM_API_KEY=<your-gradium-api-key>
+

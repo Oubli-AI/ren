@@ -1,0 +1,2 @@
+MODEL_API_KEY=<your-meta-model-api-key>
+

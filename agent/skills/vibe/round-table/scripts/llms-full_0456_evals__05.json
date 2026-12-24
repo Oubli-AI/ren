@@ -1,0 +1,60 @@
+{
+  "eval": {
+    "evalId": "EVAL_7mQx2KpR9vWb",
+    "name": "Confirms the order number",
+    "description": "Checks that the agent repeats the order number back to the caller before it gives the status.",
+    "active": true,
+    "publishedRevision": 0,
+    "hasDraft": true,
+    "agents": [],
+    "usesJudge": true,
+    "scopeKey": "",
+    "updatedAt": "2026-01-07T14:03:22Z",
+    "updatedBy": "LIYM4YkVTydCfM4Jm1kXpq",
+    "updatedSource": "EVAL_SOURCE_API"
+  },
+  "draft": {
+    "definition": {
+      "scope": {
+        "agents": [
+          "support-agent"
+        ]
+      },
+      "run": {
+        "when": {
+          "intent": [
+            "LBL_4nTd8WqLs2Xc"
+          ],
+          "min_user_turns": 2
+        }
+      },
+      "pass_threshold": 0.8,
+      "criteria": [
+        {
+          "id": "confirmed_order_number",
+          "question": "Did the agent repeat the order number back to the caller before it gave the order status?",
+          "points": 50,
+          "auto_fail": true
+        },
+        {
+          "id": "looked_up_order",
+          "type": "rule",
+          "rule": {
+            "in": [
+              "lookup_order",
+              {
+                "var": "tool_calls"
+              }
+            ]
+          },
+          "points": 50
+        }
+      ]
+    },
+    "draftEtag": "1",
+    "updatedAt": "2026-01-07T14:03:22Z",
+    "updatedBy": "LIYM4YkVTydCfM4Jm1kXpq",
+    "baseRevision": 0
+  }
+}
+
