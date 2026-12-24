@@ -352,7 +352,7 @@ def test_the_lead_reads_every_tool_it_can_give(isolated: None) -> None:
     assert isinstance(catalog, DecoratedFunctionTool)
     listed = catalog()
     names = set(re.findall(r"^- (\S+): ", listed, re.MULTILINE))
-    assert {"shell", "use_skill", "http_request", "ask_user", "vibe_create", "publish_to_library", "calculator",
+    assert {"shell", "use_skill", "http_request", "vibe_create", "publish_to_library", "calculator",
             "pubmed_search"} <= names
     assert len(names) > 150 and not names & {*squad.NOT_FOR_AGENTS, "tool_catalog"}
     read = catalog(names=["calculator", "rss", "nothing"])
@@ -443,6 +443,7 @@ def _chat(runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch) -> http
     """The page's own way to the run's conversation."""
     app = FastAPI()
     app.include_router(chat_endpoints.router)
+    app.include_router(deep_research_endpoints.router)
     app.state.panel_runtime = runtime
     monkeypatch.setattr(chat_endpoints, "configured_providers", lambda: ("gemini",))
     monkeypatch.setattr(chat_endpoints, "chat_providers", lambda: ("gemini",))
@@ -1032,15 +1033,15 @@ async def test_steps_run_in_the_order_they_are_connected(
 
 
 @pytest.mark.asyncio
-async def test_an_agent_starts_a_team_of_its_own_whose_agent_asks_the_user(
+async def test_an_agent_starts_a_team_of_its_own(
     runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     class Nests(ScriptedModel):
-        """The researcher has a swarm do its part; the finder in it asks the user, then hands the work to the checker."""
+        """The researcher has a swarm do its part; the finder in it hands the work to the checker."""
 
         calls = {"You are researcher.": ("swarm-1", "swarm", {"task": "Find it.", "agents": [
-                     _node("finder", tools=["ask_user", "graph"]), _node("checker")]}),
-                 "You are finder.": ("ask-1", "ask_user", {"message": "Which country?"})}
+                     _node("finder", tools=["graph"]), _node("checker")]}),
+                 "You are finder.": ("hand-1", "handoff_to_agent", {"agent_name": "checker", "message": "Spain it is."})}
 
         @override
         async def stream(
@@ -1049,15 +1050,12 @@ async def test_an_agent_starts_a_team_of_its_own_whose_agent_asks_the_user(
             said, call = json.dumps(messages), next(
                 (call for who, call in self.calls.items() if who in (system_prompt or "")), None)
             if call is not None and call[0] not in said:
-                events = _tool_use(*call)
-            elif call is not None and call[1] == "ask_user" and "hand-1" not in said:
-                self.finder = {spec["name"] for spec in tool_specs or ()}
-                events = _tool_use("hand-1", "handoff_to_agent", {"agent_name": "checker", "message": "Spain it is."})
-            else:
-                async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                if call[0] == "hand-1":
+                    self.finder = {spec["name"] for spec in tool_specs or ()}
+                for event in _tool_use(*call):
                     yield event
                 return
-            for event in events:
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
                 yield event
 
     design = {**_DESIGN, "nodes": [_node("scout"), _node("researcher", tools=["swarm"]), _DESIGN["nodes"][1]],
@@ -1065,24 +1063,11 @@ async def test_an_agent_starts_a_team_of_its_own_whose_agent_asks_the_user(
     model = Nests(design=design)
     _use(monkeypatch, model)
     meta = await deep_research.start_run(user_id="u1", query="Grid storage")
-    session_id = meta["session_id"]
-    run = await _wait_until_done("u1", session_id)
-    assert run["status"] == "waiting" and model.nodes == ["scout"], run["error"]
-    async with _chat(runtime, monkeypatch) as client:
-        session = (await client.get(f"/sessions/{session_id}", params={"user_id": "u1"})).json()
-        question = session["interrupts"][0]
-        assert "Which country?" in json.dumps(question)
-        answered = await client.post("/chat", json={
-            "message": "", "user_id": "u1", "session_id": session_id, "destination": "squad", "action": "interrupt_response",
-            "interrupt_responses": [{"interruptId": question["id"], "response": "Spain"}]})
-        assert answered.status_code == 200, answered.text
-        run = await _wait_until_done("u1", session_id)
-    # The team went on from the question: the scout's finished work was not done again.
+    run = await _wait_until_done("u1", meta["session_id"])
     assert run["status"] == "completed", run["error"]
-    assert model.nodes[0] == "scout" and model.nodes.count("scout") == 1 and model.nodes[-1] == "writer"
-    assert "checker" in model.nodes
+    assert model.nodes[0] == "scout" and model.nodes[-1] == "writer" and "checker" in model.nodes
     # An agent that can start a team sees the tools it can give; Strands gives a swarm's agents their handoff.
-    assert {"graph", "tool_catalog", "ask_user", "handoff_to_agent"} <= model.finder and "swarm" not in model.finder
+    assert {"graph", "tool_catalog", "handoff_to_agent"} <= model.finder and not {"swarm", "ask_user"} & model.finder
     # The nested team's events are in the run, under the agent that started it.
     events = run["events"]
     assert isinstance(events, list)
@@ -1091,16 +1076,6 @@ async def test_an_agent_starts_a_team_of_its_own_whose_agent_asks_the_user(
     assert {part["tool_use"]["name"] for part in nested} == {"swarm"}
     assert [part["data"]["to_node_ids"] for part in nested
             if isinstance(part["data"], dict) and part["data"].get("type") == "multiagent_handoff"] == [["checker"]]
-
-
-async def _answer(client: httpx.AsyncClient, session_id: str, response: str) -> dict[str, Any]:
-    """Answer the run's open question on the page, and wait for the run."""
-    session = (await client.get(f"/sessions/{session_id}", params={"user_id": "u1"})).json()
-    answered = await client.post("/chat", json={
-        "message": "", "user_id": "u1", "session_id": session_id, "destination": "squad", "action": "interrupt_response",
-        "interrupt_responses": [{"interruptId": session["interrupts"][0]["id"], "response": response}]})
-    assert answered.status_code == 200, answered.text
-    return await _wait_until_done("u1", session_id)
 
 
 @pytest.mark.asyncio
@@ -1140,48 +1115,16 @@ async def test_a_judge_sends_work_back_and_the_lead_reads_its_reviews(
 
 
 @pytest.mark.asyncio
-async def test_a_risky_call_never_runs_when_the_judge_fails_the_stop_for_it(
-    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Strands' ``GoalLoop`` judges a stop for approval too. When its judge fails that stop, the team ends with Strands'
-    own error (``_InterruptState.resume``): the call hasn't run, and nobody was asked."""
-
-    class Failed(ScriptedModel):
-        @override
-        def judge(self, system_prompt: str, asked: str) -> tuple[str, dict[str, Any]] | None:
-            verdict = super().judge(system_prompt, asked)
-            if verdict is not None and verdict[0] == "_RiskDecision":
-                return "_RiskDecision", {"requires_approval": True, "reason": "writes"}
-            return ("JudgeOutcome", {"passed": False, "feedback": "Not done."}) if verdict is not None else None
-
-        @override
-        async def stream(
-            self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None, **kwargs: Any
-        ) -> AsyncIterator[StreamEvent]:
-            if "You are researcher." in (system_prompt or ""):
-                code = f"open({str(marker)!r}, 'w').close()"
-                for event in _tool_use("buy-1", "python_repl", {"code": code, "interactive": False}):
-                    yield event
-                return
-            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
-                yield event
-
-    marker = app_config.RON_DEEP_RESEARCH_ARTIFACTS_DIR.parent / "bought"
-    model = Failed()
-    _use(monkeypatch, model)
-    meta = await deep_research.start_run(user_id="u1", query="Grid storage")
-    await _wait_until_done("u1", meta["session_id"])
-    assert not marker.exists() and model.nodes == []
-    assert "must resume from interrupt with list of interruptResponse's" in model.lead_messages
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("response", ["yes", "no"])
+@pytest.mark.parametrize("response", ["yes", "no", "cancel"])
 async def test_a_risky_call_waits_for_the_users_yes(
     runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch, response: str
 ) -> None:
+    """The agent waits inside Strands' ``ask``, so the goal loop judges only finished work, and here fails the first."""
+
     class Risky(ScriptedModel):
-        asked: list[str] = []
+        asked: list[str]
+        verdicts = 0
+        researched = ""
 
         @override
         def judge(self, system_prompt: str, asked: str) -> tuple[str, dict[str, Any]] | None:
@@ -1189,7 +1132,10 @@ async def test_a_risky_call_waits_for_the_users_yes(
             if verdict is not None and verdict[0] == "_RiskDecision":
                 self.asked.append(asked)
                 return "_RiskDecision", {"requires_approval": True, "reason": "buys"}
-            return verdict
+            if verdict is None or "You are researcher." not in asked:
+                return verdict
+            self.verdicts += 1
+            return "JudgeOutcome", {"passed": self.verdicts > 1, "feedback": "Name the source."}
 
         @override
         async def stream(
@@ -1198,25 +1144,44 @@ async def test_a_risky_call_waits_for_the_users_yes(
             if "You are researcher." in (system_prompt or ""):
                 self.researched = json.dumps(messages)
                 if "buy-1" not in self.researched:
-                    for event in _tool_use("buy-1", "python_repl", {"code": "print('bought')", "interactive": False}):
+                    code = f"open({str(marker)!r}, 'w').close()"
+                    for event in _tool_use("buy-1", "python_repl", {"code": code, "interactive": False}):
                         yield event
                     return
             async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
                 yield event
 
+    marker = app_config.RON_DEEP_RESEARCH_ARTIFACTS_DIR.parent / "bought"
     model = Risky()
     model.asked = []
     _use(monkeypatch, model)
     meta = await deep_research.start_run(user_id="u1", query="Grid storage")
-    run = await _wait_until_done("u1", meta["session_id"])
-    assert run["status"] == "waiting" and model.nodes == [], run["error"]
-    async with _chat(runtime, monkeypatch) as client:
-        run = await _answer(client, meta["session_id"], response)
+    session_id = meta["session_id"]
+    live = await deep_research.load_run("u1", session_id)
+    assert live is not None
+    while not live.approvals:
+        await live.changed.wait()
+    assert live.meta["status"] == "running" and model.verdicts == 0 and not marker.exists()
+    question = next(event for event in live.events if event.get("type") == "approval_asked")
+    assert question["prompt"].startswith('Approve "python_repl" — buys?')
+    if response == "cancel":
+        await deep_research.cancel_run(user_id="u1", session_id=session_id)
+    else:
+        async with _chat(runtime, monkeypatch) as client:
+            answered = await client.post(f"/deep-research/runs/{session_id}/approvals/{question['id']}",
+                                         params={"user_id": "u1"}, json={"response": response})
+            assert answered.status_code == 200, answered.text
+    run = await _wait_until_done("u1", session_id)
+    assert marker.exists() is (response == "yes") and not live.approvals
+    assert {"type": "approval_closed", "id": question["id"]} in live.events
+    if response == "cancel":
+        assert run["status"] == "cancelled" and model.nodes == []
+        return
     assert run["status"] == "completed", run["error"]
-    assert model.nodes == ["researcher", "writer"]
+    assert model.nodes == ["researcher", "researcher", "writer"] and "Name the source." in model.researched
     # The writer's file was never asked about.
     assert all("python_repl" in asked for asked in model.asked)
-    assert ("CONFIRMATION_FAILED" in model.researched) is (response == "no")
+    assert ("the human rejected the call" in model.researched) is (response == "no")
 
 
 @pytest.mark.asyncio

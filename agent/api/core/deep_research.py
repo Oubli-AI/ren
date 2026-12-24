@@ -191,6 +191,8 @@ class Run:
     events: list[JsonDict] = field(default_factory=list)
     changed: asyncio.Event = field(default_factory=asyncio.Event)
     saving: asyncio.Task[None] | None = None
+    #: The approvals its agents wait for, by id.
+    approvals: dict[str, asyncio.Future[str]] = field(default_factory=dict)
 
 
 _RUNS: dict[tuple[str, str], Run] = {}
@@ -268,6 +270,19 @@ def record_event(run: Run, event: JsonDict) -> None:
     # never holds the run's events.
     if is_step_event(event) and (run.saving is None or run.saving.done()):
         run.saving = asyncio.create_task(_checkpoint(run))
+
+
+async def ask(run: Run, prompt: str) -> str:
+    """Show ``prompt`` on the run's page and return the user's answer: what Strands' ``HumanInTheLoop`` takes as ``ask``
+    ("Custom UI Callback", https://strandsagents.com/docs/user-guide/sdk/agents/interventions/human-in-the-loop/)."""
+    approval_id = uuid.uuid4().hex
+    answer = run.approvals[approval_id] = asyncio.get_running_loop().create_future()
+    record_event(run, {"type": "approval_asked", "id": approval_id, "prompt": prompt})
+    try:
+        return await answer
+    finally:
+        del run.approvals[approval_id]
+        record_event(run, {"type": "approval_closed", "id": approval_id})
 
 
 def made(run: Run, outcome: Outcome) -> bool:
@@ -625,6 +640,20 @@ async def steer_run(*, user_id: str, session_id: str, agent: str, message: str) 
     except (KeyError, RuntimeConflict) as error:
         raise ValueError(f"{agent or 'The lead'} has finished.") from error
     return {"type": "steering_accepted", "id": str(record["id"]), "agent": agent, "message": message}
+
+
+async def answer_approval(*, user_id: str, session_id: str, approval_id: str, response: str) -> bool:
+    """Give an agent the user's answer; False without the run."""
+    run = await load_run(user_id, session_id)
+    if run is None:
+        return False
+    answer = run.approvals.get(approval_id)
+    if answer is None:
+        # The server stopped while the agent waited: the agent that goes on asks again.
+        record_event(run, {"type": "approval_closed", "id": approval_id})
+    elif not answer.done():
+        answer.set_result(response)
+    return True
 
 
 async def cancel_run(*, user_id: str, session_id: str) -> RunMeta | None:

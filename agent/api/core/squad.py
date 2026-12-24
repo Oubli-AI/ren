@@ -20,6 +20,7 @@ import json
 import logging
 import math
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 import sys
 from typing import Any, Final, Literal, override
@@ -80,7 +81,7 @@ LEAD_INSTRUCTIONS: Final[str] = """You are Squad's lead. The user tells you what
 - `graph` runs a team in the order you connect it.
 - `swarm` runs a team whose agents hand the work to each other.
 - The graph skill and the swarm skill explain how to design each. Load the one you need before you design, or both when an agent will start a team of its own.
-- `ask_user` asks the user a question and waits for the answer.
+- `ask_user` asks the user a question and waits for the answer. Only you have it: have each agent put what it needs from the user in its result, then ask, and run its part again with the answer.
 - Squad's outputs, from a report to a podcast or a live round table, are roles you can give an agent, with its `agent_type`. Each role says what its agent does and what it needs from you.
 - `save_for_reuse` keeps a team, one of its steps or one agent for this user's later work.
 - Your memory holds what you have learned about this user.
@@ -109,7 +110,7 @@ These combine. Many requests need one or two agents, and some need several teams
 
 **Choose the tools.** Before you design a team, open `tool_catalog` and go through the whole list. Then read the full entry of each tool that might fit. For each agent, ask what its role and goal require it to do, and give it the tools for that. Too few and it can't finish; too many and it loses time choosing. Agents in one team will usually have different tools. If two tools do the same thing, pick the one that fits better. If nothing fits, see whether `shell`, `http_request` or a skill can do it, and tell the user if something important can't be done.
 
-Some tools act outside the workspace: they send, call, post, buy, order, publish or delete. Give one only when the user's request calls for it. Before a risky call the agent stops by itself and the user approves it or not.
+Some tools act outside the workspace: they send, call, post, buy, order, publish or delete. Give one only when the user's request calls for it. Before a risky call the agent waits by itself for the user's yes or no.
 
 **Choose skills.** When a skill covers an agent's whole job, set it as the agent's `agent_type`. When an agent may need several, or makes an output as well, give it `use_skill`.
 
@@ -143,16 +144,15 @@ FILE_TOOLS: Final[frozenset[str]] = frozenset({"shell", "read", "write", "edit"}
 #: generations", https://docs.x.ai/developers/rest-api-reference/inference/chat-completions).
 GROK_MAX_TOKENS: Final = 500_000
 #: Library tools no agent of a team gets: they start agents or teams another way than Strands' `graph` and `swarm`, load
-#: such a tool by path, or (`handoff_to_user`) wait for a terminal the server doesn't have; `ask_user` is the one that
-#: reaches the user.
+#: such a tool by path, or (`handoff_to_user`) wait for a terminal the server doesn't have. The lead asks the user for them.
 NOT_FOR_AGENTS: Final[frozenset[str]] = frozenset({
     "graph", "swarm", "agent_graph", "workflow", "use_agent", "load_tool", "handoff_to_user"})
 #: The tools that never ask the user first, beside the connected ones their servers mark read-only: files, an agent's own
-#: list, questions and handoffs, and what starts agents that are asked about themselves or makes one of the run's outputs.
+#: list, handoffs, and what starts agents that are asked about themselves or makes one of the run's outputs.
 #: Strands' risk check decides on every other call (Tim, 2026-12-24).
 NEVER_ASK: Final[tuple[str, ...]] = (
-    "read", "write", "edit", "todo_write", "skills", "use_skill", "search_memory", "web_search", "ask_user", "handoff_to_agent",
-    "subagent", "graph", "swarm", "tool_catalog", "render_workflow", "record_podcast", "prepare_round_table",
+    "read", "write", "edit", "todo_write", "skills", "use_skill", "search_memory", "web_search", "handoff_to_agent", "subagent",
+    "graph", "swarm", "tool_catalog", "render_workflow", "record_podcast", "prepare_round_table",
     "register_application")
 #: The number Strands' own examples give ``GoalLoop``, whose page asks for a bound: "Set at least one bound in production
 #: to prevent runaway loops" (https://strandsagents.com/docs/user-guide/sdk/plugins/goal-loop/).
@@ -206,7 +206,7 @@ def _tools(user_id: str, clients: Sequence[MCPClient]) -> dict[str, AgentTool]:
         return [tool for client in clients for tool in await client.load_tools()]
 
     named: list[AgentTool] = [
-        installed_http_request(), python_repl, render_workflow, make_handoff_to_user(name="ask_user"),
+        installed_http_request(), python_repl, render_workflow,
         *music_generation_tools(user_id), *VibeTools(user_id).tools, *library_tools(user_id), *asyncio.run(loaded()),
     ]
     return {tool.tool_name: tool for tool in named}
@@ -368,10 +368,10 @@ class SquadCrew:
     (https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/graph/)."""
 
     _subagent: AgentTool
+    _approval: HumanInTheLoop
 
     def __init__(self, run: Run, model: Model, skills: list[Skill], saved: Saved, interventions: list[Any]) -> None:
         self._run, self._model, self._interventions = run, model, interventions
-        self._approval: HumanInTheLoop | None = None
         self.user_id = run.meta["user_id"]
         self._skills = {skill.name: skill for skill in skills}
         self._loops: list[tuple[Agent, GoalLoop]] = []
@@ -416,8 +416,7 @@ class SquadCrew:
         for client in held:
             client.add_consumer(self._id)
         self.tools |= _tools(self.user_id, clients)
-        # One for the whole run: it knows which calls it has already judged when a team goes on after the user's answer.
-        self._approval = self._approval or HumanInTheLoop(classifier=True, allowed_tools=[*NEVER_ASK, *(
+        self._approval = HumanInTheLoop(ask=partial(deep_research.ask, self._run), classifier=True, allowed_tools=[*NEVER_ASK, *(
             name for name, item in self.tools.items() if isinstance(item, MCPAgentTool)
             and item.mcp_tool.annotations is not None and item.mcp_tool.annotations.readOnlyHint)])
         return held

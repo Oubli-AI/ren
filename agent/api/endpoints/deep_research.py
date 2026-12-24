@@ -342,6 +342,21 @@ async def steer_deep_research_run(session_id: str, body: SteerRequest, user_id: 
     return event
 
 
+class ApprovalAnswer(BaseModel):
+    response: Literal["yes", "no"]
+
+
+@router.post("/runs/{session_id}/approvals/{approval_id}")
+async def answer_deep_research_approval(
+    session_id: str, approval_id: str, body: ApprovalAnswer, user_id: str = "default",
+) -> dict[str, str]:
+    """Answer an agent that waits for the user's yes (404 without the run)."""
+    if not await deep_research.answer_approval(user_id=user_id, session_id=session_id, approval_id=approval_id,
+                                               response=body.response):
+        raise HTTPException(status_code=404, detail="Deep Research run not found")
+    return {"id": approval_id, "response": body.response}
+
+
 @router.post("/runs/{session_id}/cancel")
 async def cancel_deep_research_run(session_id: str, user_id: str = "default") -> deep_research.RunMeta:
     """Cancel an active run (404 when unknown)."""
