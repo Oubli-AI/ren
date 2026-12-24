@@ -1103,6 +1103,9 @@ class TabsManager {
     tab.view.webContents.on('will-navigate', (event) => {
       if (!isAllowedTabUrl(event.url)) event.preventDefault()
     })
+    // Oubli's own tabs leave a page that asks "Leave this page?" (Electron: will-prevent-unload, preventDefault
+    // ignores the beforeunload handler); the person's tabs still ask.
+    if (tab.owner === 'agent') tab.view.webContents.on('will-prevent-unload', (event) => event.preventDefault())
 
     const syncNavigation = (url: string) => {
       tab.url = url
