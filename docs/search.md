@@ -8,11 +8,14 @@ Shopping Subagent in `agent/api/core/search_agent.py`).
 ## Sources per search
 
 On xAI (the default `RON_SEARCH_PROVIDER`) the Search agent (`xai/grok-4.7`, `strands_xai.xAIModel`) is the search: it uses
-xAI's own server-side tools and streams the answer and its tool steps as `agent.*`. A second call on the same conversation
-then asks for the tabs a stored copy of the web can't fill: it searches for what they lack, and its structured output (`search_agent.SearchPage`) arrives as the
-`news`, `images`, `videos` and `places` sections (owner, 2026-12-24: Quickwit finds the websites, Grok supplements it).
-Quickwit fills `web` and `entertainment`, with Semantic Scholar `scholarly`, and the older stories of `news`: that section
-arrives with them at once and again when Grok's latest go above them; `shopping.*` streams when the agent calls its `subagent`. No Brave, Exa or Apify request
+xAI's own server-side tools and streams the answer and its tool steps as `agent.*`. Quickwit fills `web`, `news`,
+`entertainment` and, with Semantic Scholar, `scholarly` at once, a result being a document with every word of the query in
+one field. A section it leaves with fewer than 50 results (`TAB_RESULTS`; owner, 2026-12-24: "we need 50 atleast") is filled
+in the same search: beside the answer, an agent on the same model and tools searches for that section alone, is told what
+the engine already has, and returns the rest as structured output (`search_agent.TABS`); the section then arrives again.
+`images`, `videos` and `places`, which the engine doesn't hold, always are. The web pages and news stories found this way are
+downloaded with the reader (`articles.extract_article`) after the section is sent, and added to Quickwit's `web` index
+(`web_search.save_pages`, `POST /api/v1/web/ingest`; a search finds them about a minute later). `shopping.*` streams when the agent calls its `subagent`. No Brave, Exa or Apify request
 is made. The table describes a search on another provider (`RON_SEARCH_PROVIDER=mistral`).
 
 xAI's tools run with everything they offer: image search and image understanding on `web_search`, image and video understanding
@@ -31,7 +34,7 @@ Strands, so it is not shown.
 | Brave `/local/place_search` | `count=20`; query plus optional profile `location` |
 | Semantic Scholar `/graph/v1/paper/search` | `limit=50`, its own relevance order; the `scholarly` section opens with it, then Quickwit's papers it does not have (no key needed; without one it shares one limit with everyone keyless, `SEMANTIC_SCHOLAR_API_KEY` gives its own; when it fails the section keeps Quickwit's and carries the `error`) |
 | Quickwit `sites` | The `web` section opens with the official site the query names in full, by any of its names on Wikidata (CC0), the best known when several share one |
-| Quickwit `web` | `size=20`, BM25 over Common Crawl's pages (Atlantic-CC, English); `news` is `size=50` over the news stories among them. Their date is the day Common Crawl saved them |
+| Quickwit `web` | `size=50`, BM25 over Common Crawl's pages (Atlantic-CC, English); `news` is `size=50` over the news stories among them. Their date is the day Common Crawl saved them |
 | Quickwit `scholarly` | `size=50`, BM25 over OpenAlex's works (CC0): authors, year, venue, times cited, open PDF |
 | Quickwit `entertainment` | `size=50`, BM25 over Wikipedia's films, television, music, books and games (CC BY-SA 4.0, credited under the list) |
 | Answer: Brave Answers | The first answer to a query is Brave Answers itself (`BraveAnswersClient.stream`, `POST /chat/completions`, `BRAVE_ANSWERS_API_KEY`), forwarded as `agent.delta` / `agent.citation` / `agent.sources` / `agent.done` (`model: brave/<model>`). No Ron model is involved. |

@@ -22,13 +22,15 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime
+import logging
+from datetime import UTC, datetime
 from collections.abc import AsyncIterator, Coroutine
 from typing import Any, NotRequired, TypedDict
 
 import httpx
 
 from agent.api.core import config as app_config
+from agent.api.core.articles import extract_article
 from agent.api.core.brave_search import (
     BraveClient,
     DiscoverItem,
@@ -39,6 +41,8 @@ from agent.api.core.brave_search import (
     hostname,
     run_section,
 )
+
+logger = logging.getLogger(__name__)
 
 EXA_SEARCH_URL = "https://api.exa.ai/search"
 SEMANTIC_SCHOLAR_SEARCH_URL = "https://api.semanticscholar.org/graph/v1/paper/search"
@@ -319,13 +323,37 @@ async def _quickwit(index: str, body: dict[str, Any]) -> list[Any]:
 
 
 async def quickwit_items(kind: str, q: str, count: int) -> list[DiscoverItem]:
-    """The best BM25 matches for ``q`` in the section's index."""
-    query: dict[str, Any] = {"multi_match": {"query": q, "fields": QUICKWIT_SECTIONS[kind]}}
+    """The best BM25 matches for ``q`` in the section's index, each with all of its words in one field."""
+    query: dict[str, Any] = {"multi_match": {"query": q, "fields": QUICKWIT_SECTIONS[kind], "operator": "AND"}}
     if kind == "news":
         query = {"bool": {"must": [query], "filter": [{"term": {"news": "true"}}]}}
     item = {"web": _web_item, "news": _web_item, "scholarly": _scholarly_item, "entertainment": _entertainment_item}[kind]
     found = await _quickwit("web" if kind == "news" else kind, {"query": query, "sort": ["_score"], "size": count})
     return [item(source) for source in found]
+
+
+async def _page_document(item: DiscoverItem, news: bool) -> dict[str, Any]:
+    """What ``web`` keeps of the page: the fields of ren-mobile ``deploy/vm/quickwit/indexes/web.yaml``."""
+    page = await extract_article(item.url)
+    return {"url": item.url, "site": hostname(item.url), "title": page["title"] or item.title, "summary": item.description,
+            "text": page["text"], "crawled": datetime.now(UTC).date().isoformat(), "news": news}
+
+
+async def save_pages(items: list[DiscoverItem], *, news: bool) -> None:
+    """Download the pages the search agent found and add the ones the engine lacks to its ``web`` index, which the next
+    search reads (quickwit.io/docs/reference/rest-api#ingest-data-into-an-index). A page that refuses the reader is left out."""
+    from agent.api.core.provider_clients import shared_http_client
+
+    if not items or not app_config.QUICKWIT_URL:
+        return
+    urls = [item.url for item in items]
+    have = {page["url"] for page in await _quickwit("web", {"query": {"terms": {"url": urls}}, "size": len(urls)})}
+    pages = await asyncio.gather(*(_page_document(item, news) for item in items if item.url not in have), return_exceptions=True)
+    documents = [json.dumps(page) for page in pages if not isinstance(page, BaseException)]
+    logger.info("pages=<%d>, saved=<%d> | saving found pages", len(pages), len(documents))
+    if documents:
+        response = await shared_http_client().post(f"{app_config.QUICKWIT_URL}/api/v1/web/ingest", content="\n".join(documents))
+        _ = response.raise_for_status()
 
 
 async def web_items(q: str, count: int) -> list[DiscoverItem]:

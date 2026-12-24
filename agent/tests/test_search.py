@@ -131,7 +131,8 @@ def test_quickwit_sections_are_ranked_and_keep_what_the_page_shows(quickwit):
     scholarly, entertainment = asyncio.run(section("scholarly")), asyncio.run(section("entertainment"))
     assert [url for url, _ in quickwit] == ["http://quickwit:7280/api/v1/_elastic/scholarly/_search",
                                             "http://quickwit:7280/api/v1/_elastic/entertainment/_search"]
-    assert quickwit[0][1] == {"query": {"multi_match": {"query": "electric bikes", "fields": ["title", "abstract", "authors", "topic"]}},
+    assert quickwit[0][1] == {"query": {"multi_match": {"query": "electric bikes", "fields": ["title", "abstract", "authors", "topic"],
+                                                        "operator": "AND"}},
                               "sort": ["_score"], "size": 50}
     [paper], [film] = scholarly.items, entertainment.items
     assert (paper.kind, paper.source, paper.author, paper.published) == (
@@ -148,7 +149,7 @@ def test_the_engine_finds_websites_and_older_news(quickwit):
         return await run_web_section(bs.SectionRequest(kind=kind, q="Trek", count=20), None, "US")
 
     web, news = asyncio.run(section("web")), asyncio.run(section("news"))
-    pages = {"multi_match": {"query": "Trek", "fields": ["title", "site", "text"]}}
+    pages = {"multi_match": {"query": "Trek", "fields": ["title", "site", "text"], "operator": "AND"}}
     engine = "http://quickwit:7280/api/v1/_elastic"
     assert sorted(quickwit, key=lambda asked: (asked[0], asked[1]["size"])) == [
         (f"{engine}/sites/_search", {"query": {"match": {"names": "Trek"}}, "sort": [{"sitelinks": "desc"}], "size": 1}),
@@ -570,6 +571,11 @@ PAGE = {
     "images": [{"title": "Verve+ in blue", "image_url": "https://trek.com/verve.jpg", "page_url": "https://trek.com/verve"}],
     "videos": [{"title": "Verve+ review", "url": "https://youtube.com/watch?v=1", "description": "A review.", "duration": "8:01"}],
     "places": [{"name": "Trek Salt Lake City", "url": "https://trek.com/slc", "address": "1 Main St", "rating": 4.8}],
+    "web": [{"title": "Verve+", "url": "https://trek.com/verve", "description": "The bike."},
+            {"title": "The guide again", "url": "https://bikes.example/guide", "description": "The engine has it."}],
+    "scholarly": [{"title": "Riding uphill", "url": "https://doi.org/10.1/y", "description": "Hills.", "authors": ["C. Hill"]}],
+    "entertainment": [{"title": "Premium Rush", "url": "https://en.wikipedia.org/wiki/Premium_Rush", "description": "A chase.",
+                       "type": "film"}],
 }
 
 
@@ -591,8 +597,15 @@ def grok(monkeypatch, tmp_path):
     monkeypatch.setattr(sa.app_config, "XAI_API_KEY", "xai-test")
     monkeypatch.setattr(sa.app_config, "SEARCH_SESSIONS_DIR", tmp_path)
     monkeypatch.setattr(sa, "agent_memory", lambda *_: ())
+    saved: list[tuple[str, bool]] = []
+
+    async def save(items, *, news):
+        saved.extend((item.url, news) for item in items)
+
+    monkeypatch.setattr(sa, "save_pages", save)
     sa.clear_search_sessions()
     requests: list = []
+    tabs = {tab.__name__: kind for kind, tab in sa.TABS.items()}
 
     def call(id_: str, name: str, arguments: dict, kind) -> dict:
         return {"tool_calls": [{"id": id_, "type": kind, "function": {"name": name, "arguments": json.dumps(arguments)}}]}
@@ -604,13 +617,13 @@ def grok(monkeypatch, tmp_path):
             requests.append(request)
             if self.refuse:
                 await context.abort(grpc.StatusCode.PERMISSION_DENIED, "Your team has no credits")
-            tabs = "SearchPage" in {t.function.name for t in request.tools}
-            follow_up = len(requests) > 2
+            tab = next((t.function.name for t in request.tools if t.function.name in tabs), None)
+            follow_up = "Does it fold?" in str(request.messages[-1])
             deltas = [
-                {"content": "Filling the tabs."},
-                call("s3", "search_images", {"query": "e-bikes"}, chat_pb2.TOOL_CALL_TYPE_WEB_SEARCH_TOOL),
-                call("c1", "SearchPage", PAGE, chat_pb2.TOOL_CALL_TYPE_CLIENT_SIDE_TOOL),
-            ] if tabs else [{"content": "Yes, it does."}] if follow_up else [
+                {"content": "Filling the tab."},
+                call("s3", "web_search", {"query": f"e-bikes {tabs[tab]}"}, chat_pb2.TOOL_CALL_TYPE_WEB_SEARCH_TOOL),
+                call("c1", tab, {"results": PAGE[tabs[tab]]}, chat_pb2.TOOL_CALL_TYPE_CLIENT_SIDE_TOOL),
+            ] if tab else [{"content": "Yes, it does."}] if follow_up else [
                 {"reasoning_content": "Look it up."},
                 call("s1", "web_search", {"query": "best e-bikes"}, chat_pb2.TOOL_CALL_TYPE_WEB_SEARCH_TOOL),
                 call("s2", "x_keyword_search", {"query": "e-bikes"}, chat_pb2.TOOL_CALL_TYPE_X_SEARCH_TOOL),
@@ -638,9 +651,14 @@ def grok(monkeypatch, tmp_path):
         finally:
             await server.stop(None)
 
-    serve.requests, serve.servicer = requests, servicer  # type: ignore[attr-defined]
+    serve.requests, serve.servicer, serve.saved = requests, servicer, saved  # type: ignore[attr-defined]
     yield serve
     sa.clear_search_sessions()
+
+
+def tabs_of(request) -> set[str]:
+    """The tab schemas a request to Grok carries."""
+    return {t.function.name for t in request.tools} & sa.TAB_NAMES
 
 
 def search_on(serve, *bodies: dict) -> list[dict[str, list[dict]]]:
@@ -668,42 +686,78 @@ def test_grok_runs_the_search_with_its_own_tools_and_fills_the_tabs(grok, quickw
     assert first["agent.done"][0]["model"] == "xai/grok-4.7"
     # The answer is Grok's text; its tool calls are steps in the chain of thought, never text.
     assert "".join(e["text"] for e in first["agent.delta"]) == "The Verve+ is best.[[1]](https://trek.com/verve)"
-    assert [(s["name"], json.loads(s["input"])) for s in first["agent.tool_use"]] == [
-        ("web_search", {"query": "best e-bikes"}), ("x_keyword_search", {"query": "e-bikes"}),
-        ("search_images", {"query": "e-bikes"})]
-    assert first["agent.done"][0]["usage"] == {"input_tokens": 20, "output_tokens": 10, "total_tokens": 30}
+    steps = [(s["name"], json.loads(s["input"])["query"]) for s in first["agent.tool_use"]]
+    assert steps[:2] == [("web_search", "best e-bikes"), ("x_keyword_search", "e-bikes")]
+    assert sorted(steps[2:]) == sorted(("web_search", f"e-bikes {kind}") for kind in sa.TABS), "a search for every thin tab"
+    assert first["agent.done"][0]["usage"] == {"input_tokens": 80, "output_tokens": 40, "total_tokens": 120}
     assert first["agent.citation"] == [{"url": "https://trek.com/verve", "title": "trek.com"}]
-    # Quickwit fills its three tabs and the older news, before Grok's structured output fills the rest; Brave is never asked.
-    sections = {s["kind"]: s for s in first["section"]}
-    assert set(sections) == set(search_ep.SECTION_COUNTS)
-    assert [[item["title"] for item in s["items"]] for s in first["section"] if s["kind"] == "news"] == [
-        ["E-bikes on the Beltline"], ["E-bike rules change", "E-bikes on the Beltline"]]
-    assert [item["title"] for item in sections["web"]["items"]] == ["Trek", "E-bike guide"]
-    assert {kind: sections[kind]["items"][0]["title"] for kind in PAGE} == {
-        "news": "E-bike rules change", "images": "Verve+ in blue", "videos": "Verve+ review",
-        "places": "Trek Salt Lake City"}
-    assert sections["images"]["items"][0]["image"] == {"url": "https://trek.com/verve.jpg"}
-    assert sections["places"]["items"][0]["place"]["address"] == "1 Main St"
+    # Quickwit fills its tabs at once; each comes again with what Grok found for it. Brave is never asked.
+    sections: dict[str, list[list[str]]] = {}
+    for section in first["section"]:
+        sections.setdefault(section["kind"], []).append([item["title"] for item in section["items"]])
+    assert sections == {
+        "web": [["Trek", "E-bike guide"], ["Trek", "E-bike guide", "Verve+"]],
+        "news": [["E-bikes on the Beltline"], ["E-bike rules change", "E-bikes on the Beltline"]],
+        "scholarly": [[SCHOLARLY_HIT["title"]], [SCHOLARLY_HIT["title"], "Riding uphill"]],
+        "entertainment": [[ENTERTAINMENT_HIT["title"]], [ENTERTAINMENT_HIT["title"], "Premium Rush"]],
+        "images": [["Verve+ in blue"]], "videos": [["Verve+ review"]], "places": [["Trek Salt Lake City"]],
+    }
+    last = {section["kind"]: section["items"] for section in first["section"]}
+    assert last["images"][0]["image"] == {"url": "https://trek.com/verve.jpg"}
+    assert last["places"][0]["place"]["address"] == "1 Main St"
+    assert (last["scholarly"][1]["author"], last["entertainment"][1]["work"]) == ("C. Hill", {"type": "film"})
     assert first["shopping.done"]
+    asked = {tab: str(r.messages[-1]) for r in grok.requests for tab in tabs_of(r)}
+    assert "at least 48 web results" in asked["WebTab"] and "https://bikes.example/guide" in asked["WebTab"]
+    assert "at least 50 images results" in asked["ImagesTab"]
+    assert sorted(grok.saved) == [("https://news.example/ebikes", True), ("https://trek.com/verve", False)], "only pages and stories"
 
-    request = grok.requests[0]
-    assert request.model == "grok-4.7"
+    request, later = [r for r in grok.requests if not tabs_of(r)]
+    assert {r.model for r in grok.requests} == {"grok-4.7"} and len(grok.requests) == 9
     hosted = {t.WhichOneof("tool") for t in request.tools} - {"function"}
     web = next(t.web_search for t in request.tools if t.HasField("web_search"))
     assert web.enable_image_search and web.enable_image_understanding and not web.allowed_domains and not web.excluded_domains
     assert (web.user_location.country, web.user_location.city) == ("US", "Salt Lake City")
     assert hosted == {"web_search", "x_search", "code_execution", "image_generation"}
     names = {t.function.name for t in request.tools if t.HasField("function")}
-    # The answer is asked for without the tabs' schema, which would end the call before it is written.
-    assert "subagent" in names and "SearchPage" not in names
-    assert "SearchPage" in {t.function.name for t in grok.requests[1].tools}
+    assert "subagent" in names
     assert "web_search" not in names and not any(n.startswith(("brave", "quickwit")) for n in names)
     assert "Salt Lake City" in request.messages[0].content[0].text
 
     # The follow-up is the same conversation, answered as text alone.
     assert follow["agent.delta"] == [{"text": "Yes, it does."}] and "section" not in follow
-    assert "SearchPage" not in {t.function.name for t in grok.requests[2].tools}
-    assert len(grok.requests) == 3 and len(grok.requests[2].messages) > len(request.messages)
+    assert len(later.messages) > len(request.messages)
+
+
+def test_a_full_tab_is_not_searched_again(grok, quickwit, monkeypatch):
+    monkeypatch.setattr(sa, "TAB_RESULTS", 1)
+    (events,) = search_on(grok, {"q": "best e-bikes"})
+    assert sorted(tab for r in grok.requests for tab in tabs_of(r)) == ["ImagesTab", "PlacesTab", "VideosTab"]
+    assert sorted(s["kind"] for s in events["section"]) == sorted(sa.TABS)
+
+
+def test_the_pages_grok_finds_are_saved_for_the_next_search(monkeypatch, quickwit):
+    from agent.api.core import provider_clients, web_search
+
+    async def extract(url):
+        if url == "https://paywalled.example/":
+            raise ValueError("This publisher requires a subscription to read the full article.")
+        return {"title": "Verve+ | Trek", "text": "The whole page."}
+
+    sent: list[httpx.Request] = []
+    engine = httpx.AsyncClient(transport=httpx.MockTransport(lambda request: sent.append(request) or httpx.Response(200, json={})))
+    monkeypatch.setattr(web_search, "extract_article", extract)
+    monkeypatch.setattr(provider_clients, "shared_http_client", lambda: engine)
+    found = [sa.WebResult(title="Verve+", url=url, description="The bike.").item()
+             for url in ("https://www.trek.com/verve", "https://paywalled.example/", PAGE_HIT["url"])]
+    asyncio.run(web_search.save_pages(found, news=False))
+    assert quickwit == [("http://quickwit:7280/api/v1/_elastic/web/_search",
+                         {"query": {"terms": {"url": [item.url for item in found]}}, "size": 3})]
+    (request,) = sent
+    assert str(request.url) == "http://quickwit:7280/api/v1/web/ingest"
+    (page,) = map(json.loads, request.content.splitlines())
+    assert page.pop("crawled") and page == {"url": "https://www.trek.com/verve", "site": "trek.com", "title": "Verve+ | Trek",
+                                            "summary": "The bike.", "text": "The whole page.", "news": False}
 
 
 def test_every_agents_web_search_is_a_grok_agent_with_xais_own_tools(grok):
@@ -741,7 +795,7 @@ def test_a_refused_grok_search_says_why_on_every_tab_it_fills(grok, quickwit):
     (events,) = search_on(grok, {"q": "best e-bikes"})
     assert "no credits" in events["source_error"][0]["message"]
     sections = {s["kind"]: s for s in events["section"]}
-    assert {k for k, s in sections.items() if s["status"] == "error"} == PAGE.keys() - {"news"}
-    assert all("no credits" in sections[kind]["error"]["message"] for kind in PAGE.keys() - {"news"})
+    engine = {"web", "news", "scholarly", "entertainment"}
+    assert {k for k, s in sections.items() if s["status"] == "error"} == PAGE.keys() - engine
+    assert all("no credits" in sections[kind]["error"]["message"] for kind in PAGE.keys() - engine)
     assert [item["title"] for item in sections["news"]["items"]] == ["E-bikes on the Beltline"], "the engine's stay"
-    assert len(grok.requests) == 1

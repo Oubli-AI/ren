@@ -2,9 +2,9 @@
 
 One ``POST /search/stream`` runs one query and merges every source onto a single SSE response. On xAI (the default
 ``RON_SEARCH_PROVIDER``) the Search agent is the search: it searches with xAI's own tools, streams its answer as
-``agent.*`` and then fills ``news``/``images``/``videos``/``places`` (``search_agent.SearchPage``); shopping runs when that
-agent calls its ``subagent``. ``web``/``scholarly``/``entertainment`` come from Quickwit, and so do the older stories under
-the agent's ``news``. On another provider:
+``agent.*``, and shopping runs when it calls its ``subagent``. ``web``/``news``/``scholarly``/``entertainment`` come from
+Quickwit at once. A section with fewer than 50 results (``search_agent.TAB_RESULTS``), which ``images``/``videos``/``places``
+always are, is filled by a search of its own (``search_agent.TABS``) and arrives again. On another provider:
 
 - ``web``/``news``/``videos``/``images``/``places`` at per-provider maximum counts, each isolated (one
   failing source never blanks the page — same rule as Discover): Exa and Apify
@@ -59,7 +59,8 @@ from agent.api.core.search_agent import (
     SEARCH_LEVELS,
     SearchAgentError,
     SearchLevel,
-    SearchPage,
+    TAB_RESULTS,
+    TABS,
     agentic,
     build_agent_request,
     build_shopping_request,
@@ -181,7 +182,7 @@ async def search_stream(body: SearchRequest, request: Request) -> StreamingRespo
     started = time.monotonic()
 
     async def one(kind: str) -> FeedSection:
-        wanted = SectionRequest(kind=kind, q=body.q, count=SECTION_COUNTS[kind])
+        wanted = SectionRequest(kind=kind, q=body.q, count=TAB_RESULTS if agentic() else SECTION_COUNTS[kind])
         if agentic():
             section = await web_search.run_web_section(wanted, body.location, body.country)
         else:
@@ -189,14 +190,15 @@ async def search_stream(body: SearchRequest, request: Request) -> StreamingRespo
         await queue.put(("section", section.model_dump()))
         return section
 
-    # On xAI the engine's news goes out at once, and again under the Search agent's when that arrives.
-    stored_news = asyncio.create_task(one("news")) if agentic() and not body.follow_up else None
+    # On xAI the engine's sections go out at once, and again with the Search agent's results when it had to add some.
+    stored = {kind: asyncio.create_task(one(kind)) for kind in web_search.QUICKWIT_SECTIONS} if agentic() and not body.follow_up else {}
 
     async def run_sections() -> None:
         sections = set(SECTION_COUNTS)
         if agentic():
-            sections = web_search.QUICKWIT_SECTIONS.keys() - {"news"}
-        elif brave_tools_enabled() and not client.configured:
+            _ = await asyncio.gather(*stored.values())
+            return
+        if brave_tools_enabled() and not client.configured:
             for kind in SECTION_COUNTS.keys() - web_search.NOT_BRAVES:
                 sections.remove(kind)
                 await queue.put((
@@ -229,7 +231,7 @@ async def search_stream(body: SearchRequest, request: Request) -> StreamingRespo
 
     async def run_harness_session() -> None:
         # The tabs the Search agent fills; one it never returned ends as that tab's error.
-        waiting = set(SearchPage.model_fields) if agentic() and not body.follow_up else set[str]()
+        waiting = TABS.keys() - stored.keys() if agentic() and not body.follow_up else set[str]()
         failure = {"code": "upstream", "message": "The search agent returned no results for this tab", "status": None}
         try:
             async for ev_name, payload in stream_search_session(
@@ -242,19 +244,14 @@ async def search_stream(body: SearchRequest, request: Request) -> StreamingRespo
                 location=body.location,
                 attachments=body.prompt_attachments,
                 user_id=body.user_id,
+                stored=stored,
             ):
                 if ev_name == "section":
                     waiting.discard(payload["kind"])
-                    if payload["kind"] == "news" and stored_news:
-                        found = {item["url"] for item in payload["items"]}
-                        older = [item.model_dump() for item in (await stored_news).items if item.url not in found]
-                        payload = {**payload, "items": [*payload["items"], *older]}
                 await queue.put((ev_name, payload))
         except SearchAgentError as error:
             failure = {"code": error.code, "message": str(error), "status": error.status}
             await queue.put(("source_error", {"source": "agent", **failure}))
-        if stored_news and (await stored_news).items:
-            waiting.discard("news")
         for kind in waiting:
             await queue.put(("section", {"kind": kind, "q": body.q, "status": "error", "items": [], "error": failure}))
 
@@ -325,8 +322,8 @@ async def search_stream(body: SearchRequest, request: Request) -> StreamingRespo
         finally:
             if not runner.done():
                 runner.cancel()
-                if stored_news:
-                    stored_news.cancel()
+                for section in stored.values():
+                    section.cancel()
                 await asyncio.gather(runner, return_exceptions=True)
         yield _frame("done", {"duration_ms": int((time.monotonic() - started) * 1000)})
 
