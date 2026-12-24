@@ -31,11 +31,9 @@ from strands.models import Model
 from strands.multiagent import AgentSpec, Choice, Fixed, Preset
 from strands.tools.decorator import DecoratedFunctionTool
 from strands.tools.mcp import MCPAgentTool, MCPClient
-from strands.types.content import Message
 from strands.types.tools import AgentTool, ToolContext
 from strands.vended_interventions.hitl import HumanInTheLoop
-from strands.vended_plugins.goal import (
-    JUDGE_SYSTEM_PROMPT, GoalLoop, JudgeOutcome, ValidationOutcome, Validator, build_judge_prompt)
+from strands.vended_plugins.goal import GoalLoop
 from strands.vended_plugins.skills import AgentSkills, Skill
 from strands.vended_plugins.todos import Todos
 from strands.vended_tools import make_graph, make_handoff_to_user, make_swarm, python_repl
@@ -364,29 +362,6 @@ def make_save_tool(crew: SquadCrew) -> AgentTool:
     return save_for_reuse
 
 
-def _waits(message: Message) -> bool:
-    """Whether an agent's last message is a call without its result: it stopped to ask the user."""
-    return message["role"] == "assistant" and any("toolUse" in block for block in message["content"])
-
-
-def goal(description: str) -> Validator:
-    """An agent's goal as ``GoalLoop`` takes it: a ``Validator``, which "receives the last assistant message and the host
-    agent". A message that asks the user is no answer to judge, and the loop ends there; it starts again with the user's
-    reply. Everything else goes to Strands' own judge, as its page builds one
-    (https://strandsagents.com/docs/user-guide/sdk/plugins/goal-loop/#building-a-custom-judge)."""
-
-    async def judge(response: Message, agent: Agent, **kwargs: Any) -> ValidationOutcome:
-        if _waits(response):
-            return ValidationOutcome(passed=True)
-        judging = Agent(model=agent.aux_model, callback_handler=None, system_prompt=JUDGE_SYSTEM_PROMPT,
-                        structured_output_model=JudgeOutcome)
-        outcome = (await judging.invoke_async(build_judge_prompt(description, agent.messages))).structured_output
-        assert isinstance(outcome, JudgeOutcome)
-        return ValidationOutcome(passed=outcome.passed, feedback=outcome.feedback)
-
-    return judge
-
-
 class SquadCrew:
     """What the agents of the lead's teams are made from. ``graph`` and ``swarm`` are Strands' own tools, with a role
     (``Preset``) for each output and skill, a choice of tools, and ``build``, the ``builder`` they take
@@ -499,7 +474,7 @@ class SquadCrew:
         lines: list[str] = []
         for agent, loop in self._loops:
             result = loop.last_result(agent)
-            if result is not None and not _waits(agent.messages[-1]):
+            if result is not None:
                 last = result.attempts[-1].feedback if result.attempts and not result.passed else None
                 lines.append(f"- {agent.name}: {'passed' if result.passed else 'did not pass'}, attempts: "
                              f"{len(result.attempts)}" + (f". {last}" if last else ""))
@@ -513,7 +488,7 @@ class SquadCrew:
         if spec.agent_type in self._steps:
             # A saved step goes on in the role it had: an output, a skill or a specialist.
             spec = replace(spec, agent_type=self._steps[spec.agent_type][1].get("agent_type"))
-        loop = GoalLoop(goal=goal(self._goal(spec)), max_attempts=GOAL_ATTEMPTS)
+        loop = GoalLoop(goal=self._goal(spec), max_attempts=GOAL_ATTEMPTS)
         agent = await asyncio.to_thread(self._specialist if spec.agent_type in self._specialists else self._build,
                                         spec, loop)
         self._loops.append((agent, loop))

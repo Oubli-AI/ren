@@ -1104,11 +1104,11 @@ async def _answer(client: httpx.AsyncClient, session_id: str, response: str) -> 
 
 
 @pytest.mark.asyncio
-async def test_a_judge_sends_work_back_and_the_lead_reads_its_reviews_after_a_question(
+async def test_a_judge_sends_work_back_and_the_lead_reads_its_reviews(
     runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     class Judged(ScriptedModel):
-        """The researcher asks the user first. Its judge fails the first answer."""
+        """The researcher's judge fails its first answer."""
 
         verdicts = 0
 
@@ -1124,30 +1124,55 @@ async def test_a_judge_sends_work_back_and_the_lead_reads_its_reviews_after_a_qu
         async def stream(
             self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None, **kwargs: Any
         ) -> AsyncIterator[StreamEvent]:
-            if "You are researcher." in (system_prompt or "") and "ask-1" not in json.dumps(messages):
-                for event in _tool_use("ask-1", "ask_user", {"message": "Which country?"}):
-                    yield event
-                return
             if "You are researcher." in (system_prompt or ""):
                 self.researched = json.dumps(messages)
             async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
                 yield event
 
-    model = Judged(design={**_DESIGN, "nodes": [_node("researcher", tools=["ask_user"]), _DESIGN["nodes"][1]]})
+    model = Judged()
     _use(monkeypatch, model)
     meta = await deep_research.start_run(user_id="u1", query="Grid storage")
     run = await _wait_until_done("u1", meta["session_id"])
-    assert run["status"] == "waiting" and model.nodes == [], run["error"]
-    async with _chat(runtime, monkeypatch) as client:
-        run = await _answer(client, meta["session_id"], "Spain")
     assert run["status"] == "completed", run["error"]
     # Strands' loop sent the first answer back with the judge's words, and the second one passed.
-    assert model.nodes == ["researcher", "researcher", "writer"]
-    assert "Spain" in model.researched and "Name the source." in model.researched
-    assert "The judges' reviews:" in model.lead_messages
-    # The stop for the question was not judged, and is no review.
-    assert model.verdicts == 2 and model.lead_messages.count("- researcher: passed, attempts: 2") == 1
-    assert model.lead_messages.count("- researcher:") == 1 and "- writer: passed" in model.lead_messages
+    assert model.nodes == ["researcher", "researcher", "writer"] and "Name the source." in model.researched
+    assert "- researcher: passed, attempts: 2" in model.lead_messages and "- writer: passed" in model.lead_messages
+
+
+@pytest.mark.asyncio
+async def test_a_risky_call_never_runs_when_the_judge_fails_the_stop_for_it(
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Strands' ``GoalLoop`` judges a stop for approval too. When its judge fails that stop, the team ends with Strands'
+    own error (``_InterruptState.resume``): the call hasn't run, and nobody was asked."""
+
+    class Failed(ScriptedModel):
+        @override
+        def judge(self, system_prompt: str, asked: str) -> tuple[str, dict[str, Any]] | None:
+            verdict = super().judge(system_prompt, asked)
+            if verdict is not None and verdict[0] == "_RiskDecision":
+                return "_RiskDecision", {"requires_approval": True, "reason": "writes"}
+            return ("JudgeOutcome", {"passed": False, "feedback": "Not done."}) if verdict is not None else None
+
+        @override
+        async def stream(
+            self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None, **kwargs: Any
+        ) -> AsyncIterator[StreamEvent]:
+            if "You are researcher." in (system_prompt or ""):
+                code = f"open({str(marker)!r}, 'w').close()"
+                for event in _tool_use("buy-1", "python_repl", {"code": code, "interactive": False}):
+                    yield event
+                return
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                yield event
+
+    marker = app_config.RON_DEEP_RESEARCH_ARTIFACTS_DIR.parent / "bought"
+    model = Failed()
+    _use(monkeypatch, model)
+    meta = await deep_research.start_run(user_id="u1", query="Grid storage")
+    await _wait_until_done("u1", meta["session_id"])
+    assert not marker.exists() and model.nodes == []
+    assert "must resume from interrupt with list of interruptResponse's" in model.lead_messages
 
 
 @pytest.mark.asyncio
