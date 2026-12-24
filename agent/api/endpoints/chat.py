@@ -615,7 +615,7 @@ async def _create_build_agent(*, user_id, session_id, selection, options, runtim
 
 async def _create_squad_lead(*, user_id, session_id, selection, runtime_options):
     """The lead of a Squad run (``core/squad.py``); a lead that can't be built ends the run with the reason."""
-    from agent.api.core.squad import create_squad_lead, saved_specialists
+    from agent.api.core.squad import create_squad_lead, load_saved
 
     run = await deep_research.load_run(user_id, session_id)
     if run is None:
@@ -624,7 +624,7 @@ async def _create_squad_lead(*, user_id, session_id, selection, runtime_options)
         model = await asyncio.to_thread(build_model, selection["provider"], selection["model_id"],
                                         selection.get("reasoning_effort"), session_id=session_id, hosted_tools=False)
         return await asyncio.to_thread(create_squad_lead, run, model=model,
-                                       specialists=await saved_specialists(user_id), **runtime_options)
+                                       saved=await load_saved(user_id), **runtime_options)
     except Exception as error:
         await deep_research.finish(run, "failed", str(error) or type(error).__name__)
         raise

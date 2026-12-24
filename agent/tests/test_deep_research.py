@@ -30,6 +30,7 @@ from strands.tools.decorator import DecoratedFunctionTool
 from strands.types.exceptions import ModelThrottledException, StorageError
 from strands.types.streaming import StreamEvent
 from strands.types.tools import AgentTool
+from strands.vended_plugins.goal import JUDGE_SYSTEM_PROMPT
 from strands.vended_tools import graph, swarm
 from strands.vended_tools.subagent import subagent
 
@@ -107,6 +108,14 @@ class ScriptedModel(Model):
         raise NotImplementedError
         yield {}
 
+    def judge(self, system_prompt: str, asked: str) -> tuple[str, dict[str, Any]] | None:
+        """Strands' own judge and risk check, which run on the agent's model: every work passes and no call is risky."""
+        if system_prompt.startswith(JUDGE_SYSTEM_PROMPT):
+            return "JudgeOutcome", {"passed": True}
+        if system_prompt.startswith("You are a risk evaluator"):
+            return "_RiskDecision", {"requires_approval": False, "reason": "harmless"}
+        return None
+
     def lead(self, messages: Any, called: bool) -> Iterator[StreamEvent]:
         return _text("The run is done.") if called else _tool_use("team-1", "graph", self.design)
 
@@ -117,6 +126,10 @@ class ScriptedModel(Model):
         if self.gate is not None:
             await self.gate.wait()
         names = {spec["name"] for spec in tool_specs or ()}
+        if (judged := self.judge(system_prompt or "", json.dumps(messages))) is not None:
+            for event in _tool_use("verdict-1", *judged):
+                yield event
+            return
         calls = [block["toolUse"]["name"] for message in messages if message["role"] == "assistant"
                  for block in message["content"] if "toolUse" in block]
         if "You are Squad's lead." in (system_prompt or ""):
@@ -331,7 +344,7 @@ def _crew(model: Model) -> squad.SquadCrew:
         "outcomes": ["report"], "applications": {}, "status": "running", "active": True, "created_at": "", "updated_at": "",
         "completed_at": None, "selection": {"provider": None, "model_id": None, "reasoning_effort": None}, "error": None,
         "document_id": None})
-    return squad.SquadCrew(run, model, [], {"http://a2a/agents/1": "Tides. Knows tides."}, [])
+    return squad.SquadCrew(run, model, [], squad.Saved(), [])
 
 
 def test_the_lead_reads_every_tool_it_can_give(isolated: None) -> None:
@@ -340,12 +353,10 @@ def test_the_lead_reads_every_tool_it_can_give(isolated: None) -> None:
     listed = catalog()
     names = set(re.findall(r"^- (\S+): ", listed, re.MULTILINE))
     assert {"shell", "use_skill", "http_request", "ask_user", "vibe_create", "publish_to_library", "calculator",
-            "pubmed_search", "a2a_client"} <= names
+            "pubmed_search"} <= names
     assert len(names) > 150 and not names & {*squad.NOT_FOR_AGENTS, "tool_catalog"}
-    read = catalog(names=["calculator", "rss", "nothing", "a2a_client"])
+    read = catalog(names=["calculator", "rss", "nothing"])
     assert "Input: " in read and "## rss\nCan't run now: " in read and "## nothing\nThere is no such tool." in read
-    # A saved specialist is asked over A2A, at its own address and no other.
-    assert "Permitted endpoints: http://a2a/agents/1." in read
 
 
 @pytest.mark.asyncio
@@ -1080,3 +1091,172 @@ async def test_an_agent_starts_a_team_of_its_own_whose_agent_asks_the_user(
     assert {part["tool_use"]["name"] for part in nested} == {"swarm"}
     assert [part["data"]["to_node_ids"] for part in nested
             if isinstance(part["data"], dict) and part["data"].get("type") == "multiagent_handoff"] == [["checker"]]
+
+
+async def _answer(client: httpx.AsyncClient, session_id: str, response: str) -> dict[str, Any]:
+    """Answer the run's open question on the page, and wait for the run."""
+    session = (await client.get(f"/sessions/{session_id}", params={"user_id": "u1"})).json()
+    answered = await client.post("/chat", json={
+        "message": "", "user_id": "u1", "session_id": session_id, "destination": "squad", "action": "interrupt_response",
+        "interrupt_responses": [{"interruptId": session["interrupts"][0]["id"], "response": response}]})
+    assert answered.status_code == 200, answered.text
+    return await _wait_until_done("u1", session_id)
+
+
+@pytest.mark.asyncio
+async def test_a_judge_sends_work_back_and_the_lead_reads_its_reviews_after_a_question(
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Judged(ScriptedModel):
+        """The researcher asks the user first. Its judge fails the stop for the question and the first answer."""
+
+        verdicts = 0
+
+        @override
+        def judge(self, system_prompt: str, asked: str) -> tuple[str, dict[str, Any]] | None:
+            verdict = super().judge(system_prompt, asked)
+            if verdict is None or verdict[0] != "JudgeOutcome" or "You are researcher." not in asked:
+                return verdict
+            self.verdicts += 1
+            return "JudgeOutcome", {"passed": self.verdicts > 2, "feedback": "Name the source."}
+
+        @override
+        async def stream(
+            self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None, **kwargs: Any
+        ) -> AsyncIterator[StreamEvent]:
+            if "You are researcher." in (system_prompt or "") and "ask-1" not in json.dumps(messages):
+                for event in _tool_use("ask-1", "ask_user", {"message": "Which country?"}):
+                    yield event
+                return
+            if "You are researcher." in (system_prompt or ""):
+                self.researched = json.dumps(messages)
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                yield event
+
+    model = Judged(design={**_DESIGN, "nodes": [_node("researcher", tools=["ask_user"]), _DESIGN["nodes"][1]]})
+    _use(monkeypatch, model)
+    meta = await deep_research.start_run(user_id="u1", query="Grid storage")
+    run = await _wait_until_done("u1", meta["session_id"])
+    assert run["status"] == "waiting" and model.nodes == [], run["error"]
+    async with _chat(runtime, monkeypatch) as client:
+        run = await _answer(client, meta["session_id"], "Spain")
+    assert run["status"] == "completed", run["error"]
+    # Strands' loop sent the first answer back with the judge's words, and the second one passed.
+    assert model.nodes == ["researcher", "researcher", "writer"]
+    assert "Spain" in model.researched and "Name the source." in model.researched
+    assert "The judges' reviews:" in model.lead_messages
+    assert "- researcher: passed" in model.lead_messages and "- writer: passed" in model.lead_messages
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("response", ["yes", "no"])
+async def test_a_risky_call_waits_for_the_users_yes(
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch, response: str
+) -> None:
+    class Risky(ScriptedModel):
+        asked: list[str] = []
+
+        @override
+        def judge(self, system_prompt: str, asked: str) -> tuple[str, dict[str, Any]] | None:
+            verdict = super().judge(system_prompt, asked)
+            if verdict is not None and verdict[0] == "_RiskDecision":
+                self.asked.append(asked)
+                return "_RiskDecision", {"requires_approval": True, "reason": "buys"}
+            return verdict
+
+        @override
+        async def stream(
+            self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None, **kwargs: Any
+        ) -> AsyncIterator[StreamEvent]:
+            if "You are researcher." in (system_prompt or ""):
+                self.researched = json.dumps(messages)
+                if "buy-1" not in self.researched:
+                    for event in _tool_use("buy-1", "python_repl", {"code": "print('bought')", "interactive": False}):
+                        yield event
+                    return
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                yield event
+
+    model = Risky()
+    model.asked = []
+    _use(monkeypatch, model)
+    meta = await deep_research.start_run(user_id="u1", query="Grid storage")
+    run = await _wait_until_done("u1", meta["session_id"])
+    assert run["status"] == "waiting" and model.nodes == [], run["error"]
+    async with _chat(runtime, monkeypatch) as client:
+        run = await _answer(client, meta["session_id"], response)
+    assert run["status"] == "completed", run["error"]
+    assert model.nodes == ["researcher", "writer"]
+    # The writer's file was never asked about.
+    assert all("python_repl" in asked for asked in model.asked)
+    assert ("CONFIRMATION_FAILED" in model.researched) is (response == "no")
+
+
+@pytest.mark.asyncio
+async def test_the_lead_saves_a_team_a_step_and_an_agent_and_uses_them_again(
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created: list[dict[str, Any]] = []
+
+    @tool
+    async def create_harness(config: dict[str, Any]) -> dict[str, Any]:
+        """Keep a specialist."""
+        created.append(config)
+        return {"registered_tools": ["read"]}
+
+    class Saves(ScriptedModel):
+        saves = [{"kind": "formation", "name": "grid-team", "description": "Researches a grid."},
+                 {"kind": "node", "name": "grid-research", "description": "Researches.", "step": "researcher"},
+                 {"kind": "agent", "name": "grid-agent", "description": "Researches.", "step": "researcher"}]
+
+        @override
+        def lead(self, messages: Any, called: bool) -> Iterator[StreamEvent]:
+            done = json.dumps(messages).count("save_for_reuse")
+            if called and done < len(self.saves):
+                return _tool_use(f"save-{done}", "save_for_reuse", self.saves[done])
+            return super().lead(messages, called)
+
+    monkeypatch.setattr(squad, "create_harness_tools", lambda _user_id: [create_harness])
+    model = Saves(design={**_DESIGN, "nodes": [_node("researcher", tools=["http_request", "calculator"]), _DESIGN["nodes"][1]]})
+    _use(monkeypatch, model)
+    meta = await deep_research.start_run(user_id="u1", query="Grid storage")
+    run = await _wait_until_done("u1", meta["session_id"])
+    assert run["status"] == "completed", run["error"]
+    assert "Saved grid-team." in model.lead_messages and "Saved grid-agent. Its tools: read." in model.lead_messages
+    assert created[0]["name"] == "grid-agent" and "You are researcher." in created[0]["instructions"]
+    assert [item["export"] for item in created[0]["tools"]] == ["calculator"]
+
+    saved = await squad.load_saved("u1")
+    assert [team.name for team in saved.teams] == ["grid-team"] and '"researcher"' in (saved.teams[0].instructions or "")
+    assert saved.steps["grid-research"][1]["tools"] == ["http_request", "calculator"]
+
+    # The next run's lead sees the team among its skills and the step among its roles, and the step runs as it was.
+    again = ScriptedModel(design={**_DESIGN, "nodes": [
+        {"name": "researcher", "agent_type": "grid-research"}, _DESIGN["nodes"][1]]})
+    _use(monkeypatch, again)
+    meta = await deep_research.start_run(user_id="u1", query="Grid storage")
+    run = await _wait_until_done("u1", meta["session_id"])
+    assert run["status"] == "completed", run["error"]
+    assert "grid-team" in again.lead_prompts[0] + again.lead_messages + json.dumps(again.specs["skills"])
+    assert "grid-research" in json.dumps(again.specs["graph"])
+    assert again.nodes == ["researcher", "writer"] and {"http_request", "calculator"} <= again.tools["researcher"]
+
+
+@pytest.mark.asyncio
+async def test_a_saved_specialist_is_a_step_when_the_lead_picks_it(
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agent.api.core import harness_agents, panel_agent
+
+    name = squad.RESEARCH_SPECIALIST_NAME
+    model = ScriptedModel(design={**_DESIGN, "nodes": [_node("researcher", agent_type=name), _DESIGN["nodes"][1]]})
+    _use(monkeypatch, model)
+    monkeypatch.setattr(panel_agent, "default_selection", lambda: ("gemini", "scripted"))
+    monkeypatch.setattr(panel_agent, "build_model", lambda *args, **kwargs: model)
+    meta = await deep_research.start_run(user_id="u1", query="Grid storage")
+    run = await _wait_until_done("u1", meta["session_id"])
+    assert run["status"] == "completed", run["error"]
+    assert model.nodes == ["researcher", "writer"]
+    # Its own instructions and tools, then what the lead wrote.
+    assert harness_agents.RESEARCH_SPECIALIST_INSTRUCTIONS[:60] in model.prompts["researcher"]
+    assert "read" in model.tools["researcher"] and "- researcher: passed" in model.lead_messages
