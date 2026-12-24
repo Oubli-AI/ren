@@ -1615,14 +1615,18 @@ async def restore_active_markers(user_id: str) -> int:
     from agent.api.core.panel_storage import get_panel_storage
 
     count = 0
-    for manifest in await list_repairs(user_id):
-        if manifest.get("active"):
-            active = await read_active(user_id, manifest["tool_name"])
-            if active is None:
-                continue
-            await materialize_revision(user_id, manifest["tool_name"], manifest["revision"])
-            _write_active_marker(user_id, manifest["tool_name"], active)
-            count += 1
+    # Only the tools' ``active.json`` files, not every stored revision's manifest: storage reads them one by one, and a
+    # user's first message after a restart waits on this.
+    for key in await repair_storage(user_id).list(""):
+        tool_name, _, name = key.partition("/")
+        if name != "active.json":
+            continue
+        active = await read_active(user_id, tool_name)
+        if active is None or not active.get("revision"):
+            continue
+        await materialize_revision(user_id, tool_name, active["revision"])
+        _write_active_marker(user_id, tool_name, active)
+        count += 1
     with _RESTORED_USERS_LOCK:
         _RESTORED_USERS.add((id(get_panel_storage()), str(config.SESSION_STORAGE_DIR), user_id))
     return count

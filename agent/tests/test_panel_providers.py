@@ -266,12 +266,17 @@ def test_gemini_xai_mistral_hosted_tools(monkeypatch):
     assert "gemini_tools" not in panel_agent.build_model("gemini", "gemini-4-hydrogen").config
     xai = panel_agent.build_model("xai", "grok-4.6")
     assert xai.config["include"] == ["inline_citations", "web_search_call_output", "x_search_call_output", "verbose_streaming"]
-    assert len(xai.config["xai_tools"]) == 4
-    assert xai.config["xai_tools"][0].web_search.enable_image_understanding is True
-    assert xai.config["xai_tools"][0].web_search.enable_image_search is True
-    assert xai.config["xai_tools"][1].x_search.enable_image_understanding is True
-    assert xai.config["xai_tools"][1].x_search.enable_video_understanding is True
-    assert xai.config["xai_tools"][3].HasField("image_generation")
+    # Every agent has the web_search tool (core/web_tools.py); xAI refuses two tools of one name, so Grok's own
+    # web_search is only for the Grok searchers.
+    assert len(xai.config["xai_tools"]) == 3
+    assert not any(tool.HasField("web_search") for tool in xai.config["xai_tools"])
+    assert xai.config["xai_tools"][0].x_search.enable_image_understanding is True
+    assert xai.config["xai_tools"][0].x_search.enable_video_understanding is True
+    assert xai.config["xai_tools"][2].HasField("image_generation")
+    searcher = panel_agent.build_model("xai", "grok-4.6", hosted_web_search=True)
+    assert len(searcher.config["xai_tools"]) == 4
+    assert searcher.config["xai_tools"][0].web_search.enable_image_understanding is True
+    assert searcher.config["xai_tools"][0].web_search.enable_image_search is True
     # Mistral: web_search/code_interpreter are Conversations/Agents API only, not chat completions.
     mistral = panel_agent.build_model("mistral", "mistral-large-latest")
     assert not any("tool" in key for key in mistral.config)

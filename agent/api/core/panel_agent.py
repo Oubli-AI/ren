@@ -219,12 +219,12 @@ NATIVE_PROVIDER_CAPABILITIES = {
     "xai": {
         "adapter": "strands_xai.xAIModel",
         "hosted_tools_configurable": ("web_search", "x_search", "code_execution", "image_generation", "collections_search"),
-        "hosted_tools_default": ("web_search", "x_search", "code_execution", "image_generation"),
+        "hosted_tools_default": ("x_search", "code_execution", "image_generation"),
         "env": "XAI_NATIVE_TOOLS_ENABLED, XAI_COLLECTION_IDS",
         "hosted_tool_support": {
             "all": (
-                "xai_tools (web_search with image search/understanding, x_search with image/video understanding, "
-                "code_execution, image_generation) + include=['inline_citations', 'web_search_call_output', "
+                "xai_tools (x_search with image/video understanding, code_execution, image_generation; web_search with "
+                "image search/understanding only for the Grok searchers, build_model(hosted_web_search=True)) + include=['inline_citations', 'web_search_call_output', "
                 "'x_search_call_output', 'verbose_streaming']; "
                 "native strands_xai.xAIModel citations and encrypted state preservation"
             ),
@@ -651,16 +651,21 @@ def build_model(
     *, hosted_tools: bool = True,
     session_id: str | None = None,
     user_location: Mapping[str, str] | None = None,
+    hosted_web_search: bool = False,
 ) -> Any:
     """Construct the native SDK (or community) model instance for ``provider``. ``user_location`` (``country``, ``city``)
     localizes xAI's web search (https://docs.grok.com/developers/tools/web-search).
+
+    xAI's own ``web_search`` is on only with ``hosted_web_search``, for the Grok searchers that every agent's
+    ``web_search`` tool (``core/web_tools.py``) and the Search page run. Every other agent has that tool, and xAI
+    refuses a request with two tools of one name ("Duplicate tool names: web_search").
 
     Every provider uses a process-shared pooled SDK client (``provider_clients.py``) and native
     prompt caching (``CacheConfig`` / ``conversation_id`` / automatic implicit caching) with
     zero synchronous HTTP ``/models`` probes on the hot path.
     """
     model = _provider_model(provider, model_id, reasoning_effort, hosted_tools=hosted_tools, session_id=session_id,
-                            user_location=user_location)
+                            user_location=user_location, hosted_web_search=hosted_web_search)
     from agent.api.core.context_windows import cached_context_window
 
     window = cached_context_window(provider, model_id)
@@ -684,6 +689,7 @@ def _provider_model(
     *, hosted_tools: bool,
     session_id: str | None = None,
     user_location: Mapping[str, str] | None = None,
+    hosted_web_search: bool = False,
 ) -> Any:
     from strands.models.model import CacheConfig
 
@@ -840,8 +846,9 @@ def _provider_model(
             from xai_sdk.tools import code_execution, collections_search, image_generation, web_search, x_search
 
             xai_tools: list[Any] = [
-                web_search(enable_image_understanding=True, enable_image_search=True,
-                           **{f"user_location_{field}": value for field, value in (user_location or {}).items()}),
+                *([web_search(enable_image_understanding=True, enable_image_search=True,
+                              **{f"user_location_{field}": value for field, value in (user_location or {}).items()})]
+                  if hosted_web_search else []),
                 x_search(enable_image_understanding=True, enable_video_understanding=True),
                 code_execution(),
                 image_generation(),
