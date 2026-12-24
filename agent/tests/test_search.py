@@ -590,6 +590,10 @@ def grok(monkeypatch, tmp_path):
     from xai_sdk import AsyncClient
     from xai_sdk.proto import chat_pb2, chat_pb2_grpc, usage_pb2
 
+    # The web tab's model, Mistral 5 Nano, is answered by the same service, under its own name.
+    build = sa.build_model
+    monkeypatch.setattr(sa, "build_model", lambda provider, model, *args, **kwargs: build(
+        "xai", model, *args, **({**kwargs, "hosted_tools": False} if provider == "mistral" else kwargs)))
     for module in (sa.app_config, sa, search_ep):
         monkeypatch.setattr(module, "RON_SEARCH_PROVIDER", "xai")
         monkeypatch.setattr(module, "RON_SEARCH_AGENT_MODEL", "grok-4.7")
@@ -621,6 +625,8 @@ def grok(monkeypatch, tmp_path):
             follow_up = "Does it fold?" in str(request.messages[-1])
             deltas = [
                 {"content": "Filling the tab."},
+                call("s3", "web_search", {"query": "e-bikes web", "sites": []}, chat_pb2.TOOL_CALL_TYPE_CLIENT_SIDE_TOOL),
+            ] if tab == "WebTab" and all(m.role != chat_pb2.ROLE_TOOL for m in request.messages) else [
                 call("s3", "web_search", {"query": f"e-bikes {tabs[tab]}"}, chat_pb2.TOOL_CALL_TYPE_WEB_SEARCH_TOOL),
                 call("c1", tab, {"results": PAGE[tabs[tab]]}, chat_pb2.TOOL_CALL_TYPE_CLIENT_SIDE_TOOL),
             ] if tab else [{"content": "Yes, it does."}] if follow_up else [
@@ -686,10 +692,11 @@ def test_grok_runs_the_search_with_its_own_tools_and_fills_the_tabs(grok, quickw
     assert first["agent.done"][0]["model"] == "xai/grok-4.7"
     # The answer is Grok's text; its tool calls are steps in the chain of thought, never text.
     assert "".join(e["text"] for e in first["agent.delta"]) == "The Verve+ is best.[[1]](https://trek.com/verve)"
-    steps = [(s["name"], json.loads(s["input"])["query"]) for s in first["agent.tool_use"]]
+    steps = [(s["name"], (s["input"] if isinstance(s["input"], dict) else json.loads(s["input"]))["query"])
+             for s in first["agent.tool_use"]]
     assert steps[:2] == [("web_search", "best e-bikes"), ("x_keyword_search", "e-bikes")]
-    assert sorted(steps[2:]) == sorted(("web_search", f"e-bikes {kind}") for kind in sa.TABS), "a search for every thin tab"
-    assert first["agent.done"][0]["usage"] == {"input_tokens": 80, "output_tokens": 40, "total_tokens": 120}
+    assert sorted(set(steps[2:])) == sorted(("web_search", f"e-bikes {kind}") for kind in sa.TABS), "a search for every thin tab"
+    assert first["agent.done"][0]["usage"] == {"input_tokens": 90, "output_tokens": 45, "total_tokens": 135}
     assert first["agent.citation"] == [{"url": "https://trek.com/verve", "title": "trek.com"}]
     # Quickwit fills its tabs at once; each comes again with what Grok found for it. Brave is never asked.
     sections: dict[str, list[list[str]]] = {}
@@ -707,13 +714,14 @@ def test_grok_runs_the_search_with_its_own_tools_and_fills_the_tabs(grok, quickw
     assert last["places"][0]["place"]["address"] == "1 Main St"
     assert (last["scholarly"][1]["author"], last["entertainment"][1]["work"]) == ("C. Hill", {"type": "film"})
     assert first["shopping.done"]
-    asked = {tab: str(r.messages[-1]) for r in grok.requests for tab in tabs_of(r)}
+    asked = {tab: str(r.messages) for r in grok.requests for tab in tabs_of(r)}
     assert "at least 48 web results" in asked["WebTab"] and "https://bikes.example/guide" in asked["WebTab"]
     assert "at least 50 images results" in asked["ImagesTab"]
     assert sorted(grok.saved) == [("https://news.example/ebikes", True), ("https://trek.com/verve", False)], "only pages and stories"
 
     request, later = [r for r in grok.requests if not tabs_of(r)]
-    assert {r.model for r in grok.requests} == {"grok-4.7"} and len(grok.requests) == 9
+    assert {r.model for r in grok.requests if "WebTab" in tabs_of(r)} == {"mistral-5-nano"}, "the web tab is Mistral 5 Nano's"
+    assert {r.model for r in grok.requests if "WebTab" not in tabs_of(r)} == {"grok-4.7"}
     hosted = {t.WhichOneof("tool") for t in request.tools} - {"function"}
     web = next(t.web_search for t in request.tools if t.HasField("web_search"))
     assert web.enable_image_search and web.enable_image_understanding and not web.allowed_domains and not web.excluded_domains
@@ -732,8 +740,47 @@ def test_grok_runs_the_search_with_its_own_tools_and_fills_the_tabs(grok, quickw
 def test_a_full_tab_is_not_searched_again(grok, quickwit, monkeypatch):
     monkeypatch.setattr(sa, "TAB_RESULTS", 1)
     (events,) = search_on(grok, {"q": "best e-bikes"})
-    assert sorted(tab for r in grok.requests for tab in tabs_of(r)) == ["ImagesTab", "PlacesTab", "VideosTab"]
+    assert {tab for r in grok.requests for tab in tabs_of(r)} == {"ImagesTab", "PlacesTab", "VideosTab"}
     assert sorted(s["kind"] for s in events["section"]) == sorted(sa.TABS)
+
+
+def test_a_tab_reads_the_sites_own_lists_of_pages_until_it_has_enough(monkeypatch):
+    from crawl4ai import AsyncUrlSeeder
+
+    from agent.api.core import web_search
+
+    asked: list[tuple[str, str, str]] = []
+
+    async def urls(self, site, config):
+        asked.append((site, config.source, config.pattern))
+        if site == "broken.example":
+            raise RuntimeError("Invalid input ConnectionInputs.SEND_SETTINGS in state ConnectionState.CLOSED")
+        if site == "endless.example":
+            await asyncio.Event().wait()
+        return [{"url": f"https://{site}/wide-boots", "status": "valid", "head_data": {
+                    "title": "Wide boots", "meta": {"description": "For wide feet.", "og:image": "https://trek.com/b.jpg"}}},
+                {"url": f"https://{site}/gone", "status": "not_valid", "head_data": {}}]
+
+    monkeypatch.setattr(AsyncUrlSeeder, "urls", urls)
+    monkeypatch.setattr(web_search, "TAB_RESULTS", 1)
+    sites = [web_search.SiteSearch(site=site, words="wide*boot") for site in ("broken.example", "trek.com", "endless.example")]
+    assert asyncio.run(web_search.search_sites(query="wide boots", sites=sites)) == [
+        {"url": "https://trek.com/wide-boots", "title": "Wide boots", "description": "For wide feet.",
+         "image": "https://trek.com/b.jpg", "published": None}]
+    assert asked == [(site.site, "sitemap", "*wide*boot*") for site in sites]
+
+
+def test_a_site_on_a_private_network_is_not_read(tmp_path, monkeypatch):
+    from agent.api.core import web_search
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CRAWL4_AI_BASE_DIRECTORY", str(tmp_path))
+    sent: list[httpx.Request] = []
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: client(
+        **kwargs | {"transport": httpx.MockTransport(lambda request: sent.append(request) or httpx.Response(200))}))
+    assert asyncio.run(web_search.search_sites(query="x", sites=[web_search.SiteSearch(site="127.0.0.1", words="x")])) == []
+    assert sent == []
 
 
 def test_the_pages_grok_finds_are_saved_for_the_next_search(monkeypatch, quickwit):

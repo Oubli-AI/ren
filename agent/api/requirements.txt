@@ -63,6 +63,9 @@ playwright==1.57.0
 
 # Reader: the article text for core/articles.py and core/article_markdown.py
 trafilatura==2.3.1
+# Search page: the websites' own lists of pages, for a section with too few results (core/web_search.py). The last release
+# that takes playwright 1.57.0
+crawl4ai==0.9.5
 
 # Deep research: the report's template and its PDF pages (core/deep_research.py)
 jinja2==3.1.6

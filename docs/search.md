@@ -13,6 +13,11 @@ xAI's own server-side tools and streams the answer and its tool steps as `agent.
 one field. A section it leaves with fewer than 50 results (`TAB_RESULTS`; owner, 2026-12-24: "we need 50 atleast") is filled
 in the same search: beside the answer, an agent on the same model and tools searches for that section alone, is told what
 the engine already has, and returns the rest as structured output (`search_agent.TABS`); the section then arrives again.
+The `web` section's agent runs on Mistral 5 Nano (`search_agent.WEB_MODEL`) and names the websites likely to have more; its
+one tool (`web_search.search_sites`) finds their pages with Crawl4AI's `AsyncUrlSeeder`
+(docs.crawl4ai.com/core/url-seeding), from each site's own list of its pages (sitemap), reads what each page says about
+itself, and stops at 50 pages or after 20 seconds, with at most 10 pages from one site (both ours: Crawl4AI has no such limit). Crawl4AI can also ask Common Crawl's live index (`source="cc"`); that is
+off, as the index refused 7 of 8 lookups on 2026-12-24, and Common Crawl's pages are in Quickwit already.
 `images`, `videos` and `places`, which the engine doesn't hold, always are. The web pages and news stories found this way are
 downloaded with the reader (`articles.extract_article`) after the section is sent, and added to Quickwit's `web` index
 (`web_search.save_pages`, `POST /api/v1/web/ingest`; a search finds them about a minute later). `shopping.*` streams when the agent calls its `subagent`. No Brave, Exa or Apify request
@@ -35,6 +40,7 @@ Strands, so it is not shown.
 | Semantic Scholar `/graph/v1/paper/search` | `limit=50`, its own relevance order; the `scholarly` section opens with it, then Quickwit's papers it does not have (no key needed; without one it shares one limit with everyone keyless, `SEMANTIC_SCHOLAR_API_KEY` gives its own; when it fails the section keeps Quickwit's and carries the `error`) |
 | Quickwit `sites` | The `web` section opens with the official site the query names in full, by any of its names on Wikidata (CC0), the best known when several share one |
 | Quickwit `web*` (`web`, `web-2`, `web-3`) | `size=50`, BM25 over Common Crawl's pages (Atlantic-CC, English); `news` is `size=50` over the news stories among them. Their date is the day Common Crawl saved them |
+| Crawl4AI | A thin `web` section's pages, live from the websites Mistral 5 Nano names. This product includes software developed by UncleCode (https://x.com/unclecode) as part of the Crawl4AI project (https://github.com/unclecode/crawl4ai) |
 | Quickwit `scholarly` | `size=50`, BM25 over OpenAlex's works (CC0): authors, year, venue, times cited, open PDF |
 | Quickwit `entertainment` | `size=50`, BM25 over Wikipedia's films, television, music, books and games (CC BY-SA 4.0, credited under the list) |
 | Answer: Brave Answers | The first answer to a query is Brave Answers itself (`BraveAnswersClient.stream`, `POST /chat/completions`, `BRAVE_ANSWERS_API_KEY`), forwarded as `agent.delta` / `agent.citation` / `agent.sources` / `agent.done` (`model: brave/<model>`). No Ron model is involved. |

@@ -29,8 +29,11 @@ from typing import Any, NotRequired, TypedDict
 
 import httpx
 
+from pydantic import BaseModel, Field
+from strands import tool
+
 from agent.api.core import config as app_config
-from agent.api.core.articles import extract_article
+from agent.api.core.articles import NonRetryableSourceError, extract_article, public_address
 from agent.api.core.brave_search import (
     BraveClient,
     DiscoverItem,
@@ -53,6 +56,12 @@ EXA_ANSWER_URL = "https://api.exa.ai/answer"
 APIFY_RUN_SYNC_URL = "https://api.apify.com/v2/acts/{actor}/run-sync-get-dataset-items"
 #: Exa's ``numResults`` is 1-100.
 EXA_MAX_RESULTS = 100
+#: What each section of the Search page holds at least (Tim, 2026-12-24): one Oubli's own engine leaves below it is filled.
+TAB_RESULTS = 50
+#: Our own limits, as Crawl4AI has none: the seconds a section waits for its websites, some of which list millions of pages,
+#: and the pages one website may add.
+SITES_SECONDS = 20
+SITE_PAGES = 10
 #: The web pages' indexes, searched together (quickwit.io/docs/reference/es_compatible_api#search-multiple-indices).
 QUICKWIT_WEB = "web*"
 #: The sections Quickwit answers, each from its index of that name (``web`` and ``news`` from ``QUICKWIT_WEB``) and these of its fields.
@@ -356,6 +365,66 @@ async def save_pages(items: list[DiscoverItem], *, news: bool) -> None:
     if documents:
         response = await shared_http_client().post(f"{app_config.QUICKWIT_URL}/api/v1/web/ingest", content="\n".join(documents))
         _ = response.raise_for_status()
+
+
+class SiteSearch(BaseModel):
+    site: str = Field(description="The website's domain, such as rei.com")
+    words: str = Field(description="Words its pages about this have in their address, lower case, joined by *: hiking*boot")
+
+
+@tool(name="web_search")
+async def search_sites(query: str, sites: list[SiteSearch]) -> list[dict[str, str | None]]:
+    """Find pages on websites you name and read what each says about itself: its title, description, picture and date.
+    The pages come from each website's own list of its pages, as it is at this moment. Name every website likely to have
+    good pages about this, a dozen or more, in one call.
+
+    Args:
+        query: What the pages are to be about.
+        sites: The websites, each with the words to look for in its pages' addresses.
+    """
+    from crawl4ai import AsyncUrlSeeder, SeedingConfig
+
+    public: set[str] = set()
+
+    async def only_public(request: httpx.Request) -> None:
+        """Sites and their lists of pages name the addresses, so none may be of a private network."""
+        request.url = request.url.copy_with(scheme="https")
+        if request.url.host not in public:
+            try:
+                _ = await public_address(str(request.url))
+            except NonRetryableSourceError as error:
+                raise httpx.UnsupportedProtocol(str(error), request=request) from error
+            public.add(request.url.host)
+
+    pages: list[dict[str, str | None]] = []
+    # Ten workers a site are Crawl4AI's documented default (docs.crawl4ai.com/core/url-seeding); its code has 1,000.
+    async with httpx.AsyncClient(http2=True, event_hooks={"request": [only_public]}) as client:
+        searches = [asyncio.create_task(AsyncUrlSeeder(client=client).urls(site.site, SeedingConfig(
+            source="sitemap", pattern=f"*{site.words}*", extract_head=True, query=query, max_urls=SITE_PAGES,
+            concurrency=10))) for site in sites]
+        try:
+            for search in asyncio.as_completed(searches, timeout=SITES_SECONDS):
+                try:
+                    found = await search
+                except TimeoutError:
+                    break
+                except Exception as error:
+                    logger.info("error=<%s> | a site's pages could not be listed", error)
+                    continue
+                for page in found:
+                    if page["status"] == "valid":
+                        head = page["head_data"]
+                        meta = head.get("meta", {})
+                        pages.append({"url": page["url"], "title": head.get("title") or meta.get("og:title"),
+                                      "description": meta.get("description") or meta.get("og:description"),
+                                      "image": meta.get("og:image"), "published": meta.get("article:published_time")})
+                if len(pages) >= TAB_RESULTS:
+                    break
+        finally:
+            for running in searches:
+                _ = running.cancel()
+            _ = await asyncio.gather(*searches, return_exceptions=True)
+    return pages
 
 
 async def web_items(q: str, count: int) -> list[DiscoverItem]:

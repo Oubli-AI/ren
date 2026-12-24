@@ -10,8 +10,8 @@ Built exclusively on the native ``strands_harness`` configuration system:
   (``xai_tools``: web and image search, X search, code execution, image generation) and writes the answer. Beside
   it, each tab Oubli's own engine leaves under ``TAB_RESULTS`` results gets an agent of its own on the same model and
   tools, which returns what is missing as Strands structured output (``TABS``,
-  https://strandsagents.com/docs/user-guide/sdk/agents/structured-output/index.md). The web pages and news they find
-  are saved into the engine (``web_search.save_pages``).
+  https://strandsagents.com/docs/user-guide/sdk/agents/structured-output/index.md). The web tab's runs on Mistral 5 Nano (``WEB_MODEL``)
+  and finds pages on the websites it names (``web_search.search_sites``). The web pages and news they find are saved into the engine (``web_search.save_pages``).
 - On another ``RON_SEARCH_PROVIDER`` the Search Agent searches with ``web_tools()`` and answers follow-ups, and a new
   search is Exa's streamed answer (``web_search.exa_answer``), or Brave Answers (``BraveAnswersClient.stream``) while
   ``RON_BRAVE_TOOLS=1``, beside the Shopping agent.
@@ -68,7 +68,7 @@ from agent.api.core.panel_agent import (
     mistral_reasoning_efforts,
     provider_api_key, telnyx_reasoning_efforts, xai_reasoning_efforts,
 )
-from agent.api.core.web_search import save_pages
+from agent.api.core.web_search import TAB_RESULTS, save_pages, search_sites
 
 REPO_ROOT = app_config.REPO_ROOT
 RON_SEARCH_PROVIDER = app_config.RON_SEARCH_PROVIDER
@@ -236,8 +236,8 @@ TABS: dict[str, type[Tab]] = {
     "web": WebTab, "news": NewsTab, "images": ImagesTab, "videos": VideosTab, "places": PlacesTab,
     "scholarly": ScholarlyTab, "entertainment": EntertainmentTab,
 }
-#: What each tab holds at least (Tim, 2026-12-24): one Oubli's own engine leaves below it, the search agent fills.
-TAB_RESULTS = 50
+#: The model that fills the web tab, from the websites themselves (Tim, 2026-12-24).
+WEB_MODEL = "mistral-5-nano"
 TAB_NAMES = frozenset(tab.__name__ for tab in TABS.values())
 #: Saves of what the tabs' agents found, held until they end (docs.python.org/3/library/asyncio-task.html#asyncio.create_task).
 _saving: set[asyncio.Task[None]] = set()
@@ -1053,15 +1053,17 @@ async def stream_search_session(
         found = (await stored[kind]).items if stored and kind in stored else []
         if len(found) >= TAB_RESULTS:
             return
-        tab_agent = Agent(
-            model=build_model("xai", resolved_model_id, user_location=_user_location(location, country),
-                              reasoning_effort=resolve_search_effort(resolved_provider, resolved_model_id, level),
-                              hosted_web_search=True),
-            system_prompt=_location_context_note(location, country), plugins=ensure_pacific_clock(),
-            callback_handler=None, load_tools_from_directory=False,
-        )
         filled: BaseModel | None = None
         try:
+            tab_agent = Agent(
+                model=build_model("mistral", WEB_MODEL) if kind == "web" else build_model(
+                    "xai", resolved_model_id, user_location=_user_location(location, country),
+                    reasoning_effort=resolve_search_effort(resolved_provider, resolved_model_id, level),
+                    hosted_web_search=True),
+                tools=[search_sites] if kind == "web" else [],
+                system_prompt=_location_context_note(location, country), plugins=ensure_pacific_clock(),
+                callback_handler=None, load_tools_from_directory=False,
+            )
             async for event in tab_agent.stream_async(message_content(tab_prompt(kind, q, found), list(attachments)),
                                                       structured_output_model=TABS[kind]):
                 for step in normalize_strands_chunk(event):
