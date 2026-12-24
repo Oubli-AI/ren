@@ -6,6 +6,8 @@ from here instead of ``BraveClient``, in the same ``FeedSection`` / ``DiscoverIt
 - ``videos``: Exa ``POST /search`` on YouTube and Vimeo (``includeDomains``);
 - ``places``: Apify's Google Maps Scraper (``compass~crawler-google-places``) through
   ``run-sync-get-dataset-items``, without reviews, images or detail pages, its cost capped by ``maxTotalChargeUsd``;
+- ``web``: the official site ``q`` names, from Quickwit's ``sites`` index (Wikidata), then its best pages of the web (Common
+  Crawl); ``news``: the news stories among those pages. Whether Brave is on or off, the Search page takes both from here;
 - ``scholarly``: Semantic Scholar's relevance search (``GET /graph/v1/paper/search``), then the rest of what Quickwit finds;
 - ``scholarly`` and ``entertainment``: Quickwit's index of that name (OpenAlex; Wikipedia's films, television, music,
   books and games) through its Elasticsearch-compatible ``_search``, ranked by BM25, whether Brave is on or off;
@@ -13,8 +15,8 @@ from here instead of ``BraveClient``, in the same ``FeedSection`` / ``DiscoverIt
 
 Semantic Scholar needs no key (``SEMANTIC_SCHOLAR_API_KEY`` raises its limit). Exa and Apify are used only where their key
 is set (``EXA_API_KEY``, ``APIFY_TOKEN``); a section whose provider has no key
-reports ``not_configured``, as Brave's do without ``BRAVE_SEARCH_API_KEY``. ``web``, ``news`` and ``images`` come from
-Brave alone and report ``not_configured`` here; Brave's ``rich`` vertical has no counterpart here.
+reports ``not_configured``, as Brave's do without ``BRAVE_SEARCH_API_KEY``. ``images`` come from Brave alone and report
+``not_configured`` here; Brave's ``rich`` vertical has no counterpart here.
 """
 from __future__ import annotations
 
@@ -47,11 +49,15 @@ EXA_ANSWER_URL = "https://api.exa.ai/answer"
 APIFY_RUN_SYNC_URL = "https://api.apify.com/v2/acts/{actor}/run-sync-get-dataset-items"
 #: Exa's ``numResults`` is 1-100.
 EXA_MAX_RESULTS = 100
-#: The sections Quickwit answers, each from these fields of its index of the same name.
+#: The sections Quickwit answers, each from its index of that name (``news`` from ``web``) and these of its fields.
 QUICKWIT_SECTIONS = {
+    "web": ["title", "site", "text"],
+    "news": ["title", "site", "text"],
     "scholarly": ["title", "abstract", "authors", "topic"],
     "entertainment": ["title", "summary", "text"],
 }
+#: The sections Brave has no counterpart for.
+NOT_BRAVES = frozenset({"scholarly", "entertainment"})
 VIDEO_DOMAINS = ("youtube.com", "vimeo.com")
 APIFY_PLACE_FIELDS = (
     "title,address,totalScore,reviewsCount,phone,website,url,categoryName,categories,location,imageUrl,placeId,"
@@ -69,12 +75,12 @@ class WebSearchError(Exception):
 
 
 def section_provider(kind: str) -> tuple[str, str | None]:
-    """The provider of a section kind and its key; ``web``, ``news`` and ``images`` are Brave's alone."""
+    """The provider of a section kind and its key; ``images`` are Brave's alone."""
     if kind == "videos":
         return "Exa", app_config.EXA_API_KEY
     if kind == "places":
         return "Apify", app_config.APIFY_TOKEN
-    if kind == "entertainment":
+    if kind in QUICKWIT_SECTIONS:
         return "Quickwit", app_config.QUICKWIT_URL
     return "Brave", None
 
@@ -199,6 +205,26 @@ class EntertainmentWork(TypedDict):
     summary: NotRequired[str]
 
 
+class WebPage(TypedDict):
+    """A document of Quickwit's ``web`` index (without its text, which is not stored)."""
+
+    url: str
+    site: str
+    title: str
+    summary: str
+    crawled: str
+    news: bool
+
+
+class OfficialSite(TypedDict):
+    """A document of Quickwit's ``sites`` index, which leaves out the summary a site does not have."""
+
+    url: str
+    site: str
+    title: str
+    summary: NotRequired[str]
+
+
 class ExternalIds(TypedDict):
     DOI: NotRequired[str]
 
@@ -275,12 +301,39 @@ def _entertainment_item(work: EntertainmentWork) -> DiscoverItem:
     )
 
 
-async def quickwit_items(index: str, q: str, count: int) -> list[DiscoverItem]:
-    """The best BM25 matches for ``q`` in the index."""
-    body = {"query": {"multi_match": {"query": q, "fields": QUICKWIT_SECTIONS[index]}}, "sort": ["_score"], "size": count}
+def _web_item(page: WebPage) -> DiscoverItem:
+    """A page of the web, with the day Common Crawl saved it: its own date is not known."""
+    kind = "article" if page["news"] else "web"
+    return DiscoverItem(kind=kind, id=f"{kind}:{page['url']}", title=page["title"], url=page["url"], source=page["site"],
+                        description=page["summary"], age=f"Saved {datetime.fromisoformat(page['crawled']):%b %-d, %Y}")
+
+
+def _site_item(site: OfficialSite) -> DiscoverItem:
+    return DiscoverItem(kind="web", id=f"web:{site['url']}", title=site["title"], url=site["url"], source=site["site"],
+                        description=site.get("summary") or "")
+
+
+async def _quickwit(index: str, body: dict[str, Any]) -> list[Any]:
     data = await _post(f"{app_config.QUICKWIT_URL}/api/v1/_elastic/{index}/_search", {}, body)
-    item = _scholarly_item if index == "scholarly" else _entertainment_item
-    return [item(hit["_source"]) for hit in data["hits"]["hits"]]
+    return [hit["_source"] for hit in data["hits"]["hits"]]
+
+
+async def quickwit_items(kind: str, q: str, count: int) -> list[DiscoverItem]:
+    """The best BM25 matches for ``q`` in the section's index."""
+    query: dict[str, Any] = {"multi_match": {"query": q, "fields": QUICKWIT_SECTIONS[kind]}}
+    if kind == "news":
+        query = {"bool": {"must": [query], "filter": [{"term": {"news": "true"}}]}}
+    item = {"web": _web_item, "news": _web_item, "scholarly": _scholarly_item, "entertainment": _entertainment_item}[kind]
+    found = await _quickwit("web" if kind == "news" else kind, {"query": query, "sort": ["_score"], "size": count})
+    return [item(source) for source in found]
+
+
+async def web_items(q: str, count: int) -> list[DiscoverItem]:
+    """The official site ``q`` names, the best known when several share the name, then the best pages of the web."""
+    named = {"query": {"match": {"names": q}}, "sort": [{"sitelinks": "desc"}], "size": 1}
+    sites, pages = await asyncio.gather(_quickwit("sites", named), quickwit_items("web", q, count))
+    items = {item.url: item for item in [*pages, *map(_site_item, sites)]}
+    return [*(items.pop(site["url"]) for site in sites), *items.values()]
 
 
 async def scholarly_items(q: str, count: int) -> tuple[list[DiscoverItem], WebSearchError | None]:
@@ -323,7 +376,9 @@ async def run_web_section(section: SectionRequest, location: FeedLocation | None
             raise WebSearchError("not_configured", f"{name} is not set up for {section.kind}", status=503)
         if section.kind == "videos":
             items = await exa_videos(section.q, section.count, country)
-        elif section.kind == "entertainment":
+        elif section.kind == "web":
+            items = await web_items(section.q, section.count)
+        elif section.kind in QUICKWIT_SECTIONS:
             items = await quickwit_items(section.kind, section.q, section.count)
         else:
             items = await apify_places(section.q, section.count, location)
@@ -334,8 +389,8 @@ async def run_web_section(section: SectionRequest, location: FeedLocation | None
 
 async def run_feed_section(client: BraveClient, section: SectionRequest, location: FeedLocation | None,
                            country: str) -> FeedSection:
-    """Quickwit for its sections; for the rest Brave while ``RON_BRAVE_TOOLS=1``, Exa and Apify otherwise."""
-    if app_config.brave_tools_enabled() and section.kind not in QUICKWIT_SECTIONS:
+    """Brave for its sections while ``RON_BRAVE_TOOLS=1``; for the rest Quickwit, Semantic Scholar, Exa and Apify."""
+    if app_config.brave_tools_enabled() and section.kind not in NOT_BRAVES:
         return await run_section(client, section, location, country)
     return await run_web_section(section, location, country)
 

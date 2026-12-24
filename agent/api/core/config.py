@@ -65,8 +65,8 @@ def brave_tools_enabled() -> bool:
     return os.getenv("RON_BRAVE_TOOLS", "0") == "1"
 
 
-# Quickwit (quickwit.io), Oubli's search engine over open datasets: the Search page's Scholarly and Entertainment sections and
-# its own MCP server on every agent, on when RON_QUICKWIT_URL is its REST address (e.g. http://quickwit:7280).
+# Quickwit (quickwit.io), Oubli's search engine over open datasets: the Search page's Web, Scholarly and Entertainment tabs, the
+# older stories in its News, and its own MCP server on every agent, on when RON_QUICKWIT_URL is its REST address (e.g. http://quickwit:7280).
 QUICKWIT_URL = os.getenv("RON_QUICKWIT_URL", "").rstrip("/")
 
 # Semantic Scholar (Ai2): its Academic Graph API on the Search page's Scholarly section, and Ai2's own MCP server over the
