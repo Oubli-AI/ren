@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from collections.abc import AsyncGenerator, AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator
 import io
 import json
 from pathlib import Path
@@ -257,6 +257,8 @@ async def test_the_lead_can_only_design_and_its_agents_are_harness_agents(
     assert {"graph", "swarm", "tool_catalog", "skills", "ask_user"} <= scripted.tools["lead"]
     # It has both helpers, like every agent, and nothing that does a team's work itself.
     assert {"subagent", "use_skill"} <= scripted.tools["lead"]
+    # The lead and its team choose background per call (Strands' agentic policy).
+    assert "strands_manage_background_task" in scripted.tools["lead"]
     assert not {"shell", "read", "write", "edit", "http_request", "python_repl",
                 "programmatic_tool_caller", "todo_write"} & scripted.tools["lead"]
     prompt = scripted.lead_prompts[0]
@@ -278,10 +280,11 @@ async def test_the_lead_can_only_design_and_its_agents_are_harness_agents(
         # A team inside a team is the other kind: Strands takes a graph's own tool off its agents, and a swarm's.
         assert {"http_request", "calculator"} <= {*given} and "use_skill" not in given and {"graph", "swarm"} - {*given} == {name}
     # Every agent has both helpers and the skills, the tools it was given and no others.
-    assert scripted.tools["researcher"] == {"subagent", "use_skill", "skills", "python_repl", "todo_write", "http_request"}
+    assert scripted.tools["researcher"] == {
+        "subagent", "use_skill", "skills", "python_repl", "todo_write", "http_request", "manage_background_task"}
     # The one that makes the report has the files, its format and its drawing tool.
-    assert scripted.tools["writer"] == {
-        "subagent", "use_skill", "skills", "python_repl", "todo_write", "shell", "read", "write", "edit", "render_workflow"}
+    assert scripted.tools["writer"] == {"subagent", "use_skill", "skills", "python_repl", "todo_write", "shell", "read", "write",
+                                        "edit", "render_workflow", "manage_background_task"}
     assert deep_research.OUTCOME_FILES["report"] in scripted.prompts["writer"]
 
 
@@ -375,8 +378,9 @@ async def test_a_library_tool_comes_only_when_the_lead_gives_it_and_the_skills_c
     meta = await deep_research.start_run(user_id="u1", query="EVs")
     run = await _wait_until_done("u1", meta["session_id"])
     assert run["status"] == "completed", run["error"]
-    assert model.tools["counter"] == {"subagent", "use_skill", "skills", "python_repl", "todo_write", "calculator"}
-    assert model.tools["designer"] == {"subagent", "use_skill", "skills", "python_repl", "todo_write"}
+    assert model.tools["counter"] == {
+        "subagent", "use_skill", "skills", "python_repl", "todo_write", "calculator", "manage_background_task"}
+    assert model.tools["designer"] == {"subagent", "use_skill", "skills", "python_repl", "todo_write", "manage_background_task"}
     # The skills an agent sees are Oubli's library, not the lead's own on swarms.
     assert "<name>swarm</name>" not in model.prompts["designer"]
 
@@ -1188,6 +1192,104 @@ async def test_a_risky_call_waits_for_the_users_yes(
     # The writer's file was never asked about.
     assert all("python_repl" in asked for asked in model.asked)
     assert ("the human rejected the call" in model.researched) is (response == "no")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("response", ["yes", "no", "cancel"])
+async def test_a_helpers_question_stops_only_that_helper(
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch, response: str
+) -> None:
+    """A Grok helper runs in the background, so while its call waits for the user its agent works on and reads messages,
+    and the rest of the team finishes. The answer goes on to the helper, and its result to its agent."""
+    marker = app_config.RON_DEEP_RESEARCH_ARTIFACTS_DIR.parent / "ran"
+
+    class Asks(ScriptedModel):
+        @override
+        def judge(self, system_prompt: str, asked: str) -> tuple[str, dict[str, Any]] | None:
+            verdict = super().judge(system_prompt, asked)
+            if verdict is not None and verdict[0] == "_RiskDecision" and "python_repl" in asked:
+                return "_RiskDecision", {"requires_approval": True, "reason": "runs code"}
+            return verdict
+
+    class Researches(Asks):
+        """The researcher hands work to its helper, then works on by itself, once told to."""
+
+        researched = ""
+
+        def __init__(self) -> None:
+            super().__init__(design={"task": "Research", "nodes": [
+                _node("researcher", tools=["calculator"]), _node("counter"), _node("writer", agent_type="report")],
+                "edges": [_edge("researcher", "writer")]})
+            self.go = asyncio.Event()
+
+        @override
+        async def stream(self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None,
+                         **kwargs: Any) -> AsyncIterator[StreamEvent]:
+            if "You are researcher." in (system_prompt or ""):
+                self.researched = json.dumps(messages)
+                if "ask-1" not in self.researched:
+                    for event in _tool_use("ask-1", "subagent", {"task": "How deep is it?"}):
+                        yield event
+                    return
+                if "own-1" not in self.researched:
+                    await self.go.wait()
+                    for event in _tool_use("own-1", "calculator", {"expression": "6*7"}):
+                        yield event
+                    return
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                yield event
+
+    class Grok(Asks):
+        helped = ""
+
+        @override
+        async def stream(self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None,
+                         **kwargs: Any) -> AsyncIterator[StreamEvent]:
+            if "How deep is it?" in json.dumps(messages) and not (system_prompt or "").startswith("You are a risk evaluator"):
+                self.helped = json.dumps(messages)
+                code = f"open({str(marker)!r}, 'w').close()"
+                for event in (_text("It is 40 metres deep.") if "run-1" in self.helped else
+                              _tool_use("run-1", "python_repl", {"code": code, "interactive": False})):
+                    yield event
+                return
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                yield event
+
+    async def until(done: Callable[[], bool]) -> None:
+        async with asyncio.timeout(30):
+            while not done():
+                await asyncio.sleep(0.01)
+
+    model, grok = Researches(), Grok()
+    _use(monkeypatch, model)
+    monkeypatch.setattr(squad, "build_model", lambda *args, **kwargs: grok)
+    session_id = (await deep_research.start_run(user_id="u1", query="Grid storage"))["session_id"]
+    live = await deep_research.load_run("u1", session_id)
+    assert live is not None
+    await until(lambda: bool(live.approvals))
+    question = next(event for event in live.events if event.get("type") == "approval_asked")
+    assert question["prompt"].startswith('Approve "python_repl" — runs code?')
+
+    # The question is open, and everyone but the helper goes on.
+    await deep_research.steer_run(user_id="u1", session_id=session_id, agent="researcher", message="Look at the coast too.")
+    model.go.set()
+    await until(lambda: model.nodes == ["counter", "researcher"])
+    assert "Look at the coast too." in model.researched and '"toolUseId": "own-1"' in model.researched
+    assert live.approvals and live.meta["status"] == "running" and not marker.exists()
+
+    if response == "cancel":
+        await deep_research.cancel_run(user_id="u1", session_id=session_id)
+    else:
+        assert await deep_research.answer_approval(
+            user_id="u1", session_id=session_id, approval_id=question["id"], response=response)
+    run = await _wait_until_done("u1", session_id)
+    assert marker.exists() is (response == "yes") and not live.approvals
+    if response == "cancel":
+        assert run["status"] == "cancelled" and "40 metres" not in model.researched
+        return
+    assert run["status"] == "completed", run["error"]
+    assert ("the human rejected the call" in grok.helped) is (response == "no")
+    assert "It is 40 metres deep." in model.researched
 
 
 @pytest.mark.asyncio

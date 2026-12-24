@@ -378,6 +378,7 @@ class SquadCrew:
         self.user_id = run.meta["user_id"]
         self._skills = {skill.name: skill for skill in skills}
         self._loops: list[tuple[Agent, GoalLoop]] = []
+        self._agents: list[Agent] = []
         self._id = f"squad-{uuid4().hex}"
         self._held: list[MCPClient] | None = None
         self._computer: list[MCPClient] = []
@@ -434,7 +435,7 @@ class SquadCrew:
         from agent.api.core.use_skill import with_use_skill
 
         skills = [*self._skills.values()]
-        helpers = with_use_skill(create_harness, {
+        helpers = with_use_skill(self._create, {
             "model": self._model, "tools": [python_repl, grok_subagent()], "builtin_plugins": [], "caching": False,
             "builtin_tools": {"*": False, **dict.fromkeys(sorted(FILE_TOOLS), True)},
             "skills": AgentSkills(skills=[*skills]) if skills else None, "plugins": ensure_pacific_clock([Todos()]),
@@ -442,8 +443,18 @@ class SquadCrew:
         }, skills)
         return [grok_subagent(tools=Fixed([])), *(helper for helper in helpers if helper.tool_name == "use_skill")]
 
+    def _create(self, **config: Any) -> Agent:
+        agent = create_harness(**config)
+        self._agents.append(agent)
+        return agent
+
     async def close(self) -> None:
-        """Let go of the connected tools, once the lead's turn is over."""
+        """Once the lead's turn is over, stop what its agents left in the background and let go of the connected tools.
+        Stopping the lead stops only its own background tasks ("Cancel background work",
+        https://strandsagents.com/docs/user-guide/sdk/tools/background-tasks/)."""
+        agents, self._agents = self._agents, []
+        for agent in agents:
+            await asyncio.to_thread(agent.cancel, cancel_background_tasks=True)
         held, self._held = self._held, None
         for client in held or []:
             await asyncio.to_thread(client.remove_consumer, self._id)
@@ -521,6 +532,7 @@ class SquadCrew:
                                  "interventions": [*self._interventions, self._approval]}
         agent: Agent = (build_research_specialist(self.user_id, **given) if config is None
                         else build_specialist(config, self.user_id, **given))
+        self._agents.append(agent)
         if spec.instructions:
             agent.system_prompt = f"{agent.system_prompt}\n\n{spec.instructions}"
         return agent
@@ -562,13 +574,15 @@ class SquadCrew:
             "caching": False,
             # The team's agents share the lead's handlers, so the user can message any of them.
             "interventions": [*self._interventions, self._approval],
-            # A tool streams to the page only in the foreground (``ToolExecutor._execute_background``).
-            "background_tasks": False,
+            # Strands' agentic policy: the model chooses foreground or background per call. A backgrounded call's stream
+            # reaches the callback handler (``ToolExecutor._execute_background``); the page draws the graphs and swarms
+            # from theirs, so neither is offered the background.
+            "background_tasks": {"agentic": ["*"], "never": [self.graph, self.swarm]},
             "load_tools_from_directory": False, "sort_tools": True, "callback_handler": None,
         }
-        harness["tools"] = with_use_skill(create_harness, harness, skills)
+        harness["tools"] = with_use_skill(self._create, harness, skills)
         references = knowledge_base(skill) if skill is not None else None
-        return create_harness(
+        return self._create(
             **harness, name=spec.name, instructions=instructions, session=False,
             memory={"stores": [references]} if references is not None else False,
             **_context_kwargs("auto", lambda _role: self._model, self._model),
@@ -647,7 +661,10 @@ def create_squad_lead(run: Run, *, model: Model, saved: Saved, hooks: Sequence[H
         builtin_tools={"*": False}, builtin_plugins=[], skills=AgentSkills(skills=[str(LEAD_SKILLS_DIR), *saved.teams]),
         plugins=ensure_pacific_clock([*plugins]),
         memory=brain_memory(user_id, "deep-research"), interventions=[*interventions], session=False,
-        mcp_servers=None, caching=False, background_tasks=False, load_tools_from_directory=False, sort_tools=True,
+        mcp_servers=None, caching=False, load_tools_from_directory=False, sort_tools=True,
+        # The panel runtime's stream knows the SDK's own manage-tool name (``panel_agent``), which the harness renames.
+        background_tasks={"agentic": ["*"], "never": [crew.graph, crew.swarm, "ask_user"],
+                          "manage_tool_name": "strands_manage_background_task"},
         **_context_kwargs("auto", lambda _role: model, model), **agent_kwargs,
     )
     for hook in (RunStatusHook(run, crew), *hooks):

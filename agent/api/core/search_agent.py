@@ -361,7 +361,7 @@ def build_harness_from_config(
         base_inst = str(merged.get("instructions") or "").rstrip()
         merged["instructions"] = f"{base_inst}\n\n{instructions_suffix.strip()}" if base_inst else instructions_suffix.strip()
     from agent.api.core.provider_clients import connected_mcp_clients
-    from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, web_tools
+    from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, search_in_background, web_tools
 
     own_tools = agentic(provider)
     if QUICKWIT_PROMPT and not own_tools:
@@ -418,6 +418,7 @@ def build_harness_from_config(
     # 5. ``skills`` are offered through the use_skill agent tool (core/use_skill.py), a copy of the harness subagent.
     from agent.api.core.use_skill import with_use_skill_from_kwargs
     kwargs["tools"] = with_use_skill_from_kwargs(create_harness, kwargs, skills)
+    kwargs["background_tasks"] = search_in_background(kwargs.get("background_tasks"))
     return create_harness(callback_handler=None, **kwargs)
 
 
