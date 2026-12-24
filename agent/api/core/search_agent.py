@@ -7,10 +7,11 @@ Built exclusively on the native ``strands_harness`` configuration system:
   with ``harness_agent_kwargs_from_config(config, base_dir=REPO_ROOT)``, and instantiated via
   ``create_harness()``.
 - The Search Agent runs every search on xAI's ``grok-4.7`` (``strands_xai.xAIModel``) with xAI's own server-side tools
-  (``xai_tools``: web and image search, X search, code execution, image generation). It writes the answer, then
-  a second call on the same conversation returns the page's tabs as Strands structured output (``SearchPage``): a call
-  that has a schema ends as soon as the model returns the object, so the answer needs one without
-  (https://strandsagents.com/docs/user-guide/sdk/agents/structured-output/index.md).
+  (``xai_tools``: web and image search, X search, code execution, image generation) and writes the answer. Beside
+  it, each tab Oubli's own engine leaves under ``TAB_RESULTS`` results gets an agent of its own on the same model and
+  tools, which returns what is missing as Strands structured output (``TABS``,
+  https://strandsagents.com/docs/user-guide/sdk/agents/structured-output/index.md). The web pages and news they find
+  are saved into the engine (``web_search.save_pages``).
 - On another ``RON_SEARCH_PROVIDER`` the Search Agent searches with ``web_tools()`` and answers follow-ups, and a new
   search is Exa's streamed answer (``web_search.exa_answer``), or Brave Answers (``BraveAnswersClient.stream``) while
   ``RON_BRAVE_TOOLS=1``, beside the Shopping agent.
@@ -32,9 +33,10 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, TypedDict
+from typing import Any, ClassVar, Literal, TypedDict, override
 from urllib.parse import quote_plus, urlsplit
 
 from pydantic import BaseModel, Field
@@ -65,6 +67,7 @@ from agent.api.core.panel_agent import (
     mistral_reasoning_efforts,
     provider_api_key, telnyx_reasoning_efforts, xai_reasoning_efforts,
 )
+from agent.api.core.web_search import save_pages
 
 REPO_ROOT = app_config.REPO_ROOT
 RON_SEARCH_PROVIDER = app_config.RON_SEARCH_PROVIDER
@@ -108,13 +111,28 @@ _XAI_TOOL_RE = re.compile(r"\n\[xAI Tool: ([\w.]+)\((.*)\)\]\n", re.DOTALL)
 
 
 class WebResult(BaseModel):
+    kind: ClassVar[Literal["web", "article", "video", "scholarly", "entertainment"]] = "web"
+
     title: str
     url: str
     description: str = Field(description="One or two sentences on what the page says")
 
+    def item(self) -> DiscoverItem:
+        return self._item()
+
+    def _item(self, **fields: Any) -> DiscoverItem:
+        return DiscoverItem(kind=self.kind, id=f"{self.kind}:{self.url}", title=self.title, url=self.url,
+                            source=_hostname(self.url), description=self.description, **fields)
+
 
 class NewsResult(WebResult):
+    kind = "article"
+
     published: str | None = Field(default=None, description="Publication date as the source gives it")
+
+    @override
+    def item(self) -> DiscoverItem:
+        return self._item(published=self.published, age=self.published)
 
 
 class ImageResult(BaseModel):
@@ -122,11 +140,22 @@ class ImageResult(BaseModel):
     image_url: str
     page_url: str
 
+    def item(self) -> DiscoverItem:
+        return DiscoverItem(kind="image", id=f"image:{self.image_url}", title=self.title, url=self.page_url,
+                            source=_hostname(self.page_url), thumbnail=self.image_url, image={"url": self.image_url})
+
 
 class VideoResult(WebResult):
+    kind = "video"
+
     creator: str | None = None
     duration: str | None = None
     published: str | None = Field(default=None, description="Publication date as the source gives it")
+
+    @override
+    def item(self) -> DiscoverItem:
+        return self._item(published=self.published, age=self.published,
+                          video={"creator": self.creator, "duration": self.duration})
 
 
 class PlaceResult(BaseModel):
@@ -140,41 +169,91 @@ class PlaceResult(BaseModel):
     latitude: float | None = Field(default=None, description="Only when a source states it")
     longitude: float | None = Field(default=None, description="Only when a source states it")
 
-
-class SearchPage(BaseModel):
-    """The results page's tabs: every relevant result your searches found, best first. Only results a search
-    returned, with their URLs as returned; leave a list empty when the query has no such results."""
-
-    news: list[NewsResult]
-    images: list[ImageResult]
-    videos: list[VideoResult]
-    places: list[PlaceResult]
-
-    def sections(self, q: str) -> list[FeedSection]:
-        """One result section per tab."""
-        def item(kind: Literal["article", "video"], r: WebResult, **fields: Any) -> DiscoverItem:
-            return DiscoverItem(kind=kind, id=f"{kind}:{r.url}", title=r.title, url=r.url, source=_hostname(r.url),
-                                description=r.description, **fields)
-
-        items = {
-            "news": [item("article", r, published=r.published, age=r.published) for r in self.news],
-            "images": [DiscoverItem(kind="image", id=f"image:{r.image_url}", title=r.title, url=r.page_url,
-                                    source=_hostname(r.page_url), thumbnail=r.image_url, image={"url": r.image_url})
-                       for r in self.images],
-            "videos": [item("video", r, published=r.published, age=r.published,
-                            video={"creator": r.creator, "duration": r.duration}) for r in self.videos],
-            "places": [DiscoverItem(kind="place", id=f"place:{r.name}:{r.address}", title=r.name, url=r.url,
-                                    source=_hostname(r.url), description=r.category or "",
-                                    place={**r.model_dump(exclude={"name", "url", "category"}),
-                                           "categories": [r.category] if r.category else []})
-                       for r in self.places],
-        }
-        return [FeedSection(kind=kind, q=q, status="ok", items=found) for kind, found in items.items()]
+    def item(self) -> DiscoverItem:
+        return DiscoverItem(kind="place", id=f"place:{self.name}:{self.address}", title=self.name, url=self.url,
+                            source=_hostname(self.url), description=self.category or "",
+                            place={**self.model_dump(exclude={"name", "url", "category"}),
+                                   "categories": [self.category] if self.category else []})
 
 
-#: Asks for the tabs once the answer is written: what Oubli's own engine, a stored copy of the web, can't have.
-TABS_PROMPT = ("Fill the results page's tabs for my question: the latest news, pictures, videos and places. Oubli's own "
-               "engine already finds the web pages and the older news. Search first for the tabs you haven't looked for yet.")
+class ScholarlyResult(WebResult):
+    kind = "scholarly"
+
+    authors: list[str] = Field(default_factory=list)
+    published: str | None = Field(default=None, description="Publication date or year as the source gives it")
+    pdf_url: str | None = Field(default=None, description="The open PDF, only when a search returned it")
+
+    @override
+    def item(self) -> DiscoverItem:
+        return self._item(published=self.published, author=", ".join(self.authors) or None,
+                          work={"pdf_url": self.pdf_url})
+
+
+class EntertainmentResult(WebResult):
+    kind = "entertainment"
+
+    type: str = Field(description="film, television, music, book or game")
+
+    @override
+    def item(self) -> DiscoverItem:
+        return self._item(work={"type": self.type})
+
+
+class WebTab(BaseModel):
+    results: list[WebResult]
+
+
+class NewsTab(BaseModel):
+    results: list[NewsResult]
+
+
+class ImagesTab(BaseModel):
+    results: list[ImageResult]
+
+
+class VideosTab(BaseModel):
+    results: list[VideoResult]
+
+
+class PlacesTab(BaseModel):
+    results: list[PlaceResult]
+
+
+class ScholarlyTab(BaseModel):
+    results: list[ScholarlyResult]
+
+
+class EntertainmentTab(BaseModel):
+    results: list[EntertainmentResult]
+
+
+Tab = WebTab | NewsTab | ImagesTab | VideosTab | PlacesTab | ScholarlyTab | EntertainmentTab
+#: The results page's tabs, each with what the search agent returns to fill it.
+TABS: dict[str, type[Tab]] = {
+    "web": WebTab, "news": NewsTab, "images": ImagesTab, "videos": VideosTab, "places": PlacesTab,
+    "scholarly": ScholarlyTab, "entertainment": EntertainmentTab,
+}
+#: What each tab holds at least (Tim, 2026-12-24): one Oubli's own engine leaves below it, the search agent fills.
+TAB_RESULTS = 50
+TAB_NAMES = frozenset(tab.__name__ for tab in TABS.values())
+#: Saves of what the tabs' agents found, held until they end (docs.python.org/3/library/asyncio-task.html#asyncio.create_task).
+_saving: set[asyncio.Task[None]] = set()
+
+
+@dataclass(frozen=True)
+class TabSearch:
+    """One search a tab's agent ran, as a chain of thought step."""
+
+    step: dict[str, Any]
+
+
+def tab_prompt(kind: str, q: str, found: Sequence[DiscoverItem]) -> str:
+    """Asks for what one tab is short of; ``found`` is what Oubli's own engine has for it."""
+    known = "".join(f"\n- {item.url}" for item in found)
+    return (f"Find at least {TAB_RESULTS - len(found)} {kind} results for the results page of this search: {q}\n\n"
+            "Search as many different ways as it takes. Return, best first, only relevant results your searches returned, "
+            "with their URLs as returned; return fewer, or none, when there are no more."
+            + (f"\n\nThe page already has these, so leave them out:{known}" if known else ""))
 
 
 def agentic(provider: str | None = None) -> bool:
@@ -858,7 +937,7 @@ def normalize_strands_chunk(chunk: Mapping[str, Any]) -> list[dict[str, Any]]:
     # 4. Message added event carrying the model's toolUse blocks, or their toolResult blocks
     message: Message | None = chunk.get("message")
     for block in message["content"] if message else []:
-        if "toolUse" in block and block["toolUse"]["name"] != SearchPage.__name__:
+        if "toolUse" in block and block["toolUse"]["name"] not in TAB_NAMES:
             use = block["toolUse"]
             events.append({"type": "tool_use", "id": use["toolUseId"], "name": use["name"], "input": use["input"]})
         if "toolResult" in block:
@@ -881,12 +960,13 @@ async def stream_search_session(
     shopping_model_id: str | None = None,
     attachments: Sequence[Any] = (),
     user_id: str = "default",
+    stored: Mapping[str, Awaitable[FeedSection]] | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     """Run the Strands Harness Search Agent (and its ``create_harness()`` shopping subagent) and yield
     ``(sse_event_name, payload)`` pairs for ``POST /search/stream``.
 
     The Search agent runs the search on the query plus one block per attachment (``PromptAttachment``s), and a new search
-    ends with its ``SearchPage`` as ``section`` events. On a provider without its own search tools, a new search
+    also fills the ``TABS`` as ``section`` events, on top of what Oubli's engine has ``stored`` for them. On a provider without its own search tools, a new search
     without attachments is the answer (Exa's, or Brave Answers) beside the Shopping agent instead."""
     resolved_provider = (provider or app_config.RON_SEARCH_PROVIDER).strip().lower()
     resolved_model_id = model_id or app_config.RON_SEARCH_AGENT_MODEL
@@ -926,6 +1006,9 @@ async def stream_search_session(
     shopping_text_parts: list[str] = []
     shopping_streamed_any = False
     results: list[AgentResult] = []
+    tab_results: list[AgentResult] = []
+    # The tabs' searches, steps of the answer's chain of thought once it is written.
+    held: list[dict[str, Any]] = []
     calls = 0
     spoken: dict[str, int] = {}
 
@@ -934,7 +1017,7 @@ async def stream_search_session(
     prompt = message_content(q, list(attachments))
     loop = asyncio.get_running_loop()
     loop_thread = threading.get_ident()
-    event_queue: asyncio.Queue[Mapping[str, Any] | BaseException | None] = asyncio.Queue()
+    event_queue: asyncio.Queue[Mapping[str, Any] | FeedSection | TabSearch | BaseException | None] = asyncio.Queue()
     has_callback = hasattr(agent, "callback_handler")
     previous_callback = getattr(agent, "callback_handler", None)
 
@@ -959,15 +1042,54 @@ async def stream_search_session(
         else:
             loop.call_soon_threadsafe(event_queue.put_nowait, cb_event)
 
+    async def _fill_tab(kind: str) -> None:
+        found = (await stored[kind]).items if stored and kind in stored else []
+        if len(found) >= TAB_RESULTS:
+            return
+        tab_agent = Agent(
+            model=build_model("xai", resolved_model_id, user_location=_user_location(location, country),
+                              reasoning_effort=resolve_search_effort(resolved_provider, resolved_model_id, level)),
+            system_prompt=_location_context_note(location, country), plugins=ensure_pacific_clock(),
+            callback_handler=None, load_tools_from_directory=False,
+        )
+        filled: BaseModel | None = None
+        try:
+            async for event in tab_agent.stream_async(message_content(tab_prompt(kind, q, found), list(attachments)),
+                                                      structured_output_model=TABS[kind]):
+                for step in normalize_strands_chunk(event):
+                    if step["type"] == "tool_use":
+                        await event_queue.put(TabSearch(step))
+                if "result" in event:
+                    tab_results.append(event["result"])
+                    filled = event["result"].structured_output
+            if not isinstance(filled, Tab):
+                raise TypeError(f"The search agent returned no {kind} results")
+        except Exception as exc:
+            logger.warning("tab=<%s>, error=<%s> | tab search failed", kind, exc)
+            if not found:
+                await event_queue.put(FeedSection(kind=kind, q=q, status="error", items=[], error={
+                    "code": "upstream", "message": str(exc) or type(exc).__name__, "status": 502}))
+            return
+        known = {item.id for item in found}
+        new = list({item.id: item for item in (result.item() for result in filled.results) if item.id not in known}.values())
+        # The latest news before the engine's older stories; elsewhere the engine's results come first.
+        items = [*new, *found] if kind == "news" else [*found, *new]
+        await event_queue.put(FeedSection(kind=kind, q=q, status="ok", items=items))
+        if kind in ("web", "news"):
+            saving = asyncio.create_task(save_pages(new, news=kind == "news"))
+            _saving.add(saving)
+            saving.add_done_callback(_saving.discard)
+
     async def _drive_stream() -> None:
         try:
-            async for item in agent.stream_async(prompt):
-                await event_queue.put(item)
-            if agentic(resolved_provider) and not follow_up:
-                async for item in agent.stream_async(TABS_PROMPT, structured_output_model=SearchPage):
+            async with asyncio.TaskGroup() as tabs:
+                if agentic(resolved_provider) and not follow_up:
+                    for kind in TABS:
+                        _ = tabs.create_task(_fill_tab(kind))
+                async for item in agent.stream_async(prompt):
                     await event_queue.put(item)
-        except BaseException as exc:
-            await event_queue.put(exc)
+        except* Exception as group:
+            await event_queue.put(group.exceptions[0])
         finally:
             await event_queue.put(None)
 
@@ -981,6 +1103,15 @@ async def stream_search_session(
                 break
             if isinstance(queued, BaseException):
                 raise queued
+            if isinstance(queued, FeedSection):
+                yield "section", queued.model_dump()
+                continue
+            if isinstance(queued, TabSearch):
+                if results:
+                    yield "agent.tool_use", queued.step
+                else:
+                    held.append(queued.step)
+                continue
             raw_event = queued
 
             # Tap intermediate events from the `subagent` tool (`ToolStreamEvent`) into the `shopping.*` lane!
@@ -1004,14 +1135,11 @@ async def stream_search_session(
             result: AgentResult | None = raw_event.get("result")
             if result is not None:
                 results.append(result)
-                if isinstance(result.structured_output, SearchPage):
-                    for section in result.structured_output.sections(q):
-                        yield "section", section.model_dump()
+                for step in held:
+                    yield "agent.tool_use", step
             for ev in normalize_strands_chunk(raw_event):
                 ev_type = ev["type"]
                 if ev_type in ("delta", "reasoning"):
-                    if results:  # What it says while it fills the tabs is not the answer.
-                        continue
                     # Each model call's text and reasoning is a paragraph of its own.
                     if ev_type in spoken and spoken[ev_type] != calls:
                         ev["text"] = f"\n\n{ev['text']}"
@@ -1027,7 +1155,7 @@ async def stream_search_session(
             for src in md_agent_sources:
                 yield "agent.citation", {"url": src["url"], "title": src["title"]}
 
-        usage = [run.usage for run in results[-1].metrics.agent_invocations[-len(results):]] if results else []
+        usage = [run.metrics.agent_invocations[-1].usage for run in [*results, *tab_results]]
         yield "agent.done", {
             "model": f"{resolved_provider}/{resolved_model_id}",
             "effort": resolve_search_effort(resolved_provider, resolved_model_id, level),
