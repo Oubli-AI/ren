@@ -67,10 +67,11 @@ export function useLivePlayback(onPlaying: (playing: boolean) => void) {
     const node = sink.createBufferSource()
     node.buffer = buffer
     node.connect(tap)
-    playAt.current = Math.max(sink.currentTime + PLAYBACK_QUEUE_S, playAt.current)
+    // The queue's lead is set only when it has run dry; a chunk that follows queued audio plays right after it.
+    if (playAt.current <= sink.currentTime) playAt.current = sink.currentTime + PLAYBACK_QUEUE_S
     // More than 15 s queued means the sink fell behind; drop the backlog instead of drifting.
     if (playAt.current - sink.currentTime > 15) stop()
-    const at = Math.max(sink.currentTime + PLAYBACK_QUEUE_S, playAt.current)
+    const at = playAt.current > sink.currentTime ? playAt.current : sink.currentTime + PLAYBACK_QUEUE_S
     node.start(at)
     playAt.current = at + buffer.duration
     nodes.current.add(node)
