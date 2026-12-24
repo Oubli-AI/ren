@@ -5,7 +5,7 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { URL } from "node:url";
 import { randomUUID } from "node:crypto";
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+import { chromium, type Browser, type Dialog, type Page } from "playwright-core";
 
 export interface ElectronPlaywrightMcpOptions {
   envFile?: string;
@@ -619,18 +619,35 @@ async function dispatchPlaywrightRoute(ctx: RequestContext, config: RuntimeConfi
     }
   }
 
+  // Sign-ins: cookies through Electron's own session cookies (electronjs.org/docs/latest/api/cookies), local storage
+  // through Playwright's page.localStorage (playwright.dev/docs/api/class-page#page-local-storage), for the tab's site.
   if (ctx.req.method === "POST" && relative === "/storage/save") {
-    await page.context().storageState({ path: resolve(requireString(ctx.body.path, "path")) });
+    const state = {
+      cookies: await webContents.session.cookies.get({}),
+      origins: [{ origin: new URL(page.url()).origin, localStorage: await page.localStorage.items() }],
+    };
+    await writeFile(resolve(requireString(ctx.body.path, "path")), JSON.stringify(state));
     return sendJson(ctx.res, { status: "saved" });
   }
 
   if (ctx.req.method === "POST" && relative === "/storage/restore") {
-    // Playwright's setStorageState would clear the person's own sign-ins first; this adds the saved ones instead.
-    const state = JSON.parse(await readFile(resolve(requireString(ctx.body.path, "path")), "utf8")) as Awaited<ReturnType<BrowserContext["storageState"]>>;
-    await page.context().addCookies(state.cookies);
+    // Electron's cookies.set adds or replaces one cookie, leaving the person's other sign-ins in place.
+    const state = JSON.parse(await readFile(resolve(requireString(ctx.body.path, "path")), "utf8")) as {
+      cookies: Cookie[];
+      origins: { origin: string; localStorage: { name: string; value: string }[] }[];
+    };
+    for (const { domain, hostOnly, session: _session, ...cookie } of state.cookies) {
+      const host = (domain ?? "").replace(/^\./, "");
+      await webContents.session.cookies.set({
+        ...cookie,
+        url: `${cookie.secure ? "https" : "http"}://${host}${cookie.path ?? "/"}`,
+        ...(hostOnly ? {} : { domain }),
+      });
+    }
     const origin = new URL(page.url()).origin;
-    const items = state.origins.find((entry) => entry.origin === origin)?.localStorage ?? [];
-    await page.evaluate((entries) => { for (const { name, value } of entries) localStorage.setItem(name, value); }, items);
+    for (const { name, value } of state.origins.find((entry) => entry.origin === origin)?.localStorage ?? []) {
+      await page.localStorage.setItem(name, value);
+    }
     return sendJson(ctx.res, { status: "restored" });
   }
 
@@ -823,14 +840,21 @@ function activeWebContents() {
   return activeWindow().webContents;
 }
 
+const dialogs = new WeakMap<Page, Dialog>();
+
 /** Playwright attached to this app over its own DevTools port (playwright.dev/docs/api/class-browsertype#browser-type-connect-over-cdp). */
 let connection: Promise<Browser> | undefined;
 function playwright(config: RuntimeConfig): Promise<Browser> {
   connection ??= chromium.connectOverCDP(`http://127.0.0.1:${config.remoteDebuggingPort}`).then((browser) => {
     browser.on("disconnected", () => { connection = undefined; });
-    // Playwright dismisses every dialog unless a listener is present (playwright.dev/docs/dialogs): with one, a question
-    // on the person's own tab stays for the person to answer. Oubli's own tabs have dialogs turned off.
-    for (const context of browser.contexts()) context.on("dialog", () => undefined);
+    // Playwright MCP's own tab listeners (playwright-core tools/backend/tab.ts: "dialog" -> _dialogShown, "dialogclosed"
+    // -> _dialogClosed): an open question is the page's modal state, reported instead of its snapshot and never answered
+    // here, so one on the person's own tab stays for the person (playwright.dev/docs/dialogs). Oubli's own tabs have
+    // dialogs turned off.
+    for (const context of browser.contexts()) {
+      context.on("dialog", (dialog) => { const page = dialog.page(); if (page) dialogs.set(page, dialog); });
+      context.on("dialogclosed", (dialog) => { const page = dialog.page(); if (page && dialogs.get(page) === dialog) dialogs.delete(page); });
+    }
     return browser;
   }, (error: unknown) => {
     connection = undefined;
@@ -865,6 +889,9 @@ async function pageFor(tab: Electron.WebContents, config: RuntimeConfig): Promis
 async function snapshot(page: Page, options: { target?: string; selector?: string; depth?: number; boxes?: boolean } = {}) {
   const tab = tabController?.list().find((entry) => entry.active);
   if (tab?.url.startsWith("ron://")) throw new Error(`Active tab ${tab.id} is ${tab.url}, an internal Ron page. Navigate this tab to a website or select an existing website tab; do not reconnect.`);
+  const dialog = dialogs.get(page);
+  // As Playwright MCP replies while a question is open: its modal state, in place of the page, whose scripts wait on it.
+  if (dialog) return { url: page.url(), ...(tab ? { tab } : {}), modalState: `"${dialog.type()}" dialog with message "${dialog.message()}"` };
   const scope = options.target ? page.getByRef(options.target) : options.selector ? page.locator(options.selector) : page;
   return {
     url: page.url(),

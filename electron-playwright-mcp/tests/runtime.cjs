@@ -127,6 +127,14 @@ app.whenReady().then(async () => {
     user.webContents.executeJavaScript('confirm("Leave?")').then(() => { answered = true; });
     await new Promise(resolve => setTimeout(resolve, 1000));
     assert.equal(answered, false, 'Playwright must not dismiss a question on the person\'s tab');
+    // While it is open, the person's tab reports it as its modal state, as Playwright MCP does, and it stays unanswered.
+    const agentTab = target;
+    target = undefined;
+    const modal = await call('/snapshot');
+    target = agentTab;
+    assert.equal(modal.modalState, '"confirm" dialog with message "Leave?"');
+    assert.equal(modal.snapshot, undefined);
+    assert.equal(answered, false);
 
     // Navigation, a link, history, a popup, scripts, requests, console, keys, scroll, screenshots.
     const fixture = await call('/navigate', { url });
@@ -172,12 +180,25 @@ with MCPClient(lambda: stdio_client(params)) as client:
     assert.equal((await call('/navigate', { url: `${url}/next` })).title, 'Mocked');
     await call('/network/mock', {}, 'DELETE');
     assert.equal((await call('/navigate', { url: `${url}/next` })).title, 'Next page');
+    // Sign-ins: saved and restored through Electron's cookies and Playwright's localStorage, the person's others kept.
+    const wc = target.view.webContents;
+    await wc.executeJavaScript('localStorage.setItem("signin", "yes"); document.cookie = "sid=abc; path=/"');
+    const stateFile = require('node:path').join(require('node:os').tmpdir(), `ren-state-${Date.now()}.json`);
+    await call('/storage/save', { path: stateFile });
+    await wc.executeJavaScript('localStorage.clear()');
+    await wc.session.cookies.remove(url, 'sid');
+    await wc.session.cookies.set({ url, name: 'later', value: 'keep' });
+    await call('/storage/restore', { path: stateFile });
+    assert.equal(await wc.executeJavaScript('localStorage.getItem("signin")'), 'yes');
+    assert.equal((await wc.session.cookies.get({ name: 'sid' }))[0]?.value, 'abc');
+    assert.equal((await wc.session.cookies.get({ name: 'later' }))[0]?.value, 'keep');
+
     const badRowLayout = await request('/tabs', { action: 'split', layout: '1x2' });
     assert.equal(badRowLayout.status, 400);
 
     setActiveWebContentsSupplier(() => { throw new Error('No active test tab'); });
     assert.equal((await request('/snapshot')).ok, false); // must not fall back to a window/shell
-    console.log('Runtime: Playwright fill/type/click/snapshot on hidden agent tabs, the person\'s tab untouched, navigation, screenshots, requests, console, mocks passed');
+    console.log('Runtime: Playwright fill/type/click/snapshot on hidden agent tabs, the person\'s tab untouched, navigation, screenshots, requests, console, mocks, the person\'s questions, sign-ins passed');
   } finally {
     await runtime.close();
     site.close();

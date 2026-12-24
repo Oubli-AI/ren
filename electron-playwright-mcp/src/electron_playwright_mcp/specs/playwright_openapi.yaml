@@ -58,6 +58,10 @@ paths:
                   snapshot: &id004
                     type: string
                     description: 'Playwright aria snapshot in "ai" mode: a YAML tree with a [ref=eN] on every element (page.ariaSnapshot).'
+                  modalState: &modalstate
+                    type: string
+                    description: Present instead of title and snapshot while a question (alert, confirm, prompt) is open on the page, as
+                      Playwright MCP reports it. A question on the person's own tab is theirs to answer.
   /snapshot:
     get:
       operationId: browser_snapshot
@@ -100,6 +104,7 @@ paths:
                   title: *id002
                   tab: *id003
                   snapshot: *id004
+                  modalState: *modalstate
   /click:
     post:
       summary: Click an element.
@@ -141,6 +146,7 @@ paths:
                   title: *id002
                   tab: *id003
                   snapshot: *id004
+                  modalState: *modalstate
   /type:
     post:
       summary: Type text into an element.
@@ -179,6 +185,7 @@ paths:
                   title: *id002
                   tab: *id003
                   snapshot: *id004
+                  modalState: *modalstate
   /fill:
     post:
       summary: Fill a form field.
@@ -211,6 +218,7 @@ paths:
                   title: *id002
                   tab: *id003
                   snapshot: *id004
+                  modalState: *modalstate
   /screenshot:
     post:
       summary: Capture a screenshot of the page or element.
@@ -270,6 +278,7 @@ paths:
                   title: *id002
                   tab: *id003
                   snapshot: *id004
+                  modalState: *modalstate
   /keypress:
     post:
       summary: Send keyboard events.
@@ -300,6 +309,7 @@ paths:
                   title: *id002
                   tab: *id003
                   snapshot: *id004
+                  modalState: *modalstate
   /mouse/move:
     post:
       summary: Move the mouse.
@@ -330,6 +340,7 @@ paths:
                   title: *id002
                   tab: *id003
                   snapshot: *id004
+                  modalState: *modalstate
   /drag:
     post:
       summary: Drag an element to a target location.
@@ -375,6 +386,7 @@ paths:
                   title: *id002
                   tab: *id003
                   snapshot: *id004
+                  modalState: *modalstate
   /run-script:
     post:
       summary: Run JavaScript in the current tab.
@@ -404,6 +416,7 @@ paths:
                   title: *id002
                   tab: *id003
                   snapshot: *id004
+                  modalState: *modalstate
   /network/requests:
     get:
       summary: List network requests since page load.
@@ -653,7 +666,8 @@ paths:
   /storage/save:
     post:
       summary: Save browser storage state.
-      description: Saves cookies and local storage with Playwright's browserContext.storageState.
+      description: Saves the tab's cookies with Electron's session.cookies.get and the current site's local storage with Playwright's
+        page.localStorage.
       requestBody:
         required: true
         content:
@@ -670,8 +684,8 @@ paths:
   /storage/restore:
     post:
       summary: Restore browser storage state.
-      description: Adds saved cookies (browserContext.addCookies) and the current site's saved local storage. It does not clear the person's own
-        sign-ins first.
+      description: Adds each saved cookie with Electron's session.cookies.set and the current site's saved local storage with Playwright's
+        page.localStorage.setItem. It does not clear the person's own sign-ins.
       requestBody:
         required: true
         content:
