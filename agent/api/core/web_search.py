@@ -314,7 +314,7 @@ def _web_item(page: WebPage) -> DiscoverItem:
 
 def _site_item(site: OfficialSite) -> DiscoverItem:
     return DiscoverItem(kind="web", id=f"web:{site['url']}", title=site["title"], url=site["url"], source=site["site"],
-                        description=site.get("summary") or "")
+                        description=site.get("summary") or "", work={"type": "official site"})
 
 
 async def _quickwit(index: str, body: dict[str, Any]) -> list[Any]:

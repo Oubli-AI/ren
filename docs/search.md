@@ -78,8 +78,8 @@ search store (`ron-search` localStorage, level only).
   `src/lib/search-api.test.ts` (`node --experimental-strip-types --test`).
 - `src/stores/searchResultsStore.ts` — runs the initial search stream (`start`) and multi-turn conversational follow-ups (`sendFollowUp`).
 - `src/pages/SearchResultsPage.tsx` + `src/components/search/` — the tabbed results site:
-  AI Agent (multi-turn conversation history + streamed answer + citations + `PromptInput` follow-up composer from `src/components/ai-elements/prompt-input.tsx`), Web (Consensus → Agent picks → Across the
-  web), Local (God's Eye View's own MCP App over the places' area, a street-level view of each place in the globe's drawer, and Google Maps directions to it), News,
+  AI Agent (multi-turn conversation history + streamed answer + citations + `PromptInput` follow-up composer from `src/components/ai-elements/prompt-input.tsx`), Web (the best result in a block of its own, then
+  Consensus → Agent picks → Across the web, each site with its own icon), Local (God's Eye View's own MCP App over the places' area, a street-level view of each place in the globe's drawer, and Google Maps directions to it), News,
   Images (agent + Brave masonry), Videos, Scholarly, Entertainment, Shopping (buying guide +
   Brick-and-Mortar & Local Stores section + Online Retailers grouped by merchant).
 - `src/lib/search-view.ts` + `src/components/shared/SearchSteps.tsx` — reads any search tool's input and result for the Chain of Thought
