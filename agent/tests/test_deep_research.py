@@ -278,7 +278,7 @@ async def test_the_lead_can_only_design_and_its_agents_are_harness_agents(
         assert all(f"- {outcome}: {squad.OUTCOMES[outcome]}" in roles for outcome in deep_research.available_outcomes())
         assert "- slidev: " in roles
         # A team inside a team is the other kind: Strands takes a graph's own tool off its agents, and a swarm's.
-        assert {"http_request", "calculator"} <= {*given} and "use_skill" not in given and {"graph", "swarm"} - {*given} == {name}
+        assert {"http_request", "current_time"} <= {*given} and "use_skill" not in given and {"graph", "swarm"} - {*given} == {name}
     # Every agent has both helpers and the skills, the tools it was given and no others.
     assert scripted.tools["researcher"] == {
         "subagent", "use_skill", "skills", "python_repl", "todo_write", "http_request", "manage_background_task"}
@@ -360,10 +360,10 @@ def test_the_lead_reads_every_tool_it_can_give(isolated: None) -> None:
     assert isinstance(catalog, DecoratedFunctionTool)
     listed = catalog()
     names = set(re.findall(r"^- (\S+): ", listed, re.MULTILINE))
-    assert {"shell", "http_request", "vibe_create", "publish_to_library", "calculator",
+    assert {"shell", "http_request", "vibe_create", "publish_to_library", "current_time",
             "pubmed_search"} <= names
     assert len(names) > 150 and not names & {*squad.NOT_FOR_AGENTS, "tool_catalog"}
-    read = catalog(names=["calculator", "rss", "nothing"])
+    read = catalog(names=["current_time", "rss", "nothing"])
     assert "Input: " in read and "## rss\nCan't run now: " in read and "## nothing\nThere is no such tool." in read
 
 
@@ -372,14 +372,14 @@ async def test_a_library_tool_comes_only_when_the_lead_gives_it_and_the_skills_c
     runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     design = {"task": "t", "edges": [], "nodes": [
-        _node("counter", tools=["calculator"]), _node("designer", tools=[]), _node("writer", agent_type="report")]}
+        _node("counter", tools=["current_time"]), _node("designer", tools=[]), _node("writer", agent_type="report")]}
     model = ScriptedModel(design=design)
     _use(monkeypatch, model)
     meta = await deep_research.start_run(user_id="u1", query="EVs")
     run = await _wait_until_done("u1", meta["session_id"])
     assert run["status"] == "completed", run["error"]
     assert model.tools["counter"] == {
-        "subagent", "use_skill", "skills", "python_repl", "todo_write", "calculator", "manage_background_task"}
+        "subagent", "use_skill", "skills", "python_repl", "todo_write", "current_time", "manage_background_task"}
     assert model.tools["designer"] == {"subagent", "use_skill", "skills", "python_repl", "todo_write", "manage_background_task"}
     # The skills an agent sees are Oubli's library, not the lead's own on swarms.
     assert "<name>swarm</name>" not in model.prompts["designer"]
@@ -1218,7 +1218,7 @@ async def test_a_helpers_question_stops_only_that_helper(
 
         def __init__(self) -> None:
             super().__init__(design={"task": "Research", "nodes": [
-                _node("researcher", tools=["calculator"]), _node("counter"), _node("writer", agent_type="report")],
+                _node("researcher", tools=["current_time"]), _node("counter"), _node("writer", agent_type="report")],
                 "edges": [_edge("researcher", "writer")]})
             self.go = asyncio.Event()
 
@@ -1233,7 +1233,7 @@ async def test_a_helpers_question_stops_only_that_helper(
                     return
                 if "own-1" not in self.researched:
                     await self.go.wait()
-                    for event in _tool_use("own-1", "calculator", {"expression": "6*7"}):
+                    for event in _tool_use("own-1", "current_time", {}):
                         yield event
                     return
             async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
@@ -1360,18 +1360,18 @@ async def test_the_lead_saves_a_team_a_step_and_an_agent_and_uses_them_again(
             return super().lead(messages, called)
 
     monkeypatch.setattr(squad, "create_harness_tools", lambda _user_id: [create_harness])
-    model = Saves(design={**_DESIGN, "nodes": [_node("researcher", tools=["http_request", "calculator"]), _DESIGN["nodes"][1]]})
+    model = Saves(design={**_DESIGN, "nodes": [_node("researcher", tools=["http_request", "current_time"]), _DESIGN["nodes"][1]]})
     _use(monkeypatch, model)
     meta = await deep_research.start_run(user_id="u1", query="Grid storage")
     run = await _wait_until_done("u1", meta["session_id"])
     assert run["status"] == "completed", run["error"]
     assert "Saved grid-team." in model.lead_messages and "Saved grid-agent. Its tools: read." in model.lead_messages
     assert created[0]["name"] == "grid-agent" and "You are researcher." in created[0]["instructions"]
-    assert [item["export"] for item in created[0]["tools"]] == ["calculator"]
+    assert [item["export"] for item in created[0]["tools"]] == ["current_time"]
 
     saved = await squad.load_saved("u1")
     assert [team.name for team in saved.teams] == ["grid-team"] and '"researcher"' in (saved.teams[0].instructions or "")
-    assert saved.steps["grid-research"][1]["tools"] == ["http_request", "calculator"]
+    assert saved.steps["grid-research"][1]["tools"] == ["http_request", "current_time"]
 
     # The next run's lead sees the team among its skills and the step among its roles, and the step runs as it was.
     again = ScriptedModel(design={**_DESIGN, "nodes": [
@@ -1382,7 +1382,7 @@ async def test_the_lead_saves_a_team_a_step_and_an_agent_and_uses_them_again(
     assert run["status"] == "completed", run["error"]
     assert "grid-team" in again.lead_prompts[0] + again.lead_messages + json.dumps(again.specs["skills"])
     assert "grid-research" in json.dumps(again.specs["graph"])
-    assert again.nodes == ["researcher", "writer"] and {"http_request", "calculator"} <= again.tools["researcher"]
+    assert again.nodes == ["researcher", "writer"] and {"http_request", "current_time"} <= again.tools["researcher"]
 
 
 @pytest.mark.asyncio
