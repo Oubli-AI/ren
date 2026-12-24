@@ -105,6 +105,11 @@ _DELTA_SKIP_KEYS = frozenset({
     "multiagent_node_stream", "tool_stream_event", "tool_interrupt_event",
     "current_tool_use", "tool_result", "message", "event_loop_throttled_delay", "result",
 })
+#: Strands copies the agent's whole invocation state (its messages, system prompt and every tool's spec) onto the events
+#: that carry one of these keys (``prepare`` in strands/types/_events.py).
+_STATE_EVENTS = frozenset({"init_event_loop", "delta", "event_loop_throttled_delay"})
+#: What such an event says itself (https://strandsagents.com/docs/user-guide/concepts/streaming/).
+_STATE_EVENT_FIELDS = ("type", "data", "reasoningText", "current_tool_use", "citation", "delta", "event_loop_throttled_delay")
 _LOGGER = logging.getLogger(__name__)
 
 #: Name of the runtime's ContextInjector. The SDK stores the block it writes in the latest user
@@ -172,6 +177,21 @@ def _wire(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [_wire(item) for item in value]
     return serializable_event(value)
+
+
+def _without_state(event: Any) -> Any:
+    """A tool's stream event without its agent's invocation state, however deep it is nested, as Strands' docs filter
+    events before they are serialized (Event Serialization, same page)."""
+    if not isinstance(event, Mapping):
+        return event
+    if _STATE_EVENTS & event.keys():
+        return {key: event[key] for key in _STATE_EVENT_FIELDS if key in event}
+    if isinstance(event.get("tool_stream_event"), Mapping):
+        stream = event["tool_stream_event"]
+        return {**event, "tool_stream_event": {**stream, "data": _without_state(stream.get("data"))}}
+    if isinstance(event.get("event"), Mapping):
+        return {**event, "event": _without_state(event["event"])}
+    return event
 
 
 class SessionRun:
@@ -800,7 +820,10 @@ class SessionRun:
             return
         # Whitelist the stream envelope: invocation_state also contains host
         # messages, system_prompt, request_state, model and other private data.
-        payload = {"task_id": background_id, "tool_stream_event": _wire(stream)}
+        data = _without_state(stream.get("data"))
+        if data == {}:
+            return
+        payload = {"task_id": background_id, "tool_stream_event": _wire({**stream, "data": data})}
         with self._callback_lock:
             if not self._callback_closed:
                 self._loop.call_soon_threadsafe(self._enqueue_callback, payload)
