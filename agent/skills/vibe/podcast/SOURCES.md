@@ -1,0 +1,364 @@
+# Sources
+
+Everything here is copied unchanged, except the `name` and `description` lines of SKILL.md.
+
+- `SKILL.md` (body): https://github.com/deepgram/skills/blob/e8074974d40b2681b244c590703706aff12c0492/skills/text-to-speech/SKILL.md
+- `LICENSE`: https://github.com/deepgram/skills/blob/e8074974d40b2681b244c590703706aff12c0492/LICENSE
+
+## references/
+
+- `references/llms.txt`: https://developers.deepgram.com/llms.txt
+- `references/docs_tts-media-output-settings.llms.txt`: https://developers.deepgram.com/docs/tts-media-output-settings/llms.txt
+- `references/docs_tts-rest.llms.txt`: https://developers.deepgram.com/docs/tts-rest/llms.txt
+- `references/docs_tts-websocket.llms.txt`: https://developers.deepgram.com/docs/tts-websocket/llms.txt
+- `references/reference_speak_v-2_audio.llms.txt`: https://developers.deepgram.com/reference/speak/v-2/audio/llms.txt
+- `references/reference_text-to-speech.llms.txt`: https://developers.deepgram.com/reference/text-to-speech/llms.txt
+- `references/text-to-speech.llms.txt`: https://developers.deepgram.com/text-to-speech/llms.txt
+- `references/text-to-speech_aura.llms.txt`: https://developers.deepgram.com/text-to-speech/aura/llms.txt
+- `references/text-to-speech_aura_docs_tts-websocket_control-messages.llms.txt`: https://developers.deepgram.com/text-to-speech/aura/docs/tts-websocket/control-messages/llms.txt
+- `references/text-to-speech_flux-tts.llms.txt`: https://developers.deepgram.com/text-to-speech/flux-tts/llms.txt
+- `references/text-to-speech_flux-tts_batch-rest.llms.txt`: https://developers.deepgram.com/text-to-speech/flux-tts/batch-rest/llms.txt
+- `references/text-to-speech_flux-tts_streaming-web-socket.llms.txt`: https://developers.deepgram.com/text-to-speech/flux-tts/streaming-web-socket/llms.txt
+- `references/text-to-speech_flux-tts_streaming-web-socket_control-messages.llms.txt`: https://developers.deepgram.com/text-to-speech/flux-tts/streaming-web-socket/control-messages/llms.txt
+- `references/text-to-speech_flux-tts_streaming-web-socket_cross-turn-context-state.llms.txt`: https://developers.deepgram.com/text-to-speech/flux-tts/streaming-web-socket/cross-turn-context-state/llms.txt
+- `references/text-to-speech_results-processing.llms.txt`: https://developers.deepgram.com/text-to-speech/results-processing/llms.txt
+- `references/text-to-speech_steering.llms.txt`: https://developers.deepgram.com/text-to-speech/steering/llms.txt
+- `references/text-to-speech_tips-and-tricks.llms.txt`: https://developers.deepgram.com/text-to-speech/tips-and-tricks/llms.txt
+- `references/docs_flux-tts_batch-vs-streaming.md`: https://developers.deepgram.com/docs/flux-tts/batch-vs-streaming.md
+- `references/docs_flux-tts_batch.md`: https://developers.deepgram.com/docs/flux-tts/batch.md
+- `references/docs_flux-tts_client-messages.md`: https://developers.deepgram.com/docs/flux-tts/client-messages.md
+- `references/docs_flux-tts_context.md`: https://developers.deepgram.com/docs/flux-tts/context.md
+- `references/docs_flux-tts_feature-overview.md`: https://developers.deepgram.com/docs/flux-tts/feature-overview.md
+- `references/docs_flux-tts_interrupt-handling.md`: https://developers.deepgram.com/docs/flux-tts/interrupt-handling.md
+- `references/docs_flux-tts_migrating.md`: https://developers.deepgram.com/docs/flux-tts/migrating.md
+- `references/docs_flux-tts_overview.md`: https://developers.deepgram.com/docs/flux-tts/overview.md
+- `references/docs_flux-tts_quickstart.md`: https://developers.deepgram.com/docs/flux-tts/quickstart.md
+- `references/docs_flux-tts_server-messages.md`: https://developers.deepgram.com/docs/flux-tts/server-messages.md
+- `references/docs_flux-tts_state.md`: https://developers.deepgram.com/docs/flux-tts/state.md
+- `references/docs_flux-tts_template-apps.md`: https://developers.deepgram.com/docs/flux-tts/template-apps.md
+- `references/docs_flux-tts_voice-agent.md`: https://developers.deepgram.com/docs/flux-tts/voice-agent.md
+- `references/docs_flux-tts_voices.md`: https://developers.deepgram.com/docs/flux-tts/voices.md
+- `references/docs_handling-audio-issues-in-text-to-speech.md`: https://developers.deepgram.com/docs/handling-audio-issues-in-text-to-speech.md
+- `references/docs_improving-aura-2-formatting.md`: https://developers.deepgram.com/docs/improving-aura-2-formatting.md
+- `references/docs_send-llm-outputs-to-the-tts-web-socket.md`: https://developers.deepgram.com/docs/send-llm-outputs-to-the-tts-web-socket.md
+- `references/docs_streaming-text-to-speech.md`: https://developers.deepgram.com/docs/streaming-text-to-speech.md
+- `references/docs_streaming-the-audio-output.md`: https://developers.deepgram.com/docs/streaming-the-audio-output.md
+- `references/docs_text-chunking-for-tts-optimization.md`: https://developers.deepgram.com/docs/text-chunking-for-tts-optimization.md
+- `references/docs_text-to-speech-latency.md`: https://developers.deepgram.com/docs/text-to-speech-latency.md
+- `references/docs_text-to-speech-prompting.md`: https://developers.deepgram.com/docs/text-to-speech-prompting.md
+- `references/docs_text-to-speech.md`: https://developers.deepgram.com/docs/text-to-speech.md
+- `references/docs_tts-bit-rate.md`: https://developers.deepgram.com/docs/tts-bit-rate.md
+- `references/docs_tts-callback.md`: https://developers.deepgram.com/docs/tts-callback.md
+- `references/docs_tts-container.md`: https://developers.deepgram.com/docs/tts-container.md
+- `references/docs_tts-encoding.md`: https://developers.deepgram.com/docs/tts-encoding.md
+- `references/docs_tts-expressivity.md`: https://developers.deepgram.com/docs/tts-expressivity.md
+- `references/docs_tts-feature-overview.md`: https://developers.deepgram.com/docs/tts-feature-overview.md
+- `references/docs_tts-media-output-settings.md`: https://developers.deepgram.com/docs/tts-media-output-settings.md
+- `references/docs_tts-models-languages-overview.md`: https://developers.deepgram.com/docs/tts-models-languages-overview.md
+- `references/docs_tts-models.md`: https://developers.deepgram.com/docs/tts-models.md
+- `references/docs_tts-rest-template-apps.md`: https://developers.deepgram.com/docs/tts-rest-template-apps.md
+- `references/docs_tts-rest.md`: https://developers.deepgram.com/docs/tts-rest.md
+- `references/docs_tts-sample-rate.md`: https://developers.deepgram.com/docs/tts-sample-rate.md
+- `references/docs_tts-streaming-feature-overview.md`: https://developers.deepgram.com/docs/tts-streaming-feature-overview.md
+- `references/docs_tts-streaming-template-apps.md`: https://developers.deepgram.com/docs/tts-streaming-template-apps.md
+- `references/docs_tts-tagging.md`: https://developers.deepgram.com/docs/tts-tagging.md
+- `references/docs_tts-text-chunking.md`: https://developers.deepgram.com/docs/tts-text-chunking.md
+- `references/docs_tts-troubleshooting-websocket-net-and-data-errors.md`: https://developers.deepgram.com/docs/tts-troubleshooting-websocket-net-and-data-errors.md
+- `references/docs_tts-voice-controls.md`: https://developers.deepgram.com/docs/tts-voice-controls.md
+- `references/docs_tts-websocket-streaming.md`: https://developers.deepgram.com/docs/tts-websocket-streaming.md
+- `references/docs_tts-websocket.md`: https://developers.deepgram.com/docs/tts-websocket.md
+- `references/docs_tts-ws-clear.md`: https://developers.deepgram.com/docs/tts-ws-clear.md
+- `references/docs_tts-ws-close.md`: https://developers.deepgram.com/docs/tts-ws-close.md
+- `references/docs_tts-ws-flush.md`: https://developers.deepgram.com/docs/tts-ws-flush.md
+- `references/reference_speak_v-2_audio_generate.md`: https://developers.deepgram.com/reference/speak/v-2/audio/generate.md
+- `references/reference_text-to-speech_speak-flux.md`: https://developers.deepgram.com/reference/text-to-speech/speak-flux.md
+- `references/reference_text-to-speech_speak-request.md`: https://developers.deepgram.com/reference/text-to-speech/speak-request.md
+- `references/reference_text-to-speech_speak-streaming.md`: https://developers.deepgram.com/reference/text-to-speech/speak-streaming.md
+- `references/deepgram-python-sdk_README.md`: https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `references/deepgram-python-sdk_reference.md`: https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+
+## scripts/
+
+Every fenced code block in the SKILL.md body and in references/, in order, with only the fence's own indentation removed.
+
+- `scripts/SKILL__01.sh`: code block 1 of https://github.com/deepgram/skills/blob/e8074974d40b2681b244c590703706aff12c0492/skills/text-to-speech/SKILL.md
+- `scripts/SKILL__02.json`: code block 2 of https://github.com/deepgram/skills/blob/e8074974d40b2681b244c590703706aff12c0492/skills/text-to-speech/SKILL.md
+- `scripts/docs_flux-tts_batch__01.sh`: code block 1 of https://developers.deepgram.com/docs/flux-tts/batch.md
+- `scripts/docs_flux-tts_client-messages__01.json`: code block 1 of https://developers.deepgram.com/docs/flux-tts/client-messages.md
+- `scripts/docs_flux-tts_client-messages__02.json`: code block 2 of https://developers.deepgram.com/docs/flux-tts/client-messages.md
+- `scripts/docs_flux-tts_client-messages__03.json`: code block 3 of https://developers.deepgram.com/docs/flux-tts/client-messages.md
+- `scripts/docs_flux-tts_client-messages__04.json`: code block 4 of https://developers.deepgram.com/docs/flux-tts/client-messages.md
+- `scripts/docs_flux-tts_client-messages__05.json`: code block 5 of https://developers.deepgram.com/docs/flux-tts/client-messages.md
+- `scripts/docs_flux-tts_client-messages__06.json`: code block 6 of https://developers.deepgram.com/docs/flux-tts/client-messages.md
+- `scripts/docs_flux-tts_interrupt-handling__01.mmd`: code block 1 of https://developers.deepgram.com/docs/flux-tts/interrupt-handling.md
+- `scripts/docs_flux-tts_interrupt-handling__02.json`: code block 2 of https://developers.deepgram.com/docs/flux-tts/interrupt-handling.md
+- `scripts/docs_flux-tts_interrupt-handling__03.json`: code block 3 of https://developers.deepgram.com/docs/flux-tts/interrupt-handling.md
+- `scripts/docs_flux-tts_interrupt-handling__04.py`: code block 4 of https://developers.deepgram.com/docs/flux-tts/interrupt-handling.md
+- `scripts/docs_flux-tts_quickstart__01.txt`: code block 1 of https://developers.deepgram.com/docs/flux-tts/quickstart.md
+- `scripts/docs_flux-tts_quickstart__02.txt`: code block 2 of https://developers.deepgram.com/docs/flux-tts/quickstart.md
+- `scripts/docs_flux-tts_quickstart__03.mmd`: code block 3 of https://developers.deepgram.com/docs/flux-tts/quickstart.md
+- `scripts/docs_flux-tts_quickstart__04.py`: code block 4 of https://developers.deepgram.com/docs/flux-tts/quickstart.md
+- `scripts/docs_flux-tts_quickstart__05.js`: code block 5 of https://developers.deepgram.com/docs/flux-tts/quickstart.md
+- `scripts/docs_flux-tts_quickstart__06.sh`: code block 6 of https://developers.deepgram.com/docs/flux-tts/quickstart.md
+- `scripts/docs_flux-tts_quickstart__07.sh`: code block 7 of https://developers.deepgram.com/docs/flux-tts/quickstart.md
+- `scripts/docs_flux-tts_server-messages__01.json`: code block 1 of https://developers.deepgram.com/docs/flux-tts/server-messages.md
+- `scripts/docs_flux-tts_server-messages__02.json`: code block 2 of https://developers.deepgram.com/docs/flux-tts/server-messages.md
+- `scripts/docs_flux-tts_server-messages__03.json`: code block 3 of https://developers.deepgram.com/docs/flux-tts/server-messages.md
+- `scripts/docs_flux-tts_server-messages__04.json`: code block 4 of https://developers.deepgram.com/docs/flux-tts/server-messages.md
+- `scripts/docs_flux-tts_server-messages__05.json`: code block 5 of https://developers.deepgram.com/docs/flux-tts/server-messages.md
+- `scripts/docs_flux-tts_server-messages__06.json`: code block 6 of https://developers.deepgram.com/docs/flux-tts/server-messages.md
+- `scripts/docs_flux-tts_server-messages__07.json`: code block 7 of https://developers.deepgram.com/docs/flux-tts/server-messages.md
+- `scripts/docs_flux-tts_server-messages__08.json`: code block 8 of https://developers.deepgram.com/docs/flux-tts/server-messages.md
+- `scripts/docs_flux-tts_server-messages__09.json`: code block 9 of https://developers.deepgram.com/docs/flux-tts/server-messages.md
+- `scripts/docs_flux-tts_server-messages__10.json`: code block 10 of https://developers.deepgram.com/docs/flux-tts/server-messages.md
+- `scripts/docs_flux-tts_state__01.mmd`: code block 1 of https://developers.deepgram.com/docs/flux-tts/state.md
+- `scripts/docs_flux-tts_state__02.json`: code block 2 of https://developers.deepgram.com/docs/flux-tts/state.md
+- `scripts/docs_flux-tts_state__03.json`: code block 3 of https://developers.deepgram.com/docs/flux-tts/state.md
+- `scripts/docs_flux-tts_state__04.json`: code block 4 of https://developers.deepgram.com/docs/flux-tts/state.md
+- `scripts/docs_flux-tts_state__05.json`: code block 5 of https://developers.deepgram.com/docs/flux-tts/state.md
+- `scripts/docs_flux-tts_voice-agent__01.py`: code block 1 of https://developers.deepgram.com/docs/flux-tts/voice-agent.md
+- `scripts/docs_flux-tts_voice-agent__02.py`: code block 2 of https://developers.deepgram.com/docs/flux-tts/voice-agent.md
+- `scripts/docs_flux-tts_voices__01.txt`: code block 1 of https://developers.deepgram.com/docs/flux-tts/voices.md
+- `scripts/docs_handling-audio-issues-in-text-to-speech__01.py`: code block 1 of https://developers.deepgram.com/docs/handling-audio-issues-in-text-to-speech.md
+- `scripts/docs_handling-audio-issues-in-text-to-speech__02.js`: code block 2 of https://developers.deepgram.com/docs/handling-audio-issues-in-text-to-speech.md
+- `scripts/docs_handling-audio-issues-in-text-to-speech__03.py`: code block 3 of https://developers.deepgram.com/docs/handling-audio-issues-in-text-to-speech.md
+- `scripts/docs_handling-audio-issues-in-text-to-speech__04.go`: code block 4 of https://developers.deepgram.com/docs/handling-audio-issues-in-text-to-speech.md
+- `scripts/docs_handling-audio-issues-in-text-to-speech__05.cs`: code block 5 of https://developers.deepgram.com/docs/handling-audio-issues-in-text-to-speech.md
+- `scripts/docs_handling-audio-issues-in-text-to-speech__06.sh`: code block 6 of https://developers.deepgram.com/docs/handling-audio-issues-in-text-to-speech.md
+- `scripts/docs_handling-audio-issues-in-text-to-speech__07.sh`: code block 7 of https://developers.deepgram.com/docs/handling-audio-issues-in-text-to-speech.md
+- `scripts/docs_handling-audio-issues-in-text-to-speech__08.sh`: code block 8 of https://developers.deepgram.com/docs/handling-audio-issues-in-text-to-speech.md
+- `scripts/docs_send-llm-outputs-to-the-tts-web-socket__01.py`: code block 1 of https://developers.deepgram.com/docs/send-llm-outputs-to-the-tts-web-socket.md
+- `scripts/docs_send-llm-outputs-to-the-tts-web-socket__02.java`: code block 2 of https://developers.deepgram.com/docs/send-llm-outputs-to-the-tts-web-socket.md
+- `scripts/docs_send-llm-outputs-to-the-tts-web-socket__03.py`: code block 3 of https://developers.deepgram.com/docs/send-llm-outputs-to-the-tts-web-socket.md
+- `scripts/docs_send-llm-outputs-to-the-tts-web-socket__04.java`: code block 4 of https://developers.deepgram.com/docs/send-llm-outputs-to-the-tts-web-socket.md
+- `scripts/docs_send-llm-outputs-to-the-tts-web-socket__05.py`: code block 5 of https://developers.deepgram.com/docs/send-llm-outputs-to-the-tts-web-socket.md
+- `scripts/docs_send-llm-outputs-to-the-tts-web-socket__06.java`: code block 6 of https://developers.deepgram.com/docs/send-llm-outputs-to-the-tts-web-socket.md
+- `scripts/docs_streaming-text-to-speech__01.sh`: code block 1 of https://developers.deepgram.com/docs/streaming-text-to-speech.md
+- `scripts/docs_streaming-text-to-speech__02.sh`: code block 2 of https://developers.deepgram.com/docs/streaming-text-to-speech.md
+- `scripts/docs_streaming-text-to-speech__03.sh`: code block 3 of https://developers.deepgram.com/docs/streaming-text-to-speech.md
+- `scripts/docs_streaming-text-to-speech__04.sh`: code block 4 of https://developers.deepgram.com/docs/streaming-text-to-speech.md
+- `scripts/docs_streaming-text-to-speech__05.sh`: code block 5 of https://developers.deepgram.com/docs/streaming-text-to-speech.md
+- `scripts/docs_streaming-text-to-speech__06.js`: code block 6 of https://developers.deepgram.com/docs/streaming-text-to-speech.md
+- `scripts/docs_streaming-text-to-speech__07.py`: code block 7 of https://developers.deepgram.com/docs/streaming-text-to-speech.md
+- `scripts/docs_streaming-text-to-speech__08.go`: code block 8 of https://developers.deepgram.com/docs/streaming-text-to-speech.md
+- `scripts/docs_streaming-text-to-speech__09.java`: code block 9 of https://developers.deepgram.com/docs/streaming-text-to-speech.md
+- `scripts/docs_streaming-text-to-speech__10.cs`: code block 10 of https://developers.deepgram.com/docs/streaming-text-to-speech.md
+- `scripts/docs_streaming-text-to-speech__11.json`: code block 11 of https://developers.deepgram.com/docs/streaming-text-to-speech.md
+- `scripts/docs_streaming-text-to-speech__12.json`: code block 12 of https://developers.deepgram.com/docs/streaming-text-to-speech.md
+- `scripts/docs_streaming-text-to-speech__13.json`: code block 13 of https://developers.deepgram.com/docs/streaming-text-to-speech.md
+- `scripts/docs_streaming-the-audio-output__01.py`: code block 1 of https://developers.deepgram.com/docs/streaming-the-audio-output.md
+- `scripts/docs_streaming-the-audio-output__02.js`: code block 2 of https://developers.deepgram.com/docs/streaming-the-audio-output.md
+- `scripts/docs_streaming-the-audio-output__03.go`: code block 3 of https://developers.deepgram.com/docs/streaming-the-audio-output.md
+- `scripts/docs_streaming-the-audio-output__04.java`: code block 4 of https://developers.deepgram.com/docs/streaming-the-audio-output.md
+- `scripts/docs_streaming-the-audio-output__05.py`: code block 5 of https://developers.deepgram.com/docs/streaming-the-audio-output.md
+- `scripts/docs_streaming-the-audio-output__06.js`: code block 6 of https://developers.deepgram.com/docs/streaming-the-audio-output.md
+- `scripts/docs_streaming-the-audio-output__07.java`: code block 7 of https://developers.deepgram.com/docs/streaming-the-audio-output.md
+- `scripts/docs_streaming-the-audio-output__08.go`: code block 8 of https://developers.deepgram.com/docs/streaming-the-audio-output.md
+- `scripts/docs_streaming-the-audio-output__09.py`: code block 9 of https://developers.deepgram.com/docs/streaming-the-audio-output.md
+- `scripts/docs_streaming-the-audio-output__10.js`: code block 10 of https://developers.deepgram.com/docs/streaming-the-audio-output.md
+- `scripts/docs_streaming-the-audio-output__11.go`: code block 11 of https://developers.deepgram.com/docs/streaming-the-audio-output.md
+- `scripts/docs_text-chunking-for-tts-optimization__01.py`: code block 1 of https://developers.deepgram.com/docs/text-chunking-for-tts-optimization.md
+- `scripts/docs_text-chunking-for-tts-optimization__02.java`: code block 2 of https://developers.deepgram.com/docs/text-chunking-for-tts-optimization.md
+- `scripts/docs_text-chunking-for-tts-optimization__03.py`: code block 3 of https://developers.deepgram.com/docs/text-chunking-for-tts-optimization.md
+- `scripts/docs_text-chunking-for-tts-optimization__04.java`: code block 4 of https://developers.deepgram.com/docs/text-chunking-for-tts-optimization.md
+- `scripts/docs_text-chunking-for-tts-optimization__05.py`: code block 5 of https://developers.deepgram.com/docs/text-chunking-for-tts-optimization.md
+- `scripts/docs_text-chunking-for-tts-optimization__06.java`: code block 6 of https://developers.deepgram.com/docs/text-chunking-for-tts-optimization.md
+- `scripts/docs_text-chunking-for-tts-optimization__07.py`: code block 7 of https://developers.deepgram.com/docs/text-chunking-for-tts-optimization.md
+- `scripts/docs_text-chunking-for-tts-optimization__08.java`: code block 8 of https://developers.deepgram.com/docs/text-chunking-for-tts-optimization.md
+- `scripts/docs_text-to-speech-latency__01.txt`: code block 1 of https://developers.deepgram.com/docs/text-to-speech-latency.md
+- `scripts/docs_text-to-speech-latency__02.sh`: code block 2 of https://developers.deepgram.com/docs/text-to-speech-latency.md
+- `scripts/docs_text-to-speech-latency__03.sh`: code block 3 of https://developers.deepgram.com/docs/text-to-speech-latency.md
+- `scripts/docs_text-to-speech-latency__04.sh`: code block 4 of https://developers.deepgram.com/docs/text-to-speech-latency.md
+- `scripts/docs_text-to-speech-latency__05.sh`: code block 5 of https://developers.deepgram.com/docs/text-to-speech-latency.md
+- `scripts/docs_text-to-speech-latency__06.py`: code block 6 of https://developers.deepgram.com/docs/text-to-speech-latency.md
+- `scripts/docs_text-to-speech-latency__07.java`: code block 7 of https://developers.deepgram.com/docs/text-to-speech-latency.md
+- `scripts/docs_text-to-speech-latency__08.py`: code block 8 of https://developers.deepgram.com/docs/text-to-speech-latency.md
+- `scripts/docs_text-to-speech-latency__09.java`: code block 9 of https://developers.deepgram.com/docs/text-to-speech-latency.md
+- `scripts/docs_text-to-speech-latency__10.txt`: code block 10 of https://developers.deepgram.com/docs/text-to-speech-latency.md
+- `scripts/docs_text-to-speech-latency__11.sh`: code block 11 of https://developers.deepgram.com/docs/text-to-speech-latency.md
+- `scripts/docs_text-to-speech-latency__12.sh`: code block 12 of https://developers.deepgram.com/docs/text-to-speech-latency.md
+- `scripts/docs_text-to-speech-latency__13.sh`: code block 13 of https://developers.deepgram.com/docs/text-to-speech-latency.md
+- `scripts/docs_text-to-speech-latency__14.sh`: code block 14 of https://developers.deepgram.com/docs/text-to-speech-latency.md
+- `scripts/docs_text-to-speech-prompting__01.txt`: code block 1 of https://developers.deepgram.com/docs/text-to-speech-prompting.md
+- `scripts/docs_text-to-speech-prompting__02.sh`: code block 2 of https://developers.deepgram.com/docs/text-to-speech-prompting.md
+- `scripts/docs_text-to-speech-prompting__03.txt`: code block 3 of https://developers.deepgram.com/docs/text-to-speech-prompting.md
+- `scripts/docs_text-to-speech-prompting__04.txt`: code block 4 of https://developers.deepgram.com/docs/text-to-speech-prompting.md
+- `scripts/docs_text-to-speech-prompting__05.txt`: code block 5 of https://developers.deepgram.com/docs/text-to-speech-prompting.md
+- `scripts/docs_text-to-speech-prompting__06.sh`: code block 6 of https://developers.deepgram.com/docs/text-to-speech-prompting.md
+- `scripts/docs_text-to-speech-prompting__07.txt`: code block 7 of https://developers.deepgram.com/docs/text-to-speech-prompting.md
+- `scripts/docs_text-to-speech-prompting__08.sh`: code block 8 of https://developers.deepgram.com/docs/text-to-speech-prompting.md
+- `scripts/docs_text-to-speech-prompting__09.txt`: code block 9 of https://developers.deepgram.com/docs/text-to-speech-prompting.md
+- `scripts/docs_text-to-speech-prompting__10.sh`: code block 10 of https://developers.deepgram.com/docs/text-to-speech-prompting.md
+- `scripts/docs_text-to-speech-prompting__11.txt`: code block 11 of https://developers.deepgram.com/docs/text-to-speech-prompting.md
+- `scripts/docs_text-to-speech-prompting__12.txt`: code block 12 of https://developers.deepgram.com/docs/text-to-speech-prompting.md
+- `scripts/docs_text-to-speech-prompting__13.sh`: code block 13 of https://developers.deepgram.com/docs/text-to-speech-prompting.md
+- `scripts/docs_text-to-speech-prompting__14.txt`: code block 14 of https://developers.deepgram.com/docs/text-to-speech-prompting.md
+- `scripts/docs_text-to-speech-prompting__15.sh`: code block 15 of https://developers.deepgram.com/docs/text-to-speech-prompting.md
+- `scripts/docs_text-to-speech-prompting__16.txt`: code block 16 of https://developers.deepgram.com/docs/text-to-speech-prompting.md
+- `scripts/docs_text-to-speech-prompting__17.sh`: code block 17 of https://developers.deepgram.com/docs/text-to-speech-prompting.md
+- `scripts/docs_text-to-speech-prompting__18.txt`: code block 18 of https://developers.deepgram.com/docs/text-to-speech-prompting.md
+- `scripts/docs_text-to-speech-prompting__19.txt`: code block 19 of https://developers.deepgram.com/docs/text-to-speech-prompting.md
+- `scripts/docs_text-to-speech-prompting__20.sh`: code block 20 of https://developers.deepgram.com/docs/text-to-speech-prompting.md
+- `scripts/docs_text-to-speech__01.sh`: code block 1 of https://developers.deepgram.com/docs/text-to-speech.md
+- `scripts/docs_text-to-speech__02.sh`: code block 2 of https://developers.deepgram.com/docs/text-to-speech.md
+- `scripts/docs_text-to-speech__03.sh`: code block 3 of https://developers.deepgram.com/docs/text-to-speech.md
+- `scripts/docs_text-to-speech__04.sh`: code block 4 of https://developers.deepgram.com/docs/text-to-speech.md
+- `scripts/docs_text-to-speech__05.sh`: code block 5 of https://developers.deepgram.com/docs/text-to-speech.md
+- `scripts/docs_text-to-speech__06.sh`: code block 6 of https://developers.deepgram.com/docs/text-to-speech.md
+- `scripts/docs_text-to-speech__07.sh`: code block 7 of https://developers.deepgram.com/docs/text-to-speech.md
+- `scripts/docs_text-to-speech__08.sh`: code block 8 of https://developers.deepgram.com/docs/text-to-speech.md
+- `scripts/docs_text-to-speech__09.sh`: code block 9 of https://developers.deepgram.com/docs/text-to-speech.md
+- `scripts/docs_text-to-speech__10.sh`: code block 10 of https://developers.deepgram.com/docs/text-to-speech.md
+- `scripts/docs_text-to-speech__11.sh`: code block 11 of https://developers.deepgram.com/docs/text-to-speech.md
+- `scripts/docs_text-to-speech__12.sh`: code block 12 of https://developers.deepgram.com/docs/text-to-speech.md
+- `scripts/docs_text-to-speech__13.js`: code block 13 of https://developers.deepgram.com/docs/text-to-speech.md
+- `scripts/docs_text-to-speech__14.py`: code block 14 of https://developers.deepgram.com/docs/text-to-speech.md
+- `scripts/docs_text-to-speech__15.go`: code block 15 of https://developers.deepgram.com/docs/text-to-speech.md
+- `scripts/docs_text-to-speech__16.cs`: code block 16 of https://developers.deepgram.com/docs/text-to-speech.md
+- `scripts/docs_text-to-speech__17.java`: code block 17 of https://developers.deepgram.com/docs/text-to-speech.md
+- `scripts/docs_text-to-speech__18.txt`: code block 18 of https://developers.deepgram.com/docs/text-to-speech.md
+- `scripts/docs_tts-bit-rate__01.txt`: code block 1 of https://developers.deepgram.com/docs/tts-bit-rate.md
+- `scripts/docs_tts-bit-rate__02.sh`: code block 2 of https://developers.deepgram.com/docs/tts-bit-rate.md
+- `scripts/docs_tts-bit-rate__03.txt`: code block 3 of https://developers.deepgram.com/docs/tts-bit-rate.md
+- `scripts/docs_tts-callback__01.sh`: code block 1 of https://developers.deepgram.com/docs/tts-callback.md
+- `scripts/docs_tts-callback__02.sh`: code block 2 of https://developers.deepgram.com/docs/tts-callback.md
+- `scripts/docs_tts-container__01.txt`: code block 1 of https://developers.deepgram.com/docs/tts-container.md
+- `scripts/docs_tts-container__02.sh`: code block 2 of https://developers.deepgram.com/docs/tts-container.md
+- `scripts/docs_tts-container__03.txt`: code block 3 of https://developers.deepgram.com/docs/tts-container.md
+- `scripts/docs_tts-encoding__01.txt`: code block 1 of https://developers.deepgram.com/docs/tts-encoding.md
+- `scripts/docs_tts-encoding__02.sh`: code block 2 of https://developers.deepgram.com/docs/tts-encoding.md
+- `scripts/docs_tts-encoding__03.sh`: code block 3 of https://developers.deepgram.com/docs/tts-encoding.md
+- `scripts/docs_tts-encoding__04.txt`: code block 4 of https://developers.deepgram.com/docs/tts-encoding.md
+- `scripts/docs_tts-expressivity__01.txt`: code block 1 of https://developers.deepgram.com/docs/tts-expressivity.md
+- `scripts/docs_tts-expressivity__02.sh`: code block 2 of https://developers.deepgram.com/docs/tts-expressivity.md
+- `scripts/docs_tts-expressivity__03.json`: code block 3 of https://developers.deepgram.com/docs/tts-expressivity.md
+- `scripts/docs_tts-models-languages-overview__01.sh`: code block 1 of https://developers.deepgram.com/docs/tts-models-languages-overview.md
+- `scripts/docs_tts-models__01.curl`: code block 1 of https://developers.deepgram.com/docs/tts-models.md
+- `scripts/docs_tts-sample-rate__01.sh`: code block 1 of https://developers.deepgram.com/docs/tts-sample-rate.md
+- `scripts/docs_tts-sample-rate__02.txt`: code block 2 of https://developers.deepgram.com/docs/tts-sample-rate.md
+- `scripts/docs_tts-tagging__01.sh`: code block 1 of https://developers.deepgram.com/docs/tts-tagging.md
+- `scripts/docs_tts-tagging__02.sh`: code block 2 of https://developers.deepgram.com/docs/tts-tagging.md
+- `scripts/docs_tts-text-chunking__01.py`: code block 1 of https://developers.deepgram.com/docs/tts-text-chunking.md
+- `scripts/docs_tts-text-chunking__02.js`: code block 2 of https://developers.deepgram.com/docs/tts-text-chunking.md
+- `scripts/docs_tts-text-chunking__03.py`: code block 3 of https://developers.deepgram.com/docs/tts-text-chunking.md
+- `scripts/docs_tts-text-chunking__04.js`: code block 4 of https://developers.deepgram.com/docs/tts-text-chunking.md
+- `scripts/docs_tts-text-chunking__05.py`: code block 5 of https://developers.deepgram.com/docs/tts-text-chunking.md
+- `scripts/docs_tts-text-chunking__06.js`: code block 6 of https://developers.deepgram.com/docs/tts-text-chunking.md
+- `scripts/docs_tts-voice-controls__01.sh`: code block 1 of https://developers.deepgram.com/docs/tts-voice-controls.md
+- `scripts/docs_tts-voice-controls__02.txt`: code block 2 of https://developers.deepgram.com/docs/tts-voice-controls.md
+- `scripts/docs_tts-voice-controls__03.sh`: code block 3 of https://developers.deepgram.com/docs/tts-voice-controls.md
+- `scripts/docs_tts-voice-controls__04.txt`: code block 4 of https://developers.deepgram.com/docs/tts-voice-controls.md
+- `scripts/docs_tts-voice-controls__05.sh`: code block 5 of https://developers.deepgram.com/docs/tts-voice-controls.md
+- `scripts/docs_tts-voice-controls__06.sh`: code block 6 of https://developers.deepgram.com/docs/tts-voice-controls.md
+- `scripts/docs_tts-voice-controls__07.sh`: code block 7 of https://developers.deepgram.com/docs/tts-voice-controls.md
+- `scripts/docs_tts-voice-controls__08.curl`: code block 8 of https://developers.deepgram.com/docs/tts-voice-controls.md
+- `scripts/docs_tts-voice-controls__09.py`: code block 9 of https://developers.deepgram.com/docs/tts-voice-controls.md
+- `scripts/docs_tts-voice-controls__10.java`: code block 10 of https://developers.deepgram.com/docs/tts-voice-controls.md
+- `scripts/docs_tts-voice-controls__11.curl`: code block 11 of https://developers.deepgram.com/docs/tts-voice-controls.md
+- `scripts/docs_tts-voice-controls__12.py`: code block 12 of https://developers.deepgram.com/docs/tts-voice-controls.md
+- `scripts/docs_tts-voice-controls__13.txt`: code block 13 of https://developers.deepgram.com/docs/tts-voice-controls.md
+- `scripts/docs_tts-websocket-streaming__01.py`: code block 1 of https://developers.deepgram.com/docs/tts-websocket-streaming.md
+- `scripts/docs_tts-websocket-streaming__02.js`: code block 2 of https://developers.deepgram.com/docs/tts-websocket-streaming.md
+- `scripts/docs_tts-ws-clear__01.json`: code block 1 of https://developers.deepgram.com/docs/tts-ws-clear.md
+- `scripts/docs_tts-ws-clear__02.json`: code block 2 of https://developers.deepgram.com/docs/tts-ws-clear.md
+- `scripts/docs_tts-ws-close__01.json`: code block 1 of https://developers.deepgram.com/docs/tts-ws-close.md
+- `scripts/docs_tts-ws-close__02.txt`: code block 2 of https://developers.deepgram.com/docs/tts-ws-close.md
+- `scripts/docs_tts-ws-flush__01.json`: code block 1 of https://developers.deepgram.com/docs/tts-ws-flush.md
+- `scripts/docs_tts-ws-flush__02.json`: code block 2 of https://developers.deepgram.com/docs/tts-ws-flush.md
+- `scripts/reference_speak_v-2_audio_generate__01.json`: code block 1 of https://developers.deepgram.com/reference/speak/v-2/audio/generate.md
+- `scripts/reference_speak_v-2_audio_generate__02.json`: code block 2 of https://developers.deepgram.com/reference/speak/v-2/audio/generate.md
+- `scripts/reference_speak_v-2_audio_generate__03.py`: code block 3 of https://developers.deepgram.com/reference/speak/v-2/audio/generate.md
+- `scripts/reference_speak_v-2_audio_generate__04.js`: code block 4 of https://developers.deepgram.com/reference/speak/v-2/audio/generate.md
+- `scripts/reference_speak_v-2_audio_generate__05.go`: code block 5 of https://developers.deepgram.com/reference/speak/v-2/audio/generate.md
+- `scripts/reference_speak_v-2_audio_generate__06.rb`: code block 6 of https://developers.deepgram.com/reference/speak/v-2/audio/generate.md
+- `scripts/reference_speak_v-2_audio_generate__07.java`: code block 7 of https://developers.deepgram.com/reference/speak/v-2/audio/generate.md
+- `scripts/reference_speak_v-2_audio_generate__08.php`: code block 8 of https://developers.deepgram.com/reference/speak/v-2/audio/generate.md
+- `scripts/reference_speak_v-2_audio_generate__09.cs`: code block 9 of https://developers.deepgram.com/reference/speak/v-2/audio/generate.md
+- `scripts/reference_speak_v-2_audio_generate__10.swift`: code block 10 of https://developers.deepgram.com/reference/speak/v-2/audio/generate.md
+- `scripts/reference_text-to-speech_speak-flux__01.yaml`: code block 1 of https://developers.deepgram.com/reference/text-to-speech/speak-flux.md
+- `scripts/reference_text-to-speech_speak-request__01.json`: code block 1 of https://developers.deepgram.com/reference/text-to-speech/speak-request.md
+- `scripts/reference_text-to-speech_speak-request__02.json`: code block 2 of https://developers.deepgram.com/reference/text-to-speech/speak-request.md
+- `scripts/reference_text-to-speech_speak-request__03.py`: code block 3 of https://developers.deepgram.com/reference/text-to-speech/speak-request.md
+- `scripts/reference_text-to-speech_speak-request__04.js`: code block 4 of https://developers.deepgram.com/reference/text-to-speech/speak-request.md
+- `scripts/reference_text-to-speech_speak-request__05.go`: code block 5 of https://developers.deepgram.com/reference/text-to-speech/speak-request.md
+- `scripts/reference_text-to-speech_speak-request__06.rb`: code block 6 of https://developers.deepgram.com/reference/text-to-speech/speak-request.md
+- `scripts/reference_text-to-speech_speak-request__07.java`: code block 7 of https://developers.deepgram.com/reference/text-to-speech/speak-request.md
+- `scripts/reference_text-to-speech_speak-request__08.php`: code block 8 of https://developers.deepgram.com/reference/text-to-speech/speak-request.md
+- `scripts/reference_text-to-speech_speak-request__09.cs`: code block 9 of https://developers.deepgram.com/reference/text-to-speech/speak-request.md
+- `scripts/reference_text-to-speech_speak-request__10.swift`: code block 10 of https://developers.deepgram.com/reference/text-to-speech/speak-request.md
+- `scripts/reference_text-to-speech_speak-streaming__01.yaml`: code block 1 of https://developers.deepgram.com/reference/text-to-speech/speak-streaming.md
+- `scripts/deepgram-python-sdk_README__01.sh`: code block 1 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__02.py`: code block 2 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__03.py`: code block 3 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__04.py`: code block 4 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__05.py`: code block 5 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__06.py`: code block 6 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__07.py`: code block 7 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__08.py`: code block 8 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__09.py`: code block 9 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__10.py`: code block 10 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__11.py`: code block 11 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__12.py`: code block 12 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__13.py`: code block 13 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__14.py`: code block 14 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__15.py`: code block 15 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__16.py`: code block 16 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__17.py`: code block 17 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__18.sh`: code block 18 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__19.py`: code block 19 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__20.py`: code block 20 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__21.sh`: code block 21 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__22.sh`: code block 22 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__23.sh`: code block 23 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__24.sh`: code block 24 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_README__25.sh`: code block 25 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/README.md
+- `scripts/deepgram-python-sdk_reference__01.py`: code block 1 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__02.py`: code block 2 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__03.py`: code block 3 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__04.py`: code block 4 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__05.py`: code block 5 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__06.py`: code block 6 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__07.py`: code block 7 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__08.py`: code block 8 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__09.py`: code block 9 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__10.py`: code block 10 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__11.py`: code block 11 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__12.py`: code block 12 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__13.py`: code block 13 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__14.py`: code block 14 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__15.py`: code block 15 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__16.py`: code block 16 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__17.py`: code block 17 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__18.py`: code block 18 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__19.py`: code block 19 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__20.py`: code block 20 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__21.py`: code block 21 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__22.py`: code block 22 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__23.py`: code block 23 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__24.py`: code block 24 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__25.py`: code block 25 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__26.py`: code block 26 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__27.py`: code block 27 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__28.py`: code block 28 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__29.py`: code block 29 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__30.py`: code block 30 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__31.py`: code block 31 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__32.py`: code block 32 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__33.py`: code block 33 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__34.py`: code block 34 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__35.py`: code block 35 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__36.py`: code block 36 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__37.py`: code block 37 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__38.py`: code block 38 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__39.py`: code block 39 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__40.py`: code block 40 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__41.py`: code block 41 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__42.py`: code block 42 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__43.py`: code block 43 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__44.py`: code block 44 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__45.py`: code block 45 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__46.py`: code block 46 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__47.py`: code block 47 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__48.py`: code block 48 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__49.py`: code block 49 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md
+- `scripts/deepgram-python-sdk_reference__50.py`: code block 50 of https://github.com/deepgram/deepgram-python-sdk/blob/v7.24.0/reference.md

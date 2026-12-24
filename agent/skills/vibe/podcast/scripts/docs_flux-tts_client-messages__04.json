@@ -1,0 +1,4 @@
+{
+  "type": "Interrupt",
+  "playback_offset": {"type": "time_ms", "value": 2340}
+}

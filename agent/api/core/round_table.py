@@ -13,15 +13,18 @@ from typing import Final
 from pydantic import BaseModel, Field
 from strands import tool
 from strands.types.tools import AgentTool
-from strands.vended_plugins.skills import Skill
 
 from agent.api.core.formation import JsonDict
-from agent.api.core.podcast import SKILLS, Evidence, Speaker, cast_problem
+from agent.api.core.podcast import Evidence, Speaker, cast_problem
 
 FOLDER: Final[str] = "round_table"
 TABLE_JSON: Final[str] = f"{FOLDER}/table.json"
 
-ROUND_TABLE_NOTE: Final[str] = Skill.from_file(SKILLS / "round-table", strict=True).instructions
+ROUND_TABLE_NOTE: Final[str] = (
+    "Prepare a round table from the checked research with `prepare_round_table`: a moderator and two or more experts who "
+    "hold different positions the evidence can support, the questions they take up, and the evidence behind their "
+    "points. Oubli holds it as a live room, where the user and the people they invite listen, speak and are answered."
+)
 
 
 class Expert(Speaker):

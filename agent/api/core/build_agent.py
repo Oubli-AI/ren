@@ -30,6 +30,8 @@ logger = logging.getLogger(__name__)
 
 #: Google's Gemini skills (google-gemini/gemini-skills, Apache-2.0), for the Vibe agent only.
 GEMINI_SKILLS = Path(__file__).resolve().parents[2] / "skills" / "gemini"
+#: The podcast and round table skills (Deepgram's and LiveKit's own, copied unchanged), for the Vibe agent only.
+VIBE_SKILLS = Path(__file__).resolve().parents[2] / "skills" / "vibe"
 
 VIBE_PROMPT = (
     "\nIn Vibe you build games the user can play and make pictures, clips, songs, sounds and voices. A game is a "
@@ -138,10 +140,10 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
     made: list[AgentTool] = []
     if vibe:
         from agent.api.core import deep_research
-        from agent.api.core.podcast import SKILLS, record_podcast_tool
+        from agent.api.core.podcast import record_podcast_tool
         from agent.api.core.round_table import prepare_round_table_tool
 
-        skills += Skill.from_directory(SKILLS)
+        skills += Skill.from_directory(VIBE_SKILLS)
         run_id = deep_research.kept_run_id(user_id, session_id)
         missing = deep_research.unavailable_outcomes()
 

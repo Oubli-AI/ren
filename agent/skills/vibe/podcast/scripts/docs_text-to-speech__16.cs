@@ -1,0 +1,32 @@
+using Deepgram.Models.Speak.v1.REST;
+
+namespace SampleApp
+{
+    class Program
+    {
+        static async Task Main(string[] args)
+        {
+            // Initialize Library with default logging
+            // Normal logging is "Info" level
+            Library.Initialize();
+
+            // use the client factory with a API Key set with the "DEEPGRAM_API_KEY" environment variable
+            var deepgramClient = ClientFactory.CreateSpeakRESTClient();
+
+            var response = await deepgramClient.ToFile(
+                new TextSource("Hello World!"),
+                "test.mp3",
+                new SpeakSchema()
+                {
+                    Model = "aura-2-thalia-en",
+                });
+
+            //Console.WriteLine(response);
+            Console.WriteLine(response);
+            Console.ReadKey();
+
+            // Teardown Library
+            Library.Terminate();
+        }
+    }
+}

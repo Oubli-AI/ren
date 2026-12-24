@@ -1,0 +1,1895 @@
+# Sources
+
+Everything here is copied unchanged, except the `name` and `description` lines of SKILL.md.
+
+- `SKILL.md` (body): https://github.com/livekit/agent-skills/blob/9449021672d9bcf43c8d645a62fc84339117450f/skills/building-livekit-agents/SKILL.md
+- `LICENSE`: https://github.com/livekit/agent-skills/blob/9449021672d9bcf43c8d645a62fc84339117450f/LICENSE
+
+## references/
+
+- `references/llms.txt`: https://docs.livekit.io/llms.txt
+- `references/agents.llms.txt`: https://docs.livekit.io/agents/llms.txt
+- `references/agents.md`: https://docs.livekit.io/agents.md
+- `references/agents_integrations_aws.md`: https://docs.livekit.io/agents/integrations/aws.md
+- `references/agents_integrations_azure.md`: https://docs.livekit.io/agents/integrations/azure.md
+- `references/agents_integrations_cerebras.md`: https://docs.livekit.io/agents/integrations/cerebras.md
+- `references/agents_integrations_google.md`: https://docs.livekit.io/agents/integrations/google.md
+- `references/agents_integrations_groq.md`: https://docs.livekit.io/agents/integrations/groq.md
+- `references/agents_integrations_openai.md`: https://docs.livekit.io/agents/integrations/openai.md
+- `references/agents_integrations_spacexai.md`: https://docs.livekit.io/agents/integrations/spacexai.md
+- `references/agents_logic.md`: https://docs.livekit.io/agents/logic.md
+- `references/agents_logic_agents-handoffs.md`: https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `references/agents_logic_chat-context.md`: https://docs.livekit.io/agents/logic/chat-context.md
+- `references/agents_logic_decisions.md`: https://docs.livekit.io/agents/logic/decisions.md
+- `references/agents_logic_external-data.md`: https://docs.livekit.io/agents/logic/external-data.md
+- `references/agents_logic_fallback-strategies.md`: https://docs.livekit.io/agents/logic/fallback-strategies.md
+- `references/agents_logic_nodes.md`: https://docs.livekit.io/agents/logic/nodes.md
+- `references/agents_logic_patterns.md`: https://docs.livekit.io/agents/logic/patterns.md
+- `references/agents_logic_patterns_subagent-delegation.md`: https://docs.livekit.io/agents/logic/patterns/subagent-delegation.md
+- `references/agents_logic_patterns_supervisor.md`: https://docs.livekit.io/agents/logic/patterns/supervisor.md
+- `references/agents_logic_sessions.md`: https://docs.livekit.io/agents/logic/sessions.md
+- `references/agents_logic_tasks.md`: https://docs.livekit.io/agents/logic/tasks.md
+- `references/agents_logic_tools.md`: https://docs.livekit.io/agents/logic/tools.md
+- `references/agents_logic_tools_async.md`: https://docs.livekit.io/agents/logic/tools/async.md
+- `references/agents_logic_tools_definition.md`: https://docs.livekit.io/agents/logic/tools/definition.md
+- `references/agents_logic_tools_design.md`: https://docs.livekit.io/agents/logic/tools/design.md
+- `references/agents_logic_tools_forwarding.md`: https://docs.livekit.io/agents/logic/tools/forwarding.md
+- `references/agents_logic_tools_mcp.md`: https://docs.livekit.io/agents/logic/tools/mcp.md
+- `references/agents_logic_tools_toolsets.md`: https://docs.livekit.io/agents/logic/tools/toolsets.md
+- `references/agents_logic_turns.md`: https://docs.livekit.io/agents/logic/turns.md
+- `references/agents_logic_turns_adaptive-interruption-handling.md`: https://docs.livekit.io/agents/logic/turns/adaptive-interruption-handling.md
+- `references/agents_logic_turns_tuning.md`: https://docs.livekit.io/agents/logic/turns/tuning.md
+- `references/agents_logic_turns_turn-detector.md`: https://docs.livekit.io/agents/logic/turns/turn-detector.md
+- `references/agents_logic_turns_vad.md`: https://docs.livekit.io/agents/logic/turns/vad.md
+- `references/agents_logic_workflows.md`: https://docs.livekit.io/agents/logic/workflows.md
+- `references/agents_models.md`: https://docs.livekit.io/agents/models.md
+- `references/agents_models_avatar.md`: https://docs.livekit.io/agents/models/avatar.md
+- `references/agents_models_avatar_plugins_anam.md`: https://docs.livekit.io/agents/models/avatar/plugins/anam.md
+- `references/agents_models_avatar_plugins_avatario.md`: https://docs.livekit.io/agents/models/avatar/plugins/avatario.md
+- `references/agents_models_avatar_plugins_avatartalk.md`: https://docs.livekit.io/agents/models/avatar/plugins/avatartalk.md
+- `references/agents_models_avatar_plugins_bey.md`: https://docs.livekit.io/agents/models/avatar/plugins/bey.md
+- `references/agents_models_avatar_plugins_bithuman.md`: https://docs.livekit.io/agents/models/avatar/plugins/bithuman.md
+- `references/agents_models_avatar_plugins_did.md`: https://docs.livekit.io/agents/models/avatar/plugins/did.md
+- `references/agents_models_avatar_plugins_keyframe.md`: https://docs.livekit.io/agents/models/avatar/plugins/keyframe.md
+- `references/agents_models_avatar_plugins_lemonslice.md`: https://docs.livekit.io/agents/models/avatar/plugins/lemonslice.md
+- `references/agents_models_avatar_plugins_liveavatar.md`: https://docs.livekit.io/agents/models/avatar/plugins/liveavatar.md
+- `references/agents_models_avatar_plugins_protoface.md`: https://docs.livekit.io/agents/models/avatar/plugins/protoface.md
+- `references/agents_models_avatar_plugins_runway.md`: https://docs.livekit.io/agents/models/avatar/plugins/runway.md
+- `references/agents_models_avatar_plugins_simli.md`: https://docs.livekit.io/agents/models/avatar/plugins/simli.md
+- `references/agents_models_avatar_plugins_spatius.md`: https://docs.livekit.io/agents/models/avatar/plugins/spatius.md
+- `references/agents_models_avatar_plugins_synthesia.md`: https://docs.livekit.io/agents/models/avatar/plugins/synthesia.md
+- `references/agents_models_avatar_plugins_tavus.md`: https://docs.livekit.io/agents/models/avatar/plugins/tavus.md
+- `references/agents_models_avatar_plugins_trugen.md`: https://docs.livekit.io/agents/models/avatar/plugins/trugen.md
+- `references/agents_models_contributing.md`: https://docs.livekit.io/agents/models/contributing.md
+- `references/agents_models_decision.md`: https://docs.livekit.io/agents/models/decision.md
+- `references/agents_models_decision_google.md`: https://docs.livekit.io/agents/models/decision/google.md
+- `references/agents_models_decision_hume.md`: https://docs.livekit.io/agents/models/decision/hume.md
+- `references/agents_models_decision_microsoft-ai.md`: https://docs.livekit.io/agents/models/decision/microsoft-ai.md
+- `references/agents_models_decision_openai.md`: https://docs.livekit.io/agents/models/decision/openai.md
+- `references/agents_models_decision_perplexity.md`: https://docs.livekit.io/agents/models/decision/perplexity.md
+- `references/agents_models_decision_typesafe.md`: https://docs.livekit.io/agents/models/decision/typesafe.md
+- `references/agents_models_decision_vlmrun.md`: https://docs.livekit.io/agents/models/decision/vlmrun.md
+- `references/agents_models_decision_zoom-ai.md`: https://docs.livekit.io/agents/models/decision/zoom-ai.md
+- `references/agents_models_inference.md`: https://docs.livekit.io/agents/models/inference.md
+- `references/agents_models_llm.md`: https://docs.livekit.io/agents/models/llm.md
+- `references/agents_models_llm_anthropic.md`: https://docs.livekit.io/agents/models/llm/anthropic.md
+- `references/agents_models_llm_aws.md`: https://docs.livekit.io/agents/models/llm/aws.md
+- `references/agents_models_llm_azure-openai.md`: https://docs.livekit.io/agents/models/llm/azure-openai.md
+- `references/agents_models_llm_baseten.md`: https://docs.livekit.io/agents/models/llm/baseten.md
+- `references/agents_models_llm_cerebras.md`: https://docs.livekit.io/agents/models/llm/cerebras.md
+- `references/agents_models_llm_deepseek.md`: https://docs.livekit.io/agents/models/llm/deepseek.md
+- `references/agents_models_llm_fireworks.md`: https://docs.livekit.io/agents/models/llm/fireworks.md
+- `references/agents_models_llm_gemini.md`: https://docs.livekit.io/agents/models/llm/gemini.md
+- `references/agents_models_llm_groq.md`: https://docs.livekit.io/agents/models/llm/groq.md
+- `references/agents_models_llm_kimi.md`: https://docs.livekit.io/agents/models/llm/kimi.md
+- `references/agents_models_llm_langchain.md`: https://docs.livekit.io/agents/models/llm/langchain.md
+- `references/agents_models_llm_letta.md`: https://docs.livekit.io/agents/models/llm/letta.md
+- `references/agents_models_llm_livekit.md`: https://docs.livekit.io/agents/models/llm/livekit.md
+- `references/agents_models_llm_meta.md`: https://docs.livekit.io/agents/models/llm/meta.md
+- `references/agents_models_llm_mistralai.md`: https://docs.livekit.io/agents/models/llm/mistralai.md
+- `references/agents_models_llm_ollama.md`: https://docs.livekit.io/agents/models/llm/ollama.md
+- `references/agents_models_llm_openai-compatible-llms.md`: https://docs.livekit.io/agents/models/llm/openai-compatible-llms.md
+- `references/agents_models_llm_openai.md`: https://docs.livekit.io/agents/models/llm/openai.md
+- `references/agents_models_llm_openrouter.md`: https://docs.livekit.io/agents/models/llm/openrouter.md
+- `references/agents_models_llm_ovhcloud.md`: https://docs.livekit.io/agents/models/llm/ovhcloud.md
+- `references/agents_models_llm_perplexity.md`: https://docs.livekit.io/agents/models/llm/perplexity.md
+- `references/agents_models_llm_sarvam.md`: https://docs.livekit.io/agents/models/llm/sarvam.md
+- `references/agents_models_llm_spacexai.md`: https://docs.livekit.io/agents/models/llm/spacexai.md
+- `references/agents_models_llm_telnyx.md`: https://docs.livekit.io/agents/models/llm/telnyx.md
+- `references/agents_models_llm_together.md`: https://docs.livekit.io/agents/models/llm/together.md
+- `references/agents_models_llm_vlmrun.md`: https://docs.livekit.io/agents/models/llm/vlmrun.md
+- `references/agents_models_pipelines.md`: https://docs.livekit.io/agents/models/pipelines.md
+- `references/agents_models_realtime.md`: https://docs.livekit.io/agents/models/realtime.md
+- `references/agents_models_realtime_azure-openai.md`: https://docs.livekit.io/agents/models/realtime/azure-openai.md
+- `references/agents_models_realtime_fishaudio.md`: https://docs.livekit.io/agents/models/realtime/fishaudio.md
+- `references/agents_models_realtime_gemini.md`: https://docs.livekit.io/agents/models/realtime/gemini.md
+- `references/agents_models_realtime_gpt-live.md`: https://docs.livekit.io/agents/models/realtime/gpt-live.md
+- `references/agents_models_realtime_meta.md`: https://docs.livekit.io/agents/models/realtime/meta.md
+- `references/agents_models_realtime_nova-sonic.md`: https://docs.livekit.io/agents/models/realtime/nova-sonic.md
+- `references/agents_models_realtime_openai.md`: https://docs.livekit.io/agents/models/realtime/openai.md
+- `references/agents_models_realtime_personaplex.md`: https://docs.livekit.io/agents/models/realtime/personaplex.md
+- `references/agents_models_realtime_phonic.md`: https://docs.livekit.io/agents/models/realtime/phonic.md
+- `references/agents_models_realtime_rime.md`: https://docs.livekit.io/agents/models/realtime/rime.md
+- `references/agents_models_realtime_spacexai.md`: https://docs.livekit.io/agents/models/realtime/spacexai.md
+- `references/agents_models_realtime_thunderphone.md`: https://docs.livekit.io/agents/models/realtime/thunderphone.md
+- `references/agents_models_realtime_ultravox.md`: https://docs.livekit.io/agents/models/realtime/ultravox.md
+- `references/agents_models_realtime_zoom.md`: https://docs.livekit.io/agents/models/realtime/zoom.md
+- `references/agents_models_stt.md`: https://docs.livekit.io/agents/models/stt.md
+- `references/agents_models_stt_assemblyai.md`: https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `references/agents_models_stt_aws.md`: https://docs.livekit.io/agents/models/stt/aws.md
+- `references/agents_models_stt_azure-openai.md`: https://docs.livekit.io/agents/models/stt/azure-openai.md
+- `references/agents_models_stt_azure.md`: https://docs.livekit.io/agents/models/stt/azure.md
+- `references/agents_models_stt_baseten.md`: https://docs.livekit.io/agents/models/stt/baseten.md
+- `references/agents_models_stt_cartesia.md`: https://docs.livekit.io/agents/models/stt/cartesia.md
+- `references/agents_models_stt_clova.md`: https://docs.livekit.io/agents/models/stt/clova.md
+- `references/agents_models_stt_deepgram.md`: https://docs.livekit.io/agents/models/stt/deepgram.md
+- `references/agents_models_stt_diarization.md`: https://docs.livekit.io/agents/models/stt/diarization.md
+- `references/agents_models_stt_elevenlabs.md`: https://docs.livekit.io/agents/models/stt/elevenlabs.md
+- `references/agents_models_stt_fal.md`: https://docs.livekit.io/agents/models/stt/fal.md
+- `references/agents_models_stt_fishaudio.md`: https://docs.livekit.io/agents/models/stt/fishaudio.md
+- `references/agents_models_stt_gemini.md`: https://docs.livekit.io/agents/models/stt/gemini.md
+- `references/agents_models_stt_gladia.md`: https://docs.livekit.io/agents/models/stt/gladia.md
+- `references/agents_models_stt_gnani.md`: https://docs.livekit.io/agents/models/stt/gnani.md
+- `references/agents_models_stt_google.md`: https://docs.livekit.io/agents/models/stt/google.md
+- `references/agents_models_stt_gradium.md`: https://docs.livekit.io/agents/models/stt/gradium.md
+- `references/agents_models_stt_groq.md`: https://docs.livekit.io/agents/models/stt/groq.md
+- `references/agents_models_stt_inworld.md`: https://docs.livekit.io/agents/models/stt/inworld.md
+- `references/agents_models_stt_keyterms.md`: https://docs.livekit.io/agents/models/stt/keyterms.md
+- `references/agents_models_stt_lokutor.md`: https://docs.livekit.io/agents/models/stt/lokutor.md
+- `references/agents_models_stt_meta.md`: https://docs.livekit.io/agents/models/stt/meta.md
+- `references/agents_models_stt_microsoft-ai.md`: https://docs.livekit.io/agents/models/stt/microsoft-ai.md
+- `references/agents_models_stt_mistralai.md`: https://docs.livekit.io/agents/models/stt/mistralai.md
+- `references/agents_models_stt_nabrah.md`: https://docs.livekit.io/agents/models/stt/nabrah.md
+- `references/agents_models_stt_nvidia.md`: https://docs.livekit.io/agents/models/stt/nvidia.md
+- `references/agents_models_stt_openai.md`: https://docs.livekit.io/agents/models/stt/openai.md
+- `references/agents_models_stt_ovhcloud.md`: https://docs.livekit.io/agents/models/stt/ovhcloud.md
+- `references/agents_models_stt_reson8.md`: https://docs.livekit.io/agents/models/stt/reson8.md
+- `references/agents_models_stt_sarvam.md`: https://docs.livekit.io/agents/models/stt/sarvam.md
+- `references/agents_models_stt_simplismart.md`: https://docs.livekit.io/agents/models/stt/simplismart.md
+- `references/agents_models_stt_slng.md`: https://docs.livekit.io/agents/models/stt/slng.md
+- `references/agents_models_stt_smallestai.md`: https://docs.livekit.io/agents/models/stt/smallestai.md
+- `references/agents_models_stt_soniox.md`: https://docs.livekit.io/agents/models/stt/soniox.md
+- `references/agents_models_stt_spacexai.md`: https://docs.livekit.io/agents/models/stt/spacexai.md
+- `references/agents_models_stt_speechmatics.md`: https://docs.livekit.io/agents/models/stt/speechmatics.md
+- `references/agents_models_stt_spitch.md`: https://docs.livekit.io/agents/models/stt/spitch.md
+- `references/agents_models_stt_zoom.md`: https://docs.livekit.io/agents/models/stt/zoom.md
+- `references/agents_models_tts.md`: https://docs.livekit.io/agents/models/tts.md
+- `references/agents_models_tts_assemblyai.md`: https://docs.livekit.io/agents/models/tts/assemblyai.md
+- `references/agents_models_tts_asyncai.md`: https://docs.livekit.io/agents/models/tts/asyncai.md
+- `references/agents_models_tts_aws.md`: https://docs.livekit.io/agents/models/tts/aws.md
+- `references/agents_models_tts_azure-openai.md`: https://docs.livekit.io/agents/models/tts/azure-openai.md
+- `references/agents_models_tts_azure.md`: https://docs.livekit.io/agents/models/tts/azure.md
+- `references/agents_models_tts_baseten.md`: https://docs.livekit.io/agents/models/tts/baseten.md
+- `references/agents_models_tts_bland.md`: https://docs.livekit.io/agents/models/tts/bland.md
+- `references/agents_models_tts_cambai.md`: https://docs.livekit.io/agents/models/tts/cambai.md
+- `references/agents_models_tts_cartesia.md`: https://docs.livekit.io/agents/models/tts/cartesia.md
+- `references/agents_models_tts_custom-voices.md`: https://docs.livekit.io/agents/models/tts/custom-voices.md
+- `references/agents_models_tts_deepgram.md`: https://docs.livekit.io/agents/models/tts/deepgram.md
+- `references/agents_models_tts_elevenlabs.md`: https://docs.livekit.io/agents/models/tts/elevenlabs.md
+- `references/agents_models_tts_expressive.md`: https://docs.livekit.io/agents/models/tts/expressive.md
+- `references/agents_models_tts_finesse.md`: https://docs.livekit.io/agents/models/tts/finesse.md
+- `references/agents_models_tts_fishaudio.md`: https://docs.livekit.io/agents/models/tts/fishaudio.md
+- `references/agents_models_tts_gemini.md`: https://docs.livekit.io/agents/models/tts/gemini.md
+- `references/agents_models_tts_gnani.md`: https://docs.livekit.io/agents/models/tts/gnani.md
+- `references/agents_models_tts_google.md`: https://docs.livekit.io/agents/models/tts/google.md
+- `references/agents_models_tts_gradium.md`: https://docs.livekit.io/agents/models/tts/gradium.md
+- `references/agents_models_tts_groq.md`: https://docs.livekit.io/agents/models/tts/groq.md
+- `references/agents_models_tts_inworld.md`: https://docs.livekit.io/agents/models/tts/inworld.md
+- `references/agents_models_tts_kokoro.md`: https://docs.livekit.io/agents/models/tts/kokoro.md
+- `references/agents_models_tts_lmnt.md`: https://docs.livekit.io/agents/models/tts/lmnt.md
+- `references/agents_models_tts_lokutor.md`: https://docs.livekit.io/agents/models/tts/lokutor.md
+- `references/agents_models_tts_microsoft-ai.md`: https://docs.livekit.io/agents/models/tts/microsoft-ai.md
+- `references/agents_models_tts_minimax.md`: https://docs.livekit.io/agents/models/tts/minimax.md
+- `references/agents_models_tts_mistralai.md`: https://docs.livekit.io/agents/models/tts/mistralai.md
+- `references/agents_models_tts_murf.md`: https://docs.livekit.io/agents/models/tts/murf.md
+- `references/agents_models_tts_neuphonic.md`: https://docs.livekit.io/agents/models/tts/neuphonic.md
+- `references/agents_models_tts_nvidia.md`: https://docs.livekit.io/agents/models/tts/nvidia.md
+- `references/agents_models_tts_openai.md`: https://docs.livekit.io/agents/models/tts/openai.md
+- `references/agents_models_tts_resemble.md`: https://docs.livekit.io/agents/models/tts/resemble.md
+- `references/agents_models_tts_respeecher.md`: https://docs.livekit.io/agents/models/tts/respeecher.md
+- `references/agents_models_tts_rime.md`: https://docs.livekit.io/agents/models/tts/rime.md
+- `references/agents_models_tts_sarvam.md`: https://docs.livekit.io/agents/models/tts/sarvam.md
+- `references/agents_models_tts_simplismart.md`: https://docs.livekit.io/agents/models/tts/simplismart.md
+- `references/agents_models_tts_slng.md`: https://docs.livekit.io/agents/models/tts/slng.md
+- `references/agents_models_tts_smallestai.md`: https://docs.livekit.io/agents/models/tts/smallestai.md
+- `references/agents_models_tts_soniox.md`: https://docs.livekit.io/agents/models/tts/soniox.md
+- `references/agents_models_tts_spacexai.md`: https://docs.livekit.io/agents/models/tts/spacexai.md
+- `references/agents_models_tts_speechify.md`: https://docs.livekit.io/agents/models/tts/speechify.md
+- `references/agents_models_tts_speechmatics.md`: https://docs.livekit.io/agents/models/tts/speechmatics.md
+- `references/agents_models_tts_spitch.md`: https://docs.livekit.io/agents/models/tts/spitch.md
+- `references/agents_models_tts_vakyam.md`: https://docs.livekit.io/agents/models/tts/vakyam.md
+- `references/agents_models_tts_zoom.md`: https://docs.livekit.io/agents/models/tts/zoom.md
+- `references/agents_multimodality.md`: https://docs.livekit.io/agents/multimodality.md
+- `references/agents_multimodality_audio.md`: https://docs.livekit.io/agents/multimodality/audio.md
+- `references/agents_multimodality_audio_background-audio.md`: https://docs.livekit.io/agents/multimodality/audio/background-audio.md
+- `references/agents_multimodality_audio_customization.md`: https://docs.livekit.io/agents/multimodality/audio/customization.md
+- `references/agents_multimodality_audio_wakeword.md`: https://docs.livekit.io/agents/multimodality/audio/wakeword.md
+- `references/agents_multimodality_instructions.md`: https://docs.livekit.io/agents/multimodality/instructions.md
+- `references/agents_multimodality_text.md`: https://docs.livekit.io/agents/multimodality/text.md
+- `references/agents_multimodality_vision.md`: https://docs.livekit.io/agents/multimodality/vision.md
+- `references/agents_multimodality_vision_images.md`: https://docs.livekit.io/agents/multimodality/vision/images.md
+- `references/agents_multimodality_vision_video.md`: https://docs.livekit.io/agents/multimodality/vision/video.md
+- `references/agents_prebuilt_tasks.md`: https://docs.livekit.io/agents/prebuilt/tasks.md
+- `references/agents_prebuilt_tasks_get-address.md`: https://docs.livekit.io/agents/prebuilt/tasks/get-address.md
+- `references/agents_prebuilt_tasks_get-dob.md`: https://docs.livekit.io/agents/prebuilt/tasks/get-dob.md
+- `references/agents_prebuilt_tasks_get-dtmf.md`: https://docs.livekit.io/agents/prebuilt/tasks/get-dtmf.md
+- `references/agents_prebuilt_tasks_get-email.md`: https://docs.livekit.io/agents/prebuilt/tasks/get-email.md
+- `references/agents_prebuilt_tasks_get-name.md`: https://docs.livekit.io/agents/prebuilt/tasks/get-name.md
+- `references/agents_prebuilt_tasks_get-phone-number.md`: https://docs.livekit.io/agents/prebuilt/tasks/get-phone-number.md
+- `references/agents_prebuilt_tasks_warm-transfer.md`: https://docs.livekit.io/agents/prebuilt/tasks/warm-transfer.md
+- `references/agents_prebuilt_tools.md`: https://docs.livekit.io/agents/prebuilt/tools.md
+- `references/agents_prebuilt_tools_end-call-tool.md`: https://docs.livekit.io/agents/prebuilt/tools/end-call-tool.md
+- `references/agents_prebuilt_tools_send-dtmf-events.md`: https://docs.livekit.io/agents/prebuilt/tools/send-dtmf-events.md
+- `references/agents_server.md`: https://docs.livekit.io/agents/server.md
+- `references/agents_server_agent-dispatch.md`: https://docs.livekit.io/agents/server/agent-dispatch.md
+- `references/agents_server_job.md`: https://docs.livekit.io/agents/server/job.md
+- `references/agents_server_lifecycle.md`: https://docs.livekit.io/agents/server/lifecycle.md
+- `references/agents_server_options.md`: https://docs.livekit.io/agents/server/options.md
+- `references/agents_server_startup-modes.md`: https://docs.livekit.io/agents/server/startup-modes.md
+- `references/agents_start_builder.md`: https://docs.livekit.io/agents/start/builder.md
+- `references/agents_start_embed.md`: https://docs.livekit.io/agents/start/embed.md
+- `references/agents_start_prompting.md`: https://docs.livekit.io/agents/start/prompting.md
+- `references/agents_start_voice-ai.md`: https://docs.livekit.io/agents/start/voice-ai.md
+- `references/reference.md`: https://docs.livekit.io/reference.md
+- `references/reference_agents_agent-dispatch-service-api.md`: https://docs.livekit.io/reference/agents/agent-dispatch-service-api.md
+- `references/reference_agents_events.md`: https://docs.livekit.io/reference/agents/events.md
+- `references/reference_agents_inference-llm-parameters.md`: https://docs.livekit.io/reference/agents/inference-llm-parameters.md
+- `references/reference_agents_turn-handling-options.md`: https://docs.livekit.io/reference/agents/turn-handling-options.md
+- `references/reference_developer-tools_livekit-cli.md`: https://docs.livekit.io/reference/developer-tools/livekit-cli.md
+- `references/testing_agent-console.md`: https://docs.livekit.io/testing/agent-console.md
+- `references/livekit-agents_README.md`: https://github.com/livekit/agents/blob/livekit-agents%401.9.7/README.md
+- `references/building-livekit-agents_decision-models.md`: https://github.com/livekit/agent-skills/blob/9449021672d9bcf43c8d645a62fc84339117450f/skills/building-livekit-agents/references/decision-models.md
+- `references/building-livekit-agents_state-and-effects.md`: https://github.com/livekit/agent-skills/blob/9449021672d9bcf43c8d645a62fc84339117450f/skills/building-livekit-agents/references/state-and-effects.md
+- `references/reading-livekit-docs_SKILL.md`: https://github.com/livekit/agent-skills/blob/9449021672d9bcf43c8d645a62fc84339117450f/skills/reading-livekit-docs/SKILL.md
+
+## scripts/
+
+Every fenced code block in the SKILL.md body and in references/, in order, with only the fence's own indentation removed.
+
+- `scripts/SKILL__01.py`: code block 1 of https://github.com/livekit/agent-skills/blob/9449021672d9bcf43c8d645a62fc84339117450f/skills/building-livekit-agents/SKILL.md
+- `scripts/SKILL__02.sh`: code block 2 of https://github.com/livekit/agent-skills/blob/9449021672d9bcf43c8d645a62fc84339117450f/skills/building-livekit-agents/SKILL.md
+- `scripts/agents_integrations_aws__01.sh`: code block 1 of https://docs.livekit.io/agents/integrations/aws.md
+- `scripts/agents_integrations_aws__02.sh`: code block 2 of https://docs.livekit.io/agents/integrations/aws.md
+- `scripts/agents_integrations_aws__03.py`: code block 3 of https://docs.livekit.io/agents/integrations/aws.md
+- `scripts/agents_integrations_aws__04.sh`: code block 4 of https://docs.livekit.io/agents/integrations/aws.md
+- `scripts/agents_integrations_aws__05.py`: code block 5 of https://docs.livekit.io/agents/integrations/aws.md
+- `scripts/agents_integrations_azure__01.py`: code block 1 of https://docs.livekit.io/agents/integrations/azure.md
+- `scripts/agents_integrations_azure__02.ts`: code block 2 of https://docs.livekit.io/agents/integrations/azure.md
+- `scripts/agents_integrations_azure__03.sh`: code block 3 of https://docs.livekit.io/agents/integrations/azure.md
+- `scripts/agents_integrations_azure__04.sh`: code block 4 of https://docs.livekit.io/agents/integrations/azure.md
+- `scripts/agents_integrations_azure__05.py`: code block 5 of https://docs.livekit.io/agents/integrations/azure.md
+- `scripts/agents_integrations_cerebras__01.sh`: code block 1 of https://docs.livekit.io/agents/integrations/cerebras.md
+- `scripts/agents_integrations_cerebras__02.sh`: code block 2 of https://docs.livekit.io/agents/integrations/cerebras.md
+- `scripts/agents_integrations_cerebras__03.py`: code block 3 of https://docs.livekit.io/agents/integrations/cerebras.md
+- `scripts/agents_integrations_google__01.sh`: code block 1 of https://docs.livekit.io/agents/integrations/google.md
+- `scripts/agents_integrations_google__02.txt`: code block 2 of https://docs.livekit.io/agents/integrations/google.md
+- `scripts/agents_integrations_google__03.txt`: code block 3 of https://docs.livekit.io/agents/integrations/google.md
+- `scripts/agents_integrations_google__04.txt`: code block 4 of https://docs.livekit.io/agents/integrations/google.md
+- `scripts/agents_integrations_google__05.txt`: code block 5 of https://docs.livekit.io/agents/integrations/google.md
+- `scripts/agents_integrations_google__06.sh`: code block 6 of https://docs.livekit.io/agents/integrations/google.md
+- `scripts/agents_integrations_google__07.sh`: code block 7 of https://docs.livekit.io/agents/integrations/google.md
+- `scripts/agents_integrations_google__08.sh`: code block 8 of https://docs.livekit.io/agents/integrations/google.md
+- `scripts/agents_integrations_google__09.sh`: code block 9 of https://docs.livekit.io/agents/integrations/google.md
+- `scripts/agents_integrations_google__10.sh`: code block 10 of https://docs.livekit.io/agents/integrations/google.md
+- `scripts/agents_integrations_google__11.sh`: code block 11 of https://docs.livekit.io/agents/integrations/google.md
+- `scripts/agents_integrations_google__12.sh`: code block 12 of https://docs.livekit.io/agents/integrations/google.md
+- `scripts/agents_integrations_google__13.py`: code block 13 of https://docs.livekit.io/agents/integrations/google.md
+- `scripts/agents_integrations_google__14.py`: code block 14 of https://docs.livekit.io/agents/integrations/google.md
+- `scripts/agents_integrations_google__15.sh`: code block 15 of https://docs.livekit.io/agents/integrations/google.md
+- `scripts/agents_integrations_google__16.sh`: code block 16 of https://docs.livekit.io/agents/integrations/google.md
+- `scripts/agents_integrations_google__17.sh`: code block 17 of https://docs.livekit.io/agents/integrations/google.md
+- `scripts/agents_integrations_groq__01.py`: code block 1 of https://docs.livekit.io/agents/integrations/groq.md
+- `scripts/agents_integrations_groq__02.ts`: code block 2 of https://docs.livekit.io/agents/integrations/groq.md
+- `scripts/agents_integrations_openai__01.mmd`: code block 1 of https://docs.livekit.io/agents/integrations/openai.md
+- `scripts/agents_integrations_openai__02.py`: code block 2 of https://docs.livekit.io/agents/integrations/openai.md
+- `scripts/agents_integrations_openai__03.ts`: code block 3 of https://docs.livekit.io/agents/integrations/openai.md
+- `scripts/agents_integrations_openai__04.py`: code block 4 of https://docs.livekit.io/agents/integrations/openai.md
+- `scripts/agents_integrations_openai__05.ts`: code block 5 of https://docs.livekit.io/agents/integrations/openai.md
+- `scripts/agents_integrations_openai__06.py`: code block 6 of https://docs.livekit.io/agents/integrations/openai.md
+- `scripts/agents_integrations_openai__07.ts`: code block 7 of https://docs.livekit.io/agents/integrations/openai.md
+- `scripts/agents_integrations_spacexai__01.py`: code block 1 of https://docs.livekit.io/agents/integrations/spacexai.md
+- `scripts/agents_integrations_spacexai__02.ts`: code block 2 of https://docs.livekit.io/agents/integrations/spacexai.md
+- `scripts/agents_logic_agents-handoffs__01.py`: code block 1 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__02.ts`: code block 2 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__03.py`: code block 3 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__04.ts`: code block 4 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__05.py`: code block 5 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__06.ts`: code block 6 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__07.py`: code block 7 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__08.ts`: code block 8 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__09.py`: code block 9 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__10.ts`: code block 10 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__11.py`: code block 11 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__12.ts`: code block 12 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__13.py`: code block 13 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__14.ts`: code block 14 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__15.py`: code block 15 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__16.ts`: code block 16 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__17.py`: code block 17 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__18.ts`: code block 18 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__19.py`: code block 19 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__20.ts`: code block 20 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__21.py`: code block 21 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__22.ts`: code block 22 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__23.py`: code block 23 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__24.ts`: code block 24 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__25.py`: code block 25 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_agents-handoffs__26.ts`: code block 26 of https://docs.livekit.io/agents/logic/agents-handoffs.md
+- `scripts/agents_logic_chat-context__01.py`: code block 1 of https://docs.livekit.io/agents/logic/chat-context.md
+- `scripts/agents_logic_chat-context__02.ts`: code block 2 of https://docs.livekit.io/agents/logic/chat-context.md
+- `scripts/agents_logic_chat-context__03.py`: code block 3 of https://docs.livekit.io/agents/logic/chat-context.md
+- `scripts/agents_logic_chat-context__04.ts`: code block 4 of https://docs.livekit.io/agents/logic/chat-context.md
+- `scripts/agents_logic_chat-context__05.py`: code block 5 of https://docs.livekit.io/agents/logic/chat-context.md
+- `scripts/agents_logic_chat-context__06.ts`: code block 6 of https://docs.livekit.io/agents/logic/chat-context.md
+- `scripts/agents_logic_chat-context__07.py`: code block 7 of https://docs.livekit.io/agents/logic/chat-context.md
+- `scripts/agents_logic_chat-context__08.ts`: code block 8 of https://docs.livekit.io/agents/logic/chat-context.md
+- `scripts/agents_logic_chat-context__09.py`: code block 9 of https://docs.livekit.io/agents/logic/chat-context.md
+- `scripts/agents_logic_chat-context__10.ts`: code block 10 of https://docs.livekit.io/agents/logic/chat-context.md
+- `scripts/agents_logic_chat-context__11.py`: code block 11 of https://docs.livekit.io/agents/logic/chat-context.md
+- `scripts/agents_logic_chat-context__12.ts`: code block 12 of https://docs.livekit.io/agents/logic/chat-context.md
+- `scripts/agents_logic_chat-context__13.py`: code block 13 of https://docs.livekit.io/agents/logic/chat-context.md
+- `scripts/agents_logic_chat-context__14.ts`: code block 14 of https://docs.livekit.io/agents/logic/chat-context.md
+- `scripts/agents_logic_chat-context__15.py`: code block 15 of https://docs.livekit.io/agents/logic/chat-context.md
+- `scripts/agents_logic_chat-context__16.ts`: code block 16 of https://docs.livekit.io/agents/logic/chat-context.md
+- `scripts/agents_logic_chat-context__17.py`: code block 17 of https://docs.livekit.io/agents/logic/chat-context.md
+- `scripts/agents_logic_chat-context__18.ts`: code block 18 of https://docs.livekit.io/agents/logic/chat-context.md
+- `scripts/agents_logic_chat-context__19.py`: code block 19 of https://docs.livekit.io/agents/logic/chat-context.md
+- `scripts/agents_logic_chat-context__20.ts`: code block 20 of https://docs.livekit.io/agents/logic/chat-context.md
+- `scripts/agents_logic_chat-context__21.py`: code block 21 of https://docs.livekit.io/agents/logic/chat-context.md
+- `scripts/agents_logic_chat-context__22.ts`: code block 22 of https://docs.livekit.io/agents/logic/chat-context.md
+- `scripts/agents_logic_decisions__01.py`: code block 1 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__02.ts`: code block 2 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__03.txt`: code block 3 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__04.py`: code block 4 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__05.ts`: code block 5 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__06.py`: code block 6 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__07.ts`: code block 7 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__08.txt`: code block 8 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__09.py`: code block 9 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__10.ts`: code block 10 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__11.py`: code block 11 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__12.ts`: code block 12 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__13.py`: code block 13 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__14.ts`: code block 14 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__15.py`: code block 15 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__16.ts`: code block 16 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__17.py`: code block 17 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__18.ts`: code block 18 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__19.py`: code block 19 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__20.ts`: code block 20 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__21.py`: code block 21 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__22.ts`: code block 22 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__23.py`: code block 23 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__24.ts`: code block 24 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__25.py`: code block 25 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_decisions__26.ts`: code block 26 of https://docs.livekit.io/agents/logic/decisions.md
+- `scripts/agents_logic_external-data__01.py`: code block 1 of https://docs.livekit.io/agents/logic/external-data.md
+- `scripts/agents_logic_external-data__02.ts`: code block 2 of https://docs.livekit.io/agents/logic/external-data.md
+- `scripts/agents_logic_external-data__03.py`: code block 3 of https://docs.livekit.io/agents/logic/external-data.md
+- `scripts/agents_logic_external-data__04.ts`: code block 4 of https://docs.livekit.io/agents/logic/external-data.md
+- `scripts/agents_logic_external-data__05.py`: code block 5 of https://docs.livekit.io/agents/logic/external-data.md
+- `scripts/agents_logic_external-data__06.ts`: code block 6 of https://docs.livekit.io/agents/logic/external-data.md
+- `scripts/agents_logic_external-data__07.py`: code block 7 of https://docs.livekit.io/agents/logic/external-data.md
+- `scripts/agents_logic_external-data__08.ts`: code block 8 of https://docs.livekit.io/agents/logic/external-data.md
+- `scripts/agents_logic_external-data__09.py`: code block 9 of https://docs.livekit.io/agents/logic/external-data.md
+- `scripts/agents_logic_external-data__10.ts`: code block 10 of https://docs.livekit.io/agents/logic/external-data.md
+- `scripts/agents_logic_fallback-strategies__01.py`: code block 1 of https://docs.livekit.io/agents/logic/fallback-strategies.md
+- `scripts/agents_logic_fallback-strategies__02.ts`: code block 2 of https://docs.livekit.io/agents/logic/fallback-strategies.md
+- `scripts/agents_logic_fallback-strategies__03.py`: code block 3 of https://docs.livekit.io/agents/logic/fallback-strategies.md
+- `scripts/agents_logic_fallback-strategies__04.ts`: code block 4 of https://docs.livekit.io/agents/logic/fallback-strategies.md
+- `scripts/agents_logic_fallback-strategies__05.py`: code block 5 of https://docs.livekit.io/agents/logic/fallback-strategies.md
+- `scripts/agents_logic_fallback-strategies__06.ts`: code block 6 of https://docs.livekit.io/agents/logic/fallback-strategies.md
+- `scripts/agents_logic_fallback-strategies__07.py`: code block 7 of https://docs.livekit.io/agents/logic/fallback-strategies.md
+- `scripts/agents_logic_fallback-strategies__08.py`: code block 8 of https://docs.livekit.io/agents/logic/fallback-strategies.md
+- `scripts/agents_logic_fallback-strategies__09.ts`: code block 9 of https://docs.livekit.io/agents/logic/fallback-strategies.md
+- `scripts/agents_logic_fallback-strategies__10.py`: code block 10 of https://docs.livekit.io/agents/logic/fallback-strategies.md
+- `scripts/agents_logic_fallback-strategies__11.py`: code block 11 of https://docs.livekit.io/agents/logic/fallback-strategies.md
+- `scripts/agents_logic_nodes__01.py`: code block 1 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__02.ts`: code block 2 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__03.py`: code block 3 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__04.ts`: code block 4 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__05.py`: code block 5 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__06.ts`: code block 6 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__07.py`: code block 7 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__08.ts`: code block 8 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__09.py`: code block 9 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__10.ts`: code block 10 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__11.py`: code block 11 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__12.ts`: code block 12 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__13.py`: code block 13 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__14.ts`: code block 14 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__15.py`: code block 15 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__16.ts`: code block 16 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__17.py`: code block 17 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__18.ts`: code block 18 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__19.py`: code block 19 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__20.ts`: code block 20 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__21.py`: code block 21 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__22.ts`: code block 22 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__23.py`: code block 23 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__24.ts`: code block 24 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__25.py`: code block 25 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__26.ts`: code block 26 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__27.py`: code block 27 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__28.ts`: code block 28 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__29.py`: code block 29 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__30.ts`: code block 30 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__31.py`: code block 31 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_nodes__32.ts`: code block 32 of https://docs.livekit.io/agents/logic/nodes.md
+- `scripts/agents_logic_patterns_subagent-delegation__01.mmd`: code block 1 of https://docs.livekit.io/agents/logic/patterns/subagent-delegation.md
+- `scripts/agents_logic_patterns_subagent-delegation__02.py`: code block 2 of https://docs.livekit.io/agents/logic/patterns/subagent-delegation.md
+- `scripts/agents_logic_patterns_subagent-delegation__03.ts`: code block 3 of https://docs.livekit.io/agents/logic/patterns/subagent-delegation.md
+- `scripts/agents_logic_patterns_subagent-delegation__04.py`: code block 4 of https://docs.livekit.io/agents/logic/patterns/subagent-delegation.md
+- `scripts/agents_logic_patterns_subagent-delegation__05.ts`: code block 5 of https://docs.livekit.io/agents/logic/patterns/subagent-delegation.md
+- `scripts/agents_logic_patterns_subagent-delegation__06.py`: code block 6 of https://docs.livekit.io/agents/logic/patterns/subagent-delegation.md
+- `scripts/agents_logic_patterns_subagent-delegation__07.ts`: code block 7 of https://docs.livekit.io/agents/logic/patterns/subagent-delegation.md
+- `scripts/agents_logic_patterns_supervisor__01.py`: code block 1 of https://docs.livekit.io/agents/logic/patterns/supervisor.md
+- `scripts/agents_logic_patterns_supervisor__02.tsx`: code block 2 of https://docs.livekit.io/agents/logic/patterns/supervisor.md
+- `scripts/agents_logic_sessions__01.py`: code block 1 of https://docs.livekit.io/agents/logic/sessions.md
+- `scripts/agents_logic_sessions__02.ts`: code block 2 of https://docs.livekit.io/agents/logic/sessions.md
+- `scripts/agents_logic_sessions__03.mmd`: code block 3 of https://docs.livekit.io/agents/logic/sessions.md
+- `scripts/agents_logic_sessions__04.py`: code block 4 of https://docs.livekit.io/agents/logic/sessions.md
+- `scripts/agents_logic_sessions__05.ts`: code block 5 of https://docs.livekit.io/agents/logic/sessions.md
+- `scripts/agents_logic_sessions__06.py`: code block 6 of https://docs.livekit.io/agents/logic/sessions.md
+- `scripts/agents_logic_sessions__07.ts`: code block 7 of https://docs.livekit.io/agents/logic/sessions.md
+- `scripts/agents_logic_sessions__08.py`: code block 8 of https://docs.livekit.io/agents/logic/sessions.md
+- `scripts/agents_logic_sessions__09.py`: code block 9 of https://docs.livekit.io/agents/logic/sessions.md
+- `scripts/agents_logic_sessions__10.ts`: code block 10 of https://docs.livekit.io/agents/logic/sessions.md
+- `scripts/agents_logic_tasks__01.py`: code block 1 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__02.tsx`: code block 2 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__03.py`: code block 3 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__04.tsx`: code block 4 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__05.py`: code block 5 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__06.tsx`: code block 6 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__07.py`: code block 7 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__08.tsx`: code block 8 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__09.py`: code block 9 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__10.tsx`: code block 10 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__11.py`: code block 11 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__12.tsx`: code block 12 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__13.py`: code block 13 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__14.tsx`: code block 14 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__15.py`: code block 15 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__16.tsx`: code block 16 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__17.py`: code block 17 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__18.tsx`: code block 18 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__19.py`: code block 19 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__20.tsx`: code block 20 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__21.py`: code block 21 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__22.py`: code block 22 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__23.py`: code block 23 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__24.ts`: code block 24 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__25.ts`: code block 25 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__26.py`: code block 26 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__27.ts`: code block 27 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__28.py`: code block 28 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__29.ts`: code block 29 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__30.py`: code block 30 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__31.ts`: code block 31 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tasks__32.ts`: code block 32 of https://docs.livekit.io/agents/logic/tasks.md
+- `scripts/agents_logic_tools__01.py`: code block 1 of https://docs.livekit.io/agents/logic/tools.md
+- `scripts/agents_logic_tools__02.ts`: code block 2 of https://docs.livekit.io/agents/logic/tools.md
+- `scripts/agents_logic_tools_async__01.py`: code block 1 of https://docs.livekit.io/agents/logic/tools/async.md
+- `scripts/agents_logic_tools_async__02.ts`: code block 2 of https://docs.livekit.io/agents/logic/tools/async.md
+- `scripts/agents_logic_tools_async__03.py`: code block 3 of https://docs.livekit.io/agents/logic/tools/async.md
+- `scripts/agents_logic_tools_async__04.ts`: code block 4 of https://docs.livekit.io/agents/logic/tools/async.md
+- `scripts/agents_logic_tools_async__05.py`: code block 5 of https://docs.livekit.io/agents/logic/tools/async.md
+- `scripts/agents_logic_tools_async__06.ts`: code block 6 of https://docs.livekit.io/agents/logic/tools/async.md
+- `scripts/agents_logic_tools_async__07.py`: code block 7 of https://docs.livekit.io/agents/logic/tools/async.md
+- `scripts/agents_logic_tools_async__08.ts`: code block 8 of https://docs.livekit.io/agents/logic/tools/async.md
+- `scripts/agents_logic_tools_async__09.py`: code block 9 of https://docs.livekit.io/agents/logic/tools/async.md
+- `scripts/agents_logic_tools_async__10.ts`: code block 10 of https://docs.livekit.io/agents/logic/tools/async.md
+- `scripts/agents_logic_tools_async__11.py`: code block 11 of https://docs.livekit.io/agents/logic/tools/async.md
+- `scripts/agents_logic_tools_async__12.ts`: code block 12 of https://docs.livekit.io/agents/logic/tools/async.md
+- `scripts/agents_logic_tools_async__13.py`: code block 13 of https://docs.livekit.io/agents/logic/tools/async.md
+- `scripts/agents_logic_tools_async__14.ts`: code block 14 of https://docs.livekit.io/agents/logic/tools/async.md
+- `scripts/agents_logic_tools_async__15.py`: code block 15 of https://docs.livekit.io/agents/logic/tools/async.md
+- `scripts/agents_logic_tools_async__16.ts`: code block 16 of https://docs.livekit.io/agents/logic/tools/async.md
+- `scripts/agents_logic_tools_definition__01.py`: code block 1 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__02.ts`: code block 2 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__03.ts`: code block 3 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__04.py`: code block 4 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__05.ts`: code block 5 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__06.py`: code block 6 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__07.ts`: code block 7 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__08.py`: code block 8 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__09.ts`: code block 9 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__10.py`: code block 10 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__11.py`: code block 11 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__12.py`: code block 12 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__13.ts`: code block 13 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__14.py`: code block 14 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__15.ts`: code block 15 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__16.py`: code block 16 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__17.ts`: code block 17 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__18.py`: code block 18 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__19.ts`: code block 19 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__20.py`: code block 20 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__21.ts`: code block 21 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__22.py`: code block 22 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__23.ts`: code block 23 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__24.py`: code block 24 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__25.ts`: code block 25 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__26.py`: code block 26 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__27.ts`: code block 27 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__28.py`: code block 28 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__29.ts`: code block 29 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__30.py`: code block 30 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__31.ts`: code block 31 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__32.py`: code block 32 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__33.ts`: code block 33 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__34.py`: code block 34 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__35.ts`: code block 35 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__36.py`: code block 36 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_definition__37.ts`: code block 37 of https://docs.livekit.io/agents/logic/tools/definition.md
+- `scripts/agents_logic_tools_design__01.py`: code block 1 of https://docs.livekit.io/agents/logic/tools/design.md
+- `scripts/agents_logic_tools_design__02.ts`: code block 2 of https://docs.livekit.io/agents/logic/tools/design.md
+- `scripts/agents_logic_tools_design__03.py`: code block 3 of https://docs.livekit.io/agents/logic/tools/design.md
+- `scripts/agents_logic_tools_design__04.ts`: code block 4 of https://docs.livekit.io/agents/logic/tools/design.md
+- `scripts/agents_logic_tools_design__05.py`: code block 5 of https://docs.livekit.io/agents/logic/tools/design.md
+- `scripts/agents_logic_tools_design__06.ts`: code block 6 of https://docs.livekit.io/agents/logic/tools/design.md
+- `scripts/agents_logic_tools_design__07.py`: code block 7 of https://docs.livekit.io/agents/logic/tools/design.md
+- `scripts/agents_logic_tools_design__08.ts`: code block 8 of https://docs.livekit.io/agents/logic/tools/design.md
+- `scripts/agents_logic_tools_design__09.py`: code block 9 of https://docs.livekit.io/agents/logic/tools/design.md
+- `scripts/agents_logic_tools_design__10.ts`: code block 10 of https://docs.livekit.io/agents/logic/tools/design.md
+- `scripts/agents_logic_tools_design__11.py`: code block 11 of https://docs.livekit.io/agents/logic/tools/design.md
+- `scripts/agents_logic_tools_design__12.ts`: code block 12 of https://docs.livekit.io/agents/logic/tools/design.md
+- `scripts/agents_logic_tools_design__13.py`: code block 13 of https://docs.livekit.io/agents/logic/tools/design.md
+- `scripts/agents_logic_tools_design__14.ts`: code block 14 of https://docs.livekit.io/agents/logic/tools/design.md
+- `scripts/agents_logic_tools_design__15.py`: code block 15 of https://docs.livekit.io/agents/logic/tools/design.md
+- `scripts/agents_logic_tools_design__16.ts`: code block 16 of https://docs.livekit.io/agents/logic/tools/design.md
+- `scripts/agents_logic_tools_design__17.py`: code block 17 of https://docs.livekit.io/agents/logic/tools/design.md
+- `scripts/agents_logic_tools_design__18.ts`: code block 18 of https://docs.livekit.io/agents/logic/tools/design.md
+- `scripts/agents_logic_tools_forwarding__01.py`: code block 1 of https://docs.livekit.io/agents/logic/tools/forwarding.md
+- `scripts/agents_logic_tools_forwarding__02.ts`: code block 2 of https://docs.livekit.io/agents/logic/tools/forwarding.md
+- `scripts/agents_logic_tools_forwarding__03.ts`: code block 3 of https://docs.livekit.io/agents/logic/tools/forwarding.md
+- `scripts/agents_logic_tools_mcp__01.sh`: code block 1 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__02.sh`: code block 2 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__03.py`: code block 3 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__04.ts`: code block 4 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__05.py`: code block 5 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__06.ts`: code block 6 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__07.py`: code block 7 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__08.ts`: code block 8 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__09.py`: code block 9 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__10.ts`: code block 10 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__11.py`: code block 11 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__12.ts`: code block 12 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__13.py`: code block 13 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__14.ts`: code block 14 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__15.py`: code block 15 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__16.ts`: code block 16 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__17.py`: code block 17 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__18.ts`: code block 18 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__19.py`: code block 19 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__20.ts`: code block 20 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__21.py`: code block 21 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__22.ts`: code block 22 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__23.py`: code block 23 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__24.ts`: code block 24 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__25.py`: code block 25 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_mcp__26.ts`: code block 26 of https://docs.livekit.io/agents/logic/tools/mcp.md
+- `scripts/agents_logic_tools_toolsets__01.py`: code block 1 of https://docs.livekit.io/agents/logic/tools/toolsets.md
+- `scripts/agents_logic_tools_toolsets__02.ts`: code block 2 of https://docs.livekit.io/agents/logic/tools/toolsets.md
+- `scripts/agents_logic_tools_toolsets__03.py`: code block 3 of https://docs.livekit.io/agents/logic/tools/toolsets.md
+- `scripts/agents_logic_tools_toolsets__04.ts`: code block 4 of https://docs.livekit.io/agents/logic/tools/toolsets.md
+- `scripts/agents_logic_tools_toolsets__05.py`: code block 5 of https://docs.livekit.io/agents/logic/tools/toolsets.md
+- `scripts/agents_logic_tools_toolsets__06.py`: code block 6 of https://docs.livekit.io/agents/logic/tools/toolsets.md
+- `scripts/agents_logic_turns__01.py`: code block 1 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__02.ts`: code block 2 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__03.py`: code block 3 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__04.ts`: code block 4 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__05.py`: code block 5 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__06.ts`: code block 6 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__07.py`: code block 7 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__08.ts`: code block 8 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__09.py`: code block 9 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__10.ts`: code block 10 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__11.py`: code block 11 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__12.ts`: code block 12 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__13.py`: code block 13 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__14.py`: code block 14 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__15.py`: code block 15 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__16.py`: code block 16 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__17.ts`: code block 17 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__18.py`: code block 18 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__19.ts`: code block 19 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__20.py`: code block 20 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__21.ts`: code block 21 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__22.py`: code block 22 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__23.ts`: code block 23 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__24.py`: code block 24 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__25.ts`: code block 25 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__26.py`: code block 26 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__27.ts`: code block 27 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__28.py`: code block 28 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__29.ts`: code block 29 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__30.py`: code block 30 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns__31.ts`: code block 31 of https://docs.livekit.io/agents/logic/turns.md
+- `scripts/agents_logic_turns_adaptive-interruption-handling__01.py`: code block 1 of https://docs.livekit.io/agents/logic/turns/adaptive-interruption-handling.md
+- `scripts/agents_logic_turns_adaptive-interruption-handling__02.ts`: code block 2 of https://docs.livekit.io/agents/logic/turns/adaptive-interruption-handling.md
+- `scripts/agents_logic_turns_adaptive-interruption-handling__03.py`: code block 3 of https://docs.livekit.io/agents/logic/turns/adaptive-interruption-handling.md
+- `scripts/agents_logic_turns_adaptive-interruption-handling__04.py`: code block 4 of https://docs.livekit.io/agents/logic/turns/adaptive-interruption-handling.md
+- `scripts/agents_logic_turns_adaptive-interruption-handling__05.ts`: code block 5 of https://docs.livekit.io/agents/logic/turns/adaptive-interruption-handling.md
+- `scripts/agents_logic_turns_adaptive-interruption-handling__06.py`: code block 6 of https://docs.livekit.io/agents/logic/turns/adaptive-interruption-handling.md
+- `scripts/agents_logic_turns_adaptive-interruption-handling__07.ts`: code block 7 of https://docs.livekit.io/agents/logic/turns/adaptive-interruption-handling.md
+- `scripts/agents_logic_turns_tuning__01.py`: code block 1 of https://docs.livekit.io/agents/logic/turns/tuning.md
+- `scripts/agents_logic_turns_tuning__02.ts`: code block 2 of https://docs.livekit.io/agents/logic/turns/tuning.md
+- `scripts/agents_logic_turns_turn-detector__01.py`: code block 1 of https://docs.livekit.io/agents/logic/turns/turn-detector.md
+- `scripts/agents_logic_turns_turn-detector__02.ts`: code block 2 of https://docs.livekit.io/agents/logic/turns/turn-detector.md
+- `scripts/agents_logic_turns_turn-detector__03.py`: code block 3 of https://docs.livekit.io/agents/logic/turns/turn-detector.md
+- `scripts/agents_logic_turns_turn-detector__04.ts`: code block 4 of https://docs.livekit.io/agents/logic/turns/turn-detector.md
+- `scripts/agents_logic_turns_turn-detector__05.py`: code block 5 of https://docs.livekit.io/agents/logic/turns/turn-detector.md
+- `scripts/agents_logic_turns_turn-detector__06.ts`: code block 6 of https://docs.livekit.io/agents/logic/turns/turn-detector.md
+- `scripts/agents_logic_turns_turn-detector__07.py`: code block 7 of https://docs.livekit.io/agents/logic/turns/turn-detector.md
+- `scripts/agents_logic_turns_turn-detector__08.ts`: code block 8 of https://docs.livekit.io/agents/logic/turns/turn-detector.md
+- `scripts/agents_logic_turns_turn-detector__09.py`: code block 9 of https://docs.livekit.io/agents/logic/turns/turn-detector.md
+- `scripts/agents_logic_turns_turn-detector__10.ts`: code block 10 of https://docs.livekit.io/agents/logic/turns/turn-detector.md
+- `scripts/agents_logic_turns_turn-detector__11.py`: code block 11 of https://docs.livekit.io/agents/logic/turns/turn-detector.md
+- `scripts/agents_logic_turns_turn-detector__12.ts`: code block 12 of https://docs.livekit.io/agents/logic/turns/turn-detector.md
+- `scripts/agents_logic_turns_turn-detector__13.sh`: code block 13 of https://docs.livekit.io/agents/logic/turns/turn-detector.md
+- `scripts/agents_logic_turns_turn-detector__14.sh`: code block 14 of https://docs.livekit.io/agents/logic/turns/turn-detector.md
+- `scripts/agents_logic_turns_turn-detector__15.py`: code block 15 of https://docs.livekit.io/agents/logic/turns/turn-detector.md
+- `scripts/agents_logic_turns_turn-detector__16.ts`: code block 16 of https://docs.livekit.io/agents/logic/turns/turn-detector.md
+- `scripts/agents_logic_turns_turn-detector__17.py`: code block 17 of https://docs.livekit.io/agents/logic/turns/turn-detector.md
+- `scripts/agents_logic_turns_turn-detector__18.ts`: code block 18 of https://docs.livekit.io/agents/logic/turns/turn-detector.md
+- `scripts/agents_logic_turns_turn-detector__19.py`: code block 19 of https://docs.livekit.io/agents/logic/turns/turn-detector.md
+- `scripts/agents_logic_turns_turn-detector__20.ts`: code block 20 of https://docs.livekit.io/agents/logic/turns/turn-detector.md
+- `scripts/agents_logic_turns_vad__01.sh`: code block 1 of https://docs.livekit.io/agents/logic/turns/vad.md
+- `scripts/agents_logic_turns_vad__02.sh`: code block 2 of https://docs.livekit.io/agents/logic/turns/vad.md
+- `scripts/agents_logic_turns_vad__03.py`: code block 3 of https://docs.livekit.io/agents/logic/turns/vad.md
+- `scripts/agents_logic_turns_vad__04.ts`: code block 4 of https://docs.livekit.io/agents/logic/turns/vad.md
+- `scripts/agents_logic_turns_vad__05.py`: code block 5 of https://docs.livekit.io/agents/logic/turns/vad.md
+- `scripts/agents_logic_turns_vad__06.ts`: code block 6 of https://docs.livekit.io/agents/logic/turns/vad.md
+- `scripts/agents_models__01.sh`: code block 1 of https://docs.livekit.io/agents/models.md
+- `scripts/agents_models__02.sh`: code block 2 of https://docs.livekit.io/agents/models.md
+- `scripts/agents_models__03.py`: code block 3 of https://docs.livekit.io/agents/models.md
+- `scripts/agents_models__04.ts`: code block 4 of https://docs.livekit.io/agents/models.md
+- `scripts/agents_models__05.py`: code block 5 of https://docs.livekit.io/agents/models.md
+- `scripts/agents_models__06.ts`: code block 6 of https://docs.livekit.io/agents/models.md
+- `scripts/agents_models__07.py`: code block 7 of https://docs.livekit.io/agents/models.md
+- `scripts/agents_models__08.ts`: code block 8 of https://docs.livekit.io/agents/models.md
+- `scripts/agents_models_avatar__01.py`: code block 1 of https://docs.livekit.io/agents/models/avatar.md
+- `scripts/agents_models_avatar__02.mmd`: code block 2 of https://docs.livekit.io/agents/models/avatar.md
+- `scripts/agents_models_avatar__03.ts`: code block 3 of https://docs.livekit.io/agents/models/avatar.md
+- `scripts/agents_models_avatar__04.ts`: code block 4 of https://docs.livekit.io/agents/models/avatar.md
+- `scripts/agents_models_avatar__05.py`: code block 5 of https://docs.livekit.io/agents/models/avatar.md
+- `scripts/agents_models_avatar_plugins_anam__01.sh`: code block 1 of https://docs.livekit.io/agents/models/avatar/plugins/anam.md
+- `scripts/agents_models_avatar_plugins_anam__02.sh`: code block 2 of https://docs.livekit.io/agents/models/avatar/plugins/anam.md
+- `scripts/agents_models_avatar_plugins_anam__03.py`: code block 3 of https://docs.livekit.io/agents/models/avatar/plugins/anam.md
+- `scripts/agents_models_avatar_plugins_anam__04.ts`: code block 4 of https://docs.livekit.io/agents/models/avatar/plugins/anam.md
+- `scripts/agents_models_avatar_plugins_anam__05.py`: code block 5 of https://docs.livekit.io/agents/models/avatar/plugins/anam.md
+- `scripts/agents_models_avatar_plugins_anam__06.py`: code block 6 of https://docs.livekit.io/agents/models/avatar/plugins/anam.md
+- `scripts/agents_models_avatar_plugins_avatario__01.sh`: code block 1 of https://docs.livekit.io/agents/models/avatar/plugins/avatario.md
+- `scripts/agents_models_avatar_plugins_avatario__02.py`: code block 2 of https://docs.livekit.io/agents/models/avatar/plugins/avatario.md
+- `scripts/agents_models_avatar_plugins_avatartalk__01.sh`: code block 1 of https://docs.livekit.io/agents/models/avatar/plugins/avatartalk.md
+- `scripts/agents_models_avatar_plugins_avatartalk__02.py`: code block 2 of https://docs.livekit.io/agents/models/avatar/plugins/avatartalk.md
+- `scripts/agents_models_avatar_plugins_bey__01.sh`: code block 1 of https://docs.livekit.io/agents/models/avatar/plugins/bey.md
+- `scripts/agents_models_avatar_plugins_bey__02.sh`: code block 2 of https://docs.livekit.io/agents/models/avatar/plugins/bey.md
+- `scripts/agents_models_avatar_plugins_bey__03.py`: code block 3 of https://docs.livekit.io/agents/models/avatar/plugins/bey.md
+- `scripts/agents_models_avatar_plugins_bey__04.ts`: code block 4 of https://docs.livekit.io/agents/models/avatar/plugins/bey.md
+- `scripts/agents_models_avatar_plugins_bithuman__01.sh`: code block 1 of https://docs.livekit.io/agents/models/avatar/plugins/bithuman.md
+- `scripts/agents_models_avatar_plugins_bithuman__02.py`: code block 2 of https://docs.livekit.io/agents/models/avatar/plugins/bithuman.md
+- `scripts/agents_models_avatar_plugins_bithuman__03.py`: code block 3 of https://docs.livekit.io/agents/models/avatar/plugins/bithuman.md
+- `scripts/agents_models_avatar_plugins_bithuman__04.py`: code block 4 of https://docs.livekit.io/agents/models/avatar/plugins/bithuman.md
+- `scripts/agents_models_avatar_plugins_did__01.sh`: code block 1 of https://docs.livekit.io/agents/models/avatar/plugins/did.md
+- `scripts/agents_models_avatar_plugins_did__02.sh`: code block 2 of https://docs.livekit.io/agents/models/avatar/plugins/did.md
+- `scripts/agents_models_avatar_plugins_did__03.py`: code block 3 of https://docs.livekit.io/agents/models/avatar/plugins/did.md
+- `scripts/agents_models_avatar_plugins_did__04.ts`: code block 4 of https://docs.livekit.io/agents/models/avatar/plugins/did.md
+- `scripts/agents_models_avatar_plugins_did__05.sh`: code block 5 of https://docs.livekit.io/agents/models/avatar/plugins/did.md
+- `scripts/agents_models_avatar_plugins_keyframe__01.sh`: code block 1 of https://docs.livekit.io/agents/models/avatar/plugins/keyframe.md
+- `scripts/agents_models_avatar_plugins_keyframe__02.py`: code block 2 of https://docs.livekit.io/agents/models/avatar/plugins/keyframe.md
+- `scripts/agents_models_avatar_plugins_keyframe__03.py`: code block 3 of https://docs.livekit.io/agents/models/avatar/plugins/keyframe.md
+- `scripts/agents_models_avatar_plugins_keyframe__04.py`: code block 4 of https://docs.livekit.io/agents/models/avatar/plugins/keyframe.md
+- `scripts/agents_models_avatar_plugins_keyframe__05.py`: code block 5 of https://docs.livekit.io/agents/models/avatar/plugins/keyframe.md
+- `scripts/agents_models_avatar_plugins_keyframe__06.py`: code block 6 of https://docs.livekit.io/agents/models/avatar/plugins/keyframe.md
+- `scripts/agents_models_avatar_plugins_keyframe__07.py`: code block 7 of https://docs.livekit.io/agents/models/avatar/plugins/keyframe.md
+- `scripts/agents_models_avatar_plugins_keyframe__08.py`: code block 8 of https://docs.livekit.io/agents/models/avatar/plugins/keyframe.md
+- `scripts/agents_models_avatar_plugins_keyframe__09.py`: code block 9 of https://docs.livekit.io/agents/models/avatar/plugins/keyframe.md
+- `scripts/agents_models_avatar_plugins_lemonslice__01.sh`: code block 1 of https://docs.livekit.io/agents/models/avatar/plugins/lemonslice.md
+- `scripts/agents_models_avatar_plugins_lemonslice__02.sh`: code block 2 of https://docs.livekit.io/agents/models/avatar/plugins/lemonslice.md
+- `scripts/agents_models_avatar_plugins_lemonslice__03.py`: code block 3 of https://docs.livekit.io/agents/models/avatar/plugins/lemonslice.md
+- `scripts/agents_models_avatar_plugins_lemonslice__04.ts`: code block 4 of https://docs.livekit.io/agents/models/avatar/plugins/lemonslice.md
+- `scripts/agents_models_avatar_plugins_lemonslice__05.py`: code block 5 of https://docs.livekit.io/agents/models/avatar/plugins/lemonslice.md
+- `scripts/agents_models_avatar_plugins_lemonslice__06.ts`: code block 6 of https://docs.livekit.io/agents/models/avatar/plugins/lemonslice.md
+- `scripts/agents_models_avatar_plugins_lemonslice__07.py`: code block 7 of https://docs.livekit.io/agents/models/avatar/plugins/lemonslice.md
+- `scripts/agents_models_avatar_plugins_lemonslice__08.ts`: code block 8 of https://docs.livekit.io/agents/models/avatar/plugins/lemonslice.md
+- `scripts/agents_models_avatar_plugins_liveavatar__01.sh`: code block 1 of https://docs.livekit.io/agents/models/avatar/plugins/liveavatar.md
+- `scripts/agents_models_avatar_plugins_liveavatar__02.py`: code block 2 of https://docs.livekit.io/agents/models/avatar/plugins/liveavatar.md
+- `scripts/agents_models_avatar_plugins_protoface__01.sh`: code block 1 of https://docs.livekit.io/agents/models/avatar/plugins/protoface.md
+- `scripts/agents_models_avatar_plugins_protoface__02.sh`: code block 2 of https://docs.livekit.io/agents/models/avatar/plugins/protoface.md
+- `scripts/agents_models_avatar_plugins_protoface__03.py`: code block 3 of https://docs.livekit.io/agents/models/avatar/plugins/protoface.md
+- `scripts/agents_models_avatar_plugins_protoface__04.ts`: code block 4 of https://docs.livekit.io/agents/models/avatar/plugins/protoface.md
+- `scripts/agents_models_avatar_plugins_runway__01.sh`: code block 1 of https://docs.livekit.io/agents/models/avatar/plugins/runway.md
+- `scripts/agents_models_avatar_plugins_runway__02.sh`: code block 2 of https://docs.livekit.io/agents/models/avatar/plugins/runway.md
+- `scripts/agents_models_avatar_plugins_runway__03.py`: code block 3 of https://docs.livekit.io/agents/models/avatar/plugins/runway.md
+- `scripts/agents_models_avatar_plugins_runway__04.ts`: code block 4 of https://docs.livekit.io/agents/models/avatar/plugins/runway.md
+- `scripts/agents_models_avatar_plugins_simli__01.sh`: code block 1 of https://docs.livekit.io/agents/models/avatar/plugins/simli.md
+- `scripts/agents_models_avatar_plugins_simli__02.py`: code block 2 of https://docs.livekit.io/agents/models/avatar/plugins/simli.md
+- `scripts/agents_models_avatar_plugins_spatius__01.sh`: code block 1 of https://docs.livekit.io/agents/models/avatar/plugins/spatius.md
+- `scripts/agents_models_avatar_plugins_spatius__02.sh`: code block 2 of https://docs.livekit.io/agents/models/avatar/plugins/spatius.md
+- `scripts/agents_models_avatar_plugins_spatius__03.py`: code block 3 of https://docs.livekit.io/agents/models/avatar/plugins/spatius.md
+- `scripts/agents_models_avatar_plugins_synthesia__01.sh`: code block 1 of https://docs.livekit.io/agents/models/avatar/plugins/synthesia.md
+- `scripts/agents_models_avatar_plugins_synthesia__02.sh`: code block 2 of https://docs.livekit.io/agents/models/avatar/plugins/synthesia.md
+- `scripts/agents_models_avatar_plugins_synthesia__03.py`: code block 3 of https://docs.livekit.io/agents/models/avatar/plugins/synthesia.md
+- `scripts/agents_models_avatar_plugins_synthesia__04.ts`: code block 4 of https://docs.livekit.io/agents/models/avatar/plugins/synthesia.md
+- `scripts/agents_models_avatar_plugins_synthesia__05.py`: code block 5 of https://docs.livekit.io/agents/models/avatar/plugins/synthesia.md
+- `scripts/agents_models_avatar_plugins_synthesia__06.ts`: code block 6 of https://docs.livekit.io/agents/models/avatar/plugins/synthesia.md
+- `scripts/agents_models_avatar_plugins_synthesia__07.py`: code block 7 of https://docs.livekit.io/agents/models/avatar/plugins/synthesia.md
+- `scripts/agents_models_avatar_plugins_synthesia__08.ts`: code block 8 of https://docs.livekit.io/agents/models/avatar/plugins/synthesia.md
+- `scripts/agents_models_avatar_plugins_tavus__01.sh`: code block 1 of https://docs.livekit.io/agents/models/avatar/plugins/tavus.md
+- `scripts/agents_models_avatar_plugins_tavus__02.sh`: code block 2 of https://docs.livekit.io/agents/models/avatar/plugins/tavus.md
+- `scripts/agents_models_avatar_plugins_tavus__03.sh`: code block 3 of https://docs.livekit.io/agents/models/avatar/plugins/tavus.md
+- `scripts/agents_models_avatar_plugins_tavus__04.ts`: code block 4 of https://docs.livekit.io/agents/models/avatar/plugins/tavus.md
+- `scripts/agents_models_avatar_plugins_tavus__05.py`: code block 5 of https://docs.livekit.io/agents/models/avatar/plugins/tavus.md
+- `scripts/agents_models_avatar_plugins_tavus__06.ts`: code block 6 of https://docs.livekit.io/agents/models/avatar/plugins/tavus.md
+- `scripts/agents_models_avatar_plugins_trugen__01.sh`: code block 1 of https://docs.livekit.io/agents/models/avatar/plugins/trugen.md
+- `scripts/agents_models_avatar_plugins_trugen__02.sh`: code block 2 of https://docs.livekit.io/agents/models/avatar/plugins/trugen.md
+- `scripts/agents_models_avatar_plugins_trugen__03.py`: code block 3 of https://docs.livekit.io/agents/models/avatar/plugins/trugen.md
+- `scripts/agents_models_avatar_plugins_trugen__04.ts`: code block 4 of https://docs.livekit.io/agents/models/avatar/plugins/trugen.md
+- `scripts/agents_models_decision__01.py`: code block 1 of https://docs.livekit.io/agents/models/decision.md
+- `scripts/agents_models_decision__02.ts`: code block 2 of https://docs.livekit.io/agents/models/decision.md
+- `scripts/agents_models_decision_google__01.py`: code block 1 of https://docs.livekit.io/agents/models/decision/google.md
+- `scripts/agents_models_decision_google__02.ts`: code block 2 of https://docs.livekit.io/agents/models/decision/google.md
+- `scripts/agents_models_decision_google__03.sh`: code block 3 of https://docs.livekit.io/agents/models/decision/google.md
+- `scripts/agents_models_decision_google__04.sh`: code block 4 of https://docs.livekit.io/agents/models/decision/google.md
+- `scripts/agents_models_decision_google__05.py`: code block 5 of https://docs.livekit.io/agents/models/decision/google.md
+- `scripts/agents_models_decision_google__06.ts`: code block 6 of https://docs.livekit.io/agents/models/decision/google.md
+- `scripts/agents_models_decision_google__07.py`: code block 7 of https://docs.livekit.io/agents/models/decision/google.md
+- `scripts/agents_models_decision_google__08.ts`: code block 8 of https://docs.livekit.io/agents/models/decision/google.md
+- `scripts/agents_models_decision_hume__01.sh`: code block 1 of https://docs.livekit.io/agents/models/decision/hume.md
+- `scripts/agents_models_decision_hume__02.sh`: code block 2 of https://docs.livekit.io/agents/models/decision/hume.md
+- `scripts/agents_models_decision_hume__03.py`: code block 3 of https://docs.livekit.io/agents/models/decision/hume.md
+- `scripts/agents_models_decision_hume__04.ts`: code block 4 of https://docs.livekit.io/agents/models/decision/hume.md
+- `scripts/agents_models_decision_microsoft-ai__01.py`: code block 1 of https://docs.livekit.io/agents/models/decision/microsoft-ai.md
+- `scripts/agents_models_decision_microsoft-ai__02.ts`: code block 2 of https://docs.livekit.io/agents/models/decision/microsoft-ai.md
+- `scripts/agents_models_decision_microsoft-ai__03.sh`: code block 3 of https://docs.livekit.io/agents/models/decision/microsoft-ai.md
+- `scripts/agents_models_decision_microsoft-ai__04.sh`: code block 4 of https://docs.livekit.io/agents/models/decision/microsoft-ai.md
+- `scripts/agents_models_decision_microsoft-ai__05.sh`: code block 5 of https://docs.livekit.io/agents/models/decision/microsoft-ai.md
+- `scripts/agents_models_decision_microsoft-ai__06.py`: code block 6 of https://docs.livekit.io/agents/models/decision/microsoft-ai.md
+- `scripts/agents_models_decision_microsoft-ai__07.ts`: code block 7 of https://docs.livekit.io/agents/models/decision/microsoft-ai.md
+- `scripts/agents_models_decision_openai__01.py`: code block 1 of https://docs.livekit.io/agents/models/decision/openai.md
+- `scripts/agents_models_decision_openai__02.ts`: code block 2 of https://docs.livekit.io/agents/models/decision/openai.md
+- `scripts/agents_models_decision_openai__03.sh`: code block 3 of https://docs.livekit.io/agents/models/decision/openai.md
+- `scripts/agents_models_decision_openai__04.sh`: code block 4 of https://docs.livekit.io/agents/models/decision/openai.md
+- `scripts/agents_models_decision_openai__05.py`: code block 5 of https://docs.livekit.io/agents/models/decision/openai.md
+- `scripts/agents_models_decision_openai__06.ts`: code block 6 of https://docs.livekit.io/agents/models/decision/openai.md
+- `scripts/agents_models_decision_perplexity__01.sh`: code block 1 of https://docs.livekit.io/agents/models/decision/perplexity.md
+- `scripts/agents_models_decision_perplexity__02.sh`: code block 2 of https://docs.livekit.io/agents/models/decision/perplexity.md
+- `scripts/agents_models_decision_perplexity__03.py`: code block 3 of https://docs.livekit.io/agents/models/decision/perplexity.md
+- `scripts/agents_models_decision_perplexity__04.ts`: code block 4 of https://docs.livekit.io/agents/models/decision/perplexity.md
+- `scripts/agents_models_decision_perplexity__05.py`: code block 5 of https://docs.livekit.io/agents/models/decision/perplexity.md
+- `scripts/agents_models_decision_perplexity__06.ts`: code block 6 of https://docs.livekit.io/agents/models/decision/perplexity.md
+- `scripts/agents_models_decision_typesafe__01.sh`: code block 1 of https://docs.livekit.io/agents/models/decision/typesafe.md
+- `scripts/agents_models_decision_typesafe__02.sh`: code block 2 of https://docs.livekit.io/agents/models/decision/typesafe.md
+- `scripts/agents_models_decision_typesafe__03.py`: code block 3 of https://docs.livekit.io/agents/models/decision/typesafe.md
+- `scripts/agents_models_decision_typesafe__04.ts`: code block 4 of https://docs.livekit.io/agents/models/decision/typesafe.md
+- `scripts/agents_models_decision_typesafe__05.py`: code block 5 of https://docs.livekit.io/agents/models/decision/typesafe.md
+- `scripts/agents_models_decision_typesafe__06.ts`: code block 6 of https://docs.livekit.io/agents/models/decision/typesafe.md
+- `scripts/agents_models_decision_vlmrun__01.sh`: code block 1 of https://docs.livekit.io/agents/models/decision/vlmrun.md
+- `scripts/agents_models_decision_vlmrun__02.sh`: code block 2 of https://docs.livekit.io/agents/models/decision/vlmrun.md
+- `scripts/agents_models_decision_vlmrun__03.py`: code block 3 of https://docs.livekit.io/agents/models/decision/vlmrun.md
+- `scripts/agents_models_decision_vlmrun__04.ts`: code block 4 of https://docs.livekit.io/agents/models/decision/vlmrun.md
+- `scripts/agents_models_decision_zoom-ai__01.sh`: code block 1 of https://docs.livekit.io/agents/models/decision/zoom-ai.md
+- `scripts/agents_models_decision_zoom-ai__02.sh`: code block 2 of https://docs.livekit.io/agents/models/decision/zoom-ai.md
+- `scripts/agents_models_decision_zoom-ai__03.py`: code block 3 of https://docs.livekit.io/agents/models/decision/zoom-ai.md
+- `scripts/agents_models_decision_zoom-ai__04.ts`: code block 4 of https://docs.livekit.io/agents/models/decision/zoom-ai.md
+- `scripts/agents_models_inference__01.py`: code block 1 of https://docs.livekit.io/agents/models/inference.md
+- `scripts/agents_models_inference__02.ts`: code block 2 of https://docs.livekit.io/agents/models/inference.md
+- `scripts/agents_models_inference__03.py`: code block 3 of https://docs.livekit.io/agents/models/inference.md
+- `scripts/agents_models_inference__04.ts`: code block 4 of https://docs.livekit.io/agents/models/inference.md
+- `scripts/agents_models_inference__05.py`: code block 5 of https://docs.livekit.io/agents/models/inference.md
+- `scripts/agents_models_inference__06.py`: code block 6 of https://docs.livekit.io/agents/models/inference.md
+- `scripts/agents_models_inference__07.ts`: code block 7 of https://docs.livekit.io/agents/models/inference.md
+- `scripts/agents_models_inference__08.py`: code block 8 of https://docs.livekit.io/agents/models/inference.md
+- `scripts/agents_models_inference__09.ts`: code block 9 of https://docs.livekit.io/agents/models/inference.md
+- `scripts/agents_models_llm__01.py`: code block 1 of https://docs.livekit.io/agents/models/llm.md
+- `scripts/agents_models_llm__02.ts`: code block 2 of https://docs.livekit.io/agents/models/llm.md
+- `scripts/agents_models_llm__03.py`: code block 3 of https://docs.livekit.io/agents/models/llm.md
+- `scripts/agents_models_llm__04.py`: code block 4 of https://docs.livekit.io/agents/models/llm.md
+- `scripts/agents_models_llm__05.ts`: code block 5 of https://docs.livekit.io/agents/models/llm.md
+- `scripts/agents_models_llm_anthropic__01.sh`: code block 1 of https://docs.livekit.io/agents/models/llm/anthropic.md
+- `scripts/agents_models_llm_anthropic__02.sh`: code block 2 of https://docs.livekit.io/agents/models/llm/anthropic.md
+- `scripts/agents_models_llm_anthropic__03.py`: code block 3 of https://docs.livekit.io/agents/models/llm/anthropic.md
+- `scripts/agents_models_llm_anthropic__04.ts`: code block 4 of https://docs.livekit.io/agents/models/llm/anthropic.md
+- `scripts/agents_models_llm_anthropic__05.py`: code block 5 of https://docs.livekit.io/agents/models/llm/anthropic.md
+- `scripts/agents_models_llm_aws__01.sh`: code block 1 of https://docs.livekit.io/agents/models/llm/aws.md
+- `scripts/agents_models_llm_aws__02.sh`: code block 2 of https://docs.livekit.io/agents/models/llm/aws.md
+- `scripts/agents_models_llm_aws__03.py`: code block 3 of https://docs.livekit.io/agents/models/llm/aws.md
+- `scripts/agents_models_llm_azure-openai__01.sh`: code block 1 of https://docs.livekit.io/agents/models/llm/azure-openai.md
+- `scripts/agents_models_llm_azure-openai__02.py`: code block 2 of https://docs.livekit.io/agents/models/llm/azure-openai.md
+- `scripts/agents_models_llm_azure-openai__03.sh`: code block 3 of https://docs.livekit.io/agents/models/llm/azure-openai.md
+- `scripts/agents_models_llm_azure-openai__04.sh`: code block 4 of https://docs.livekit.io/agents/models/llm/azure-openai.md
+- `scripts/agents_models_llm_azure-openai__05.py`: code block 5 of https://docs.livekit.io/agents/models/llm/azure-openai.md
+- `scripts/agents_models_llm_azure-openai__06.ts`: code block 6 of https://docs.livekit.io/agents/models/llm/azure-openai.md
+- `scripts/agents_models_llm_baseten__01.sh`: code block 1 of https://docs.livekit.io/agents/models/llm/baseten.md
+- `scripts/agents_models_llm_baseten__02.sh`: code block 2 of https://docs.livekit.io/agents/models/llm/baseten.md
+- `scripts/agents_models_llm_baseten__03.py`: code block 3 of https://docs.livekit.io/agents/models/llm/baseten.md
+- `scripts/agents_models_llm_cerebras__01.sh`: code block 1 of https://docs.livekit.io/agents/models/llm/cerebras.md
+- `scripts/agents_models_llm_cerebras__02.sh`: code block 2 of https://docs.livekit.io/agents/models/llm/cerebras.md
+- `scripts/agents_models_llm_cerebras__03.sh`: code block 3 of https://docs.livekit.io/agents/models/llm/cerebras.md
+- `scripts/agents_models_llm_cerebras__04.py`: code block 4 of https://docs.livekit.io/agents/models/llm/cerebras.md
+- `scripts/agents_models_llm_cerebras__05.ts`: code block 5 of https://docs.livekit.io/agents/models/llm/cerebras.md
+- `scripts/agents_models_llm_deepseek__01.py`: code block 1 of https://docs.livekit.io/agents/models/llm/deepseek.md
+- `scripts/agents_models_llm_deepseek__02.ts`: code block 2 of https://docs.livekit.io/agents/models/llm/deepseek.md
+- `scripts/agents_models_llm_deepseek__03.py`: code block 3 of https://docs.livekit.io/agents/models/llm/deepseek.md
+- `scripts/agents_models_llm_deepseek__04.ts`: code block 4 of https://docs.livekit.io/agents/models/llm/deepseek.md
+- `scripts/agents_models_llm_deepseek__05.sh`: code block 5 of https://docs.livekit.io/agents/models/llm/deepseek.md
+- `scripts/agents_models_llm_deepseek__06.sh`: code block 6 of https://docs.livekit.io/agents/models/llm/deepseek.md
+- `scripts/agents_models_llm_deepseek__07.sh`: code block 7 of https://docs.livekit.io/agents/models/llm/deepseek.md
+- `scripts/agents_models_llm_deepseek__08.py`: code block 8 of https://docs.livekit.io/agents/models/llm/deepseek.md
+- `scripts/agents_models_llm_deepseek__09.ts`: code block 9 of https://docs.livekit.io/agents/models/llm/deepseek.md
+- `scripts/agents_models_llm_fireworks__01.sh`: code block 1 of https://docs.livekit.io/agents/models/llm/fireworks.md
+- `scripts/agents_models_llm_fireworks__02.sh`: code block 2 of https://docs.livekit.io/agents/models/llm/fireworks.md
+- `scripts/agents_models_llm_fireworks__03.sh`: code block 3 of https://docs.livekit.io/agents/models/llm/fireworks.md
+- `scripts/agents_models_llm_fireworks__04.py`: code block 4 of https://docs.livekit.io/agents/models/llm/fireworks.md
+- `scripts/agents_models_llm_fireworks__05.ts`: code block 5 of https://docs.livekit.io/agents/models/llm/fireworks.md
+- `scripts/agents_models_llm_gemini__01.py`: code block 1 of https://docs.livekit.io/agents/models/llm/gemini.md
+- `scripts/agents_models_llm_gemini__02.ts`: code block 2 of https://docs.livekit.io/agents/models/llm/gemini.md
+- `scripts/agents_models_llm_gemini__03.py`: code block 3 of https://docs.livekit.io/agents/models/llm/gemini.md
+- `scripts/agents_models_llm_gemini__04.ts`: code block 4 of https://docs.livekit.io/agents/models/llm/gemini.md
+- `scripts/agents_models_llm_gemini__05.sh`: code block 5 of https://docs.livekit.io/agents/models/llm/gemini.md
+- `scripts/agents_models_llm_gemini__06.sh`: code block 6 of https://docs.livekit.io/agents/models/llm/gemini.md
+- `scripts/agents_models_llm_gemini__07.py`: code block 7 of https://docs.livekit.io/agents/models/llm/gemini.md
+- `scripts/agents_models_llm_gemini__08.ts`: code block 8 of https://docs.livekit.io/agents/models/llm/gemini.md
+- `scripts/agents_models_llm_gemini__09.py`: code block 9 of https://docs.livekit.io/agents/models/llm/gemini.md
+- `scripts/agents_models_llm_gemini__10.ts`: code block 10 of https://docs.livekit.io/agents/models/llm/gemini.md
+- `scripts/agents_models_llm_gemini__11.py`: code block 11 of https://docs.livekit.io/agents/models/llm/gemini.md
+- `scripts/agents_models_llm_gemini__12.ts`: code block 12 of https://docs.livekit.io/agents/models/llm/gemini.md
+- `scripts/agents_models_llm_gemini__13.py`: code block 13 of https://docs.livekit.io/agents/models/llm/gemini.md
+- `scripts/agents_models_llm_gemini__14.ts`: code block 14 of https://docs.livekit.io/agents/models/llm/gemini.md
+- `scripts/agents_models_llm_gemini__15.py`: code block 15 of https://docs.livekit.io/agents/models/llm/gemini.md
+- `scripts/agents_models_llm_gemini__16.ts`: code block 16 of https://docs.livekit.io/agents/models/llm/gemini.md
+- `scripts/agents_models_llm_groq__01.sh`: code block 1 of https://docs.livekit.io/agents/models/llm/groq.md
+- `scripts/agents_models_llm_groq__02.sh`: code block 2 of https://docs.livekit.io/agents/models/llm/groq.md
+- `scripts/agents_models_llm_groq__03.py`: code block 3 of https://docs.livekit.io/agents/models/llm/groq.md
+- `scripts/agents_models_llm_groq__04.ts`: code block 4 of https://docs.livekit.io/agents/models/llm/groq.md
+- `scripts/agents_models_llm_kimi__01.py`: code block 1 of https://docs.livekit.io/agents/models/llm/kimi.md
+- `scripts/agents_models_llm_kimi__02.ts`: code block 2 of https://docs.livekit.io/agents/models/llm/kimi.md
+- `scripts/agents_models_llm_kimi__03.py`: code block 3 of https://docs.livekit.io/agents/models/llm/kimi.md
+- `scripts/agents_models_llm_kimi__04.ts`: code block 4 of https://docs.livekit.io/agents/models/llm/kimi.md
+- `scripts/agents_models_llm_langchain__01.sh`: code block 1 of https://docs.livekit.io/agents/models/llm/langchain.md
+- `scripts/agents_models_llm_langchain__02.py`: code block 2 of https://docs.livekit.io/agents/models/llm/langchain.md
+- `scripts/agents_models_llm_langchain__03.py`: code block 3 of https://docs.livekit.io/agents/models/llm/langchain.md
+- `scripts/agents_models_llm_langchain__04.py`: code block 4 of https://docs.livekit.io/agents/models/llm/langchain.md
+- `scripts/agents_models_llm_langchain__05.py`: code block 5 of https://docs.livekit.io/agents/models/llm/langchain.md
+- `scripts/agents_models_llm_langchain__06.py`: code block 6 of https://docs.livekit.io/agents/models/llm/langchain.md
+- `scripts/agents_models_llm_letta__01.sh`: code block 1 of https://docs.livekit.io/agents/models/llm/letta.md
+- `scripts/agents_models_llm_letta__02.py`: code block 2 of https://docs.livekit.io/agents/models/llm/letta.md
+- `scripts/agents_models_llm_livekit__01.py`: code block 1 of https://docs.livekit.io/agents/models/llm/livekit.md
+- `scripts/agents_models_llm_livekit__02.ts`: code block 2 of https://docs.livekit.io/agents/models/llm/livekit.md
+- `scripts/agents_models_llm_livekit__03.py`: code block 3 of https://docs.livekit.io/agents/models/llm/livekit.md
+- `scripts/agents_models_llm_livekit__04.ts`: code block 4 of https://docs.livekit.io/agents/models/llm/livekit.md
+- `scripts/agents_models_llm_livekit__05.md`: code block 5 of https://docs.livekit.io/agents/models/llm/livekit.md
+- `scripts/agents_models_llm_livekit__06.md`: code block 6 of https://docs.livekit.io/agents/models/llm/livekit.md
+- `scripts/agents_models_llm_meta__01.py`: code block 1 of https://docs.livekit.io/agents/models/llm/meta.md
+- `scripts/agents_models_llm_meta__02.ts`: code block 2 of https://docs.livekit.io/agents/models/llm/meta.md
+- `scripts/agents_models_llm_mistralai__01.sh`: code block 1 of https://docs.livekit.io/agents/models/llm/mistralai.md
+- `scripts/agents_models_llm_mistralai__02.sh`: code block 2 of https://docs.livekit.io/agents/models/llm/mistralai.md
+- `scripts/agents_models_llm_mistralai__03.py`: code block 3 of https://docs.livekit.io/agents/models/llm/mistralai.md
+- `scripts/agents_models_llm_mistralai__04.ts`: code block 4 of https://docs.livekit.io/agents/models/llm/mistralai.md
+- `scripts/agents_models_llm_mistralai__05.py`: code block 5 of https://docs.livekit.io/agents/models/llm/mistralai.md
+- `scripts/agents_models_llm_ollama__01.sh`: code block 1 of https://docs.livekit.io/agents/models/llm/ollama.md
+- `scripts/agents_models_llm_ollama__02.py`: code block 2 of https://docs.livekit.io/agents/models/llm/ollama.md
+- `scripts/agents_models_llm_openai-compatible-llms__01.sh`: code block 1 of https://docs.livekit.io/agents/models/llm/openai-compatible-llms.md
+- `scripts/agents_models_llm_openai-compatible-llms__02.sh`: code block 2 of https://docs.livekit.io/agents/models/llm/openai-compatible-llms.md
+- `scripts/agents_models_llm_openai-compatible-llms__03.py`: code block 3 of https://docs.livekit.io/agents/models/llm/openai-compatible-llms.md
+- `scripts/agents_models_llm_openai-compatible-llms__04.ts`: code block 4 of https://docs.livekit.io/agents/models/llm/openai-compatible-llms.md
+- `scripts/agents_models_llm_openai__01.py`: code block 1 of https://docs.livekit.io/agents/models/llm/openai.md
+- `scripts/agents_models_llm_openai__02.ts`: code block 2 of https://docs.livekit.io/agents/models/llm/openai.md
+- `scripts/agents_models_llm_openai__03.py`: code block 3 of https://docs.livekit.io/agents/models/llm/openai.md
+- `scripts/agents_models_llm_openai__04.ts`: code block 4 of https://docs.livekit.io/agents/models/llm/openai.md
+- `scripts/agents_models_llm_openai__05.sh`: code block 5 of https://docs.livekit.io/agents/models/llm/openai.md
+- `scripts/agents_models_llm_openai__06.sh`: code block 6 of https://docs.livekit.io/agents/models/llm/openai.md
+- `scripts/agents_models_llm_openai__07.py`: code block 7 of https://docs.livekit.io/agents/models/llm/openai.md
+- `scripts/agents_models_llm_openai__08.ts`: code block 8 of https://docs.livekit.io/agents/models/llm/openai.md
+- `scripts/agents_models_llm_openai__09.py`: code block 9 of https://docs.livekit.io/agents/models/llm/openai.md
+- `scripts/agents_models_llm_openai__10.ts`: code block 10 of https://docs.livekit.io/agents/models/llm/openai.md
+- `scripts/agents_models_llm_openai__11.py`: code block 11 of https://docs.livekit.io/agents/models/llm/openai.md
+- `scripts/agents_models_llm_openai__12.ts`: code block 12 of https://docs.livekit.io/agents/models/llm/openai.md
+- `scripts/agents_models_llm_openai__13.ts`: code block 13 of https://docs.livekit.io/agents/models/llm/openai.md
+- `scripts/agents_models_llm_openai__14.py`: code block 14 of https://docs.livekit.io/agents/models/llm/openai.md
+- `scripts/agents_models_llm_openai__15.ts`: code block 15 of https://docs.livekit.io/agents/models/llm/openai.md
+- `scripts/agents_models_llm_openrouter__01.sh`: code block 1 of https://docs.livekit.io/agents/models/llm/openrouter.md
+- `scripts/agents_models_llm_openrouter__02.py`: code block 2 of https://docs.livekit.io/agents/models/llm/openrouter.md
+- `scripts/agents_models_llm_openrouter__03.py`: code block 3 of https://docs.livekit.io/agents/models/llm/openrouter.md
+- `scripts/agents_models_llm_openrouter__04.py`: code block 4 of https://docs.livekit.io/agents/models/llm/openrouter.md
+- `scripts/agents_models_llm_openrouter__05.py`: code block 5 of https://docs.livekit.io/agents/models/llm/openrouter.md
+- `scripts/agents_models_llm_openrouter__06.py`: code block 6 of https://docs.livekit.io/agents/models/llm/openrouter.md
+- `scripts/agents_models_llm_ovhcloud__01.sh`: code block 1 of https://docs.livekit.io/agents/models/llm/ovhcloud.md
+- `scripts/agents_models_llm_ovhcloud__02.sh`: code block 2 of https://docs.livekit.io/agents/models/llm/ovhcloud.md
+- `scripts/agents_models_llm_ovhcloud__03.py`: code block 3 of https://docs.livekit.io/agents/models/llm/ovhcloud.md
+- `scripts/agents_models_llm_ovhcloud__04.ts`: code block 4 of https://docs.livekit.io/agents/models/llm/ovhcloud.md
+- `scripts/agents_models_llm_perplexity__01.sh`: code block 1 of https://docs.livekit.io/agents/models/llm/perplexity.md
+- `scripts/agents_models_llm_perplexity__02.sh`: code block 2 of https://docs.livekit.io/agents/models/llm/perplexity.md
+- `scripts/agents_models_llm_perplexity__03.sh`: code block 3 of https://docs.livekit.io/agents/models/llm/perplexity.md
+- `scripts/agents_models_llm_perplexity__04.py`: code block 4 of https://docs.livekit.io/agents/models/llm/perplexity.md
+- `scripts/agents_models_llm_perplexity__05.ts`: code block 5 of https://docs.livekit.io/agents/models/llm/perplexity.md
+- `scripts/agents_models_llm_perplexity__06.py`: code block 6 of https://docs.livekit.io/agents/models/llm/perplexity.md
+- `scripts/agents_models_llm_sarvam__01.sh`: code block 1 of https://docs.livekit.io/agents/models/llm/sarvam.md
+- `scripts/agents_models_llm_sarvam__02.py`: code block 2 of https://docs.livekit.io/agents/models/llm/sarvam.md
+- `scripts/agents_models_llm_spacexai__01.py`: code block 1 of https://docs.livekit.io/agents/models/llm/spacexai.md
+- `scripts/agents_models_llm_spacexai__02.ts`: code block 2 of https://docs.livekit.io/agents/models/llm/spacexai.md
+- `scripts/agents_models_llm_spacexai__03.py`: code block 3 of https://docs.livekit.io/agents/models/llm/spacexai.md
+- `scripts/agents_models_llm_spacexai__04.ts`: code block 4 of https://docs.livekit.io/agents/models/llm/spacexai.md
+- `scripts/agents_models_llm_spacexai__05.sh`: code block 5 of https://docs.livekit.io/agents/models/llm/spacexai.md
+- `scripts/agents_models_llm_spacexai__06.sh`: code block 6 of https://docs.livekit.io/agents/models/llm/spacexai.md
+- `scripts/agents_models_llm_spacexai__07.sh`: code block 7 of https://docs.livekit.io/agents/models/llm/spacexai.md
+- `scripts/agents_models_llm_spacexai__08.py`: code block 8 of https://docs.livekit.io/agents/models/llm/spacexai.md
+- `scripts/agents_models_llm_spacexai__09.ts`: code block 9 of https://docs.livekit.io/agents/models/llm/spacexai.md
+- `scripts/agents_models_llm_spacexai__10.py`: code block 10 of https://docs.livekit.io/agents/models/llm/spacexai.md
+- `scripts/agents_models_llm_telnyx__01.sh`: code block 1 of https://docs.livekit.io/agents/models/llm/telnyx.md
+- `scripts/agents_models_llm_telnyx__02.sh`: code block 2 of https://docs.livekit.io/agents/models/llm/telnyx.md
+- `scripts/agents_models_llm_telnyx__03.sh`: code block 3 of https://docs.livekit.io/agents/models/llm/telnyx.md
+- `scripts/agents_models_llm_telnyx__04.py`: code block 4 of https://docs.livekit.io/agents/models/llm/telnyx.md
+- `scripts/agents_models_llm_telnyx__05.ts`: code block 5 of https://docs.livekit.io/agents/models/llm/telnyx.md
+- `scripts/agents_models_llm_together__01.sh`: code block 1 of https://docs.livekit.io/agents/models/llm/together.md
+- `scripts/agents_models_llm_together__02.sh`: code block 2 of https://docs.livekit.io/agents/models/llm/together.md
+- `scripts/agents_models_llm_together__03.sh`: code block 3 of https://docs.livekit.io/agents/models/llm/together.md
+- `scripts/agents_models_llm_together__04.py`: code block 4 of https://docs.livekit.io/agents/models/llm/together.md
+- `scripts/agents_models_llm_together__05.ts`: code block 5 of https://docs.livekit.io/agents/models/llm/together.md
+- `scripts/agents_models_llm_vlmrun__01.sh`: code block 1 of https://docs.livekit.io/agents/models/llm/vlmrun.md
+- `scripts/agents_models_llm_vlmrun__02.sh`: code block 2 of https://docs.livekit.io/agents/models/llm/vlmrun.md
+- `scripts/agents_models_llm_vlmrun__03.sh`: code block 3 of https://docs.livekit.io/agents/models/llm/vlmrun.md
+- `scripts/agents_models_llm_vlmrun__04.py`: code block 4 of https://docs.livekit.io/agents/models/llm/vlmrun.md
+- `scripts/agents_models_llm_vlmrun__05.ts`: code block 5 of https://docs.livekit.io/agents/models/llm/vlmrun.md
+- `scripts/agents_models_llm_vlmrun__06.py`: code block 6 of https://docs.livekit.io/agents/models/llm/vlmrun.md
+- `scripts/agents_models_llm_vlmrun__07.ts`: code block 7 of https://docs.livekit.io/agents/models/llm/vlmrun.md
+- `scripts/agents_models_llm_vlmrun__08.py`: code block 8 of https://docs.livekit.io/agents/models/llm/vlmrun.md
+- `scripts/agents_models_pipelines__01.py`: code block 1 of https://docs.livekit.io/agents/models/pipelines.md
+- `scripts/agents_models_pipelines__02.ts`: code block 2 of https://docs.livekit.io/agents/models/pipelines.md
+- `scripts/agents_models_pipelines__03.py`: code block 3 of https://docs.livekit.io/agents/models/pipelines.md
+- `scripts/agents_models_pipelines__04.ts`: code block 4 of https://docs.livekit.io/agents/models/pipelines.md
+- `scripts/agents_models_pipelines__05.py`: code block 5 of https://docs.livekit.io/agents/models/pipelines.md
+- `scripts/agents_models_pipelines__06.ts`: code block 6 of https://docs.livekit.io/agents/models/pipelines.md
+- `scripts/agents_models_pipelines__07.py`: code block 7 of https://docs.livekit.io/agents/models/pipelines.md
+- `scripts/agents_models_pipelines__08.ts`: code block 8 of https://docs.livekit.io/agents/models/pipelines.md
+- `scripts/agents_models_realtime__01.py`: code block 1 of https://docs.livekit.io/agents/models/realtime.md
+- `scripts/agents_models_realtime__02.ts`: code block 2 of https://docs.livekit.io/agents/models/realtime.md
+- `scripts/agents_models_realtime__03.py`: code block 3 of https://docs.livekit.io/agents/models/realtime.md
+- `scripts/agents_models_realtime__04.ts`: code block 4 of https://docs.livekit.io/agents/models/realtime.md
+- `scripts/agents_models_realtime__05.py`: code block 5 of https://docs.livekit.io/agents/models/realtime.md
+- `scripts/agents_models_realtime__06.ts`: code block 6 of https://docs.livekit.io/agents/models/realtime.md
+- `scripts/agents_models_realtime__07.py`: code block 7 of https://docs.livekit.io/agents/models/realtime.md
+- `scripts/agents_models_realtime__08.ts`: code block 8 of https://docs.livekit.io/agents/models/realtime.md
+- `scripts/agents_models_realtime__09.py`: code block 9 of https://docs.livekit.io/agents/models/realtime.md
+- `scripts/agents_models_realtime__10.ts`: code block 10 of https://docs.livekit.io/agents/models/realtime.md
+- `scripts/agents_models_realtime_azure-openai__01.py`: code block 1 of https://docs.livekit.io/agents/models/realtime/azure-openai.md
+- `scripts/agents_models_realtime_azure-openai__02.ts`: code block 2 of https://docs.livekit.io/agents/models/realtime/azure-openai.md
+- `scripts/agents_models_realtime_azure-openai__03.sh`: code block 3 of https://docs.livekit.io/agents/models/realtime/azure-openai.md
+- `scripts/agents_models_realtime_azure-openai__04.sh`: code block 4 of https://docs.livekit.io/agents/models/realtime/azure-openai.md
+- `scripts/agents_models_realtime_azure-openai__05.sh`: code block 5 of https://docs.livekit.io/agents/models/realtime/azure-openai.md
+- `scripts/agents_models_realtime_azure-openai__06.py`: code block 6 of https://docs.livekit.io/agents/models/realtime/azure-openai.md
+- `scripts/agents_models_realtime_azure-openai__07.ts`: code block 7 of https://docs.livekit.io/agents/models/realtime/azure-openai.md
+- `scripts/agents_models_realtime_azure-openai__08.py`: code block 8 of https://docs.livekit.io/agents/models/realtime/azure-openai.md
+- `scripts/agents_models_realtime_azure-openai__09.ts`: code block 9 of https://docs.livekit.io/agents/models/realtime/azure-openai.md
+- `scripts/agents_models_realtime_azure-openai__10.py`: code block 10 of https://docs.livekit.io/agents/models/realtime/azure-openai.md
+- `scripts/agents_models_realtime_azure-openai__11.ts`: code block 11 of https://docs.livekit.io/agents/models/realtime/azure-openai.md
+- `scripts/agents_models_realtime_fishaudio__01.py`: code block 1 of https://docs.livekit.io/agents/models/realtime/fishaudio.md
+- `scripts/agents_models_realtime_fishaudio__02.py`: code block 2 of https://docs.livekit.io/agents/models/realtime/fishaudio.md
+- `scripts/agents_models_realtime_fishaudio__03.sh`: code block 3 of https://docs.livekit.io/agents/models/realtime/fishaudio.md
+- `scripts/agents_models_realtime_fishaudio__04.sh`: code block 4 of https://docs.livekit.io/agents/models/realtime/fishaudio.md
+- `scripts/agents_models_realtime_fishaudio__05.sh`: code block 5 of https://docs.livekit.io/agents/models/realtime/fishaudio.md
+- `scripts/agents_models_realtime_fishaudio__06.py`: code block 6 of https://docs.livekit.io/agents/models/realtime/fishaudio.md
+- `scripts/agents_models_realtime_fishaudio__07.ts`: code block 7 of https://docs.livekit.io/agents/models/realtime/fishaudio.md
+- `scripts/agents_models_realtime_fishaudio__08.py`: code block 8 of https://docs.livekit.io/agents/models/realtime/fishaudio.md
+- `scripts/agents_models_realtime_fishaudio__09.ts`: code block 9 of https://docs.livekit.io/agents/models/realtime/fishaudio.md
+- `scripts/agents_models_realtime_gemini__01.py`: code block 1 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__02.ts`: code block 2 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__03.py`: code block 3 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__04.ts`: code block 4 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__05.sh`: code block 5 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__06.sh`: code block 6 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__07.py`: code block 7 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__08.ts`: code block 8 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__09.py`: code block 9 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__10.py`: code block 10 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__11.py`: code block 11 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__12.py`: code block 12 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__13.py`: code block 13 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__14.ts`: code block 14 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__15.py`: code block 15 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__16.ts`: code block 16 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__17.py`: code block 17 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__18.ts`: code block 18 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__19.py`: code block 19 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__20.ts`: code block 20 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__21.py`: code block 21 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__22.ts`: code block 22 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__23.py`: code block 23 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__24.py`: code block 24 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__25.py`: code block 25 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gemini__26.ts`: code block 26 of https://docs.livekit.io/agents/models/realtime/gemini.md
+- `scripts/agents_models_realtime_gpt-live__01.py`: code block 1 of https://docs.livekit.io/agents/models/realtime/gpt-live.md
+- `scripts/agents_models_realtime_gpt-live__02.ts`: code block 2 of https://docs.livekit.io/agents/models/realtime/gpt-live.md
+- `scripts/agents_models_realtime_gpt-live__03.py`: code block 3 of https://docs.livekit.io/agents/models/realtime/gpt-live.md
+- `scripts/agents_models_realtime_gpt-live__04.ts`: code block 4 of https://docs.livekit.io/agents/models/realtime/gpt-live.md
+- `scripts/agents_models_realtime_gpt-live__05.sh`: code block 5 of https://docs.livekit.io/agents/models/realtime/gpt-live.md
+- `scripts/agents_models_realtime_gpt-live__06.sh`: code block 6 of https://docs.livekit.io/agents/models/realtime/gpt-live.md
+- `scripts/agents_models_realtime_gpt-live__07.py`: code block 7 of https://docs.livekit.io/agents/models/realtime/gpt-live.md
+- `scripts/agents_models_realtime_gpt-live__08.ts`: code block 8 of https://docs.livekit.io/agents/models/realtime/gpt-live.md
+- `scripts/agents_models_realtime_gpt-live__09.py`: code block 9 of https://docs.livekit.io/agents/models/realtime/gpt-live.md
+- `scripts/agents_models_realtime_gpt-live__10.ts`: code block 10 of https://docs.livekit.io/agents/models/realtime/gpt-live.md
+- `scripts/agents_models_realtime_gpt-live__11.py`: code block 11 of https://docs.livekit.io/agents/models/realtime/gpt-live.md
+- `scripts/agents_models_realtime_gpt-live__12.ts`: code block 12 of https://docs.livekit.io/agents/models/realtime/gpt-live.md
+- `scripts/agents_models_realtime_gpt-live__13.py`: code block 13 of https://docs.livekit.io/agents/models/realtime/gpt-live.md
+- `scripts/agents_models_realtime_gpt-live__14.ts`: code block 14 of https://docs.livekit.io/agents/models/realtime/gpt-live.md
+- `scripts/agents_models_realtime_gpt-live__15.py`: code block 15 of https://docs.livekit.io/agents/models/realtime/gpt-live.md
+- `scripts/agents_models_realtime_gpt-live__16.ts`: code block 16 of https://docs.livekit.io/agents/models/realtime/gpt-live.md
+- `scripts/agents_models_realtime_gpt-live__17.py`: code block 17 of https://docs.livekit.io/agents/models/realtime/gpt-live.md
+- `scripts/agents_models_realtime_gpt-live__18.ts`: code block 18 of https://docs.livekit.io/agents/models/realtime/gpt-live.md
+- `scripts/agents_models_realtime_gpt-live__19.py`: code block 19 of https://docs.livekit.io/agents/models/realtime/gpt-live.md
+- `scripts/agents_models_realtime_gpt-live__20.ts`: code block 20 of https://docs.livekit.io/agents/models/realtime/gpt-live.md
+- `scripts/agents_models_realtime_gpt-live__21.py`: code block 21 of https://docs.livekit.io/agents/models/realtime/gpt-live.md
+- `scripts/agents_models_realtime_gpt-live__22.ts`: code block 22 of https://docs.livekit.io/agents/models/realtime/gpt-live.md
+- `scripts/agents_models_realtime_meta__01.py`: code block 1 of https://docs.livekit.io/agents/models/realtime/meta.md
+- `scripts/agents_models_realtime_meta__02.py`: code block 2 of https://docs.livekit.io/agents/models/realtime/meta.md
+- `scripts/agents_models_realtime_meta__03.sh`: code block 3 of https://docs.livekit.io/agents/models/realtime/meta.md
+- `scripts/agents_models_realtime_meta__04.sh`: code block 4 of https://docs.livekit.io/agents/models/realtime/meta.md
+- `scripts/agents_models_realtime_meta__05.py`: code block 5 of https://docs.livekit.io/agents/models/realtime/meta.md
+- `scripts/agents_models_realtime_meta__06.py`: code block 6 of https://docs.livekit.io/agents/models/realtime/meta.md
+- `scripts/agents_models_realtime_meta__07.py`: code block 7 of https://docs.livekit.io/agents/models/realtime/meta.md
+- `scripts/agents_models_realtime_nova-sonic__01.sh`: code block 1 of https://docs.livekit.io/agents/models/realtime/nova-sonic.md
+- `scripts/agents_models_realtime_nova-sonic__02.sh`: code block 2 of https://docs.livekit.io/agents/models/realtime/nova-sonic.md
+- `scripts/agents_models_realtime_nova-sonic__03.py`: code block 3 of https://docs.livekit.io/agents/models/realtime/nova-sonic.md
+- `scripts/agents_models_realtime_nova-sonic__04.py`: code block 4 of https://docs.livekit.io/agents/models/realtime/nova-sonic.md
+- `scripts/agents_models_realtime_nova-sonic__05.py`: code block 5 of https://docs.livekit.io/agents/models/realtime/nova-sonic.md
+- `scripts/agents_models_realtime_nova-sonic__06.py`: code block 6 of https://docs.livekit.io/agents/models/realtime/nova-sonic.md
+- `scripts/agents_models_realtime_nova-sonic__07.py`: code block 7 of https://docs.livekit.io/agents/models/realtime/nova-sonic.md
+- `scripts/agents_models_realtime_nova-sonic__08.py`: code block 8 of https://docs.livekit.io/agents/models/realtime/nova-sonic.md
+- `scripts/agents_models_realtime_nova-sonic__09.py`: code block 9 of https://docs.livekit.io/agents/models/realtime/nova-sonic.md
+- `scripts/agents_models_realtime_openai__01.py`: code block 1 of https://docs.livekit.io/agents/models/realtime/openai.md
+- `scripts/agents_models_realtime_openai__02.ts`: code block 2 of https://docs.livekit.io/agents/models/realtime/openai.md
+- `scripts/agents_models_realtime_openai__03.py`: code block 3 of https://docs.livekit.io/agents/models/realtime/openai.md
+- `scripts/agents_models_realtime_openai__04.ts`: code block 4 of https://docs.livekit.io/agents/models/realtime/openai.md
+- `scripts/agents_models_realtime_openai__05.py`: code block 5 of https://docs.livekit.io/agents/models/realtime/openai.md
+- `scripts/agents_models_realtime_openai__06.ts`: code block 6 of https://docs.livekit.io/agents/models/realtime/openai.md
+- `scripts/agents_models_realtime_openai__07.sh`: code block 7 of https://docs.livekit.io/agents/models/realtime/openai.md
+- `scripts/agents_models_realtime_openai__08.sh`: code block 8 of https://docs.livekit.io/agents/models/realtime/openai.md
+- `scripts/agents_models_realtime_openai__09.py`: code block 9 of https://docs.livekit.io/agents/models/realtime/openai.md
+- `scripts/agents_models_realtime_openai__10.ts`: code block 10 of https://docs.livekit.io/agents/models/realtime/openai.md
+- `scripts/agents_models_realtime_openai__11.py`: code block 11 of https://docs.livekit.io/agents/models/realtime/openai.md
+- `scripts/agents_models_realtime_openai__12.py`: code block 12 of https://docs.livekit.io/agents/models/realtime/openai.md
+- `scripts/agents_models_realtime_openai__13.py`: code block 13 of https://docs.livekit.io/agents/models/realtime/openai.md
+- `scripts/agents_models_realtime_openai__14.ts`: code block 14 of https://docs.livekit.io/agents/models/realtime/openai.md
+- `scripts/agents_models_realtime_openai__15.py`: code block 15 of https://docs.livekit.io/agents/models/realtime/openai.md
+- `scripts/agents_models_realtime_openai__16.ts`: code block 16 of https://docs.livekit.io/agents/models/realtime/openai.md
+- `scripts/agents_models_realtime_openai__17.py`: code block 17 of https://docs.livekit.io/agents/models/realtime/openai.md
+- `scripts/agents_models_realtime_openai__18.ts`: code block 18 of https://docs.livekit.io/agents/models/realtime/openai.md
+- `scripts/agents_models_realtime_openai__19.py`: code block 19 of https://docs.livekit.io/agents/models/realtime/openai.md
+- `scripts/agents_models_realtime_openai__20.ts`: code block 20 of https://docs.livekit.io/agents/models/realtime/openai.md
+- `scripts/agents_models_realtime_openai__21.py`: code block 21 of https://docs.livekit.io/agents/models/realtime/openai.md
+- `scripts/agents_models_realtime_openai__22.ts`: code block 22 of https://docs.livekit.io/agents/models/realtime/openai.md
+- `scripts/agents_models_realtime_personaplex__01.sh`: code block 1 of https://docs.livekit.io/agents/models/realtime/personaplex.md
+- `scripts/agents_models_realtime_personaplex__02.sh`: code block 2 of https://docs.livekit.io/agents/models/realtime/personaplex.md
+- `scripts/agents_models_realtime_personaplex__03.py`: code block 3 of https://docs.livekit.io/agents/models/realtime/personaplex.md
+- `scripts/agents_models_realtime_phonic__01.sh`: code block 1 of https://docs.livekit.io/agents/models/realtime/phonic.md
+- `scripts/agents_models_realtime_phonic__02.sh`: code block 2 of https://docs.livekit.io/agents/models/realtime/phonic.md
+- `scripts/agents_models_realtime_phonic__03.py`: code block 3 of https://docs.livekit.io/agents/models/realtime/phonic.md
+- `scripts/agents_models_realtime_phonic__04.ts`: code block 4 of https://docs.livekit.io/agents/models/realtime/phonic.md
+- `scripts/agents_models_realtime_rime__01.py`: code block 1 of https://docs.livekit.io/agents/models/realtime/rime.md
+- `scripts/agents_models_realtime_rime__02.sh`: code block 2 of https://docs.livekit.io/agents/models/realtime/rime.md
+- `scripts/agents_models_realtime_rime__03.py`: code block 3 of https://docs.livekit.io/agents/models/realtime/rime.md
+- `scripts/agents_models_realtime_spacexai__01.py`: code block 1 of https://docs.livekit.io/agents/models/realtime/spacexai.md
+- `scripts/agents_models_realtime_spacexai__02.ts`: code block 2 of https://docs.livekit.io/agents/models/realtime/spacexai.md
+- `scripts/agents_models_realtime_spacexai__03.py`: code block 3 of https://docs.livekit.io/agents/models/realtime/spacexai.md
+- `scripts/agents_models_realtime_spacexai__04.ts`: code block 4 of https://docs.livekit.io/agents/models/realtime/spacexai.md
+- `scripts/agents_models_realtime_spacexai__05.sh`: code block 5 of https://docs.livekit.io/agents/models/realtime/spacexai.md
+- `scripts/agents_models_realtime_spacexai__06.sh`: code block 6 of https://docs.livekit.io/agents/models/realtime/spacexai.md
+- `scripts/agents_models_realtime_spacexai__07.py`: code block 7 of https://docs.livekit.io/agents/models/realtime/spacexai.md
+- `scripts/agents_models_realtime_spacexai__08.ts`: code block 8 of https://docs.livekit.io/agents/models/realtime/spacexai.md
+- `scripts/agents_models_realtime_spacexai__09.py`: code block 9 of https://docs.livekit.io/agents/models/realtime/spacexai.md
+- `scripts/agents_models_realtime_spacexai__10.py`: code block 10 of https://docs.livekit.io/agents/models/realtime/spacexai.md
+- `scripts/agents_models_realtime_spacexai__11.ts`: code block 11 of https://docs.livekit.io/agents/models/realtime/spacexai.md
+- `scripts/agents_models_realtime_spacexai__12.py`: code block 12 of https://docs.livekit.io/agents/models/realtime/spacexai.md
+- `scripts/agents_models_realtime_spacexai__13.ts`: code block 13 of https://docs.livekit.io/agents/models/realtime/spacexai.md
+- `scripts/agents_models_realtime_thunderphone__01.sh`: code block 1 of https://docs.livekit.io/agents/models/realtime/thunderphone.md
+- `scripts/agents_models_realtime_thunderphone__02.sh`: code block 2 of https://docs.livekit.io/agents/models/realtime/thunderphone.md
+- `scripts/agents_models_realtime_thunderphone__03.py`: code block 3 of https://docs.livekit.io/agents/models/realtime/thunderphone.md
+- `scripts/agents_models_realtime_thunderphone__04.py`: code block 4 of https://docs.livekit.io/agents/models/realtime/thunderphone.md
+- `scripts/agents_models_realtime_thunderphone__05.py`: code block 5 of https://docs.livekit.io/agents/models/realtime/thunderphone.md
+- `scripts/agents_models_realtime_ultravox__01.sh`: code block 1 of https://docs.livekit.io/agents/models/realtime/ultravox.md
+- `scripts/agents_models_realtime_ultravox__02.py`: code block 2 of https://docs.livekit.io/agents/models/realtime/ultravox.md
+- `scripts/agents_models_realtime_ultravox__03.sh`: code block 3 of https://docs.livekit.io/agents/models/realtime/ultravox.md
+- `scripts/agents_models_realtime_zoom__01.sh`: code block 1 of https://docs.livekit.io/agents/models/realtime/zoom.md
+- `scripts/agents_models_realtime_zoom__02.sh`: code block 2 of https://docs.livekit.io/agents/models/realtime/zoom.md
+- `scripts/agents_models_realtime_zoom__03.py`: code block 3 of https://docs.livekit.io/agents/models/realtime/zoom.md
+- `scripts/agents_models_realtime_zoom__04.py`: code block 4 of https://docs.livekit.io/agents/models/realtime/zoom.md
+- `scripts/agents_models_realtime_zoom__05.py`: code block 5 of https://docs.livekit.io/agents/models/realtime/zoom.md
+- `scripts/agents_models_stt__01.py`: code block 1 of https://docs.livekit.io/agents/models/stt.md
+- `scripts/agents_models_stt__02.ts`: code block 2 of https://docs.livekit.io/agents/models/stt.md
+- `scripts/agents_models_stt__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt.md
+- `scripts/agents_models_stt__04.ts`: code block 4 of https://docs.livekit.io/agents/models/stt.md
+- `scripts/agents_models_stt__05.py`: code block 5 of https://docs.livekit.io/agents/models/stt.md
+- `scripts/agents_models_stt__06.ts`: code block 6 of https://docs.livekit.io/agents/models/stt.md
+- `scripts/agents_models_stt__07.py`: code block 7 of https://docs.livekit.io/agents/models/stt.md
+- `scripts/agents_models_stt__08.py`: code block 8 of https://docs.livekit.io/agents/models/stt.md
+- `scripts/agents_models_stt__09.py`: code block 9 of https://docs.livekit.io/agents/models/stt.md
+- `scripts/agents_models_stt__10.ts`: code block 10 of https://docs.livekit.io/agents/models/stt.md
+- `scripts/agents_models_stt__11.py`: code block 11 of https://docs.livekit.io/agents/models/stt.md
+- `scripts/agents_models_stt__12.ts`: code block 12 of https://docs.livekit.io/agents/models/stt.md
+- `scripts/agents_models_stt_assemblyai__01.py`: code block 1 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__02.ts`: code block 2 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__04.ts`: code block 4 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__05.py`: code block 5 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__06.ts`: code block 6 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__07.py`: code block 7 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__08.ts`: code block 8 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__09.sh`: code block 9 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__10.sh`: code block 10 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__11.py`: code block 11 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__12.ts`: code block 12 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__13.py`: code block 13 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__14.ts`: code block 14 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__15.py`: code block 15 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__16.ts`: code block 16 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__17.py`: code block 17 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__18.ts`: code block 18 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__19.sh`: code block 19 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__20.py`: code block 20 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__21.ts`: code block 21 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__22.py`: code block 22 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__23.ts`: code block 23 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__24.py`: code block 24 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__25.ts`: code block 25 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__26.py`: code block 26 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_assemblyai__27.ts`: code block 27 of https://docs.livekit.io/agents/models/stt/assemblyai.md
+- `scripts/agents_models_stt_aws__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/aws.md
+- `scripts/agents_models_stt_aws__02.sh`: code block 2 of https://docs.livekit.io/agents/models/stt/aws.md
+- `scripts/agents_models_stt_aws__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/aws.md
+- `scripts/agents_models_stt_aws__04.py`: code block 4 of https://docs.livekit.io/agents/models/stt/aws.md
+- `scripts/agents_models_stt_aws__05.py`: code block 5 of https://docs.livekit.io/agents/models/stt/aws.md
+- `scripts/agents_models_stt_aws__06.py`: code block 6 of https://docs.livekit.io/agents/models/stt/aws.md
+- `scripts/agents_models_stt_azure-openai__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/azure-openai.md
+- `scripts/agents_models_stt_azure-openai__02.sh`: code block 2 of https://docs.livekit.io/agents/models/stt/azure-openai.md
+- `scripts/agents_models_stt_azure-openai__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/azure-openai.md
+- `scripts/agents_models_stt_azure__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/azure.md
+- `scripts/agents_models_stt_azure__02.sh`: code block 2 of https://docs.livekit.io/agents/models/stt/azure.md
+- `scripts/agents_models_stt_azure__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/azure.md
+- `scripts/agents_models_stt_baseten__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/baseten.md
+- `scripts/agents_models_stt_baseten__02.sh`: code block 2 of https://docs.livekit.io/agents/models/stt/baseten.md
+- `scripts/agents_models_stt_baseten__03.txt`: code block 3 of https://docs.livekit.io/agents/models/stt/baseten.md
+- `scripts/agents_models_stt_baseten__04.py`: code block 4 of https://docs.livekit.io/agents/models/stt/baseten.md
+- `scripts/agents_models_stt_baseten__05.py`: code block 5 of https://docs.livekit.io/agents/models/stt/baseten.md
+- `scripts/agents_models_stt_baseten__06.py`: code block 6 of https://docs.livekit.io/agents/models/stt/baseten.md
+- `scripts/agents_models_stt_cartesia__01.py`: code block 1 of https://docs.livekit.io/agents/models/stt/cartesia.md
+- `scripts/agents_models_stt_cartesia__02.ts`: code block 2 of https://docs.livekit.io/agents/models/stt/cartesia.md
+- `scripts/agents_models_stt_cartesia__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/cartesia.md
+- `scripts/agents_models_stt_cartesia__04.ts`: code block 4 of https://docs.livekit.io/agents/models/stt/cartesia.md
+- `scripts/agents_models_stt_cartesia__05.sh`: code block 5 of https://docs.livekit.io/agents/models/stt/cartesia.md
+- `scripts/agents_models_stt_cartesia__06.py`: code block 6 of https://docs.livekit.io/agents/models/stt/cartesia.md
+- `scripts/agents_models_stt_clova__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/clova.md
+- `scripts/agents_models_stt_clova__02.sh`: code block 2 of https://docs.livekit.io/agents/models/stt/clova.md
+- `scripts/agents_models_stt_clova__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/clova.md
+- `scripts/agents_models_stt_deepgram__01.py`: code block 1 of https://docs.livekit.io/agents/models/stt/deepgram.md
+- `scripts/agents_models_stt_deepgram__02.ts`: code block 2 of https://docs.livekit.io/agents/models/stt/deepgram.md
+- `scripts/agents_models_stt_deepgram__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/deepgram.md
+- `scripts/agents_models_stt_deepgram__04.ts`: code block 4 of https://docs.livekit.io/agents/models/stt/deepgram.md
+- `scripts/agents_models_stt_deepgram__05.py`: code block 5 of https://docs.livekit.io/agents/models/stt/deepgram.md
+- `scripts/agents_models_stt_deepgram__06.sh`: code block 6 of https://docs.livekit.io/agents/models/stt/deepgram.md
+- `scripts/agents_models_stt_deepgram__07.sh`: code block 7 of https://docs.livekit.io/agents/models/stt/deepgram.md
+- `scripts/agents_models_stt_deepgram__08.py`: code block 8 of https://docs.livekit.io/agents/models/stt/deepgram.md
+- `scripts/agents_models_stt_deepgram__09.ts`: code block 9 of https://docs.livekit.io/agents/models/stt/deepgram.md
+- `scripts/agents_models_stt_deepgram__10.py`: code block 10 of https://docs.livekit.io/agents/models/stt/deepgram.md
+- `scripts/agents_models_stt_deepgram__11.ts`: code block 11 of https://docs.livekit.io/agents/models/stt/deepgram.md
+- `scripts/agents_models_stt_deepgram__12.py`: code block 12 of https://docs.livekit.io/agents/models/stt/deepgram.md
+- `scripts/agents_models_stt_deepgram__13.py`: code block 13 of https://docs.livekit.io/agents/models/stt/deepgram.md
+- `scripts/agents_models_stt_deepgram__14.ts`: code block 14 of https://docs.livekit.io/agents/models/stt/deepgram.md
+- `scripts/agents_models_stt_deepgram__15.py`: code block 15 of https://docs.livekit.io/agents/models/stt/deepgram.md
+- `scripts/agents_models_stt_deepgram__16.py`: code block 16 of https://docs.livekit.io/agents/models/stt/deepgram.md
+- `scripts/agents_models_stt_diarization__01.py`: code block 1 of https://docs.livekit.io/agents/models/stt/diarization.md
+- `scripts/agents_models_stt_diarization__02.ts`: code block 2 of https://docs.livekit.io/agents/models/stt/diarization.md
+- `scripts/agents_models_stt_diarization__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/diarization.md
+- `scripts/agents_models_stt_diarization__04.ts`: code block 4 of https://docs.livekit.io/agents/models/stt/diarization.md
+- `scripts/agents_models_stt_diarization__05.py`: code block 5 of https://docs.livekit.io/agents/models/stt/diarization.md
+- `scripts/agents_models_stt_elevenlabs__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/elevenlabs.md
+- `scripts/agents_models_stt_elevenlabs__02.sh`: code block 2 of https://docs.livekit.io/agents/models/stt/elevenlabs.md
+- `scripts/agents_models_stt_elevenlabs__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/elevenlabs.md
+- `scripts/agents_models_stt_elevenlabs__04.ts`: code block 4 of https://docs.livekit.io/agents/models/stt/elevenlabs.md
+- `scripts/agents_models_stt_fal__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/fal.md
+- `scripts/agents_models_stt_fal__02.py`: code block 2 of https://docs.livekit.io/agents/models/stt/fal.md
+- `scripts/agents_models_stt_fishaudio__01.py`: code block 1 of https://docs.livekit.io/agents/models/stt/fishaudio.md
+- `scripts/agents_models_stt_fishaudio__02.py`: code block 2 of https://docs.livekit.io/agents/models/stt/fishaudio.md
+- `scripts/agents_models_stt_fishaudio__03.sh`: code block 3 of https://docs.livekit.io/agents/models/stt/fishaudio.md
+- `scripts/agents_models_stt_fishaudio__04.sh`: code block 4 of https://docs.livekit.io/agents/models/stt/fishaudio.md
+- `scripts/agents_models_stt_fishaudio__05.py`: code block 5 of https://docs.livekit.io/agents/models/stt/fishaudio.md
+- `scripts/agents_models_stt_fishaudio__06.py`: code block 6 of https://docs.livekit.io/agents/models/stt/fishaudio.md
+- `scripts/agents_models_stt_fishaudio__07.py`: code block 7 of https://docs.livekit.io/agents/models/stt/fishaudio.md
+- `scripts/agents_models_stt_gemini__01.py`: code block 1 of https://docs.livekit.io/agents/models/stt/gemini.md
+- `scripts/agents_models_stt_gemini__02.ts`: code block 2 of https://docs.livekit.io/agents/models/stt/gemini.md
+- `scripts/agents_models_stt_gemini__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/gemini.md
+- `scripts/agents_models_stt_gemini__04.py`: code block 4 of https://docs.livekit.io/agents/models/stt/gemini.md
+- `scripts/agents_models_stt_gemini__05.ts`: code block 5 of https://docs.livekit.io/agents/models/stt/gemini.md
+- `scripts/agents_models_stt_gemini__06.sh`: code block 6 of https://docs.livekit.io/agents/models/stt/gemini.md
+- `scripts/agents_models_stt_gemini__07.sh`: code block 7 of https://docs.livekit.io/agents/models/stt/gemini.md
+- `scripts/agents_models_stt_gemini__08.py`: code block 8 of https://docs.livekit.io/agents/models/stt/gemini.md
+- `scripts/agents_models_stt_gemini__09.ts`: code block 9 of https://docs.livekit.io/agents/models/stt/gemini.md
+- `scripts/agents_models_stt_gemini__10.py`: code block 10 of https://docs.livekit.io/agents/models/stt/gemini.md
+- `scripts/agents_models_stt_gemini__11.ts`: code block 11 of https://docs.livekit.io/agents/models/stt/gemini.md
+- `scripts/agents_models_stt_gladia__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/gladia.md
+- `scripts/agents_models_stt_gladia__02.py`: code block 2 of https://docs.livekit.io/agents/models/stt/gladia.md
+- `scripts/agents_models_stt_gladia__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/gladia.md
+- `scripts/agents_models_stt_gladia__04.py`: code block 4 of https://docs.livekit.io/agents/models/stt/gladia.md
+- `scripts/agents_models_stt_gnani__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/gnani.md
+- `scripts/agents_models_stt_gnani__02.sh`: code block 2 of https://docs.livekit.io/agents/models/stt/gnani.md
+- `scripts/agents_models_stt_gnani__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/gnani.md
+- `scripts/agents_models_stt_google__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/google.md
+- `scripts/agents_models_stt_google__02.py`: code block 2 of https://docs.livekit.io/agents/models/stt/google.md
+- `scripts/agents_models_stt_gradium__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/gradium.md
+- `scripts/agents_models_stt_gradium__02.sh`: code block 2 of https://docs.livekit.io/agents/models/stt/gradium.md
+- `scripts/agents_models_stt_gradium__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/gradium.md
+- `scripts/agents_models_stt_groq__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/groq.md
+- `scripts/agents_models_stt_groq__02.sh`: code block 2 of https://docs.livekit.io/agents/models/stt/groq.md
+- `scripts/agents_models_stt_groq__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/groq.md
+- `scripts/agents_models_stt_groq__04.ts`: code block 4 of https://docs.livekit.io/agents/models/stt/groq.md
+- `scripts/agents_models_stt_inworld__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/inworld.md
+- `scripts/agents_models_stt_inworld__02.sh`: code block 2 of https://docs.livekit.io/agents/models/stt/inworld.md
+- `scripts/agents_models_stt_inworld__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/inworld.md
+- `scripts/agents_models_stt_inworld__04.ts`: code block 4 of https://docs.livekit.io/agents/models/stt/inworld.md
+- `scripts/agents_models_stt_keyterms__01.py`: code block 1 of https://docs.livekit.io/agents/models/stt/keyterms.md
+- `scripts/agents_models_stt_keyterms__02.ts`: code block 2 of https://docs.livekit.io/agents/models/stt/keyterms.md
+- `scripts/agents_models_stt_keyterms__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/keyterms.md
+- `scripts/agents_models_stt_keyterms__04.ts`: code block 4 of https://docs.livekit.io/agents/models/stt/keyterms.md
+- `scripts/agents_models_stt_keyterms__05.py`: code block 5 of https://docs.livekit.io/agents/models/stt/keyterms.md
+- `scripts/agents_models_stt_keyterms__06.ts`: code block 6 of https://docs.livekit.io/agents/models/stt/keyterms.md
+- `scripts/agents_models_stt_keyterms__07.py`: code block 7 of https://docs.livekit.io/agents/models/stt/keyterms.md
+- `scripts/agents_models_stt_keyterms__08.ts`: code block 8 of https://docs.livekit.io/agents/models/stt/keyterms.md
+- `scripts/agents_models_stt_lokutor__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/lokutor.md
+- `scripts/agents_models_stt_lokutor__02.sh`: code block 2 of https://docs.livekit.io/agents/models/stt/lokutor.md
+- `scripts/agents_models_stt_lokutor__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/lokutor.md
+- `scripts/agents_models_stt_meta__01.py`: code block 1 of https://docs.livekit.io/agents/models/stt/meta.md
+- `scripts/agents_models_stt_meta__02.ts`: code block 2 of https://docs.livekit.io/agents/models/stt/meta.md
+- `scripts/agents_models_stt_meta__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/meta.md
+- `scripts/agents_models_stt_meta__04.ts`: code block 4 of https://docs.livekit.io/agents/models/stt/meta.md
+- `scripts/agents_models_stt_meta__05.sh`: code block 5 of https://docs.livekit.io/agents/models/stt/meta.md
+- `scripts/agents_models_stt_meta__06.sh`: code block 6 of https://docs.livekit.io/agents/models/stt/meta.md
+- `scripts/agents_models_stt_meta__07.sh`: code block 7 of https://docs.livekit.io/agents/models/stt/meta.md
+- `scripts/agents_models_stt_meta__08.py`: code block 8 of https://docs.livekit.io/agents/models/stt/meta.md
+- `scripts/agents_models_stt_meta__09.ts`: code block 9 of https://docs.livekit.io/agents/models/stt/meta.md
+- `scripts/agents_models_stt_meta__10.py`: code block 10 of https://docs.livekit.io/agents/models/stt/meta.md
+- `scripts/agents_models_stt_meta__11.ts`: code block 11 of https://docs.livekit.io/agents/models/stt/meta.md
+- `scripts/agents_models_stt_microsoft-ai__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/microsoft-ai.md
+- `scripts/agents_models_stt_microsoft-ai__02.sh`: code block 2 of https://docs.livekit.io/agents/models/stt/microsoft-ai.md
+- `scripts/agents_models_stt_microsoft-ai__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/microsoft-ai.md
+- `scripts/agents_models_stt_mistralai__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/mistralai.md
+- `scripts/agents_models_stt_mistralai__02.sh`: code block 2 of https://docs.livekit.io/agents/models/stt/mistralai.md
+- `scripts/agents_models_stt_mistralai__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/mistralai.md
+- `scripts/agents_models_stt_mistralai__04.ts`: code block 4 of https://docs.livekit.io/agents/models/stt/mistralai.md
+- `scripts/agents_models_stt_mistralai__05.py`: code block 5 of https://docs.livekit.io/agents/models/stt/mistralai.md
+- `scripts/agents_models_stt_mistralai__06.py`: code block 6 of https://docs.livekit.io/agents/models/stt/mistralai.md
+- `scripts/agents_models_stt_nabrah__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/nabrah.md
+- `scripts/agents_models_stt_nabrah__02.sh`: code block 2 of https://docs.livekit.io/agents/models/stt/nabrah.md
+- `scripts/agents_models_stt_nabrah__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/nabrah.md
+- `scripts/agents_models_stt_nabrah__04.py`: code block 4 of https://docs.livekit.io/agents/models/stt/nabrah.md
+- `scripts/agents_models_stt_nabrah__05.py`: code block 5 of https://docs.livekit.io/agents/models/stt/nabrah.md
+- `scripts/agents_models_stt_nvidia__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/nvidia.md
+- `scripts/agents_models_stt_nvidia__02.py`: code block 2 of https://docs.livekit.io/agents/models/stt/nvidia.md
+- `scripts/agents_models_stt_nvidia__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/nvidia.md
+- `scripts/agents_models_stt_openai__01.py`: code block 1 of https://docs.livekit.io/agents/models/stt/openai.md
+- `scripts/agents_models_stt_openai__02.ts`: code block 2 of https://docs.livekit.io/agents/models/stt/openai.md
+- `scripts/agents_models_stt_openai__03.sh`: code block 3 of https://docs.livekit.io/agents/models/stt/openai.md
+- `scripts/agents_models_stt_openai__04.sh`: code block 4 of https://docs.livekit.io/agents/models/stt/openai.md
+- `scripts/agents_models_stt_openai__05.py`: code block 5 of https://docs.livekit.io/agents/models/stt/openai.md
+- `scripts/agents_models_stt_openai__06.ts`: code block 6 of https://docs.livekit.io/agents/models/stt/openai.md
+- `scripts/agents_models_stt_openai__07.ts`: code block 7 of https://docs.livekit.io/agents/models/stt/openai.md
+- `scripts/agents_models_stt_ovhcloud__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/ovhcloud.md
+- `scripts/agents_models_stt_ovhcloud__02.sh`: code block 2 of https://docs.livekit.io/agents/models/stt/ovhcloud.md
+- `scripts/agents_models_stt_ovhcloud__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/ovhcloud.md
+- `scripts/agents_models_stt_ovhcloud__04.ts`: code block 4 of https://docs.livekit.io/agents/models/stt/ovhcloud.md
+- `scripts/agents_models_stt_reson8__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/reson8.md
+- `scripts/agents_models_stt_reson8__02.sh`: code block 2 of https://docs.livekit.io/agents/models/stt/reson8.md
+- `scripts/agents_models_stt_reson8__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/reson8.md
+- `scripts/agents_models_stt_reson8__04.py`: code block 4 of https://docs.livekit.io/agents/models/stt/reson8.md
+- `scripts/agents_models_stt_reson8__05.py`: code block 5 of https://docs.livekit.io/agents/models/stt/reson8.md
+- `scripts/agents_models_stt_reson8__06.py`: code block 6 of https://docs.livekit.io/agents/models/stt/reson8.md
+- `scripts/agents_models_stt_reson8__07.py`: code block 7 of https://docs.livekit.io/agents/models/stt/reson8.md
+- `scripts/agents_models_stt_reson8__08.py`: code block 8 of https://docs.livekit.io/agents/models/stt/reson8.md
+- `scripts/agents_models_stt_reson8__09.py`: code block 9 of https://docs.livekit.io/agents/models/stt/reson8.md
+- `scripts/agents_models_stt_sarvam__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/sarvam.md
+- `scripts/agents_models_stt_sarvam__02.sh`: code block 2 of https://docs.livekit.io/agents/models/stt/sarvam.md
+- `scripts/agents_models_stt_sarvam__03.sh`: code block 3 of https://docs.livekit.io/agents/models/stt/sarvam.md
+- `scripts/agents_models_stt_sarvam__04.py`: code block 4 of https://docs.livekit.io/agents/models/stt/sarvam.md
+- `scripts/agents_models_stt_sarvam__05.py`: code block 5 of https://docs.livekit.io/agents/models/stt/sarvam.md
+- `scripts/agents_models_stt_sarvam__06.ts`: code block 6 of https://docs.livekit.io/agents/models/stt/sarvam.md
+- `scripts/agents_models_stt_simplismart__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/simplismart.md
+- `scripts/agents_models_stt_simplismart__02.py`: code block 2 of https://docs.livekit.io/agents/models/stt/simplismart.md
+- `scripts/agents_models_stt_slng__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/slng.md
+- `scripts/agents_models_stt_slng__02.py`: code block 2 of https://docs.livekit.io/agents/models/stt/slng.md
+- `scripts/agents_models_stt_slng__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/slng.md
+- `scripts/agents_models_stt_slng__04.py`: code block 4 of https://docs.livekit.io/agents/models/stt/slng.md
+- `scripts/agents_models_stt_slng__05.py`: code block 5 of https://docs.livekit.io/agents/models/stt/slng.md
+- `scripts/agents_models_stt_slng__06.py`: code block 6 of https://docs.livekit.io/agents/models/stt/slng.md
+- `scripts/agents_models_stt_smallestai__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/smallestai.md
+- `scripts/agents_models_stt_smallestai__02.py`: code block 2 of https://docs.livekit.io/agents/models/stt/smallestai.md
+- `scripts/agents_models_stt_smallestai__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/smallestai.md
+- `scripts/agents_models_stt_soniox__01.py`: code block 1 of https://docs.livekit.io/agents/models/stt/soniox.md
+- `scripts/agents_models_stt_soniox__02.ts`: code block 2 of https://docs.livekit.io/agents/models/stt/soniox.md
+- `scripts/agents_models_stt_soniox__03.sh`: code block 3 of https://docs.livekit.io/agents/models/stt/soniox.md
+- `scripts/agents_models_stt_soniox__04.sh`: code block 4 of https://docs.livekit.io/agents/models/stt/soniox.md
+- `scripts/agents_models_stt_soniox__05.py`: code block 5 of https://docs.livekit.io/agents/models/stt/soniox.md
+- `scripts/agents_models_stt_soniox__06.ts`: code block 6 of https://docs.livekit.io/agents/models/stt/soniox.md
+- `scripts/agents_models_stt_soniox__07.py`: code block 7 of https://docs.livekit.io/agents/models/stt/soniox.md
+- `scripts/agents_models_stt_soniox__08.ts`: code block 8 of https://docs.livekit.io/agents/models/stt/soniox.md
+- `scripts/agents_models_stt_soniox__09.py`: code block 9 of https://docs.livekit.io/agents/models/stt/soniox.md
+- `scripts/agents_models_stt_soniox__10.ts`: code block 10 of https://docs.livekit.io/agents/models/stt/soniox.md
+- `scripts/agents_models_stt_soniox__11.py`: code block 11 of https://docs.livekit.io/agents/models/stt/soniox.md
+- `scripts/agents_models_stt_soniox__12.ts`: code block 12 of https://docs.livekit.io/agents/models/stt/soniox.md
+- `scripts/agents_models_stt_soniox__13.py`: code block 13 of https://docs.livekit.io/agents/models/stt/soniox.md
+- `scripts/agents_models_stt_soniox__14.py`: code block 14 of https://docs.livekit.io/agents/models/stt/soniox.md
+- `scripts/agents_models_stt_soniox__15.ts`: code block 15 of https://docs.livekit.io/agents/models/stt/soniox.md
+- `scripts/agents_models_stt_spacexai__01.py`: code block 1 of https://docs.livekit.io/agents/models/stt/spacexai.md
+- `scripts/agents_models_stt_spacexai__02.ts`: code block 2 of https://docs.livekit.io/agents/models/stt/spacexai.md
+- `scripts/agents_models_stt_spacexai__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/spacexai.md
+- `scripts/agents_models_stt_spacexai__04.ts`: code block 4 of https://docs.livekit.io/agents/models/stt/spacexai.md
+- `scripts/agents_models_stt_spacexai__05.sh`: code block 5 of https://docs.livekit.io/agents/models/stt/spacexai.md
+- `scripts/agents_models_stt_spacexai__06.sh`: code block 6 of https://docs.livekit.io/agents/models/stt/spacexai.md
+- `scripts/agents_models_stt_spacexai__07.py`: code block 7 of https://docs.livekit.io/agents/models/stt/spacexai.md
+- `scripts/agents_models_stt_spacexai__08.ts`: code block 8 of https://docs.livekit.io/agents/models/stt/spacexai.md
+- `scripts/agents_models_stt_spacexai__09.py`: code block 9 of https://docs.livekit.io/agents/models/stt/spacexai.md
+- `scripts/agents_models_stt_spacexai__10.py`: code block 10 of https://docs.livekit.io/agents/models/stt/spacexai.md
+- `scripts/agents_models_stt_speechmatics__01.py`: code block 1 of https://docs.livekit.io/agents/models/stt/speechmatics.md
+- `scripts/agents_models_stt_speechmatics__02.ts`: code block 2 of https://docs.livekit.io/agents/models/stt/speechmatics.md
+- `scripts/agents_models_stt_speechmatics__03.sh`: code block 3 of https://docs.livekit.io/agents/models/stt/speechmatics.md
+- `scripts/agents_models_stt_speechmatics__04.py`: code block 4 of https://docs.livekit.io/agents/models/stt/speechmatics.md
+- `scripts/agents_models_stt_speechmatics__05.py`: code block 5 of https://docs.livekit.io/agents/models/stt/speechmatics.md
+- `scripts/agents_models_stt_speechmatics__06.py`: code block 6 of https://docs.livekit.io/agents/models/stt/speechmatics.md
+- `scripts/agents_models_stt_speechmatics__07.py`: code block 7 of https://docs.livekit.io/agents/models/stt/speechmatics.md
+- `scripts/agents_models_stt_speechmatics__08.py`: code block 8 of https://docs.livekit.io/agents/models/stt/speechmatics.md
+- `scripts/agents_models_stt_speechmatics__09.py`: code block 9 of https://docs.livekit.io/agents/models/stt/speechmatics.md
+- `scripts/agents_models_stt_speechmatics__10.py`: code block 10 of https://docs.livekit.io/agents/models/stt/speechmatics.md
+- `scripts/agents_models_stt_speechmatics__11.py`: code block 11 of https://docs.livekit.io/agents/models/stt/speechmatics.md
+- `scripts/agents_models_stt_spitch__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/spitch.md
+- `scripts/agents_models_stt_spitch__02.py`: code block 2 of https://docs.livekit.io/agents/models/stt/spitch.md
+- `scripts/agents_models_stt_zoom__01.sh`: code block 1 of https://docs.livekit.io/agents/models/stt/zoom.md
+- `scripts/agents_models_stt_zoom__02.sh`: code block 2 of https://docs.livekit.io/agents/models/stt/zoom.md
+- `scripts/agents_models_stt_zoom__03.py`: code block 3 of https://docs.livekit.io/agents/models/stt/zoom.md
+- `scripts/agents_models_stt_zoom__04.py`: code block 4 of https://docs.livekit.io/agents/models/stt/zoom.md
+- `scripts/agents_models_stt_zoom__05.py`: code block 5 of https://docs.livekit.io/agents/models/stt/zoom.md
+- `scripts/agents_models_stt_zoom__06.py`: code block 6 of https://docs.livekit.io/agents/models/stt/zoom.md
+- `scripts/agents_models_tts__01.py`: code block 1 of https://docs.livekit.io/agents/models/tts.md
+- `scripts/agents_models_tts__02.ts`: code block 2 of https://docs.livekit.io/agents/models/tts.md
+- `scripts/agents_models_tts__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts.md
+- `scripts/agents_models_tts__04.ts`: code block 4 of https://docs.livekit.io/agents/models/tts.md
+- `scripts/agents_models_tts__05.py`: code block 5 of https://docs.livekit.io/agents/models/tts.md
+- `scripts/agents_models_tts_assemblyai__01.py`: code block 1 of https://docs.livekit.io/agents/models/tts/assemblyai.md
+- `scripts/agents_models_tts_assemblyai__02.ts`: code block 2 of https://docs.livekit.io/agents/models/tts/assemblyai.md
+- `scripts/agents_models_tts_assemblyai__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/assemblyai.md
+- `scripts/agents_models_tts_assemblyai__04.ts`: code block 4 of https://docs.livekit.io/agents/models/tts/assemblyai.md
+- `scripts/agents_models_tts_assemblyai__05.sh`: code block 5 of https://docs.livekit.io/agents/models/tts/assemblyai.md
+- `scripts/agents_models_tts_assemblyai__06.sh`: code block 6 of https://docs.livekit.io/agents/models/tts/assemblyai.md
+- `scripts/agents_models_tts_assemblyai__07.py`: code block 7 of https://docs.livekit.io/agents/models/tts/assemblyai.md
+- `scripts/agents_models_tts_assemblyai__08.ts`: code block 8 of https://docs.livekit.io/agents/models/tts/assemblyai.md
+- `scripts/agents_models_tts_asyncai__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/asyncai.md
+- `scripts/agents_models_tts_asyncai__02.py`: code block 2 of https://docs.livekit.io/agents/models/tts/asyncai.md
+- `scripts/agents_models_tts_aws__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/aws.md
+- `scripts/agents_models_tts_aws__02.sh`: code block 2 of https://docs.livekit.io/agents/models/tts/aws.md
+- `scripts/agents_models_tts_aws__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/aws.md
+- `scripts/agents_models_tts_azure-openai__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/azure-openai.md
+- `scripts/agents_models_tts_azure-openai__02.sh`: code block 2 of https://docs.livekit.io/agents/models/tts/azure-openai.md
+- `scripts/agents_models_tts_azure-openai__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/azure-openai.md
+- `scripts/agents_models_tts_azure__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/azure.md
+- `scripts/agents_models_tts_azure__02.sh`: code block 2 of https://docs.livekit.io/agents/models/tts/azure.md
+- `scripts/agents_models_tts_azure__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/azure.md
+- `scripts/agents_models_tts_azure__04.txt`: code block 4 of https://docs.livekit.io/agents/models/tts/azure.md
+- `scripts/agents_models_tts_baseten__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/baseten.md
+- `scripts/agents_models_tts_baseten__02.sh`: code block 2 of https://docs.livekit.io/agents/models/tts/baseten.md
+- `scripts/agents_models_tts_baseten__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/baseten.md
+- `scripts/agents_models_tts_baseten__04.py`: code block 4 of https://docs.livekit.io/agents/models/tts/baseten.md
+- `scripts/agents_models_tts_baseten__05.py`: code block 5 of https://docs.livekit.io/agents/models/tts/baseten.md
+- `scripts/agents_models_tts_bland__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/bland.md
+- `scripts/agents_models_tts_bland__02.py`: code block 2 of https://docs.livekit.io/agents/models/tts/bland.md
+- `scripts/agents_models_tts_cambai__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/cambai.md
+- `scripts/agents_models_tts_cambai__02.py`: code block 2 of https://docs.livekit.io/agents/models/tts/cambai.md
+- `scripts/agents_models_tts_cartesia__01.py`: code block 1 of https://docs.livekit.io/agents/models/tts/cartesia.md
+- `scripts/agents_models_tts_cartesia__02.ts`: code block 2 of https://docs.livekit.io/agents/models/tts/cartesia.md
+- `scripts/agents_models_tts_cartesia__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/cartesia.md
+- `scripts/agents_models_tts_cartesia__04.ts`: code block 4 of https://docs.livekit.io/agents/models/tts/cartesia.md
+- `scripts/agents_models_tts_cartesia__05.sh`: code block 5 of https://docs.livekit.io/agents/models/tts/cartesia.md
+- `scripts/agents_models_tts_cartesia__06.sh`: code block 6 of https://docs.livekit.io/agents/models/tts/cartesia.md
+- `scripts/agents_models_tts_cartesia__07.py`: code block 7 of https://docs.livekit.io/agents/models/tts/cartesia.md
+- `scripts/agents_models_tts_cartesia__08.ts`: code block 8 of https://docs.livekit.io/agents/models/tts/cartesia.md
+- `scripts/agents_models_tts_cartesia__09.py`: code block 9 of https://docs.livekit.io/agents/models/tts/cartesia.md
+- `scripts/agents_models_tts_cartesia__10.ts`: code block 10 of https://docs.livekit.io/agents/models/tts/cartesia.md
+- `scripts/agents_models_tts_custom-voices__01.py`: code block 1 of https://docs.livekit.io/agents/models/tts/custom-voices.md
+- `scripts/agents_models_tts_custom-voices__02.ts`: code block 2 of https://docs.livekit.io/agents/models/tts/custom-voices.md
+- `scripts/agents_models_tts_custom-voices__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/custom-voices.md
+- `scripts/agents_models_tts_custom-voices__04.ts`: code block 4 of https://docs.livekit.io/agents/models/tts/custom-voices.md
+- `scripts/agents_models_tts_custom-voices__05.py`: code block 5 of https://docs.livekit.io/agents/models/tts/custom-voices.md
+- `scripts/agents_models_tts_custom-voices__06.ts`: code block 6 of https://docs.livekit.io/agents/models/tts/custom-voices.md
+- `scripts/agents_models_tts_deepgram__01.py`: code block 1 of https://docs.livekit.io/agents/models/tts/deepgram.md
+- `scripts/agents_models_tts_deepgram__02.ts`: code block 2 of https://docs.livekit.io/agents/models/tts/deepgram.md
+- `scripts/agents_models_tts_deepgram__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/deepgram.md
+- `scripts/agents_models_tts_deepgram__04.ts`: code block 4 of https://docs.livekit.io/agents/models/tts/deepgram.md
+- `scripts/agents_models_tts_deepgram__05.sh`: code block 5 of https://docs.livekit.io/agents/models/tts/deepgram.md
+- `scripts/agents_models_tts_deepgram__06.sh`: code block 6 of https://docs.livekit.io/agents/models/tts/deepgram.md
+- `scripts/agents_models_tts_deepgram__07.py`: code block 7 of https://docs.livekit.io/agents/models/tts/deepgram.md
+- `scripts/agents_models_tts_deepgram__08.ts`: code block 8 of https://docs.livekit.io/agents/models/tts/deepgram.md
+- `scripts/agents_models_tts_deepgram__09.py`: code block 9 of https://docs.livekit.io/agents/models/tts/deepgram.md
+- `scripts/agents_models_tts_elevenlabs__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/elevenlabs.md
+- `scripts/agents_models_tts_elevenlabs__02.sh`: code block 2 of https://docs.livekit.io/agents/models/tts/elevenlabs.md
+- `scripts/agents_models_tts_elevenlabs__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/elevenlabs.md
+- `scripts/agents_models_tts_elevenlabs__04.ts`: code block 4 of https://docs.livekit.io/agents/models/tts/elevenlabs.md
+- `scripts/agents_models_tts_expressive__01.py`: code block 1 of https://docs.livekit.io/agents/models/tts/expressive.md
+- `scripts/agents_models_tts_expressive__02.ts`: code block 2 of https://docs.livekit.io/agents/models/tts/expressive.md
+- `scripts/agents_models_tts_expressive__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/expressive.md
+- `scripts/agents_models_tts_expressive__04.ts`: code block 4 of https://docs.livekit.io/agents/models/tts/expressive.md
+- `scripts/agents_models_tts_expressive__05.py`: code block 5 of https://docs.livekit.io/agents/models/tts/expressive.md
+- `scripts/agents_models_tts_expressive__06.ts`: code block 6 of https://docs.livekit.io/agents/models/tts/expressive.md
+- `scripts/agents_models_tts_expressive__07.tsx`: code block 7 of https://docs.livekit.io/agents/models/tts/expressive.md
+- `scripts/agents_models_tts_expressive__08.ts`: code block 8 of https://docs.livekit.io/agents/models/tts/expressive.md
+- `scripts/agents_models_tts_finesse__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/finesse.md
+- `scripts/agents_models_tts_finesse__02.sh`: code block 2 of https://docs.livekit.io/agents/models/tts/finesse.md
+- `scripts/agents_models_tts_finesse__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/finesse.md
+- `scripts/agents_models_tts_finesse__04.py`: code block 4 of https://docs.livekit.io/agents/models/tts/finesse.md
+- `scripts/agents_models_tts_fishaudio__01.py`: code block 1 of https://docs.livekit.io/agents/models/tts/fishaudio.md
+- `scripts/agents_models_tts_fishaudio__02.ts`: code block 2 of https://docs.livekit.io/agents/models/tts/fishaudio.md
+- `scripts/agents_models_tts_fishaudio__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/fishaudio.md
+- `scripts/agents_models_tts_fishaudio__04.ts`: code block 4 of https://docs.livekit.io/agents/models/tts/fishaudio.md
+- `scripts/agents_models_tts_fishaudio__05.sh`: code block 5 of https://docs.livekit.io/agents/models/tts/fishaudio.md
+- `scripts/agents_models_tts_fishaudio__06.sh`: code block 6 of https://docs.livekit.io/agents/models/tts/fishaudio.md
+- `scripts/agents_models_tts_fishaudio__07.py`: code block 7 of https://docs.livekit.io/agents/models/tts/fishaudio.md
+- `scripts/agents_models_tts_fishaudio__08.ts`: code block 8 of https://docs.livekit.io/agents/models/tts/fishaudio.md
+- `scripts/agents_models_tts_fishaudio__09.txt`: code block 9 of https://docs.livekit.io/agents/models/tts/fishaudio.md
+- `scripts/agents_models_tts_fishaudio__10.py`: code block 10 of https://docs.livekit.io/agents/models/tts/fishaudio.md
+- `scripts/agents_models_tts_fishaudio__11.ts`: code block 11 of https://docs.livekit.io/agents/models/tts/fishaudio.md
+- `scripts/agents_models_tts_gemini__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/gemini.md
+- `scripts/agents_models_tts_gemini__02.sh`: code block 2 of https://docs.livekit.io/agents/models/tts/gemini.md
+- `scripts/agents_models_tts_gemini__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/gemini.md
+- `scripts/agents_models_tts_gemini__04.ts`: code block 4 of https://docs.livekit.io/agents/models/tts/gemini.md
+- `scripts/agents_models_tts_gemini__05.ts`: code block 5 of https://docs.livekit.io/agents/models/tts/gemini.md
+- `scripts/agents_models_tts_gnani__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/gnani.md
+- `scripts/agents_models_tts_gnani__02.sh`: code block 2 of https://docs.livekit.io/agents/models/tts/gnani.md
+- `scripts/agents_models_tts_gnani__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/gnani.md
+- `scripts/agents_models_tts_google__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/google.md
+- `scripts/agents_models_tts_google__02.py`: code block 2 of https://docs.livekit.io/agents/models/tts/google.md
+- `scripts/agents_models_tts_gradium__01.py`: code block 1 of https://docs.livekit.io/agents/models/tts/gradium.md
+- `scripts/agents_models_tts_gradium__02.ts`: code block 2 of https://docs.livekit.io/agents/models/tts/gradium.md
+- `scripts/agents_models_tts_gradium__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/gradium.md
+- `scripts/agents_models_tts_gradium__04.ts`: code block 4 of https://docs.livekit.io/agents/models/tts/gradium.md
+- `scripts/agents_models_tts_gradium__05.sh`: code block 5 of https://docs.livekit.io/agents/models/tts/gradium.md
+- `scripts/agents_models_tts_gradium__06.sh`: code block 6 of https://docs.livekit.io/agents/models/tts/gradium.md
+- `scripts/agents_models_tts_gradium__07.py`: code block 7 of https://docs.livekit.io/agents/models/tts/gradium.md
+- `scripts/agents_models_tts_gradium__08.py`: code block 8 of https://docs.livekit.io/agents/models/tts/gradium.md
+- `scripts/agents_models_tts_gradium__09.ts`: code block 9 of https://docs.livekit.io/agents/models/tts/gradium.md
+- `scripts/agents_models_tts_groq__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/groq.md
+- `scripts/agents_models_tts_groq__02.py`: code block 2 of https://docs.livekit.io/agents/models/tts/groq.md
+- `scripts/agents_models_tts_inworld__01.py`: code block 1 of https://docs.livekit.io/agents/models/tts/inworld.md
+- `scripts/agents_models_tts_inworld__02.ts`: code block 2 of https://docs.livekit.io/agents/models/tts/inworld.md
+- `scripts/agents_models_tts_inworld__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/inworld.md
+- `scripts/agents_models_tts_inworld__04.ts`: code block 4 of https://docs.livekit.io/agents/models/tts/inworld.md
+- `scripts/agents_models_tts_inworld__05.sh`: code block 5 of https://docs.livekit.io/agents/models/tts/inworld.md
+- `scripts/agents_models_tts_inworld__06.sh`: code block 6 of https://docs.livekit.io/agents/models/tts/inworld.md
+- `scripts/agents_models_tts_inworld__07.py`: code block 7 of https://docs.livekit.io/agents/models/tts/inworld.md
+- `scripts/agents_models_tts_inworld__08.ts`: code block 8 of https://docs.livekit.io/agents/models/tts/inworld.md
+- `scripts/agents_models_tts_kokoro__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/kokoro.md
+- `scripts/agents_models_tts_kokoro__02.py`: code block 2 of https://docs.livekit.io/agents/models/tts/kokoro.md
+- `scripts/agents_models_tts_lmnt__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/lmnt.md
+- `scripts/agents_models_tts_lmnt__02.py`: code block 2 of https://docs.livekit.io/agents/models/tts/lmnt.md
+- `scripts/agents_models_tts_lokutor__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/lokutor.md
+- `scripts/agents_models_tts_lokutor__02.sh`: code block 2 of https://docs.livekit.io/agents/models/tts/lokutor.md
+- `scripts/agents_models_tts_lokutor__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/lokutor.md
+- `scripts/agents_models_tts_microsoft-ai__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/microsoft-ai.md
+- `scripts/agents_models_tts_microsoft-ai__02.sh`: code block 2 of https://docs.livekit.io/agents/models/tts/microsoft-ai.md
+- `scripts/agents_models_tts_microsoft-ai__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/microsoft-ai.md
+- `scripts/agents_models_tts_minimax__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/minimax.md
+- `scripts/agents_models_tts_minimax__02.py`: code block 2 of https://docs.livekit.io/agents/models/tts/minimax.md
+- `scripts/agents_models_tts_mistralai__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/mistralai.md
+- `scripts/agents_models_tts_mistralai__02.sh`: code block 2 of https://docs.livekit.io/agents/models/tts/mistralai.md
+- `scripts/agents_models_tts_mistralai__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/mistralai.md
+- `scripts/agents_models_tts_mistralai__04.ts`: code block 4 of https://docs.livekit.io/agents/models/tts/mistralai.md
+- `scripts/agents_models_tts_mistralai__05.py`: code block 5 of https://docs.livekit.io/agents/models/tts/mistralai.md
+- `scripts/agents_models_tts_murf__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/murf.md
+- `scripts/agents_models_tts_murf__02.py`: code block 2 of https://docs.livekit.io/agents/models/tts/murf.md
+- `scripts/agents_models_tts_neuphonic__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/neuphonic.md
+- `scripts/agents_models_tts_neuphonic__02.py`: code block 2 of https://docs.livekit.io/agents/models/tts/neuphonic.md
+- `scripts/agents_models_tts_nvidia__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/nvidia.md
+- `scripts/agents_models_tts_nvidia__02.py`: code block 2 of https://docs.livekit.io/agents/models/tts/nvidia.md
+- `scripts/agents_models_tts_openai__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/openai.md
+- `scripts/agents_models_tts_openai__02.sh`: code block 2 of https://docs.livekit.io/agents/models/tts/openai.md
+- `scripts/agents_models_tts_openai__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/openai.md
+- `scripts/agents_models_tts_openai__04.ts`: code block 4 of https://docs.livekit.io/agents/models/tts/openai.md
+- `scripts/agents_models_tts_resemble__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/resemble.md
+- `scripts/agents_models_tts_resemble__02.py`: code block 2 of https://docs.livekit.io/agents/models/tts/resemble.md
+- `scripts/agents_models_tts_respeecher__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/respeecher.md
+- `scripts/agents_models_tts_respeecher__02.py`: code block 2 of https://docs.livekit.io/agents/models/tts/respeecher.md
+- `scripts/agents_models_tts_respeecher__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/respeecher.md
+- `scripts/agents_models_tts_rime__01.py`: code block 1 of https://docs.livekit.io/agents/models/tts/rime.md
+- `scripts/agents_models_tts_rime__02.ts`: code block 2 of https://docs.livekit.io/agents/models/tts/rime.md
+- `scripts/agents_models_tts_rime__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/rime.md
+- `scripts/agents_models_tts_rime__04.ts`: code block 4 of https://docs.livekit.io/agents/models/tts/rime.md
+- `scripts/agents_models_tts_rime__05.sh`: code block 5 of https://docs.livekit.io/agents/models/tts/rime.md
+- `scripts/agents_models_tts_rime__06.sh`: code block 6 of https://docs.livekit.io/agents/models/tts/rime.md
+- `scripts/agents_models_tts_rime__07.py`: code block 7 of https://docs.livekit.io/agents/models/tts/rime.md
+- `scripts/agents_models_tts_rime__08.ts`: code block 8 of https://docs.livekit.io/agents/models/tts/rime.md
+- `scripts/agents_models_tts_rime__09.py`: code block 9 of https://docs.livekit.io/agents/models/tts/rime.md
+- `scripts/agents_models_tts_rime__10.ts`: code block 10 of https://docs.livekit.io/agents/models/tts/rime.md
+- `scripts/agents_models_tts_sarvam__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/sarvam.md
+- `scripts/agents_models_tts_sarvam__02.sh`: code block 2 of https://docs.livekit.io/agents/models/tts/sarvam.md
+- `scripts/agents_models_tts_sarvam__03.sh`: code block 3 of https://docs.livekit.io/agents/models/tts/sarvam.md
+- `scripts/agents_models_tts_sarvam__04.py`: code block 4 of https://docs.livekit.io/agents/models/tts/sarvam.md
+- `scripts/agents_models_tts_sarvam__05.ts`: code block 5 of https://docs.livekit.io/agents/models/tts/sarvam.md
+- `scripts/agents_models_tts_simplismart__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/simplismart.md
+- `scripts/agents_models_tts_simplismart__02.py`: code block 2 of https://docs.livekit.io/agents/models/tts/simplismart.md
+- `scripts/agents_models_tts_simplismart__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/simplismart.md
+- `scripts/agents_models_tts_slng__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/slng.md
+- `scripts/agents_models_tts_slng__02.py`: code block 2 of https://docs.livekit.io/agents/models/tts/slng.md
+- `scripts/agents_models_tts_slng__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/slng.md
+- `scripts/agents_models_tts_slng__04.py`: code block 4 of https://docs.livekit.io/agents/models/tts/slng.md
+- `scripts/agents_models_tts_smallestai__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/smallestai.md
+- `scripts/agents_models_tts_smallestai__02.py`: code block 2 of https://docs.livekit.io/agents/models/tts/smallestai.md
+- `scripts/agents_models_tts_soniox__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/soniox.md
+- `scripts/agents_models_tts_soniox__02.sh`: code block 2 of https://docs.livekit.io/agents/models/tts/soniox.md
+- `scripts/agents_models_tts_soniox__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/soniox.md
+- `scripts/agents_models_tts_soniox__04.ts`: code block 4 of https://docs.livekit.io/agents/models/tts/soniox.md
+- `scripts/agents_models_tts_spacexai__01.py`: code block 1 of https://docs.livekit.io/agents/models/tts/spacexai.md
+- `scripts/agents_models_tts_spacexai__02.ts`: code block 2 of https://docs.livekit.io/agents/models/tts/spacexai.md
+- `scripts/agents_models_tts_spacexai__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/spacexai.md
+- `scripts/agents_models_tts_spacexai__04.ts`: code block 4 of https://docs.livekit.io/agents/models/tts/spacexai.md
+- `scripts/agents_models_tts_spacexai__05.sh`: code block 5 of https://docs.livekit.io/agents/models/tts/spacexai.md
+- `scripts/agents_models_tts_spacexai__06.py`: code block 6 of https://docs.livekit.io/agents/models/tts/spacexai.md
+- `scripts/agents_models_tts_spacexai__07.md`: code block 7 of https://docs.livekit.io/agents/models/tts/spacexai.md
+- `scripts/agents_models_tts_speechify__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/speechify.md
+- `scripts/agents_models_tts_speechify__02.sh`: code block 2 of https://docs.livekit.io/agents/models/tts/speechify.md
+- `scripts/agents_models_tts_speechify__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/speechify.md
+- `scripts/agents_models_tts_speechify__04.ts`: code block 4 of https://docs.livekit.io/agents/models/tts/speechify.md
+- `scripts/agents_models_tts_speechmatics__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/speechmatics.md
+- `scripts/agents_models_tts_speechmatics__02.py`: code block 2 of https://docs.livekit.io/agents/models/tts/speechmatics.md
+- `scripts/agents_models_tts_spitch__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/spitch.md
+- `scripts/agents_models_tts_spitch__02.py`: code block 2 of https://docs.livekit.io/agents/models/tts/spitch.md
+- `scripts/agents_models_tts_vakyam__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/vakyam.md
+- `scripts/agents_models_tts_vakyam__02.sh`: code block 2 of https://docs.livekit.io/agents/models/tts/vakyam.md
+- `scripts/agents_models_tts_vakyam__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/vakyam.md
+- `scripts/agents_models_tts_zoom__01.sh`: code block 1 of https://docs.livekit.io/agents/models/tts/zoom.md
+- `scripts/agents_models_tts_zoom__02.sh`: code block 2 of https://docs.livekit.io/agents/models/tts/zoom.md
+- `scripts/agents_models_tts_zoom__03.py`: code block 3 of https://docs.livekit.io/agents/models/tts/zoom.md
+- `scripts/agents_multimodality_audio__01.ts`: code block 1 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__02.swift`: code block 2 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__03.kt`: code block 3 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__04.dart`: code block 4 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__05.py`: code block 5 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__06.py`: code block 6 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__07.ts`: code block 7 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__08.py`: code block 8 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__09.ts`: code block 9 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__10.py`: code block 10 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__11.ts`: code block 11 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__12.py`: code block 12 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__13.ts`: code block 13 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__14.py`: code block 14 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__15.ts`: code block 15 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__16.py`: code block 16 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__17.ts`: code block 17 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__18.py`: code block 18 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__19.ts`: code block 19 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__20.py`: code block 20 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__21.ts`: code block 21 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__22.py`: code block 22 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__23.ts`: code block 23 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__24.py`: code block 24 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__25.ts`: code block 25 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__26.py`: code block 26 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio__27.ts`: code block 27 of https://docs.livekit.io/agents/multimodality/audio.md
+- `scripts/agents_multimodality_audio_background-audio__01.py`: code block 1 of https://docs.livekit.io/agents/multimodality/audio/background-audio.md
+- `scripts/agents_multimodality_audio_background-audio__02.ts`: code block 2 of https://docs.livekit.io/agents/multimodality/audio/background-audio.md
+- `scripts/agents_multimodality_audio_background-audio__03.py`: code block 3 of https://docs.livekit.io/agents/multimodality/audio/background-audio.md
+- `scripts/agents_multimodality_audio_background-audio__04.ts`: code block 4 of https://docs.livekit.io/agents/multimodality/audio/background-audio.md
+- `scripts/agents_multimodality_audio_background-audio__05.py`: code block 5 of https://docs.livekit.io/agents/multimodality/audio/background-audio.md
+- `scripts/agents_multimodality_audio_background-audio__06.ts`: code block 6 of https://docs.livekit.io/agents/multimodality/audio/background-audio.md
+- `scripts/agents_multimodality_audio_background-audio__07.py`: code block 7 of https://docs.livekit.io/agents/multimodality/audio/background-audio.md
+- `scripts/agents_multimodality_audio_background-audio__08.ts`: code block 8 of https://docs.livekit.io/agents/multimodality/audio/background-audio.md
+- `scripts/agents_multimodality_audio_background-audio__09.py`: code block 9 of https://docs.livekit.io/agents/multimodality/audio/background-audio.md
+- `scripts/agents_multimodality_audio_background-audio__10.ts`: code block 10 of https://docs.livekit.io/agents/multimodality/audio/background-audio.md
+- `scripts/agents_multimodality_audio_background-audio__11.py`: code block 11 of https://docs.livekit.io/agents/multimodality/audio/background-audio.md
+- `scripts/agents_multimodality_audio_background-audio__12.ts`: code block 12 of https://docs.livekit.io/agents/multimodality/audio/background-audio.md
+- `scripts/agents_multimodality_audio_background-audio__13.py`: code block 13 of https://docs.livekit.io/agents/multimodality/audio/background-audio.md
+- `scripts/agents_multimodality_audio_background-audio__14.py`: code block 14 of https://docs.livekit.io/agents/multimodality/audio/background-audio.md
+- `scripts/agents_multimodality_audio_background-audio__15.ts`: code block 15 of https://docs.livekit.io/agents/multimodality/audio/background-audio.md
+- `scripts/agents_multimodality_audio_customization__01.py`: code block 1 of https://docs.livekit.io/agents/multimodality/audio/customization.md
+- `scripts/agents_multimodality_audio_customization__02.ts`: code block 2 of https://docs.livekit.io/agents/multimodality/audio/customization.md
+- `scripts/agents_multimodality_audio_customization__03.py`: code block 3 of https://docs.livekit.io/agents/multimodality/audio/customization.md
+- `scripts/agents_multimodality_audio_customization__04.ts`: code block 4 of https://docs.livekit.io/agents/multimodality/audio/customization.md
+- `scripts/agents_multimodality_audio_customization__05.py`: code block 5 of https://docs.livekit.io/agents/multimodality/audio/customization.md
+- `scripts/agents_multimodality_audio_customization__06.ts`: code block 6 of https://docs.livekit.io/agents/multimodality/audio/customization.md
+- `scripts/agents_multimodality_audio_customization__07.py`: code block 7 of https://docs.livekit.io/agents/multimodality/audio/customization.md
+- `scripts/agents_multimodality_audio_customization__08.ts`: code block 8 of https://docs.livekit.io/agents/multimodality/audio/customization.md
+- `scripts/agents_multimodality_audio_customization__09.py`: code block 9 of https://docs.livekit.io/agents/multimodality/audio/customization.md
+- `scripts/agents_multimodality_audio_customization__10.py`: code block 10 of https://docs.livekit.io/agents/multimodality/audio/customization.md
+- `scripts/agents_multimodality_audio_customization__11.ts`: code block 11 of https://docs.livekit.io/agents/multimodality/audio/customization.md
+- `scripts/agents_multimodality_audio_customization__12.ts`: code block 12 of https://docs.livekit.io/agents/multimodality/audio/customization.md
+- `scripts/agents_multimodality_audio_customization__13.py`: code block 13 of https://docs.livekit.io/agents/multimodality/audio/customization.md
+- `scripts/agents_multimodality_audio_customization__14.py`: code block 14 of https://docs.livekit.io/agents/multimodality/audio/customization.md
+- `scripts/agents_multimodality_audio_customization__15.ts`: code block 15 of https://docs.livekit.io/agents/multimodality/audio/customization.md
+- `scripts/agents_multimodality_audio_customization__16.ts`: code block 16 of https://docs.livekit.io/agents/multimodality/audio/customization.md
+- `scripts/agents_multimodality_audio_wakeword__01.sh`: code block 1 of https://docs.livekit.io/agents/multimodality/audio/wakeword.md
+- `scripts/agents_multimodality_audio_wakeword__02.sh`: code block 2 of https://docs.livekit.io/agents/multimodality/audio/wakeword.md
+- `scripts/agents_multimodality_audio_wakeword__03.sh`: code block 3 of https://docs.livekit.io/agents/multimodality/audio/wakeword.md
+- `scripts/agents_multimodality_audio_wakeword__04.py`: code block 4 of https://docs.livekit.io/agents/multimodality/audio/wakeword.md
+- `scripts/agents_multimodality_audio_wakeword__05.sh`: code block 5 of https://docs.livekit.io/agents/multimodality/audio/wakeword.md
+- `scripts/agents_multimodality_audio_wakeword__06.ts`: code block 6 of https://docs.livekit.io/agents/multimodality/audio/wakeword.md
+- `scripts/agents_multimodality_audio_wakeword__07.ts`: code block 7 of https://docs.livekit.io/agents/multimodality/audio/wakeword.md
+- `scripts/agents_multimodality_audio_wakeword__08.sh`: code block 8 of https://docs.livekit.io/agents/multimodality/audio/wakeword.md
+- `scripts/agents_multimodality_audio_wakeword__09.ts`: code block 9 of https://docs.livekit.io/agents/multimodality/audio/wakeword.md
+- `scripts/agents_multimodality_audio_wakeword__10.swift`: code block 10 of https://docs.livekit.io/agents/multimodality/audio/wakeword.md
+- `scripts/agents_multimodality_audio_wakeword__11.swift`: code block 11 of https://docs.livekit.io/agents/multimodality/audio/wakeword.md
+- `scripts/agents_multimodality_audio_wakeword__12.toml`: code block 12 of https://docs.livekit.io/agents/multimodality/audio/wakeword.md
+- `scripts/agents_multimodality_audio_wakeword__13.rs`: code block 13 of https://docs.livekit.io/agents/multimodality/audio/wakeword.md
+- `scripts/agents_multimodality_audio_wakeword__14.sh`: code block 14 of https://docs.livekit.io/agents/multimodality/audio/wakeword.md
+- `scripts/agents_multimodality_audio_wakeword__15.sh`: code block 15 of https://docs.livekit.io/agents/multimodality/audio/wakeword.md
+- `scripts/agents_multimodality_audio_wakeword__16.sh`: code block 16 of https://docs.livekit.io/agents/multimodality/audio/wakeword.md
+- `scripts/agents_multimodality_audio_wakeword__17.sh`: code block 17 of https://docs.livekit.io/agents/multimodality/audio/wakeword.md
+- `scripts/agents_multimodality_audio_wakeword__18.sh`: code block 18 of https://docs.livekit.io/agents/multimodality/audio/wakeword.md
+- `scripts/agents_multimodality_instructions__01.py`: code block 1 of https://docs.livekit.io/agents/multimodality/instructions.md
+- `scripts/agents_multimodality_instructions__02.ts`: code block 2 of https://docs.livekit.io/agents/multimodality/instructions.md
+- `scripts/agents_multimodality_instructions__03.py`: code block 3 of https://docs.livekit.io/agents/multimodality/instructions.md
+- `scripts/agents_multimodality_instructions__04.ts`: code block 4 of https://docs.livekit.io/agents/multimodality/instructions.md
+- `scripts/agents_multimodality_instructions__05.py`: code block 5 of https://docs.livekit.io/agents/multimodality/instructions.md
+- `scripts/agents_multimodality_instructions__06.ts`: code block 6 of https://docs.livekit.io/agents/multimodality/instructions.md
+- `scripts/agents_multimodality_instructions__07.py`: code block 7 of https://docs.livekit.io/agents/multimodality/instructions.md
+- `scripts/agents_multimodality_instructions__08.ts`: code block 8 of https://docs.livekit.io/agents/multimodality/instructions.md
+- `scripts/agents_multimodality_instructions__09.py`: code block 9 of https://docs.livekit.io/agents/multimodality/instructions.md
+- `scripts/agents_multimodality_text__01.py`: code block 1 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__02.ts`: code block 2 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__03.py`: code block 3 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__04.ts`: code block 4 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__05.py`: code block 5 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__06.ts`: code block 6 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__07.py`: code block 7 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__08.ts`: code block 8 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__09.json`: code block 9 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__10.py`: code block 10 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__11.ts`: code block 11 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__12.py`: code block 12 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__13.ts`: code block 13 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__14.ts`: code block 14 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__15.swift`: code block 15 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__16.py`: code block 16 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__17.ts`: code block 17 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__18.py`: code block 18 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__19.ts`: code block 19 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__20.py`: code block 20 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__21.ts`: code block 21 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__22.py`: code block 22 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__23.ts`: code block 23 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__24.kt`: code block 24 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__25.dart`: code block 25 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__26.ts`: code block 26 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_text__27.swift`: code block 27 of https://docs.livekit.io/agents/multimodality/text.md
+- `scripts/agents_multimodality_vision_images__01.py`: code block 1 of https://docs.livekit.io/agents/multimodality/vision/images.md
+- `scripts/agents_multimodality_vision_images__02.py`: code block 2 of https://docs.livekit.io/agents/multimodality/vision/images.md
+- `scripts/agents_multimodality_vision_images__03.ts`: code block 3 of https://docs.livekit.io/agents/multimodality/vision/images.md
+- `scripts/agents_multimodality_vision_images__04.ts`: code block 4 of https://docs.livekit.io/agents/multimodality/vision/images.md
+- `scripts/agents_multimodality_vision_images__05.py`: code block 5 of https://docs.livekit.io/agents/multimodality/vision/images.md
+- `scripts/agents_multimodality_vision_images__06.py`: code block 6 of https://docs.livekit.io/agents/multimodality/vision/images.md
+- `scripts/agents_multimodality_vision_images__07.ts`: code block 7 of https://docs.livekit.io/agents/multimodality/vision/images.md
+- `scripts/agents_multimodality_vision_images__08.ts`: code block 8 of https://docs.livekit.io/agents/multimodality/vision/images.md
+- `scripts/agents_multimodality_vision_images__09.py`: code block 9 of https://docs.livekit.io/agents/multimodality/vision/images.md
+- `scripts/agents_multimodality_vision_images__10.py`: code block 10 of https://docs.livekit.io/agents/multimodality/vision/images.md
+- `scripts/agents_multimodality_vision_images__11.ts`: code block 11 of https://docs.livekit.io/agents/multimodality/vision/images.md
+- `scripts/agents_multimodality_vision_images__12.ts`: code block 12 of https://docs.livekit.io/agents/multimodality/vision/images.md
+- `scripts/agents_multimodality_vision_images__13.ts`: code block 13 of https://docs.livekit.io/agents/multimodality/vision/images.md
+- `scripts/agents_multimodality_vision_images__14.swift`: code block 14 of https://docs.livekit.io/agents/multimodality/vision/images.md
+- `scripts/agents_multimodality_vision_images__15.kt`: code block 15 of https://docs.livekit.io/agents/multimodality/vision/images.md
+- `scripts/agents_multimodality_vision_images__16.dart`: code block 16 of https://docs.livekit.io/agents/multimodality/vision/images.md
+- `scripts/agents_multimodality_vision_video__01.py`: code block 1 of https://docs.livekit.io/agents/multimodality/vision/video.md
+- `scripts/agents_multimodality_vision_video__02.py`: code block 2 of https://docs.livekit.io/agents/multimodality/vision/video.md
+- `scripts/agents_multimodality_vision_video__03.ts`: code block 3 of https://docs.livekit.io/agents/multimodality/vision/video.md
+- `scripts/agents_multimodality_vision_video__04.ts`: code block 4 of https://docs.livekit.io/agents/multimodality/vision/video.md
+- `scripts/agents_multimodality_vision_video__05.py`: code block 5 of https://docs.livekit.io/agents/multimodality/vision/video.md
+- `scripts/agents_multimodality_vision_video__06.py`: code block 6 of https://docs.livekit.io/agents/multimodality/vision/video.md
+- `scripts/agents_multimodality_vision_video__07.py`: code block 7 of https://docs.livekit.io/agents/multimodality/vision/video.md
+- `scripts/agents_multimodality_vision_video__08.py`: code block 8 of https://docs.livekit.io/agents/multimodality/vision/video.md
+- `scripts/agents_multimodality_vision_video__09.ts`: code block 9 of https://docs.livekit.io/agents/multimodality/vision/video.md
+- `scripts/agents_multimodality_vision_video__10.ts`: code block 10 of https://docs.livekit.io/agents/multimodality/vision/video.md
+- `scripts/agents_multimodality_vision_video__11.ts`: code block 11 of https://docs.livekit.io/agents/multimodality/vision/video.md
+- `scripts/agents_multimodality_vision_video__12.ts`: code block 12 of https://docs.livekit.io/agents/multimodality/vision/video.md
+- `scripts/agents_multimodality_vision_video__13.swift`: code block 13 of https://docs.livekit.io/agents/multimodality/vision/video.md
+- `scripts/agents_multimodality_vision_video__14.kt`: code block 14 of https://docs.livekit.io/agents/multimodality/vision/video.md
+- `scripts/agents_multimodality_vision_video__15.dart`: code block 15 of https://docs.livekit.io/agents/multimodality/vision/video.md
+- `scripts/agents_prebuilt_tasks_get-address__01.py`: code block 1 of https://docs.livekit.io/agents/prebuilt/tasks/get-address.md
+- `scripts/agents_prebuilt_tasks_get-dob__01.py`: code block 1 of https://docs.livekit.io/agents/prebuilt/tasks/get-dob.md
+- `scripts/agents_prebuilt_tasks_get-dob__02.py`: code block 2 of https://docs.livekit.io/agents/prebuilt/tasks/get-dob.md
+- `scripts/agents_prebuilt_tasks_get-dtmf__01.py`: code block 1 of https://docs.livekit.io/agents/prebuilt/tasks/get-dtmf.md
+- `scripts/agents_prebuilt_tasks_get-email__01.py`: code block 1 of https://docs.livekit.io/agents/prebuilt/tasks/get-email.md
+- `scripts/agents_prebuilt_tasks_get-email__02.py`: code block 2 of https://docs.livekit.io/agents/prebuilt/tasks/get-email.md
+- `scripts/agents_prebuilt_tasks_get-name__01.py`: code block 1 of https://docs.livekit.io/agents/prebuilt/tasks/get-name.md
+- `scripts/agents_prebuilt_tasks_get-name__02.py`: code block 2 of https://docs.livekit.io/agents/prebuilt/tasks/get-name.md
+- `scripts/agents_prebuilt_tasks_get-phone-number__01.py`: code block 1 of https://docs.livekit.io/agents/prebuilt/tasks/get-phone-number.md
+- `scripts/agents_prebuilt_tasks_warm-transfer__01.py`: code block 1 of https://docs.livekit.io/agents/prebuilt/tasks/warm-transfer.md
+- `scripts/agents_prebuilt_tasks_warm-transfer__02.ts`: code block 2 of https://docs.livekit.io/agents/prebuilt/tasks/warm-transfer.md
+- `scripts/agents_prebuilt_tools_end-call-tool__01.py`: code block 1 of https://docs.livekit.io/agents/prebuilt/tools/end-call-tool.md
+- `scripts/agents_prebuilt_tools_end-call-tool__02.ts`: code block 2 of https://docs.livekit.io/agents/prebuilt/tools/end-call-tool.md
+- `scripts/agents_prebuilt_tools_end-call-tool__03.py`: code block 3 of https://docs.livekit.io/agents/prebuilt/tools/end-call-tool.md
+- `scripts/agents_prebuilt_tools_end-call-tool__04.ts`: code block 4 of https://docs.livekit.io/agents/prebuilt/tools/end-call-tool.md
+- `scripts/agents_prebuilt_tools_send-dtmf-events__01.py`: code block 1 of https://docs.livekit.io/agents/prebuilt/tools/send-dtmf-events.md
+- `scripts/agents_server_agent-dispatch__01.py`: code block 1 of https://docs.livekit.io/agents/server/agent-dispatch.md
+- `scripts/agents_server_agent-dispatch__02.ts`: code block 2 of https://docs.livekit.io/agents/server/agent-dispatch.md
+- `scripts/agents_server_agent-dispatch__03.sh`: code block 3 of https://docs.livekit.io/agents/server/agent-dispatch.md
+- `scripts/agents_server_agent-dispatch__04.sh`: code block 4 of https://docs.livekit.io/agents/server/agent-dispatch.md
+- `scripts/agents_server_agent-dispatch__05.ts`: code block 5 of https://docs.livekit.io/agents/server/agent-dispatch.md
+- `scripts/agents_server_agent-dispatch__06.py`: code block 6 of https://docs.livekit.io/agents/server/agent-dispatch.md
+- `scripts/agents_server_agent-dispatch__07.rb`: code block 7 of https://docs.livekit.io/agents/server/agent-dispatch.md
+- `scripts/agents_server_agent-dispatch__08.go`: code block 8 of https://docs.livekit.io/agents/server/agent-dispatch.md
+- `scripts/agents_server_agent-dispatch__09.kt`: code block 9 of https://docs.livekit.io/agents/server/agent-dispatch.md
+- `scripts/agents_server_agent-dispatch__10.rs`: code block 10 of https://docs.livekit.io/agents/server/agent-dispatch.md
+- `scripts/agents_server_agent-dispatch__11.py`: code block 11 of https://docs.livekit.io/agents/server/agent-dispatch.md
+- `scripts/agents_server_agent-dispatch__12.sh`: code block 12 of https://docs.livekit.io/agents/server/agent-dispatch.md
+- `scripts/agents_server_agent-dispatch__13.ts`: code block 13 of https://docs.livekit.io/agents/server/agent-dispatch.md
+- `scripts/agents_server_agent-dispatch__14.sh`: code block 14 of https://docs.livekit.io/agents/server/agent-dispatch.md
+- `scripts/agents_server_agent-dispatch__15.ts`: code block 15 of https://docs.livekit.io/agents/server/agent-dispatch.md
+- `scripts/agents_server_agent-dispatch__16.py`: code block 16 of https://docs.livekit.io/agents/server/agent-dispatch.md
+- `scripts/agents_server_agent-dispatch__17.rb`: code block 17 of https://docs.livekit.io/agents/server/agent-dispatch.md
+- `scripts/agents_server_agent-dispatch__18.go`: code block 18 of https://docs.livekit.io/agents/server/agent-dispatch.md
+- `scripts/agents_server_agent-dispatch__19.kt`: code block 19 of https://docs.livekit.io/agents/server/agent-dispatch.md
+- `scripts/agents_server_agent-dispatch__20.rs`: code block 20 of https://docs.livekit.io/agents/server/agent-dispatch.md
+- `scripts/agents_server_job__01.py`: code block 1 of https://docs.livekit.io/agents/server/job.md
+- `scripts/agents_server_job__02.py`: code block 2 of https://docs.livekit.io/agents/server/job.md
+- `scripts/agents_server_job__03.ts`: code block 3 of https://docs.livekit.io/agents/server/job.md
+- `scripts/agents_server_job__04.py`: code block 4 of https://docs.livekit.io/agents/server/job.md
+- `scripts/agents_server_job__05.ts`: code block 5 of https://docs.livekit.io/agents/server/job.md
+- `scripts/agents_server_job__06.py`: code block 6 of https://docs.livekit.io/agents/server/job.md
+- `scripts/agents_server_job__07.py`: code block 7 of https://docs.livekit.io/agents/server/job.md
+- `scripts/agents_server_job__08.ts`: code block 8 of https://docs.livekit.io/agents/server/job.md
+- `scripts/agents_server_job__09.py`: code block 9 of https://docs.livekit.io/agents/server/job.md
+- `scripts/agents_server_job__10.ts`: code block 10 of https://docs.livekit.io/agents/server/job.md
+- `scripts/agents_server_job__11.py`: code block 11 of https://docs.livekit.io/agents/server/job.md
+- `scripts/agents_server_job__12.ts`: code block 12 of https://docs.livekit.io/agents/server/job.md
+- `scripts/agents_server_job__13.py`: code block 13 of https://docs.livekit.io/agents/server/job.md
+- `scripts/agents_server_job__14.ts`: code block 14 of https://docs.livekit.io/agents/server/job.md
+- `scripts/agents_server_job__15.py`: code block 15 of https://docs.livekit.io/agents/server/job.md
+- `scripts/agents_server_job__16.ts`: code block 16 of https://docs.livekit.io/agents/server/job.md
+- `scripts/agents_server_options__01.py`: code block 1 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__02.py`: code block 2 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__03.ts`: code block 3 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__04.py`: code block 4 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__05.ts`: code block 5 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__06.py`: code block 6 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__07.ts`: code block 7 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__08.py`: code block 8 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__09.ts`: code block 9 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__10.py`: code block 10 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__11.ts`: code block 11 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__12.py`: code block 12 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__13.ts`: code block 13 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__14.py`: code block 14 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__15.ts`: code block 15 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__16.py`: code block 16 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__17.ts`: code block 17 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__18.py`: code block 18 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__19.ts`: code block 19 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__20.sh`: code block 20 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__21.sh`: code block 21 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__22.sh`: code block 22 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__23.sh`: code block 23 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__24.py`: code block 24 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_options__25.sh`: code block 25 of https://docs.livekit.io/agents/server/options.md
+- `scripts/agents_server_startup-modes__01.sh`: code block 1 of https://docs.livekit.io/agents/server/startup-modes.md
+- `scripts/agents_server_startup-modes__02.sh`: code block 2 of https://docs.livekit.io/agents/server/startup-modes.md
+- `scripts/agents_server_startup-modes__03.sh`: code block 3 of https://docs.livekit.io/agents/server/startup-modes.md
+- `scripts/agents_server_startup-modes__04.sh`: code block 4 of https://docs.livekit.io/agents/server/startup-modes.md
+- `scripts/agents_server_startup-modes__05.sh`: code block 5 of https://docs.livekit.io/agents/server/startup-modes.md
+- `scripts/agents_server_startup-modes__06.sh`: code block 6 of https://docs.livekit.io/agents/server/startup-modes.md
+- `scripts/agents_server_startup-modes__07.sh`: code block 7 of https://docs.livekit.io/agents/server/startup-modes.md
+- `scripts/agents_server_startup-modes__08.sh`: code block 8 of https://docs.livekit.io/agents/server/startup-modes.md
+- `scripts/agents_server_startup-modes__09.sh`: code block 9 of https://docs.livekit.io/agents/server/startup-modes.md
+- `scripts/agents_server_startup-modes__10.sh`: code block 10 of https://docs.livekit.io/agents/server/startup-modes.md
+- `scripts/agents_server_startup-modes__11.sh`: code block 11 of https://docs.livekit.io/agents/server/startup-modes.md
+- `scripts/agents_server_startup-modes__12.sh`: code block 12 of https://docs.livekit.io/agents/server/startup-modes.md
+- `scripts/agents_server_startup-modes__13.sh`: code block 13 of https://docs.livekit.io/agents/server/startup-modes.md
+- `scripts/agents_server_startup-modes__14.sh`: code block 14 of https://docs.livekit.io/agents/server/startup-modes.md
+- `scripts/agents_server_startup-modes__15.json`: code block 15 of https://docs.livekit.io/agents/server/startup-modes.md
+- `scripts/agents_server_startup-modes__16.sh`: code block 16 of https://docs.livekit.io/agents/server/startup-modes.md
+- `scripts/agents_start_builder__01.json`: code block 1 of https://docs.livekit.io/agents/start/builder.md
+- `scripts/agents_start_embed__01.html`: code block 1 of https://docs.livekit.io/agents/start/embed.md
+- `scripts/agents_start_embed__02.html`: code block 2 of https://docs.livekit.io/agents/start/embed.md
+- `scripts/agents_start_embed__03.html`: code block 3 of https://docs.livekit.io/agents/start/embed.md
+- `scripts/agents_start_prompting__01.md`: code block 1 of https://docs.livekit.io/agents/start/prompting.md
+- `scripts/agents_start_prompting__02.md`: code block 2 of https://docs.livekit.io/agents/start/prompting.md
+- `scripts/agents_start_prompting__03.md`: code block 3 of https://docs.livekit.io/agents/start/prompting.md
+- `scripts/agents_start_prompting__04.md`: code block 4 of https://docs.livekit.io/agents/start/prompting.md
+- `scripts/agents_start_prompting__05.md`: code block 5 of https://docs.livekit.io/agents/start/prompting.md
+- `scripts/agents_start_prompting__06.md`: code block 6 of https://docs.livekit.io/agents/start/prompting.md
+- `scripts/agents_start_prompting__07.md`: code block 7 of https://docs.livekit.io/agents/start/prompting.md
+- `scripts/agents_start_prompting__08.md`: code block 8 of https://docs.livekit.io/agents/start/prompting.md
+- `scripts/agents_start_prompting__09.md`: code block 9 of https://docs.livekit.io/agents/start/prompting.md
+- `scripts/agents_start_prompting__10.md`: code block 10 of https://docs.livekit.io/agents/start/prompting.md
+- `scripts/agents_start_prompting__11.md`: code block 11 of https://docs.livekit.io/agents/start/prompting.md
+- `scripts/agents_start_prompting__12.md`: code block 12 of https://docs.livekit.io/agents/start/prompting.md
+- `scripts/agents_start_prompting__13.md`: code block 13 of https://docs.livekit.io/agents/start/prompting.md
+- `scripts/agents_start_prompting__14.md`: code block 14 of https://docs.livekit.io/agents/start/prompting.md
+- `scripts/agents_start_prompting__15.md`: code block 15 of https://docs.livekit.io/agents/start/prompting.md
+- `scripts/agents_start_prompting__16.md`: code block 16 of https://docs.livekit.io/agents/start/prompting.md
+- `scripts/agents_start_prompting__17.md`: code block 17 of https://docs.livekit.io/agents/start/prompting.md
+- `scripts/agents_start_prompting__18.md`: code block 18 of https://docs.livekit.io/agents/start/prompting.md
+- `scripts/agents_start_prompting__19.md`: code block 19 of https://docs.livekit.io/agents/start/prompting.md
+- `scripts/agents_start_voice-ai__01.txt`: code block 1 of https://docs.livekit.io/agents/start/voice-ai.md
+- `scripts/agents_start_voice-ai__02.txt`: code block 2 of https://docs.livekit.io/agents/start/voice-ai.md
+- `scripts/agents_start_voice-ai__03.txt`: code block 3 of https://docs.livekit.io/agents/start/voice-ai.md
+- `scripts/agents_start_voice-ai__04.txt`: code block 4 of https://docs.livekit.io/agents/start/voice-ai.md
+- `scripts/agents_start_voice-ai__05.sh`: code block 5 of https://docs.livekit.io/agents/start/voice-ai.md
+- `scripts/agents_start_voice-ai__06.sh`: code block 6 of https://docs.livekit.io/agents/start/voice-ai.md
+- `scripts/agents_start_voice-ai__07.sh`: code block 7 of https://docs.livekit.io/agents/start/voice-ai.md
+- `scripts/agents_start_voice-ai__08.sh`: code block 8 of https://docs.livekit.io/agents/start/voice-ai.md
+- `scripts/agents_start_voice-ai__09.sh`: code block 9 of https://docs.livekit.io/agents/start/voice-ai.md
+- `scripts/agents_start_voice-ai__10.txt`: code block 10 of https://docs.livekit.io/agents/start/voice-ai.md
+- `scripts/agents_start_voice-ai__11.txt`: code block 11 of https://docs.livekit.io/agents/start/voice-ai.md
+- `scripts/agents_start_voice-ai__12.txt`: code block 12 of https://docs.livekit.io/agents/start/voice-ai.md
+- `scripts/agents_start_voice-ai__13.txt`: code block 13 of https://docs.livekit.io/agents/start/voice-ai.md
+- `scripts/agents_start_voice-ai__14.sh`: code block 14 of https://docs.livekit.io/agents/start/voice-ai.md
+- `scripts/agents_start_voice-ai__15.sh`: code block 15 of https://docs.livekit.io/agents/start/voice-ai.md
+- `scripts/agents_start_voice-ai__16.py`: code block 16 of https://docs.livekit.io/agents/start/voice-ai.md
+- `scripts/agents_start_voice-ai__17.ts`: code block 17 of https://docs.livekit.io/agents/start/voice-ai.md
+- `scripts/agents_start_voice-ai__18.ts`: code block 18 of https://docs.livekit.io/agents/start/voice-ai.md
+- `scripts/agents_start_voice-ai__19.py`: code block 19 of https://docs.livekit.io/agents/start/voice-ai.md
+- `scripts/agents_start_voice-ai__20.ts`: code block 20 of https://docs.livekit.io/agents/start/voice-ai.md
+- `scripts/agents_start_voice-ai__21.ts`: code block 21 of https://docs.livekit.io/agents/start/voice-ai.md
+- `scripts/reference_agents_agent-dispatch-service-api__01.sh`: code block 1 of https://docs.livekit.io/reference/agents/agent-dispatch-service-api.md
+- `scripts/reference_agents_agent-dispatch-service-api__02.txt`: code block 2 of https://docs.livekit.io/reference/agents/agent-dispatch-service-api.md
+- `scripts/reference_agents_agent-dispatch-service-api__03.sh`: code block 3 of https://docs.livekit.io/reference/agents/agent-dispatch-service-api.md
+- `scripts/reference_agents_agent-dispatch-service-api__04.sh`: code block 4 of https://docs.livekit.io/reference/agents/agent-dispatch-service-api.md
+- `scripts/reference_agents_events__01.py`: code block 1 of https://docs.livekit.io/reference/agents/events.md
+- `scripts/reference_agents_events__02.ts`: code block 2 of https://docs.livekit.io/reference/agents/events.md
+- `scripts/reference_agents_events__03.py`: code block 3 of https://docs.livekit.io/reference/agents/events.md
+- `scripts/reference_agents_events__04.ts`: code block 4 of https://docs.livekit.io/reference/agents/events.md
+- `scripts/reference_agents_events__05.py`: code block 5 of https://docs.livekit.io/reference/agents/events.md
+- `scripts/reference_agents_events__06.py`: code block 6 of https://docs.livekit.io/reference/agents/events.md
+- `scripts/reference_agents_events__07.ts`: code block 7 of https://docs.livekit.io/reference/agents/events.md
+- `scripts/reference_agents_events__08.py`: code block 8 of https://docs.livekit.io/reference/agents/events.md
+- `scripts/reference_agents_events__09.ts`: code block 9 of https://docs.livekit.io/reference/agents/events.md
+- `scripts/reference_agents_events__10.py`: code block 10 of https://docs.livekit.io/reference/agents/events.md
+- `scripts/reference_agents_events__11.ts`: code block 11 of https://docs.livekit.io/reference/agents/events.md
+- `scripts/reference_agents_events__12.py`: code block 12 of https://docs.livekit.io/reference/agents/events.md
+- `scripts/reference_agents_events__13.ts`: code block 13 of https://docs.livekit.io/reference/agents/events.md
+- `scripts/reference_agents_events__14.py`: code block 14 of https://docs.livekit.io/reference/agents/events.md
+- `scripts/reference_agents_events__15.ts`: code block 15 of https://docs.livekit.io/reference/agents/events.md
+- `scripts/reference_agents_inference-llm-parameters__01.py`: code block 1 of https://docs.livekit.io/reference/agents/inference-llm-parameters.md
+- `scripts/reference_agents_inference-llm-parameters__02.ts`: code block 2 of https://docs.livekit.io/reference/agents/inference-llm-parameters.md
+- `scripts/reference_agents_inference-llm-parameters__03.py`: code block 3 of https://docs.livekit.io/reference/agents/inference-llm-parameters.md
+- `scripts/reference_agents_inference-llm-parameters__04.ts`: code block 4 of https://docs.livekit.io/reference/agents/inference-llm-parameters.md
+- `scripts/reference_agents_turn-handling-options__01.py`: code block 1 of https://docs.livekit.io/reference/agents/turn-handling-options.md
+- `scripts/reference_agents_turn-handling-options__02.ts`: code block 2 of https://docs.livekit.io/reference/agents/turn-handling-options.md
+- `scripts/reference_agents_turn-handling-options__03.py`: code block 3 of https://docs.livekit.io/reference/agents/turn-handling-options.md
+- `scripts/reference_agents_turn-handling-options__04.ts`: code block 4 of https://docs.livekit.io/reference/agents/turn-handling-options.md
+- `scripts/reference_agents_turn-handling-options__05.py`: code block 5 of https://docs.livekit.io/reference/agents/turn-handling-options.md
+- `scripts/reference_agents_turn-handling-options__06.ts`: code block 6 of https://docs.livekit.io/reference/agents/turn-handling-options.md
+- `scripts/reference_agents_turn-handling-options__07.py`: code block 7 of https://docs.livekit.io/reference/agents/turn-handling-options.md
+- `scripts/reference_agents_turn-handling-options__08.ts`: code block 8 of https://docs.livekit.io/reference/agents/turn-handling-options.md
+- `scripts/reference_agents_turn-handling-options__09.py`: code block 9 of https://docs.livekit.io/reference/agents/turn-handling-options.md
+- `scripts/reference_agents_turn-handling-options__10.ts`: code block 10 of https://docs.livekit.io/reference/agents/turn-handling-options.md
+- `scripts/reference_agents_turn-handling-options__11.py`: code block 11 of https://docs.livekit.io/reference/agents/turn-handling-options.md
+- `scripts/reference_agents_turn-handling-options__12.ts`: code block 12 of https://docs.livekit.io/reference/agents/turn-handling-options.md
+- `scripts/reference_agents_turn-handling-options__13.py`: code block 13 of https://docs.livekit.io/reference/agents/turn-handling-options.md
+- `scripts/reference_agents_turn-handling-options__14.ts`: code block 14 of https://docs.livekit.io/reference/agents/turn-handling-options.md
+- `scripts/reference_agents_turn-handling-options__15.py`: code block 15 of https://docs.livekit.io/reference/agents/turn-handling-options.md
+- `scripts/reference_agents_turn-handling-options__16.ts`: code block 16 of https://docs.livekit.io/reference/agents/turn-handling-options.md
+- `scripts/reference_agents_turn-handling-options__17.py`: code block 17 of https://docs.livekit.io/reference/agents/turn-handling-options.md
+- `scripts/reference_agents_turn-handling-options__18.ts`: code block 18 of https://docs.livekit.io/reference/agents/turn-handling-options.md
+- `scripts/reference_developer-tools_livekit-cli__01.txt`: code block 1 of https://docs.livekit.io/reference/developer-tools/livekit-cli.md
+- `scripts/reference_developer-tools_livekit-cli__02.txt`: code block 2 of https://docs.livekit.io/reference/developer-tools/livekit-cli.md
+- `scripts/reference_developer-tools_livekit-cli__03.txt`: code block 3 of https://docs.livekit.io/reference/developer-tools/livekit-cli.md
+- `scripts/reference_developer-tools_livekit-cli__04.txt`: code block 4 of https://docs.livekit.io/reference/developer-tools/livekit-cli.md
+- `scripts/reference_developer-tools_livekit-cli__05.sh`: code block 5 of https://docs.livekit.io/reference/developer-tools/livekit-cli.md
+- `scripts/reference_developer-tools_livekit-cli__06.txt`: code block 6 of https://docs.livekit.io/reference/developer-tools/livekit-cli.md
+- `scripts/reference_developer-tools_livekit-cli__07.txt`: code block 7 of https://docs.livekit.io/reference/developer-tools/livekit-cli.md
+- `scripts/reference_developer-tools_livekit-cli__08.txt`: code block 8 of https://docs.livekit.io/reference/developer-tools/livekit-cli.md
+- `scripts/reference_developer-tools_livekit-cli__09.txt`: code block 9 of https://docs.livekit.io/reference/developer-tools/livekit-cli.md
+- `scripts/reference_developer-tools_livekit-cli__10.sh`: code block 10 of https://docs.livekit.io/reference/developer-tools/livekit-cli.md
+- `scripts/reference_developer-tools_livekit-cli__11.sh`: code block 11 of https://docs.livekit.io/reference/developer-tools/livekit-cli.md
+- `scripts/reference_developer-tools_livekit-cli__12.sh`: code block 12 of https://docs.livekit.io/reference/developer-tools/livekit-cli.md
+- `scripts/reference_developer-tools_livekit-cli__13.sh`: code block 13 of https://docs.livekit.io/reference/developer-tools/livekit-cli.md
+- `scripts/reference_developer-tools_livekit-cli__14.sh`: code block 14 of https://docs.livekit.io/reference/developer-tools/livekit-cli.md
+- `scripts/livekit-agents_README__01.sh`: code block 1 of https://github.com/livekit/agents/blob/livekit-agents%401.9.7/README.md
+- `scripts/livekit-agents_README__02.sh`: code block 2 of https://github.com/livekit/agents/blob/livekit-agents%401.9.7/README.md
+- `scripts/livekit-agents_README__03.py`: code block 3 of https://github.com/livekit/agents/blob/livekit-agents%401.9.7/README.md
+- `scripts/livekit-agents_README__04.py`: code block 4 of https://github.com/livekit/agents/blob/livekit-agents%401.9.7/README.md
+- `scripts/livekit-agents_README__05.py`: code block 5 of https://github.com/livekit/agents/blob/livekit-agents%401.9.7/README.md
+- `scripts/livekit-agents_README__06.sh`: code block 6 of https://github.com/livekit/agents/blob/livekit-agents%401.9.7/README.md
+- `scripts/livekit-agents_README__07.sh`: code block 7 of https://github.com/livekit/agents/blob/livekit-agents%401.9.7/README.md
+- `scripts/livekit-agents_README__08.sh`: code block 8 of https://github.com/livekit/agents/blob/livekit-agents%401.9.7/README.md
+- `scripts/livekit-agents_README__09.sh`: code block 9 of https://github.com/livekit/agents/blob/livekit-agents%401.9.7/README.md
+- `scripts/livekit-agents_README__10.sh`: code block 10 of https://github.com/livekit/agents/blob/livekit-agents%401.9.7/README.md
+- `scripts/livekit-agents_README__11.sh`: code block 11 of https://github.com/livekit/agents/blob/livekit-agents%401.9.7/README.md
+- `scripts/livekit-agents_README__12.sh`: code block 12 of https://github.com/livekit/agents/blob/livekit-agents%401.9.7/README.md
+- `scripts/livekit-agents_README__13.sh`: code block 13 of https://github.com/livekit/agents/blob/livekit-agents%401.9.7/README.md
+- `scripts/reading-livekit-docs_SKILL__01.sh`: code block 1 of https://github.com/livekit/agent-skills/blob/9449021672d9bcf43c8d645a62fc84339117450f/skills/reading-livekit-docs/SKILL.md
+- `scripts/reading-livekit-docs_SKILL__02.sh`: code block 2 of https://github.com/livekit/agent-skills/blob/9449021672d9bcf43c8d645a62fc84339117450f/skills/reading-livekit-docs/SKILL.md

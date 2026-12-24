@@ -1,0 +1,6 @@
+Disconnected from wss://api.deepgram.com/v1/speak  
+14:57:21  
+
+1000 Normal Closure:
+
+Connection was closed successfully.

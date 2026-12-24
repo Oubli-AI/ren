@@ -1,0 +1,8 @@
+{
+  "scripts": {
+    "dev": "lk agent dev",
+    "start": "node src/main.ts start",
+    "connect": "node src/main.ts connect"
+  }
+}
+

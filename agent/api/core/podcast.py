@@ -17,7 +17,6 @@ from typing import Final
 from pydantic import BaseModel, Field
 from strands import tool
 from strands.types.tools import AgentTool
-from strands.vended_plugins.skills import Skill
 
 from agent.api.core import config as app_config
 from agent.api.core.formation import JsonDict
@@ -49,9 +48,12 @@ CHARACTERS: Final[dict[str, str]] = {
 CHARACTER_FILES: Final[Path] = app_config.REPO_ROOT / "agent" / "assets" / "characters"
 CHARACTER_LIST: Final[str] = "; ".join(f"{name} ({about})" for name, about in CHARACTERS.items())
 
-#: The skills Vibe's helpers follow; Squad's podcast and round table agents get the same text.
-SKILLS: Final[Path] = app_config.REPO_ROOT / "agent" / "skills" / "vibe"
-PODCAST_NOTE: Final[str] = Skill.from_file(SKILLS / "podcast", strict=True).instructions
+PODCAST_NOTE: Final[str] = (
+    "Write a podcast episode with two or more hosts from the checked research, and record it with `record_podcast`. "
+    "The hosts talk with each other the way people do: they ask, react, disagree and explain, and every fact is one the "
+    "research supports. Write only the words they say. Oubli plays the episode, and the user can stop it to ask the "
+    "hosts something."
+)
 
 
 class Speaker(BaseModel):
