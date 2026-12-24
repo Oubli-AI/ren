@@ -60,7 +60,7 @@ def build_llm(
 
 
 def named(person: rtc.RemoteParticipant) -> str:
-    return person.name or person.identity
+    return person.name or "Someone"
 
 
 class Room:
@@ -109,7 +109,7 @@ class Room:
         """What to say to the people who came in since the last welcome, "" when there are none."""
         names = " and ".join(self.arrived.values())
         self.arrived.clear()
-        return names and f"{names} just came into the room. Welcome them by name in a few words."
+        return names and f"{names} just came into the room. Welcome them in a few words, by name if you have it."
 
     def later(self, work: Coroutine[None, None, None]) -> None:
         task = asyncio.create_task(work)
@@ -235,8 +235,8 @@ def let_people_in(session: AgentSession[None], io: room_io.RoomIO, place: Room) 
         io.set_participant(person.identity)
         session.input.set_audio_enabled(True)
         session.update_agent(Speaker(place.seats[host], place, (
-            f"{named(person)} has just joined the conversation. Stop where you are, welcome them by name in a few words and "
-            "ask what's on their mind.")))
+            f"{named(person)} has just joined the conversation. Stop where you are, welcome them in a few words, by "
+            "name if you have it, and ask what's on their mind.")))
         return ""
 
     async def step_out(identity: str) -> None:

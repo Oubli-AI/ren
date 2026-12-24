@@ -141,14 +141,20 @@ async def test_a_press_tells_the_host_who_was_talking_and_they_talk_until_the_pe
     assert floor == ["guest dana", "Ben", NOBODY, "Ben", "Ana", NOBODY, "Ana", NOBODY, f"guest {NOBODY}", NOBODY]
     told = model.asked[0][0][1]
     assert told.startswith("You are Ben.\n\nDana is in the conversation now") and "stopped the episode at line 2." in told
-    assert model.asked[0][1] == ("system", "Dana has just joined the conversation. Stop where you are, welcome them by name "
-                                 "in a few words and ask what's on their mind.")
+    assert model.asked[0][1] == ("system", "Dana has just joined the conversation. Stop where you are, welcome them in a few "
+                                 "words, by name if you have it, and ask what's on their mind.")
     # The welcome is for that reply alone; whoever takes over still knows who is there.
     assert model.asked[1][1:] == [("assistant", "Hi Dana!"), ("user", "How many?")]
     assert "Dana is in the conversation now" in model.asked[2][0][1]
     assert model.asked[2][1:] == [("user", "Ben: Hi Dana!"), ("user", "Dana: How many?"), ("user", "Ben: Ana knows that.")]
     assert [(said.speaker, said.person) for said in place.said] == [
         ("Ben", False), ("Dana", True), ("Ben", False), ("Ana", False), ("Dana", True), ("Ana", False)]
+
+
+def test_someone_who_gave_no_name_is_not_called_by_their_account() -> None:
+    person = MagicMock(identity="default")
+    person.name = ""
+    assert worker.named(person) == "Someone"
 
 
 @pytest.mark.asyncio
@@ -181,9 +187,9 @@ async def test_the_moderator_welcomes_whoever_came_in_at_the_next_pause(tmp_path
         place.arrived.update(e="Eve", s="Sam")
         await until(lambda: len(model.asked) == 3 and floor[-1:] == [NOBODY])
     assert [asked[-1] for asked in model.asked] == [
-        ("system", "Open the round table. Dana just came into the room. Welcome them by name in a few words."),
+        ("system", "Open the round table. Dana just came into the room. Welcome them in a few words, by name if you have it."),
         ("user", "Mo: Welcome, Dana."),
-        ("system", "Eve and Sam just came into the room. Welcome them by name in a few words.")]
+        ("system", "Eve and Sam just came into the room. Welcome them in a few words, by name if you have it.")]
 
 
 @pytest.mark.asyncio

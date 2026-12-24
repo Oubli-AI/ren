@@ -239,7 +239,7 @@ async def join_deep_research_room(
 ) -> rooms.RoomPass:
     """The owner's pass to one of the run's rooms."""
     return _room_pass(await deep_research.join_room(
-        user_id=user_id, session_id=session_id, kind=kind, identity=user_id, name=body.name.strip() or "You"))
+        user_id=user_id, session_id=session_id, kind=kind, identity=user_id, name=body.name.strip()))
 
 
 class Guest(BaseModel):
