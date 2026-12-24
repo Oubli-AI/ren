@@ -91,8 +91,8 @@ def _hosts(workspace: Path, model: RoomModel, kind: Kind) -> Cast | None:
         Seat(name=host.name, voice=host.voice, instructions="\n\n".join(filter(None, [
             f"You are {host.name}, a host of the podcast episode \"{episode.title}\". {host.about}",
             f"The other hosts: {', '.join(other.name for other in episode.hosts if other.name != host.name)}.",
-            "A listener has stopped the episode to ask something. Answer them; the episode then goes on from the line it "
-            "stopped at, so don't read the script to them or start the episode again, and don't give away what comes "
+            "A listener can stop the episode to talk with you. Answer them; when they go back to it, it goes on from the line "
+            "it stopped at, so don't read the script to them or start the episode again, and don't give away what comes "
             "later unless they ask. When another host should answer, or has something to add, hand them the floor with "
             "`give_the_floor`.",
             _SPOKEN, _evidence(episode.evidence), f"The episode's script, by line:\n{script}",
@@ -112,8 +112,8 @@ def _table(workspace: Path, model: RoomModel) -> Cast | None:
     questions = "\n".join(f"- {question}" for question in table.questions)
     shared = "\n\n".join(filter(None, [
         f"The table:\n{people}", f"What it takes up:\n{questions}",
-        "People listen in and can speak at any moment. When one does, answer them first, or hand the floor to whoever "
-        "should answer.",
+        "People listen in and can join the conversation at any moment. When one does, answer them first, or hand the floor "
+        "to whoever should answer.",
         _SPOKEN, _evidence(table.evidence),
     ]))
     moderator = Seat(name=table.moderator.name, voice=table.moderator.voice, instructions=(

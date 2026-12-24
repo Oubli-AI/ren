@@ -16,8 +16,8 @@ from livekit.agents.types import APIConnectOptions
 import pytest
 
 from agent.rooms import worker
-from agent.rooms.cast import FLOOR, NOBODY, Cast, CastLine, RoomModel, Said, Seat, Transcript
-from agent.rooms.worker import Room, Speaker, attach, build_llm
+from agent.rooms.cast import FLOOR, GUEST, NOBODY, Cast, CastLine, RoomModel, Said, Seat, Transcript
+from agent.rooms.worker import Room, Speaker, attach, build_llm, let_people_in, rest
 
 MODEL = RoomModel(plugin="mistralai", model="mistral-5-flash", key_names=["MISTRAL_API_KEY"])
 
@@ -61,7 +61,7 @@ def place_for(cast_: Cast, folder: Path) -> tuple[Room, list[str]]:
     room = MagicMock()
 
     async def set_attributes(attributes: dict[str, str]) -> None:
-        floor.append(attributes[FLOOR])
+        floor.append(attributes[FLOOR] if FLOOR in attributes else f"guest {attributes[GUEST]}")
 
     room.local_participant.set_attributes = AsyncMock(side_effect=set_attributes)
     return Room(room, cast_, folder), floor
@@ -75,7 +75,7 @@ async def until(check: Callable[[], bool]) -> None:
 
 async def open_session(place: Room, model: Scripted, first: Speaker) -> AsyncIterator[AgentSession[None]]:
     session: AgentSession[None] = AgentSession(llm=model, vad=None,
-                                               turn_handling=TurnHandlingOptions(turn_detection="manual"))
+                                               turn_handling=TurnHandlingOptions(turn_detection="stt"))
     attach(session, place)
     await session.start(first)
     yield session
@@ -98,25 +98,92 @@ async def test_the_table_hands_the_floor_round_and_the_moderator_takes_it_back(t
     assert Transcript.model_validate_json((tmp_path / "round_table.transcript.json").read_text()).said == place.said
 
 
+class Button:
+    """The people's button, pressed as the app does: the RPC methods the worker registers."""
+
+    def __init__(self, session: AgentSession[None], place: Room, *names: str) -> None:
+        people = {name.lower(): MagicMock(identity=name.lower()) for name in names}
+        for name in names:
+            people[name.lower()].name = name
+        place.room.remote_participants = people
+        self.io = MagicMock()
+        let_people_in(session, self.io, place)
+        self.methods = {call.args[0]: call.args[1] for call in place.room.local_participant.register_rpc_method.call_args_list}
+        self.left = place.room.on.return_value.call_args.args[0]
+
+    async def press(self, method: str, who: str, payload: str = "{}") -> None:
+        await self.methods[method](MagicMock(caller_identity=who, payload=payload))
+
+
+async def says(session: AgentSession[None], words: str) -> None:
+    """As the session does with a finished turn: the speaker hears of it, then replies."""
+    message = llm.ChatMessage(role="user", content=[words])
+    await session.current_agent.on_user_turn_completed(llm.ChatContext.empty(), message)
+    session.generate_reply(user_input=message)
+
+
 @pytest.mark.asyncio
-async def test_a_person_is_answered_and_a_host_can_pass_the_question_on(tmp_path: Path) -> None:
-    place, floor = place_for(cast("podcast", "Ana", "Ben"), tmp_path)
-    place.stopped.line = 4
-    person = MagicMock(identity="u1")
-    person.name = "Dana"
-    place.person = person
-    model = Scripted(("Ben knows that.", "Ben"), ("It is twelve.", None))
-    async for session in open_session(place, model, Speaker(place.cast.seats[0], place, opens=False)):
-        assert not model.asked
-        # As the session does with a committed turn: the speaker hears of it, then replies.
-        words = llm.ChatMessage(role="user", content=["How many?"])
-        await session.current_agent.on_user_turn_completed(llm.ChatContext.empty(), words)
-        session.generate_reply(user_input=words)
+async def test_a_press_tells_the_host_who_was_talking_and_they_talk_until_the_person_goes_back(tmp_path: Path) -> None:
+    show = cast("podcast", "Ana", "Ben")
+    show.lines = [CastLine(host=host, text=host, file="x.mp3") for host in ["Ana", "Ben"]]
+    place, floor = place_for(show, tmp_path)
+    model = Scripted(("Hi Dana!", None), ("Ana knows that.", "Ana"), ("It is twelve.", None), ("Yes.", None))
+    async for session in open_session(place, model, Speaker(place.lead, place, opens=False)):
+        button = Button(session, place, "Dana")
+        await button.press("join_in", "dana", '{"line": 1}')
+        button.io.set_participant.assert_called_once_with("dana")
         await until(lambda: floor[-1:] == [NOBODY])
-    assert [(said.speaker, said.person) for said in place.said] == [("Dana", True), ("Ana", False), ("Ben", False)]
-    assert floor == ["Ana", "Ben", NOBODY]
-    assert model.asked[0][-1] == ("user", "Dana (stopped the episode at line 5): How many?")
-    assert model.asked[1][1:] == [("user", "Dana: How many?"), ("user", "Ana: Ben knows that.")]
+        await says(session, "How many?")
+        await until(lambda: len(model.asked) == 3 and floor[-1:] == [NOBODY])
+        await says(session, "Sure?")
+        await until(lambda: len(model.asked) == 4 and floor[-1:] == [NOBODY])
+        await button.press("step_out", "dana")
+    assert floor == ["guest dana", "Ben", NOBODY, "Ben", "Ana", NOBODY, "Ana", NOBODY, f"guest {NOBODY}", NOBODY]
+    told = model.asked[0][0][1]
+    assert told.startswith("You are Ben.\n\nDana is in the conversation now") and "stopped the episode at line 2." in told
+    assert model.asked[0][1] == ("system", "Dana has just joined the conversation. Stop where you are, welcome them by name "
+                                 "in a few words and ask what's on their mind.")
+    # The welcome is for that reply alone; whoever takes over still knows who is there.
+    assert model.asked[1][1:] == [("assistant", "Hi Dana!"), ("user", "How many?")]
+    assert "Dana is in the conversation now" in model.asked[2][0][1]
+    assert model.asked[2][1:] == [("user", "Ben: Hi Dana!"), ("user", "Dana: How many?"), ("user", "Ben: Ana knows that.")]
+    assert [(said.speaker, said.person) for said in place.said] == [
+        ("Ben", False), ("Dana", True), ("Ben", False), ("Ana", False), ("Dana", True), ("Ana", False)]
+
+
+@pytest.mark.asyncio
+async def test_the_table_waits_for_who_joined_and_goes_on_when_they_leave(tmp_path: Path) -> None:
+    place, floor = place_for(cast("round_table", "Mo", "Ana"), tmp_path)
+    model = Scripted(("Hi Dana!", None), ("Hi Eve!", None), ("Costs fall.", None), ("Back to it.", None))
+    async for session in open_session(place, model, Speaker(place.cast.seats[1], place, opens=False)):
+        button = Button(session, place, "Dana", "Eve")
+        await button.press("join_in", "dana")
+        await until(lambda: floor[-1:] == [NOBODY])
+        # Whoever pressed last is the one they listen to.
+        await button.press("join_in", "eve")
+        await until(lambda: len(model.asked) == 2 and floor[-1:] == [NOBODY])
+        await button.press("step_out", "dana")
+        await says(session, "And costs?")
+        await until(lambda: len(model.asked) == 3 and floor[-1:] == [NOBODY])
+        button.left(place.room.remote_participants["eve"])
+        await until(lambda: len(model.asked) == 4 and floor[-1:] == [NOBODY])
+    assert floor == ["guest dana", "Ana", NOBODY, "guest eve", "Ana", NOBODY, "Ana", NOBODY, f"guest {NOBODY}", "Mo", NOBODY]
+    assert (model.asked[3][0], model.asked[3][-1]) == (("system", "You are Mo."), ("system", "Go on."))
+
+
+@pytest.mark.asyncio
+async def test_the_moderator_welcomes_whoever_came_in_at_the_next_pause(tmp_path: Path) -> None:
+    place, floor = place_for(cast("round_table", "Mo", "Ana"), tmp_path)
+    place.arrived = {"d": "Dana"}
+    model = Scripted(("Welcome, Dana.", "Ana"), ("Costs fall.", None), ("Hello Eve and Sam.", None))
+    async for _ in open_session(place, model, Speaker(place.lead, place, "Open the round table.")):
+        await until(lambda: len(model.asked) == 1)
+        place.arrived.update(e="Eve", s="Sam")
+        await until(lambda: len(model.asked) == 3 and floor[-1:] == [NOBODY])
+    assert [asked[-1] for asked in model.asked] == [
+        ("system", "Open the round table. Dana just came into the room. Welcome them by name in a few words."),
+        ("user", "Mo: Welcome, Dana."),
+        ("system", "Eve and Sam just came into the room. Welcome them by name in a few words.")]
 
 
 @pytest.mark.asyncio
@@ -139,6 +206,36 @@ async def test_a_screening_goes_on_from_the_line_it_stopped_in(tmp_path: Path, m
         await until(lambda: floor[-1:] == [NOBODY])
     assert floor == ["Ben", "Ana", NOBODY] and place.line == 3
     assert [said.text for said in place.said] == ["Twelve."]
+
+
+@pytest.mark.asyncio
+async def test_a_screening_welcomes_people_between_lines_and_waits_for_who_joined(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def frames(path: str) -> AsyncIterator[rtc.AudioFrame]:
+        async def one() -> AsyncIterator[rtc.AudioFrame]:
+            yield rtc.AudioFrame.create(24000, 1, 240)
+        return one()
+
+    monkeypatch.setattr(worker, "audio_frames_from_file", frames)
+    show = cast("screening", "Ana", "Ben")
+    show.lines = [CastLine(host="Ben", text="Ben", file="0.mp3")]
+    place, floor = place_for(show, tmp_path)
+    place.arrived = {"d": "Dana"}
+    model = Scripted(("Hello Dana.", None), ("What is it?", None))
+    async for session in open_session(place, model, Speaker(place.lead, place, opens=False)):
+        button = Button(session, place, "Dana")
+        await rest(session, place)
+        await until(lambda: floor[-1:] == [NOBODY])
+        assert floor == ["Ana", "Ben", NOBODY] and place.line == 1
+        place.line = 0
+        await button.press("join_in", "dana")
+        await until(lambda: len(model.asked) == 2 and floor[-1:] == [NOBODY])
+        assert place.line == 0
+        await button.press("step_out", "dana")
+        # The press is answered while the episode still plays.
+        assert place.line == 0
+        await until(lambda: place.line == 1 and floor[-1:] == [NOBODY])
 
 
 @pytest.mark.asyncio
