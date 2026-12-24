@@ -1,0 +1,9 @@
+{
+  "dispatches": [
+    {
+      "agent_name": "my-agent",
+      "metadata": "{\"user_id\": \"12345\"}"
+    }
+  ]
+}
+

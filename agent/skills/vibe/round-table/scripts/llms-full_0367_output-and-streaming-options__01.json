@@ -1,0 +1,43 @@
+{
+  ... // source details
+  "file_outputs": [
+    {
+      "filepath": "my-test-file.mp4",
+      "s3": { ... },
+      "gcp": { ... },
+      "azure": { ... },
+      "aliOSS": { ... }
+    }
+  ],
+  "stream_outputs": [
+    {
+      "protocol": "rtmp",
+      "urls": ["rtmp://my-rtmp-endpoint/path/stream-key"]
+    }
+  ],
+  "segment_outputs": [
+    {
+      "filename_prefix": "my-output",
+      "playlist_name": "my-output.m3u8",
+      // when provided, we'll generate a playlist containing only the last few segments
+      "live_playlist_name": "my-output-live.m3u8",
+      "segment_duration": 2,
+      "s3": { ... },
+      "gcp": { ... },
+      "azure": { ... },
+      "aliOSS": { ... }
+    }
+  ],
+  "image_outputs": [
+    {
+      "capture_interval": 5,
+      "filename_prefix": "my-image",
+      "filename_suffix": "IMAGE_SUFFIX_INDEX",
+      "s3": { ... },
+      "gcp": { ... },
+      "azure": { ... },
+      "aliOSS": { ... }
+    }
+  ]
+}
+

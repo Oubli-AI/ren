@@ -1,0 +1,25 @@
+{
+  "room_name": "my-room",
+  "audio_track_id": "TR_AUDIO_ID",
+  "video_track_id": "TR_VIDEO_ID",
+  "stream_outputs": [
+    {
+      "protocol": "RTMP",
+      "urls": []
+    }
+  ],
+  "segment_outputs": [
+    {
+      "filename_prefix": "path/to/my-output",
+      "playlist_name": "my-output.m3u8",
+      "segment_duration": 2,
+      "s3": {
+        "access_key": "",
+        "secret": "",
+        "region": "",
+        "bucket": "my-bucket"
+      }
+    }
+  ]
+}
+

@@ -1,0 +1,6 @@
+LIVEKIT_API_KEY=<YOUR_API_KEY>
+LIVEKIT_API_SECRET=<YOUR_API_SECRET>
+LIVEKIT_URL=<your LiveKit server URL>
+GOOGLE_API_KEY=<Your Google API Key>
+GOOGLE_APPLICATION_CREDENTIALS=<Path to your Google Cloud service account JSON file>
+

@@ -1,0 +1,5 @@
+<key>NSCameraUsageDescription</key>
+<string>$(PRODUCT_NAME) uses your camera</string>
+<key>NSMicrophoneUsageDescription</key>
+<string>$(PRODUCT_NAME) uses your microphone</string>
+

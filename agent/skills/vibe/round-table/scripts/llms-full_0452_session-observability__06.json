@@ -1,0 +1,40 @@
+{
+  "items": [
+    {
+      "spanId": "7f2933d4842238f7",
+      "traceId": "05678c82d9ec6c04939cd5c036a35364",
+      "parentSpanId": "0d69aaf02b760616",
+      "name": "start_agent_activity",
+      "startTime": "2026-01-15T01:38:54.204Z",
+      "endTime": "2026-01-15T01:38:54.604Z",
+      "kind": "SPAN_KIND_INTERNAL",
+      "status": "SPAN_STATUS_OK",
+      "statusMessage": "",
+      "attributes": {
+        "job_id": "AJ_3kPq8vRtNmXw",
+        "lk.agent_label": "support_assistant",
+        "lk.agent_name": "support-agent",
+        "room_id": "RM_u52jUOHjoTIF"
+      },
+      "events": [
+        {
+          "timestamp": "2026-01-15T01:38:54.391Z",
+          "name": "agent_state_changed",
+          "attributes": {
+            "new_state": "listening",
+            "old_state": "initializing"
+          }
+        }
+      ]
+    }
+  ],
+  "pageInfo": {
+    "nextCursor": "",
+    "hasMore": false
+  },
+  "dataStatus": {
+    "state": "DATA_STATE_SETTLED",
+    "retryAfterSeconds": 0
+  }
+}
+

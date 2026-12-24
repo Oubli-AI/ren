@@ -1,0 +1,15 @@
+{
+  "evalId": string,
+  "name": string,
+  "description": string,
+  "active": boolean,
+  "publishedRevision": integer,
+  "hasDraft": boolean,
+  "agents": Array<string>,
+  "usesJudge": boolean,
+  "scopeKey": string,
+  "updatedAt": timestamp,
+  "updatedBy": string,
+  "updatedSource": EvalSource
+}
+

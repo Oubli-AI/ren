@@ -1,0 +1,16 @@
+> For clean Markdown of any page, append .md to the page URL.
+> For a complete documentation index, see https://developers.deepgram.com/text-to-speech/tips-and-tricks/llms.txt.
+
+# Tips and Tricks
+
+## Docs
+
+- [Real-time TTS with WebSockets](https://developers.deepgram.com/docs/tts-websocket-streaming.md): Implement low-latency streaming text-to-speech using Deepgram's WebSocket API.
+- [Text chunking for TTS](https://developers.deepgram.com/docs/tts-text-chunking.md): Basic techniques for breaking text into chunks to reduce latency in text-to-speech applications.
+- [Formatting text for Aura-2](https://developers.deepgram.com/docs/improving-aura-2-formatting.md): Optimize Aura-2 text-to-speech generation quality
+- [Handling audio issues in text-to-speech](https://developers.deepgram.com/docs/handling-audio-issues-in-text-to-speech.md): Learn how to better handle audio issues when processing text-to-speech.
+- [Sending LLM outputs to a WebSocket](https://developers.deepgram.com/docs/send-llm-outputs-to-the-tts-web-socket.md): Learn some tips and strategies to send LLM outputs to a Web Socket.
+- [Text Chunking for TTS REST Optimization](https://developers.deepgram.com/docs/text-chunking-for-tts-optimization.md): Text chunking is the process of breaking down text inputs into smaller, manageable chunks before processing.
+- [Text-to-speech latency](https://developers.deepgram.com/docs/text-to-speech-latency.md): Learn some tips and strategies for minimizing latency in text-to-speech requests.
+- [Text-to-speech prompting](https://developers.deepgram.com/docs/text-to-speech-prompting.md): Prompting text-to-speech with natural pauses or filler words can help to make your audio sound more natural.
+- [TTS Troubleshooting WebSocket, NET, and DATA Errors](https://developers.deepgram.com/docs/tts-troubleshooting-websocket-net-and-data-errors.md): Learn how to debug common real-time, live streaming text-to-speech errors.

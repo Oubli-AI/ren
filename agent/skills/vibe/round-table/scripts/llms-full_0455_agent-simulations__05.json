@@ -1,0 +1,15 @@
+{
+  "simulationRunId": "SR_8kQmv3TdwZpL",
+  "presignedPostRequest": {
+    "url": "https://example-bucket.s3.us-east-1.amazonaws.com/",
+    "values": {
+      "key": "p_f9779j5lpvh/SR_8kQmv3TdwZpL/source.tar.gz",
+      "x-amz-algorithm": "AWS4-HMAC-SHA256",
+      "x-amz-credential": "AKIAIOSFODNN7EXAMPLE/20260115/us-east-1/s3/aws4_request",
+      "x-amz-date": "20260115T013015Z",
+      "policy": "eyJleHBpcmF0aW9uIjoiMjAyNi0wMS0xNVQwMjozMDoxNVoiLCJjb25kaXRpb25zIjpbeyJidWNrZXQiOiJsaXZla2l0LXNpbXVsYXRpb24tc291cmNlcyJ9LHsia2V5IjoicF9mOTc3OWo1bHB2aC9TUl84a1FtdjNUZHdacEwvc291cmNlLnRhci5neiJ9LHsieC1hbXotYWxnb3JpdGhtIjoiQVdTNC1ITUFDLVNIQTI1NiJ9LHsieC1hbXotY3JlZGVudGlhbCI6IkFLSUFJT1NGT0ROTjdFWEFNUExFLzIwMjYwMTE1L3VzLWVhc3QtMS9zMy9hd3M0X3JlcXVlc3QifSx7IngtYW16LWRhdGUiOiIyMDI2MDExNVQwMTMwMTVaIn0sWyJjb250ZW50LWxlbmd0aC1yYW5nZSIsMCw1MjQyODgwMF1dfQ==",
+      "x-amz-signature": "823412d1eacb67956220e532959f0104603057c88704863ca38e7cd188fda812"
+    }
+  }
+}
+

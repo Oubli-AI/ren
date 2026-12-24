@@ -1,0 +1,4 @@
+LiveKit video track: /camera/image_raw   (from participant "edge-robot")
+ROS topic:           /camera/image_raw
+ROS type:            sensor_msgs/msg/CompressedImage (format "jpeg")
+

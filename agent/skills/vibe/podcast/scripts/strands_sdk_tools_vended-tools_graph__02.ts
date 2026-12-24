@@ -1,0 +1,26 @@
+import { Agent } from '@strands-agents/sdk'
+import { Choice, Preset } from '@strands-agents/sdk/multiagent'
+import { makeGraph } from '@strands-agents/sdk/vended-tools/graph'
+import { fileEditor } from '@strands-agents/sdk/vended-tools/file-editor'
+import { httpRequest } from '@strands-agents/sdk/vended-tools/http-request'
+
+const team = makeGraph({
+  presets: {
+    researcher: new Preset({
+      instructions: 'Gather facts from the web and cite every source.',
+      tools: ['http_request'],
+      description: 'Finds and summarizes sources.',
+    }),
+    writer: new Preset({
+      instructions: 'Turn upstream findings into clear prose.',
+      tools: ['file_editor'],
+      description: 'Drafts the final document.',
+    }),
+  },
+  tools: new Choice(['http_request', 'file_editor'], true),
+  maxNodes: 6,
+  maxEdges: 10,
+  timeout: 600_000,
+  nodeTimeout: 120_000,
+})
+const agent = new Agent({ tools: [team, httpRequest, fileEditor] })

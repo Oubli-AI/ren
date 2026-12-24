@@ -1,0 +1,15 @@
+{
+  "web": {
+    "url": "https://my-page.com/scene",
+    "await_start_signal": true
+  },
+  "outputs": [
+    {
+      "stream": {
+        "protocol": "RTMP",
+        "urls": ["rtmps://live.example.com/live/stream-key"]
+      }
+    }
+  ]
+}
+

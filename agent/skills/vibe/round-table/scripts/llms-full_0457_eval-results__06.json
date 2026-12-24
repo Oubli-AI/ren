@@ -1,0 +1,57 @@
+{
+  "items": [
+    {
+      "name": "Order number not read back",
+      "description": "The agent gave the order status without repeating the order number to the caller.",
+      "patterns": [
+        {
+          "id": "FC_3vKq8NdTw2Lm",
+          "mergedIds": [
+            "FC_3vKq8NdTw2Lm"
+          ],
+          "name": "Order number not read back",
+          "description": "The agent gave the order status without repeating the order number to the caller.",
+          "failureCount": "17",
+          "previousFailureCount": "22",
+          "lastFailureAt": "2026-01-15T01:43:12Z",
+          "stale": false,
+          "position": [
+            0.42,
+            -1.17
+          ],
+          "cohesion": 0.86,
+          "failures": [
+            {
+              "sessionId": "RM_u52jUOHjoTIF",
+              "evalId": "EVAL_7mQx2KpR9vWb",
+              "criterionId": "confirmed_order_number",
+              "attemptId": "ATT_9pWn4RxKc7Hd",
+              "failureReason": "The agent said \"your order shipped yesterday\" without repeating the order number first.",
+              "failureItemId": "item_f427976e3539",
+              "endedAt": "2026-01-15T01:43:12Z",
+              "position": [
+                0.39,
+                -1.21
+              ],
+              "agentName": "support-agent",
+              "cause": "FAILURE_CAUSE_AGENT"
+            }
+          ],
+          "cause": "FAILURE_CAUSE_AGENT"
+        }
+      ]
+    }
+  ],
+  "pageInfo": {
+    "nextCursor": "",
+    "hasMore": false
+  },
+  "failureCount": "19",
+  "previousFailureCount": "24",
+  "unpatterned": {
+    "count": "2",
+    "failures": []
+  },
+  "searchTruncated": false
+}
+

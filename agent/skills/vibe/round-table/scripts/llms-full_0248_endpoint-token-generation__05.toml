@@ -1,0 +1,16 @@
+# Cargo.toml
+[package]
+name = "example_server"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+livekit-api = "0.12"
+livekit-protocol = "0.12"
+# Remaining deps are for the example server
+warp = { version = "0.4", features = ["server"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", features = ["full"] }
+uuid = { version = "1", features = ["v4"] }
+

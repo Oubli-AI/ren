@@ -1,0 +1,30 @@
+{
+  "items": [
+    {
+      "sessionId": "RM_u52jUOHjoTIF",
+      "jobId": "AJ_3kPq8vRtNmXw",
+      "agentName": "support-agent",
+      "agentVersion": "20260114221530",
+      "endedAt": "2026-01-15T01:43:12Z",
+      "intentId": "LBL_4nTd8WqLs2Xc",
+      "outcomeId": "LBL_9hRk3VmPz6Jy",
+      "evals": [
+        {
+          "evalId": "EVAL_7mQx2KpR9vWb",
+          "evalVersion": "fe58c13c1e122cec19456ba3d3dcc3e2a0dfb31356588dd5403a782d8e26f676",
+          "verdict": "EVAL_VERDICT_PASS",
+          "score": 1,
+          "errorCode": "",
+          "failedCriterionIds": [],
+          "criterionAnswer": "",
+          "judgeAnswers": []
+        }
+      ]
+    }
+  ],
+  "pageInfo": {
+    "nextCursor": "",
+    "hasMore": false
+  }
+}
+

@@ -14,6 +14,7 @@ import base64
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import hashlib
 import html
 import io
 import json
@@ -337,6 +338,31 @@ async def finish(run: Run, status: RunStatus, error: str | None = None) -> None:
     if run.saving is not None:
         await run.saving
     await _save(run)
+
+
+def kept_run_id(user_id: str, session_id: str) -> str:
+    """The run that keeps the podcast and round table another agent's session (Vibe's) makes."""
+    return f"{RUN_ID_PREFIX}{hashlib.sha256(f'{user_id}/{session_id}'.encode()).hexdigest()[:16]}"
+
+
+async def keep_made(*, user_id: str, session_id: str, outcome: Outcome, title: str) -> None:
+    """Keep what another agent made in run ``session_id``'s workspace as a finished run, which Squad's page plays and
+    holds the live room for. Its rooms speak on Squad's model (``resolve_selection``)."""
+    run = await load_run(user_id, session_id)
+    if run is None:
+        selection = resolve_selection()
+        if selection is None:
+            raise ValueError("No model provider is configured for Squad.")
+        created = _now()
+        run = _RUNS.setdefault((user_id, session_id), Run(meta={
+            "session_id": session_id, "user_id": user_id, "query": title, "context": "", "title": title,
+            "depth": DEFAULT_DEPTH, "outcome": outcome, "outcomes": [outcome], "applications": {}, "status": "completed",
+            "active": False, "created_at": created, "updated_at": created, "completed_at": created,
+            "selection": {"provider": selection[0], "model_id": selection[1], "reasoning_effort": None},
+            "error": None, "document_id": None,
+        }))
+    add_outcome(run, outcome)
+    await finish(run, "completed")
 
 
 def lead_selection(run: Run) -> dict[str, str | None]:

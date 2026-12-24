@@ -1,0 +1,2 @@
+Read my deployed agent's sessions from the last day with `lk analytics session list --since 24h --json`. For sessions with errors or slow turns, read their transcripts, logs, and traces. Find the most common problem, fix it, and try the fix with the agent debugger.
+

@@ -25,6 +25,7 @@ from strands.memory import MemoryManager
 
 from agent.api.core.clock import BidiPacificClockHook, with_pacific_clock
 from agent.api.core.dreaming import agent_memory
+from agent.api.core.failure_note import describe
 from agent.api.core.live_io import LessonStopped, TeachingObserveInput, WebSocketOutput, local_origin
 from agent.api.core.native_sop import native_sop_prompt
 from agent.api.core.teaching import _scope, get_teaching_service
@@ -231,18 +232,34 @@ async def observe(websocket: WebSocket, session_id: str, user_id: str, agent_id:
         from agent.api.core.teaching import agent_skills
         from agent.api.core.use_skill import for_tools
         learned = [*learned, *for_tools(lambda _name: teaching_model(), [], agent_skills(user_id, agent_id))]
-        agent = BidiAgent(
-            model=live_model(model, voice),
-            name="Oubli skill teacher",
-            tools=[create_lesson_journal(workspace, journal), create_copy_tool(workspace, journal), finish_observation, *learned,
-                   *MemoryManager(stores=[brain], injection=False).tools],
-            hooks=[BidiPacificClockHook()],
-            system_prompt=with_pacific_clock(_OBSERVER_PROMPT + f" The lesson workspace is {workspace}." + RECORDER_MEMORY),
-            messages=cast(Any, initial_seed(session, sop_prompt)),
-        )
-        agent.system_prompt = with_pacific_clock(agent.system_prompt)
-        await agent.run(inputs=[inputs],
-                        outputs=[WebSocketOutput(websocket), TranscriptJournal(websocket, journal), LessonLog(session_id)])
+        tools = [create_lesson_journal(workspace, journal), create_copy_tool(workspace, journal), finish_observation, *learned,
+                 *MemoryManager(stores=[brain], injection=False).tools]
+        outputs = [WebSocketOutput(websocket), TranscriptJournal(websocket, journal), LessonLog(session_id)]
+        messages = cast(Any, initial_seed(session, sop_prompt))
+        failure = ""
+        while True:
+            agent = BidiAgent(
+                model=live_model(model, voice),
+                name="Oubli skill teacher",
+                tools=tools,
+                hooks=[BidiPacificClockHook()],
+                system_prompt=with_pacific_clock(_OBSERVER_PROMPT + f" The lesson workspace is {workspace}." + RECORDER_MEMORY + failure),
+                messages=messages,
+            )
+            agent.system_prompt = with_pacific_clock(agent.system_prompt)
+            try:
+                await agent.run(inputs=[inputs], outputs=outputs)
+                break
+            except (LessonStopped, WebSocketDisconnect):
+                raise
+            except Exception as error:
+                if websocket.client_state != WebSocketState.CONNECTED:
+                    raise
+                # As the Live socket does (bidi.py): BidiAgent restarts its own connection only on a timeout, so any
+                # other failure (Google closing the connection with 1011) gets a fresh agent carrying the lesson so far,
+                # which reads why the last one stopped in its system prompt.
+                logger.warning("lesson=<%s>, error=<%s> | respawning the observer", session_id, error)
+                messages, failure = agent.messages, "\n\n" + describe(error)
         outcome = "finished" if finished else "ended"
     except LessonStopped:
         outcome = "stopped"
@@ -253,7 +270,8 @@ async def observe(websocket: WebSocket, session_id: str, user_id: str, agent_id:
         outcome = f"{type(error).__name__}"
         if websocket.client_state == WebSocketState.CONNECTED:
             logger.exception("lesson=<%s> | observation failed", session_id)
-            await _close(websocket, {"type": "error", "code": "observation_failed", "message": str(error)[:500]}, 1011)
+            await _close(websocket, {"type": "error", "code": "observation_failed",
+                                     "message": "The lesson stopped because of a server error. Your journal so far is saved."}, 1011)
     finally:
         await service.set_status(user_id, agent_id, session_id, "recorded")
         logger.info("lesson=<%s>, outcome=<%s>, debriefed=<%s>, stop_requested=<%s>, counts=<%s> | observation recorded",

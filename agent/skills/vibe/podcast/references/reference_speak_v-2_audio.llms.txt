@@ -1,0 +1,14 @@
+> For clean Markdown of any page, append .md to the page URL.
+> For a complete documentation index, see https://developers.deepgram.com/reference/speak/v-2/audio/llms.txt.
+
+# Audio
+
+
+## API Docs
+
+- [Flux Text to Speech (batch)](https://developers.deepgram.com/reference/speak/v-2/audio/generate.md): Audio
+
+## OpenAPI Specification
+
+- [OpenAPI JSON](https://developers.deepgram.com/openapi.json): whole OpenAPI 3.1 definition, JSON format (large, covers every endpoint. For one endpoint, open its page from API Docs or a section index instead)
+- [OpenAPI YAML](https://developers.deepgram.com/openapi.yaml): whole OpenAPI 3.1 definition, YAML format (large, covers every endpoint. For one endpoint, open its page from API Docs or a section index instead)

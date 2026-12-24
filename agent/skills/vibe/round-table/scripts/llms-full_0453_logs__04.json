@@ -1,0 +1,36 @@
+{
+  "items": [
+    {
+      "id": "7340291856612054937",
+      "template": "Order lookup failed with status <*>",
+      "level": "LOG_LEVEL_TRACE",
+      "source": "LOG_SOURCE_AGENT",
+      "codeFile": "src/agent.py",
+      "codeFunc": "lookup_order",
+      "logger": "support-agent",
+      "events": "3",
+      "firstSeen": "2026-01-15T01:12:40.507Z",
+      "lastSeen": "2026-01-15T01:41:18.226Z",
+      "buckets": [
+        {
+          "startTime": "2026-01-15T01:00:00Z",
+          "events": "3"
+        }
+      ],
+      "variants": [
+        {
+          "template": "Order lookup failed with status timeout",
+          "events": "3"
+        }
+      ]
+    }
+  ],
+  "pageInfo": {
+    "nextCursor": "",
+    "hasMore": false
+  },
+  "estimated": false,
+  "sampleShare": 1,
+  "totalEvents": "3"
+}
+

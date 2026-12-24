@@ -1,0 +1,13 @@
+flowchart TD
+A[Caller] --> |Calls| B[SupportAgent]
+subgraph Call room
+A
+B
+end
+B --> |1 Initiates transfer| C[TransferAgent]
+C --> |2 Summarizes call| D[Manager]
+subgraph Consultation room
+C
+D
+end
+D --> |3 TransferAgent moves Manager to Call room| A[Caller]

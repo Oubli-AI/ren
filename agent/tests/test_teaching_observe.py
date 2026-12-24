@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
@@ -119,3 +120,39 @@ async def test_busy_lesson_is_refused_with_an_error_frame_not_a_crash(tmp_path: 
         frame = websocket.receive_json()
     assert frame == {"type": "error", "code": "lesson_unavailable",
                      "message": "This lesson cannot be observed in its current state."}
+
+
+@pytest.mark.asyncio
+async def test_a_failed_observer_continues_on_a_fresh_agent_with_the_lesson(tmp_path: Path, monkeypatch):
+    from agent.api.core.failure_note import describe
+
+    built: list[dict[str, Any]] = []
+
+    class FakeObserver:
+        def __init__(self, **kwargs: Any) -> None:
+            built.append(kwargs)
+            self.messages = list(kwargs["messages"])
+            self.system_prompt = kwargs["system_prompt"]
+
+        async def run(self, *, inputs: Any, outputs: Any) -> None:
+            self.messages.append({"role": "user", "content": [{"text": "this is how I file it"}]})
+            if len(built) == 1:
+                raise RuntimeError("The live interaction connection closed with code 1011.")
+            raise teaching_observe.LessonStopped("the user ended the lesson")
+
+    monkeypatch.setattr(teaching_observe, "BidiAgent", FakeObserver)
+    monkeypatch.setattr(teaching_observe, "live_model", lambda model, voice: None)
+    monkeypatch.setattr(teaching_observe, "local_origin", lambda websocket: True)
+    service = TeachingService(tmp_path)
+    session = await service.create_session("u", "panel", "Title", "Objective")
+    with _client(monkeypatch, service).websocket_connect(
+        f"/teaching/sessions/{session['id']}/observe?user_id=u&agent_id=panel"
+    ) as websocket:
+        frames = [websocket.receive_json()]
+        while frames[-1]["type"] != "stopped":
+            frames.append(websocket.receive_json())
+    assert len(built) == 2
+    assert not any(frame["type"] == "error" for frame in frames)
+    # The fresh observer carries the lesson so far and reads why the last one stopped.
+    assert built[1]["messages"][-1] == {"role": "user", "content": [{"text": "this is how I file it"}]}
+    assert built[1]["system_prompt"].count(describe(RuntimeError("The live interaction connection closed with code 1011."))) == 1

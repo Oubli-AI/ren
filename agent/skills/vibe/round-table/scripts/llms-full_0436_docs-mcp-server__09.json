@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "livekit-docs": {
+      "serverUrl": "https://docs.livekit.io/mcp"
+    }
+  }
+}
+

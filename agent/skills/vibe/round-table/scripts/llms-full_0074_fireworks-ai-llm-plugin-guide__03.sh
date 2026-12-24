@@ -1,0 +1,2 @@
+FIREWORKS_API_KEY=<your-fireworks-api-key>
+

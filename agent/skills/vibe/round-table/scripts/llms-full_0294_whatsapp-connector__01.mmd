@@ -1,0 +1,16 @@
+sequenceDiagram
+participant App as Your Application
+participant LK as LiveKit Connector
+participant Meta as Meta/WhatsApp
+participant User as WhatsApp User
+
+App->>LK: DialWhatsAppCall(phone number, room, etc.)
+LK->>Meta: Initiate call
+Meta-->>LK: WhatsAppCallId
+LK-->>App: WhatsAppCallId + RoomName
+Meta-->>User: Ring notification
+Note over Meta,User: User's phone rings
+Meta->>App: Call connect webhook (SDP answer)
+App->>LK: ConnectWhatsAppCall(CallId, SDP)
+LK-->>App: Success
+Note over App,User: Call connected - audio flows via LiveKit room

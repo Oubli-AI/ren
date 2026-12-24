@@ -6,6 +6,7 @@ seats the moderator and the experts from it. Custom tool: it only checks and sav
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Final
 
@@ -43,11 +44,12 @@ def read_table(workspace: Path) -> RoundTable | None:
     return RoundTable.model_validate_json(path.read_text(encoding="utf-8")) if path.is_file() else None
 
 
-def prepare_round_table_tool(workspace: Path) -> AgentTool:
-    """``prepare_round_table``, saving into one run's workspace."""
+def prepare_round_table_tool(workspace: Path, saved: Callable[[str], Awaitable[str]] | None = None) -> AgentTool:
+    """``prepare_round_table``, saving into one run's workspace; ``saved`` gets the table's topic once it is, and what
+    it returns ends the result."""
 
     @tool
-    def prepare_round_table(
+    async def prepare_round_table(
         topic: str, moderator: Speaker, experts: list[Expert], questions: list[str], evidence: list[Evidence],
     ) -> JsonDict:
         """Save the round table.
@@ -68,6 +70,7 @@ def prepare_round_table_tool(workspace: Path) -> AgentTool:
             raise ValueError(problem)
         (workspace / FOLDER).mkdir(parents=True, exist_ok=True)
         (workspace / TABLE_JSON).write_text(table.model_dump_json(indent=1), encoding="utf-8")
-        return {"status": "success", "content": [{"text": f"The round table is ready: {workspace / TABLE_JSON}."}]}
+        kept = "" if saved is None else " " + await saved(table.topic)
+        return {"status": "success", "content": [{"text": f"The round table is ready: {workspace / TABLE_JSON}.{kept}"}]}
 
     return prepare_round_table

@@ -1,0 +1,2 @@
+/subscriptions/<SUBSCRIPTION_ID>/resourceGroups/<RESOURCE_GROUP>/providers/Microsoft.Network/privateLinkServices/<PRIVATE_LINK_SERVICE_NAME>
+

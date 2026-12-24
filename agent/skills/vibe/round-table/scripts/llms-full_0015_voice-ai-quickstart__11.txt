@@ -1,0 +1,2 @@
+Make this agent a trivia host. Ask one question at a time, keep score, and get more dramatic as the game goes on. Play a few rounds with the agent debugger to check the score stays right.
+

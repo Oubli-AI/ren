@@ -1,0 +1,14 @@
+{
+  "exp": 1621657263,
+  "iss": "APIMmxiL8rquKztZEoZJV9Fb",
+  "sub": "someviewer@example.com",
+  "nbf": 1619065263,
+  "video": {
+    "room": "robot-1",
+    "roomJoin": true
+  },
+  "attributes": {
+    "can_teleop": "false"
+  }
+}
+

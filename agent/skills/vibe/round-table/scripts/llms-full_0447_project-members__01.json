@@ -1,0 +1,7 @@
+{
+  "projectId": string,
+  "userId": string,
+  "email": string,
+  "role": int32
+}
+

@@ -1,0 +1,2 @@
+flux-haley-en      # English voice
+flux-desislava-bg  # Bulgarian voice

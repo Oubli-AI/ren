@@ -1,0 +1,23 @@
+# data
+op.send_action(values, timestamp_us=None, in_reply_to_ts_us=None)
+op.on_observation(cb) / op.on_state(cb) / op.on_drop(cb)
+op.on_video_frame(track, cb)
+op.get_observation() / op.get_state() / op.get_video_frame(track)
+op.on_action(cb) / op.get_action()           # requires action subscription
+
+# control plane
+op.active_operator() / await op.set_active_operator(identity)
+op.operators() / op.observers() / op.robot_identity() / op.local_identity()
+op.on_operator_joined(cb) / op.on_operator_left(cb)
+op.on_active_operator_changed(cb)
+
+# time sync, keypoints
+op.now_us() / op.on_time_synced(cb)
+await op.send_keypoint(type, payload=None, timestamp_us=None) / op.on_keypoint(cb)
+
+# rpc, metrics, lifecycle
+op.register_rpc_method(name, handler) / op.unregister_rpc_method(name)
+await op.perform_rpc(method, payload="", destination=None, response_timeout_ms=None)
+op.metrics() / op.reset_metrics()
+await op.connect(url, token) / await op.disconnect() / op.close()
+

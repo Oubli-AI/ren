@@ -1,0 +1,31 @@
+id: SCNG_9nF2kQwPbXtR
+name: Room booking
+scenarios:
+  - id: SCN_4mTvH7yLdKpZ
+    label: Book a king room for one night
+    instructions: >
+      You are Jordan Reyes, a friendly traveler calling the hotel to book a
+      stay. You answer each question the agent asks and don't volunteer
+      extra details.
+      Your goal is to book a king room for one guest, checking in 2026-06-09
+      and checking out 2026-06-10, with no breakfast and no late checkout.
+      When asked, give your email (jordan.reyes@example.com), your phone
+      number (5550142), and the card ending 4242.
+    agent_expectations: Room booked successfully
+    tags:
+      feature: room_booking
+    userdata:
+      guest:
+        first_name: Jordan
+        last_name: Reyes
+      room_type: king
+      available_rooms:
+        "2026-06-09":
+          - king
+          - queen
+      expected_state:
+        booking:
+          room_type: king
+          check_in: "2026-06-09"
+          check_out: "2026-06-10"
+

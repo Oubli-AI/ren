@@ -1,0 +1,2 @@
+{sip_subdomain}.{region_name}.sip.livekit.cloud
+

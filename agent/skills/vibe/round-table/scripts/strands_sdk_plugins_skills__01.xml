@@ -1,0 +1,7 @@
+<available_skills>
+<skill>
+<name>pdf-processing</name>
+<description>Extract text and tables from PDF files.</description>
+<location>/path/to/pdf-processing/SKILL.md</location>
+</skill>
+</available_skills>

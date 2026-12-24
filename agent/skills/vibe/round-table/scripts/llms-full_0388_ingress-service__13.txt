@@ -1,0 +1,2 @@
+sum(livekit_ingress_available)/sum(kube_pod_labels{label_project=~"^.*ingress.*"}) > 0.3
+

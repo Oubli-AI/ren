@@ -1,0 +1,2 @@
+sip:{subdomain}.sip.livekit.cloud
+

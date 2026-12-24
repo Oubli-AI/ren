@@ -1,0 +1,14 @@
+{
+  "labelId": string,
+  "kind": SessionLabelKind,
+  "name": string,
+  "description": string,
+  "agents": Array<string>,
+  "active": boolean,
+  "createdAt": timestamp,
+  "updatedAt": timestamp,
+  "updatedBy": string,
+  "updatedSource": EvalSource,
+  "rating": SessionLabelRating
+}
+

@@ -1,0 +1,15 @@
+{
+  "tag": "Gs5kPe7WqJ4x",
+  "upload": {
+    "url": "https://example-bucket.s3.us-east-1.amazonaws.com/",
+    "fields": {
+      "key": "p_f9779j5lpvh/CA_Rk7mQx2VbN4s/Gs5kPe7WqJ4x.tar.gz",
+      "x-amz-algorithm": "AWS4-HMAC-SHA256",
+      "x-amz-credential": "AKIAIOSFODNN7EXAMPLE/20260115/us-east-1/s3/aws4_request",
+      "x-amz-date": "20260115T013015Z",
+      "policy": "eyJleHBpcmF0aW9uIjoiMjAyNi0wMS0xNVQwMTo0MDoxNVoiLCJjb25kaXRpb25zIjpbeyJidWNrZXQiOiJsaXZla2l0LWFnZW50LXNvdXJjZXMifSx7ImtleSI6InBfZjk3NzlqNWxwdmgvQ0FfUms3bVF4MlZiTjRzL0dzNWtQZTdXcUo0eC50YXIuZ3oifSx7IngtYW16LWFsZ29yaXRobSI6IkFXUzQtSE1BQy1TSEEyNTYifSx7IngtYW16LWNyZWRlbnRpYWwiOiJBS0lBSU9TRk9ETk43RVhBTVBMRS8yMDI2MDExNS91cy1lYXN0LTEvczMvYXdzNF9yZXF1ZXN0In0seyJ4LWFtei1kYXRlIjoiMjAyNjAxMTVUMDEzMDE1WiJ9XX0=",
+      "x-amz-signature": "5b1e0c9a7f3d2e8b4a6c1d0f9e8b7a6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a"
+    }
+  }
+}
+

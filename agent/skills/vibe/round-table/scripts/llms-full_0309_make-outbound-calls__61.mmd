@@ -1,0 +1,46 @@
+flowchart TD
+%% Inbound flow
+subgraph SG1 [Inbound Call]
+direction LR
+I1[User dials phone number]
+I2[Call enters PSTN]
+I3[SIP Provider]
+I4[LiveKit SIP Endpoint]
+I5[Agent picks up call]
+end
+
+%% Outbound flow
+subgraph SG2 [Outbound Call]
+direction LR
+O1[Initiate call in LiveKit]
+O2[LiveKit SIP → SIP Provider]
+O3[Call enters PSTN]
+O4[User picks up call]
+end
+
+%% Shared steps
+S1[SIP Handshake Complete]
+S2[Media Transfer starts]
+S3[LiveKit Agent receives audio and responds]
+
+I1 ~~~ O2
+
+%% Inbound wiring
+I1 --> I2
+
+I2 -->|Standard trunking| I3
+I3 -->|SIP INVITE| I4
+
+I2 -->|LiveKit Phone Numbers| I4
+I4 --> I5
+I5 --> S1
+
+%% Outbound wiring
+O1 --> O2
+O2 --> O3
+O3 -->|PSTN routes call to user's phone| O4
+O4 --> S1
+
+%% Shared flow
+S1 --> S2
+S2 --> S3

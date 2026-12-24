@@ -1,0 +1,8 @@
+{
+  "trunk": {
+    "name": "My outbound trunk",
+    "address": "<trunk-id>.zt.plivo.com",
+    "numbers": ["+15105550100"]
+  }
+}
+

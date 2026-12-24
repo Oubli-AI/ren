@@ -1,0 +1,221 @@
+{
+  "run": {
+    "id": "SR_8kQmv3TdwZpL",
+    "projectId": "p_f9779j5lpvh",
+    "status": "STATUS_COMPLETED",
+    "agentDescription": "A billing support agent that answers questions about invoices and plans.",
+    "error": "",
+    "createdAt": "2026-01-15T01:30:15Z",
+    "jobs": [
+      {
+        "id": "SRJ_4hVnc8RtKqmW",
+        "status": "STATUS_COMPLETED",
+        "instructions": "You are a customer whose monthly invoice rose from $40 to $115. Ask why, and push back once if the first answer is vague.",
+        "error": "",
+        "agentExpectations": "The agent names the line item that changed, gives the amount, and offers to send the invoice. It does not promise a refund.",
+        "label": "Customer asks why an invoice went up",
+        "tags": [],
+        "roomName": "sim-SRJ_4hVnc8RtKqmW-7Qa2WkPt",
+        "startedAt": "2026-01-15T01:30:52Z",
+        "endedAt": "2026-01-15T01:31:24Z",
+        "roomId": "RM_x4Lq9BvTdnCe",
+        "usage": {
+          "textTurnsCount": 0,
+          "audioTurnsCount": 9
+        },
+        "metrics": {
+          "taskCompletion": 1,
+          "overallScore": 0.95,
+          "stt": {
+            "wer": 0.04,
+            "words": 125,
+            "wordErrors": 5,
+            "cer": 0.0215,
+            "chars": 652,
+            "charErrors": 14,
+            "sttDelayMs": 310,
+            "entityRecognition": 1,
+            "entitiesUttered": 2,
+            "entitiesRecognized": 2,
+            "entityRecall": 1,
+            "entitiesAcquiredUttered": 1,
+            "entitiesAcquiredRecognized": 1
+          },
+          "llm": {
+            "ttftMs": 852,
+            "ttfsMs": 1140,
+            "tokensPerSecond": 115.8
+          },
+          "tts": {
+            "ttfbMs": 238,
+            "wer": 0.016,
+            "words": 187,
+            "wordErrors": 3,
+            "cer": 0.0079,
+            "chars": 1012,
+            "charErrors": 8,
+            "entityRecognition": 1,
+            "entitiesUttered": 3,
+            "entitiesRecognized": 3,
+            "entityRecall": 1,
+            "entitiesAcquiredUttered": 2,
+            "entitiesAcquiredRecognized": 2
+          },
+          "conversation": {
+            "turnTakingScore": 0.92,
+            "heardE2eLatencyP50Ms": 1240,
+            "heardE2eLatencyP95Ms": 1810,
+            "heardE2eLatencyP99Ms": 2050,
+            "timeToYieldMs": 380,
+            "eotMispredictionCount": 0,
+            "overlapRatio": 0.03,
+            "overlapSpeechMs": 640,
+            "totalSpeechMs": 21400,
+            "awkwardSilenceCount": 0,
+            "unansweredTurns": 0,
+            "falseInterruptionCount": 0,
+            "e2eLatencyMs": 1180,
+            "backchannelCount": 2
+          },
+          "turns": [
+            {
+              "index": 2,
+              "role": "ASSISTANT",
+              "text": "Your plan stayed the same. The change is session minutes: 4,210 this month against 1,100 last month, at $0.018 a minute. I can send you the invoice.",
+              "startMs": 5180,
+              "endMs": 11240,
+              "sttDelayMs": 290,
+              "llmTtftMs": 840,
+              "llmTtfsMs": 1120,
+              "llmTps": 117.2,
+              "ttsTtfbMs": 231,
+              "e2eLatencyMs": 1190,
+              "heardE2eLatencyMs": 1260,
+              "timeToYieldMs": 0,
+              "turnTakingScore": 1,
+              "conciseness": 1,
+              "eotMisprediction": false,
+              "awkwardSilence": false,
+              "unanswered": false,
+              "entities": [
+                {
+                  "said": "4,210",
+                  "heard": "4210",
+                  "recognized": true
+                }
+              ],
+              "itemId": "item_4f21a7c9b80e"
+            }
+          ],
+          "judgeModel": "google/gemma-4-31b-it",
+          "hasRemoteSession": true,
+          "t0": "2026-01-15T01:30:53.412Z",
+          "conciseness": 0.875,
+          "unnecessaryToolCalls": false,
+          "informationLoss": false,
+          "redundantStatements": false,
+          "poorQuestionQuality": false,
+          "conversationProgression": 1,
+          "endReason": "END_REASON_SCENARIO_COMPLETED",
+          "callerLanguage": "en",
+          "callerListenLanguage": "",
+          "impairments": {
+            "backgroundNoise": true,
+            "lowQualityMicrophone": false,
+            "packetLoss": false
+          }
+        },
+        "scenarioId": "SCN_7Qa2WkPtR8mz",
+        "sample": 1,
+        "failureReason": "FAILURE_REASON_AGENT_JOIN_TIMEOUT"
+      }
+    ],
+    "agentName": "support-agent",
+    "scenarioGroup": {
+      "name": "Billing questions",
+      "scenarios": [
+        {
+          "label": "Customer asks why an invoice went up",
+          "instructions": "You are a customer whose monthly invoice rose from $40 to $115. Ask why, and push back once if the first answer is vague.",
+          "agentExpectations": "The agent names the line item that changed, gives the amount, and offers to send the invoice. It does not promise a refund.",
+          "tags": {},
+          "userdata": "",
+          "id": "SCN_7Qa2WkPtR8mz"
+        }
+      ],
+      "id": ""
+    },
+    "endedAt": "2026-01-15T01:33:57Z",
+    "jobCount": 12,
+    "passedCount": 10,
+    "failedCount": 2,
+    "numSimulations": 12,
+    "usage": {
+      "textTurnsCount": 0,
+      "audioTurnsCount": 108
+    },
+    "concurrency": 4,
+    "mode": "SIMULATION_MODE_AUDIO",
+    "metrics": {
+      "scenarioPassRate": 0.8333333,
+      "overallScore": 0.8125,
+      "stt": {
+        "wer": 0.0523,
+        "words": 1530,
+        "wordErrors": 80,
+        "cer": 0.0216,
+        "chars": 7980,
+        "charErrors": 172,
+        "sttDelayMs": 335,
+        "entityRecognition": 0.9583333,
+        "entitiesUttered": 24,
+        "entitiesRecognized": 23,
+        "entityRecall": 1,
+        "entitiesAcquiredUttered": 12,
+        "entitiesAcquiredRecognized": 12
+      },
+      "llm": {
+        "ttftMs": 940,
+        "ttfsMs": 1265,
+        "tokensPerSecond": 128.4
+      },
+      "tts": {
+        "ttfbMs": 251,
+        "wer": 0.0152,
+        "words": 2240,
+        "wordErrors": 34,
+        "cer": 0.008,
+        "chars": 12150,
+        "charErrors": 97,
+        "entityRecognition": 0.9722222,
+        "entitiesUttered": 36,
+        "entitiesRecognized": 35,
+        "entityRecall": 1,
+        "entitiesAcquiredUttered": 24,
+        "entitiesAcquiredRecognized": 24
+      },
+      "conversation": {
+        "turnTakingScore": 0.88,
+        "heardE2eLatencyP50Ms": 1310,
+        "heardE2eLatencyP95Ms": 1960,
+        "heardE2eLatencyP99Ms": 2380,
+        "timeToYieldMs": 380,
+        "eotMispredictionCount": 0,
+        "overlapRatio": 0.03,
+        "overlapSpeechMs": 640,
+        "totalSpeechMs": 21400,
+        "awkwardSilenceCount": 0,
+        "unansweredTurns": 0,
+        "falseInterruptionCount": 0,
+        "e2eLatencyMs": 1225,
+        "backchannelCount": 2
+      },
+      "conciseness": 0.875,
+      "conversationProgression": 0.9166667
+    },
+    "summaryZstd": "",
+    "issueCount": 1,
+    "personaModel": "general"
+  }
+}
+

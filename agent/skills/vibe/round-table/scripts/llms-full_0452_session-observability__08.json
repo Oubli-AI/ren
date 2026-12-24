@@ -1,0 +1,44 @@
+{
+  "items": [
+    {
+      "name": "lk.agents.turn.e2e_latency",
+      "unit": "s",
+      "kind": "METRIC_KIND_HISTOGRAM",
+      "startTime": "2026-01-15T01:38:54Z",
+      "endTime": "2026-01-15T01:43:12Z",
+      "attributes": {
+        "job_id": "AJ_3kPq8vRtNmXw",
+        "lk.agent_name": "support-agent",
+        "room_id": "RM_u52jUOHjoTIF"
+      },
+      "histogram": {
+        "count": "12",
+        "sum": 14.73,
+        "min": 0.82,
+        "max": 1.94,
+        "bucketBounds": [
+          0.5,
+          1,
+          1.5,
+          2
+        ],
+        "bucketCounts": [
+          "0",
+          "3",
+          "8",
+          "1",
+          "0"
+        ]
+      }
+    }
+  ],
+  "pageInfo": {
+    "nextCursor": "",
+    "hasMore": false
+  },
+  "dataStatus": {
+    "state": "DATA_STATE_SETTLED",
+    "retryAfterSeconds": 0
+  }
+}
+

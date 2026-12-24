@@ -1,0 +1,12 @@
+ {
+   "dispatch_rule":
+     {   
+       "rule": {
+         "dispatch_rule_direct": {
+           "room_name": "open-room"
+         }   
+       },  
+       "name": "My dispatch rule"
+     }   
+ }
+

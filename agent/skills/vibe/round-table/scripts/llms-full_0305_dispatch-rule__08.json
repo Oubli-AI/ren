@@ -1,0 +1,15 @@
+ {
+   "rule": {
+     "dispatch_rule_individual": {
+       "room_prefix": "call-"
+     }
+   },
+   "name": "My dispatch rule",
+   "room_config": {
+     "agents": [{
+       "agent_name": "inbound-agent",
+       "metadata": "job dispatch metadata"
+     }]
+   }
+ }
+

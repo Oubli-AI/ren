@@ -1,0 +1,2 @@
+lk room delete myroom
+

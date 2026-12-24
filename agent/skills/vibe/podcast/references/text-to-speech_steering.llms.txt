@@ -1,0 +1,9 @@
+> For clean Markdown of any page, append .md to the page URL.
+> For a complete documentation index, see https://developers.deepgram.com/text-to-speech/steering/llms.txt.
+
+# Steering
+
+## Docs
+
+- [Speed, pause, pronunciation, volume normalization](https://developers.deepgram.com/docs/tts-voice-controls.md): Adjust speaking speed, insert pauses, override pronunciation for specific words, and normalize loudness with Flux TTS.
+- [Expressivity](https://developers.deepgram.com/docs/tts-expressivity.md): Shift a Flux TTS voice's delivery register along a calm to animated axis with the expressivity parameter.

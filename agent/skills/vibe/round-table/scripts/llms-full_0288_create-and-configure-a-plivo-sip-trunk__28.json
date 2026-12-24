@@ -1,0 +1,16 @@
+{
+  "api_id": "<api_id>",
+  "object": {
+    "trunk_id": "<trunk_id>",
+    "name": "My LiveKit outbound trunk",
+    "trunk_status": "enabled",
+    "secure": true,
+    "trunk_domain": "<trunk_id>.zt.plivo.com",
+    "trunk_direction": "outbound",
+    "ipacl_uuid": null,
+    "credential_uuid": "<credential_uuid>",
+    "primary_uri_uuid": null,
+    "fallback_uri_uuid": null
+  }
+}
+

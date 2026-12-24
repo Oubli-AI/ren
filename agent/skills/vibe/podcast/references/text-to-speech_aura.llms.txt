@@ -1,0 +1,19 @@
+> For clean Markdown of any page, append .md to the page URL.
+> For a complete documentation index, see https://developers.deepgram.com/text-to-speech/aura/llms.txt.
+
+# Aura
+
+## Docs
+
+- [Text-to-speech streaming](https://developers.deepgram.com/docs/tts-websocket.md): An introduction to using Deepgram's Aura text-to-speech API to convert streaming text into audio using WebSockets.
+- [Getting started](https://developers.deepgram.com/docs/streaming-text-to-speech.md): An introduction to using Deepgram's Aura streaming text-to-speech WebSocket API to convert streaming text into audio.
+- [Feature overview](https://developers.deepgram.com/docs/tts-streaming-feature-overview.md): Below is a matrix of Deepgram's Aura streaming text-to-speech Websocket API features. Please refer to the corresponding documentation for more details.
+- [Template apps](https://developers.deepgram.com/docs/tts-streaming-template-apps.md): Get up and running fast with our Aura (/v1/speak) streaming text-to-speech template applications, fully integrated with Deepgram out-of-the-box.
+- [Flush](https://developers.deepgram.com/docs/tts-ws-flush.md): Flush forces the generation of audio from Deepgram's internal text buffer.
+- [Clear](https://developers.deepgram.com/docs/tts-ws-clear.md): Clear will clear out Deepgram's internal text buffer.
+- [Close](https://developers.deepgram.com/docs/tts-ws-close.md): Close will close the websocket connection immediately.
+- [Text-to-speech REST](https://developers.deepgram.com/docs/tts-rest.md): An introduction to using Deepgram's Aura text-to-speech API to convert text into audio using REST.
+- [Getting started](https://developers.deepgram.com/docs/text-to-speech.md): An introduction to using Deepgram's Aura text-to-speech REST API to convert text into audio.
+- [Feature overview](https://developers.deepgram.com/docs/tts-feature-overview.md): Below is a matrix of Deepgram's Aura text-to-speech REST features. Please refer to the corresponding documentation for more details.
+- [Template apps](https://developers.deepgram.com/docs/tts-rest-template-apps.md): Get up and running fast with our text-to-speech REST template applications, fully integrated with Deepgram out-of-the-box.
+- [Voices and languages](https://developers.deepgram.com/docs/tts-models.md): An overview of Deepgram's Aura text-to-speech voice models

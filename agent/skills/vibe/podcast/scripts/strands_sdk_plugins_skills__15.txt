@@ -1,0 +1,8 @@
+my-skill/
+├── SKILL.md
+├── scripts/       # Executable scripts the agent can run
+│   └── process.py
+├── references/    # Reference documents and guides
+│   └── API.md
+└── assets/        # Static files (templates, configs, data)
+    └── template.json
