@@ -6,13 +6,15 @@ is strictly loopback-only and MUST NEVER be added to ``RON_NGROK_ALLOW_PATHS``.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import mimetypes
 import re
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, field_validator
 
@@ -145,12 +147,22 @@ async def list_deep_research_runs(user_id: str = "default") -> dict[str, list[de
     return {"runs": await deep_research.list_runs(user_id=user_id)}
 
 
-@router.get("/runs/{session_id}")
-async def get_deep_research_run(session_id: str, user_id: str = "default") -> dict[str, object]:
-    """The run's meta, its events and its workspace files (404 when unknown)."""
+@router.get("/runs/{session_id}", response_model=None)
+async def get_deep_research_run(
+    session_id: str, response: Response, user_id: str = "default",
+    if_none_match: Annotated[str | None, Header()] = None,
+) -> deep_research.JsonDict | Response:
+    """The run's meta, its events and its workspace files (404 when unknown). The browser keeps its copy and only asks
+    whether it is still the same (https://developer.mozilla.org/docs/Web/HTTP/Guides/Caching#force_revalidation)."""
     run = await deep_research.get_run(user_id=user_id, session_id=session_id)
     if run is None:
         raise HTTPException(status_code=404, detail="Deep Research run not found")
+    # Events are only ever added, so their number stands for them.
+    version = hashlib.sha256(json.dumps({**run, "events": len(run["events"])}, sort_keys=True).encode()).hexdigest()
+    headers = {"Cache-Control": "private, no-cache", "ETag": f'"{version}"'}
+    if if_none_match == headers["ETag"]:
+        return Response(status_code=304, headers=headers)
+    response.headers.update(headers)
     return run
 
 

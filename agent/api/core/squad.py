@@ -4,8 +4,8 @@ The lead is a ``create_harness`` agent on the panel's runtime, like the Build Ag
 keeps ``graph`` and ``swarm`` (``core/formation.py``) with a skill for each, ``tool_catalog``, which shows it every tool
 it can give an agent, Strands' ``handoff_to_user`` as ``ask_user``, and its memory. Each agent of a team is a
 ``create_harness`` agent too, or a saved specialist over A2A (``strands.agent.a2a_agent.A2AAgent``). It has Strands'
-``subagent`` on Grok with xAI's own tools, for research, and otherwise the tools the lead chose for its role; never a tool that starts
-a team.
+``subagent`` on Grok with xAI's own tools, for research, and ``python_repl``, which runs Python here, and otherwise the tools the lead
+chose for its role; never a tool that starts a team.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from strands.types.exceptions import ContextWindowOverflowException
 from strands.types.tools import AgentTool
 from strands.vended_plugins.skills import AgentSkills, Skill
 from strands.vended_plugins.todos import Todos
-from strands.vended_tools import make_handoff_to_user
+from strands.vended_tools import make_handoff_to_user, python_repl
 from strands.vended_tools.subagent import make_subagent
 from strands.vended_tools.subagent.types import GENERALIST
 from strands_harness import BuiltinToolsConfig, build_system_prompt, create_harness
@@ -82,6 +82,7 @@ The skills and saved specialists you can use are listed below. The tools are in 
 
 Every agent you define has:
 - `subagent`, for research. It is Grok, which searches the web and X, reads pages, pictures and videos, and runs code by itself. It can also use the agent's own tools. Any agent can look up what it needs, and can send several lookups at once. A research step of its own helps when several agents need the same findings: it gathers them once and they all work from that.
+- `python_repl`, which runs Python on Oubli's server, where the run's files are.
 - Its own to-do list.
 
 An agent that makes an output also has the file tools and that output's own tools. An agent that follows a skill also has the file tools. A swarm's agents can hand off to each other. Anything else, you give it. A saved specialist comes with its own tools.
@@ -192,7 +193,7 @@ def _tools(user_id: str, clients: Sequence[MCPClient]) -> dict[str, AgentTool]:
         return [tool for client in clients for tool in await client.load_tools()]
 
     named: list[AgentTool] = [
-        installed_http_request(), render_workflow, make_handoff_to_user(name="ask_user"),
+        installed_http_request(), python_repl, render_workflow, make_handoff_to_user(name="ask_user"),
         *music_generation_tools(user_id), *VibeTools(user_id).tools, *library_tools(user_id), *asyncio.run(loaded()),
     ]
     return {tool.tool_name: tool for tool in named}
@@ -362,7 +363,7 @@ class SquadCrew:
             return A2AAgent(agent_url(step.specialist), name=step.name, description=step.description)
         outcome: Outcome | None = next((name for name in VALID_OUTCOMES if name == step.makes), None)
         skill = self._skills[step.skill] if step.skill else None
-        given = (self._tool(name) for name in dict.fromkeys(step.tools))
+        given = (self._tool(name) for name in dict.fromkeys([python_repl.tool_name, *step.tools]))
         tools: list[AgentTool | MCPClient] = [self._subagent, *(tool for tool in given if tool is not None)]
         chosen = {name for name in step.tools if name in BUILTINS}
         parts = [skill.instructions or "" if skill is not None else "", step.system_prompt]
@@ -374,7 +375,7 @@ class SquadCrew:
             tools += self._outcome_tools(outcome, step.tools)
         workspace = deep_research.artifacts_dir(self._run.meta["session_id"]).resolve()
         parts.append(f"## Workspace\nEvery file of this run is in {workspace}. Save files there, under absolute paths.\n"
-                     "Grok's own code runs at xAI and can't open these files.\n"
+                     "Grok's own code runs at xAI and can't open these files; `python_repl` runs here and can.\n"
                      f"- Python: {sys.executable}")
         instructions = "\n\n".join(part for part in parts if part)
         if any(name.startswith("local_") for name in step.tools):
