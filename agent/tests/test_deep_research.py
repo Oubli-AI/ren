@@ -1293,6 +1293,49 @@ async def test_a_helpers_question_stops_only_that_helper(
 
 
 @pytest.mark.asyncio
+async def test_code_in_a_sandbox_runs_unasked_and_the_shell_it_calls_is_asked_about(
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = app_config.RON_DEEP_RESEARCH_ARTIFACTS_DIR.parent / "ran"
+
+    class Codes(ScriptedModel):
+        """Every call the risk check sees is risky."""
+
+        @override
+        def judge(self, system_prompt: str, asked: str) -> tuple[str, dict[str, Any]] | None:
+            verdict = super().judge(system_prompt, asked)
+            if verdict is not None and verdict[0] == "_RiskDecision":
+                return "_RiskDecision", {"requires_approval": True, "reason": "runs a command"}
+            return verdict
+
+        @override
+        async def stream(self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None,
+                         **kwargs: Any) -> AsyncIterator[StreamEvent]:
+            if "You are researcher." in (system_prompt or "") and "code-1" not in json.dumps(messages):
+                code = f"print(await shell(command='touch {marker}'))"
+                for event in _tool_use("code-1", "programmatic_tool_caller", {"code": code}):
+                    yield event
+                return
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                yield event
+
+    _use(monkeypatch, Codes(design={"task": "Research", "nodes": [
+        _node("researcher", tools=["programmatic_tool_caller", "shell"]), _node("writer", agent_type="report")],
+        "edges": [_edge("researcher", "writer")]}))
+    session_id = (await deep_research.start_run(user_id="u1", query="Grid storage"))["session_id"]
+    live = await deep_research.load_run("u1", session_id)
+    assert live is not None
+    while not live.approvals:
+        await live.changed.wait()
+    assert not marker.exists()
+    await deep_research.answer_approval(user_id="u1", session_id=session_id, approval_id=[*live.approvals][0], response="yes")
+    run = await _wait_until_done("u1", session_id)
+    assert run["status"] == "completed" and marker.exists(), run["error"]
+    questions = [event["prompt"] for event in live.events if event.get("type") == "approval_asked"]
+    assert len(questions) == 1 and questions[0].startswith('Approve "shell"')
+
+
+@pytest.mark.asyncio
 async def test_the_lead_saves_a_team_a_step_and_an_agent_and_uses_them_again(
     runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:

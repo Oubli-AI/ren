@@ -150,12 +150,14 @@ GROK_MAX_TOKENS: Final = 500_000
 NOT_FOR_AGENTS: Final[frozenset[str]] = frozenset({
     "graph", "swarm", "agent_graph", "workflow", "use_agent", "load_tool", "handoff_to_user"})
 #: The tools that never ask the user first, beside the connected ones their servers mark read-only: files, an agent's own
-#: list, handoffs, and what starts agents that are asked about themselves or makes one of the run's outputs.
+#: list, handoffs, and what starts agents that are asked about themselves or makes one of the run's outputs. And code in
+#: a sandbox: ``programmatic_tool_caller``'s runs isolated, and the tools it calls are asked about themselves
+#: (https://strandsagents.com/docs/user-guide/harness/tools/programmatic-tool-calling/).
 #: Strands' risk check decides on every other call (Tim, 2026-12-24).
 NEVER_ASK: Final[tuple[str, ...]] = (
     "read", "write", "edit", "todo_write", "skills", "use_skill", "search_memory", "web_search", "handoff_to_agent", "subagent",
     "graph", "swarm", "tool_catalog", "render_workflow", "record_podcast", "prepare_round_table",
-    "register_application")
+    "register_application", "programmatic_tool_caller")
 #: The number Strands' own examples give ``GoalLoop``, whose page asks for a bound: "Set at least one bound in production
 #: to prevent runaway loops" (https://strandsagents.com/docs/user-guide/sdk/plugins/goal-loop/).
 GOAL_ATTEMPTS: Final = 3
