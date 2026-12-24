@@ -657,8 +657,8 @@ def build_model(
     localizes xAI's web search (https://docs.grok.com/developers/tools/web-search).
 
     xAI's own ``web_search`` is on only with ``hosted_web_search``, for the Grok searchers that every agent's
-    ``web_search`` tool (``core/web_tools.py``) and the Search page run, and Squad's ``subagent``. Every other agent has that tool, and xAI
-    refuses a request with two tools of one name ("Duplicate tool names: web_search").
+    ``research_agent`` (``core/web_tools.py``) and the Search page run, and Squad's ``subagent``. xAI refuses a request with two tools
+    of one name ("Duplicate tool names: web_search"), so no other Grok model is given it.
 
     Every provider uses a process-shared pooled SDK client (``provider_clients.py``) and native
     prompt caching (``CacheConfig`` / ``conversation_id`` / automatic implicit caching) with
@@ -1247,8 +1247,8 @@ def create_panel_agent(
                 *sorted(DEEP_RESEARCH_TOOL_NAMES),
             ]))
             background["never"] = never
-            # Grok's web_search always runs in the background (Strands' ``always`` policy); the model chooses for the rest.
-            background["always"] = list(dict.fromkeys([*background.get("always", []), "web_search"]))
+            # The research agent always runs in the background (Strands' ``always`` policy); the model chooses for the rest.
+            background["always"] = list(dict.fromkeys([*background.get("always", []), "research_agent"]))
             background.setdefault("agentic", ["*"])
             kwargs["background_tasks"] = background
         # Built by strands_harness create_harness (harness/configure docs): shell, read, write, edit,

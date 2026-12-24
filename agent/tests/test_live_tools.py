@@ -65,7 +65,7 @@ def test_live_browser_client_keeps_every_tool():
 
 
 def test_live_searches_with_the_grok_search_agent(monkeypatch):
-    """Live carries ``web_search``, whose spec Gemini Live accepts, and no router without a computer to reach."""
+    """Live carries ``research_agent``, whose spec Gemini Live accepts, and no router without a computer to reach."""
     from strands.bidi.models.google import GoogleGeminiLiveModel
 
     from agent.api.core import config
@@ -73,9 +73,9 @@ def test_live_searches_with_the_grok_search_agent(monkeypatch):
     monkeypatch.setenv("RON_BRAVE_TOOLS", "1")
     monkeypatch.setattr(config, "XAI_API_KEY", "xai-key")
     tools = {value.tool_name: value for value in build_live_tools("live-test-user", "panel") if not isinstance(value, MCPClient)}
-    assert "web_search" in tools and "mcp_router" not in tools
+    assert "research_agent" in tools and "mcp_router" not in tools
     model = GoogleGeminiLiveModel(model_id="gemini-live-1", client_args={"api_key": "test"})
-    assert model._format_tools_for_live_api([tools["web_search"].tool_spec])
+    assert model._format_tools_for_live_api([tools["research_agent"].tool_spec])
 
 
 def test_no_tool_server_holds_up_the_live_agent(monkeypatch):

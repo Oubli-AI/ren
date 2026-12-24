@@ -71,7 +71,7 @@ def _context_kwargs(context: str, side_model_factory: Any, model: Any = None) ->
 
 
 def _background(options: dict[str, Any]) -> Any:
-    """On by default with Strands' native ``agentic=['*']`` policy: the model chooses per call, and Grok's ``web_search``
+    """On by default with Strands' native ``agentic=['*']`` policy: the model chooses per call, and the ``research_agent``
     always runs in the background; ``False`` when turned off."""
     if not options.get("background", True):
         return False
@@ -79,7 +79,7 @@ def _background(options: dict[str, Any]) -> Any:
 
     return {
         "agentic": ["*"],
-        "always": ["web_search"],
+        "always": ["research_agent"],
         "wait_for_completion": True,
         "never": ["todo_write", *sorted(DEEP_RESEARCH_TOOL_NAMES)],
     }

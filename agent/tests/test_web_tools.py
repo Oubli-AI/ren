@@ -37,9 +37,9 @@ def test_every_agent_tool_set_searches_where_xais_key_is_set(keys: pytest.Monkey
         return [names(web.web_tools()), names(build_core_tools(PROJECT_TOOLS_DIR)),
                 names(build_core_tools(PROJECT_TOOLS_DIR, names=DOCUMENT_TOOL_NAMES)), names(live_host_tools(PROJECT_TOOLS_DIR))]
 
-    assert not any("web_search" in tools for tools in tool_sets())
+    assert not any("research_agent" in tools for tools in tool_sets())
     keys.setattr(app_config, "XAI_API_KEY", "set")
-    assert all(tools.count("web_search") == 1 for tools in tool_sets())
+    assert all(tools.count("research_agent") == 1 for tools in tool_sets())
 
 
 def test_deepgrams_server_and_skills_reach_every_agent(keys: pytest.MonkeyPatch) -> None:

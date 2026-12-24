@@ -194,8 +194,8 @@ def test_the_build_agent_has_no_vibe_tools_or_gemini_skills(providers):
         selection={"provider": "nim", "model_id": GLM_NIM, "destination": "build"}))
     assert not {"vibe_create", "vibe_voices", "vibe_library"} & set(agent.tool_registry.registry)
     assert "In Vibe" not in agent.system_prompt
-    # The model chooses background per call; Grok's web_search always runs there.
-    assert agent._background_tasks._policy["web_search"] == "always" and agent._background_tasks._policy["*"] == "agentic"
+    # The model chooses background per call; the research agent always runs there.
+    assert agent._background_tasks._policy["research_agent"] == "always" and agent._background_tasks._policy["*"] == "agentic"
 
 
 def test_vibes_round_table_is_kept_in_its_library_with_the_squad_run_that_holds_it(providers, monkeypatch, tmp_path):

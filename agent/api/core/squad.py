@@ -67,7 +67,7 @@ from agent.api.core.render_ui_tool import render_workflow
 from agent.api.core.round_table import prepare_round_table_tool
 from agent.api.core.studio import VibeTools
 from agent.api.core.tool_repair import active_revision_file
-from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients
+from agent.api.core.web_tools import QUICKWIT_PROMPT, RESEARCH_AGENT, hosted_web_clients, web_tools
 
 logger = logging.getLogger(__name__)
 
@@ -156,7 +156,7 @@ NOT_FOR_AGENTS: Final[frozenset[str]] = frozenset({
 #: (https://strandsagents.com/docs/user-guide/harness/tools/programmatic-tool-calling/).
 #: Strands' risk check decides on every other call (Tim, 2026-12-24).
 NEVER_ASK: Final[tuple[str, ...]] = (
-    "read", "write", "edit", "todo_write", "skills", "use_skill", "search_memory", "web_search", "handoff_to_agent", "subagent",
+    "read", "write", "edit", "todo_write", "skills", "use_skill", "search_memory", "research_agent", "handoff_to_agent", "subagent",
     "graph", "swarm", "tool_catalog", "render_workflow", "record_podcast", "prepare_round_table",
     "register_application", "programmatic_tool_caller")
 #: The number Strands' own examples give ``GoalLoop``, whose page asks for a bound: "Set at least one bound in production
@@ -445,18 +445,19 @@ class SquadCrew:
             and item.mcp_tool.annotations is not None and item.mcp_tool.annotations.readOnlyHint)])
 
     def lead_helpers(self) -> list[AgentTool]:
-        """The lead's own ``subagent`` and ``use_skill``. Grok takes none of the lead's tools, which run teams and ask the
+        """The lead's own ``subagent``, ``research_agent`` and ``use_skill``. Grok takes none of the lead's tools, which run teams and ask the
         user; a skill's helper has the files, Python and Grok, and is asked about like a team's agent."""
         from agent.api.core.use_skill import with_use_skill
 
         skills = [*self._skills.values()]
         helpers = with_use_skill(self._create, {
-            "model": self._model, "tools": [python_repl, grok_subagent()], "builtin_plugins": [], "caching": False,
+            "model": self._model, "tools": [python_repl, grok_subagent(), *web_tools()], "builtin_plugins": [], "caching": False,
+            "background_tasks": {"always": [RESEARCH_AGENT]},
             "builtin_tools": {"*": False, **dict.fromkeys(sorted(FILE_TOOLS), True)},
             "skills": AgentSkills(skills=[*skills]) if skills else None, "plugins": ensure_pacific_clock([Todos()]),
             "interventions": [*self._interventions, self._asks()], "callback_handler": None,
         }, skills)
-        return [grok_subagent(tools=Fixed([])), *(helper for helper in helpers if helper.tool_name == "use_skill")]
+        return [grok_subagent(tools=Fixed([])), *web_tools(), *(helper for helper in helpers if helper.tool_name == "use_skill")]
 
     def _create(self, **config: Any) -> Agent:
         agent = create_harness(**config)
@@ -559,7 +560,7 @@ class SquadCrew:
         outcome: Outcome | None = next((name for name in VALID_OUTCOMES if name == spec.agent_type), None)
         skill = self._skills.get(spec.agent_type or "")
         given = spec.tools or []
-        tools: list[AgentTool | MCPClient] = [self._subagent, *self._given(spec)]
+        tools: list[AgentTool | MCPClient] = [self._subagent, *web_tools(), *self._given(spec)]
         chosen = {name for name in given if name in BUILTINS}
         parts = [skill.instructions or "" if skill is not None else "", spec.instructions or ""]
         if outcome is not None or skill is not None:
@@ -589,10 +590,11 @@ class SquadCrew:
             "caching": False,
             # The team's agents share the lead's handlers, so the user can message any of them.
             "interventions": [*self._interventions, self._approval],
-            # Strands' agentic policy: the model chooses foreground or background per call. A backgrounded call's stream
-            # reaches the callback handler (``ToolExecutor._execute_background``); the page draws the graphs and swarms
-            # from theirs, so neither is offered the background.
-            "background_tasks": {"agentic": ["*"], "never": [self.graph, self.swarm]},
+            # Strands' agentic policy: the model chooses foreground or background per call, and the research agent always
+            # runs in the background. A backgrounded call's stream reaches the callback handler
+            # (``ToolExecutor._execute_background``); the page draws the graphs and swarms from theirs, so neither is
+            # offered the background.
+            "background_tasks": {"agentic": ["*"], "always": [RESEARCH_AGENT], "never": [self.graph, self.swarm]},
             "load_tools_from_directory": False, "sort_tools": True, "callback_handler": None,
         }
         harness["tools"] = with_use_skill(self._create, harness, skills)
@@ -678,7 +680,7 @@ def create_squad_lead(run: Run, *, model: Model, saved: Saved, hooks: Sequence[H
         memory=brain_memory(user_id, "deep-research"), interventions=[*interventions], session=False,
         mcp_servers=None, caching=False, load_tools_from_directory=False, sort_tools=True, retry_strategy=AnyModelFailure(),
         # The panel runtime's stream knows the SDK's own manage-tool name (``panel_agent``), which the harness renames.
-        background_tasks={"agentic": ["*"], "never": [crew.graph, crew.swarm, "ask_user"],
+        background_tasks={"agentic": ["*"], "always": [RESEARCH_AGENT], "never": [crew.graph, crew.swarm, "ask_user"],
                           "manage_tool_name": "strands_manage_background_task"},
         **_context_kwargs("auto", lambda _role: model, model), **agent_kwargs,
     )
