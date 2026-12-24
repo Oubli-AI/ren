@@ -254,9 +254,9 @@ RON_MEDIA_MAX_FRAMES = max(1, int(os.getenv("RON_MEDIA_MAX_FRAMES", "8")))
 
 # --- Prompt attachments (core/prompt_attachments.py, POST /attachments/title) ---
 #: Mistral model that names a pasted prompt's attachment card (the v0-clone-blurple PASTE_TITLE_MODEL).
-RON_ATTACHMENT_TITLE_MODEL = os.getenv("RON_ATTACHMENT_TITLE_MODEL", "zai-glm-5-3-flash")
+RON_ATTACHMENT_TITLE_MODEL = os.getenv("RON_ATTACHMENT_TITLE_MODEL", "mistral-5-flash")
 #: Its reasoning effort ("" = the model's default).
-RON_ATTACHMENT_TITLE_EFFORT = os.getenv("RON_ATTACHMENT_TITLE_EFFORT", "low") or None
+RON_ATTACHMENT_TITLE_EFFORT = os.getenv("RON_ATTACHMENT_TITLE_EFFORT", "") or None
 
 # --- Tool repair (CAT-50/51): per-user fixer over sandboxed verification ---
 #: RON_TOOL_REPAIR=0 disables the repair trigger, endpoints stay inert (tool_repair.RepairConfig).

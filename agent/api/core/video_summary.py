@@ -1,8 +1,8 @@
-"""YouTube video context extraction and streaming Mistral ``zai-glm-5-3-flash`` writeups.
+"""YouTube video context extraction and streaming Mistral 5 Flash writeups.
 
 Retrieves public YouTube metadata (oEmbed + ``ytInitialPlayerResponse`` description, chapters, duration,
 and English caption tracks when available) over SSRF-pinned HTTPS connections, then streams an editorial
-Markdown writeup summarizing the video and what it covers using Mistral's ``zai-glm-5-3-flash``.
+Markdown writeup summarizing the video and what it covers using Mistral 5 Flash (``mistral-5-flash``), the default for every agent.
 """
 from __future__ import annotations
 
@@ -26,8 +26,8 @@ from agent.api.core.articles import BROWSER_HEADERS, public_address
 logger = logging.getLogger(__name__)
 
 VIDEO_SUMMARY_PROVIDER = "mistral"
-VIDEO_SUMMARY_MODEL = "zai-glm-5-3-flash"
-VIDEO_SUMMARY_EFFORT = "low"
+VIDEO_SUMMARY_MODEL = "mistral-5-flash"
+VIDEO_SUMMARY_EFFORT: str | None = None
 TRANSCRIPT_MAX_CHARS = 24_000
 DESCRIPTION_MAX_CHARS = 6_000
 CACHE_TTL_SECONDS = 3600
@@ -456,7 +456,7 @@ def build_video_writeup_prompt(ctx: VideoContext) -> str:
 
 
 async def _stream_mistral_glm_deltas(prompt: str) -> AsyncIterator[str]:
-    """Stream text deltas from Mistral's ``zai-glm-5-3-flash`` via native Strands ``model.stream``."""
+    """Stream text deltas from Mistral 5 Flash via native Strands ``model.stream``."""
     from agent.api.core.panel_agent import build_model, provider_api_key
 
     if not provider_api_key(VIDEO_SUMMARY_PROVIDER):
