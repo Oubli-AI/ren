@@ -244,7 +244,7 @@ def think(
         system_prompt: Custom system prompt to use for the LLM thinking process. This should
             specify the expertise domain and thinking approach for processing the thought.
         tools: List of tool names to make available to the nested agent. Tool names must
-            exist in the parent agent's tool registry. Examples: ["calculator", "file_read", "retrieve"]
+            exist in the parent agent's tool registry. Examples: ["file_read", "retrieve"]
             If not provided, inherits all tools from the parent agent.
         model_provider: Model provider to use for the thinking cycles.
             Options: "bedrock", "anthropic", "litellm", "llamaapi", "ollama", "openai", "github"

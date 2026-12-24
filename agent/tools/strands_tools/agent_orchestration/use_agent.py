@@ -28,7 +28,7 @@ result = agent.tool.use_agent(
     model_settings={
       "model_id": "us.anthropic.claude-sonnet-4-20250514-v1:0"
     },
-    tools=["calculator"]
+    tools=["python_repl"]
 )
 
 # Usage with custom model configuration
@@ -111,7 +111,7 @@ def use_agent(
         system_prompt: Custom system prompt for the agent.
         tools: List of tool names to make available to the nested agent.
             Tool names must exist in the parent agent's tool registry.
-            Examples: ["calculator", "file_read", "retrieve"]
+            Examples: ["file_read", "retrieve"]
             If not provided, inherits all tools from the parent agent.
         model_provider: Model provider to use for the nested agent.
             Options: "bedrock", "anthropic", "litellm", "llamaapi", "ollama", "openai", "github"

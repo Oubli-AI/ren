@@ -47,7 +47,7 @@ result = agent.tool.swarm(
                 "You are a market research specialist. Focus on market analysis, "
                 "customer insights, and competitive landscape."
             ),
-            "tools": ["retrieve", "calculator"],
+            "tools": ["retrieve"],
             "model_provider": "bedrock",
             "model_settings": {"model_id": "us.anthropic.claude-sonnet-4-20250514-v1:0"}
         },
@@ -57,7 +57,7 @@ result = agent.tool.swarm(
                 "You are a product strategy specialist. Focus on positioning, "
                 "value propositions, and go-to-market planning."
             ),
-            "tools": ["file_write", "calculator"],
+            "tools": ["file_write"],
             "model_provider": "anthropic",
             "model_settings": {"model_id": "claude-sonnet-4-20250514"}
         },
@@ -320,14 +320,14 @@ def swarm(
             {
                 "name": "researcher",
                 "system_prompt": "You are a renewable energy specialist. Focus on feasibility and impact.",
-                "tools": ["retrieve", "calculator"],
+                "tools": ["retrieve"],
                 "model_provider": "bedrock",
                 "model_settings": {"model_id": "us.anthropic.claude-sonnet-4-20250514-v1:0"}
             },
             {
                 "name": "engineer",
                 "system_prompt": "You are an engineering specialist. Focus on implementation and costs.",
-                "tools": ["calculator", "file_write"],
+                "tools": ["file_write"],
                 "model_provider": "anthropic",
                 "model_settings": {"model_id": "claude-sonnet-4-20250514"}
             },
@@ -372,7 +372,7 @@ def swarm(
         agents=[
             {
                 "system_prompt": "You are a financial analyst specializing in performance metrics and trend analysis.",
-                "tools": ["calculator", "file_write"],
+                "tools": ["file_write"],
                 "inherit_parent_prompt": True
             },
             {

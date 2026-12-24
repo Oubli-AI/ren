@@ -68,7 +68,7 @@ result = agent.tool.workflow(
             "task_id": "analysis",
             "description": "Analyze the collected data and identify key patterns",
             "dependencies": ["data_collection"],
-            "tools": ["calculator", "file_read", "file_write"],
+            "tools": ["file_read", "file_write"],
             "model_provider": "anthropic",
             "model_settings": {"model_id": "claude-sonnet-4-20250514", "params": {"temperature": 0.3}},
             "system_prompt": "You are a data analysis specialist focused on renewable energy research.",
@@ -1004,7 +1004,7 @@ def workflow(
         "task_id": "analysis",
         "description": "Analyze the research data and identify key insights",
         "dependencies": ["research"],
-        "tools": ["calculator", "file_read", "file_write"],
+        "tools": ["file_read", "file_write"],
         "model_provider": "bedrock",
         "model_settings": {
             "model_id": "us.anthropic.claude-sonnet-4-20250514-v1:0",
@@ -1056,7 +1056,7 @@ def workflow(
                 "task_id": "analyze_data",
                 "description": "Perform statistical analysis on the cleaned data",
                 "dependencies": ["clean_data"],
-                "tools": ["calculator", "python_repl", "file_write"],
+                "tools": ["python_repl", "file_write"],
                 "model_provider": "bedrock",
                 "model_settings": {
                     "model_id": "us.anthropic.claude-sonnet-4-20250514-v1:0",

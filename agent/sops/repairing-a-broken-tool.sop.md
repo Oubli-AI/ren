@@ -115,12 +115,12 @@ Call `submit_repair` exactly once with the complete result.
 ### Example user input
 
 ```
-tool_name: calculator
+tool_name: rss
 target_kind: library
-source_path: multimodal/calculator.py
-outcome: {"tool_name": "calculator", "exception": "ValueError: Evaluation error: 'scale'", "arg_types": {"expression": "str"}}
-failing_request: {"expression": "2 + 2"}
-context_examples: [{"input": {"expression": "sqrt(16)"}, "source": "session"}]
+source_path: devops/rss.py
+outcome: {"tool_name": "rss", "exception": "TypeError: 'NoneType' object is not subscriptable", "arg_types": {"action": "str", "url": "str"}}
+failing_request: {"action": "fetch", "url": "https://example.com/feed.xml"}
+context_examples: [{"input": {"action": "list"}, "source": "session"}]
 sandbox: docker
 ```
 
@@ -129,11 +129,11 @@ sandbox: docker
 ```
 submit_repair(
   status="verified", fix_type="OTHERS", repair_kind="file",
-  summary="evaluate_expression indexed `variables['scale']` unconditionally; variables is None for plain expressions. Guarded the lookup. Reproduced with the exact input, five demonstrations pass, pytest green in Docker.",
+  summary="fetch indexed `headers['etag']` unconditionally; headers is None for a feed read the first time. Guarded the lookup. Reproduced with the exact input, five demonstrations pass, pytest green in Docker.",
   reflection={"1": "tool", "2": "yes", "3": "OTHERS", "4": "no", "5": "yes", "6": "one-line guard", "7": "no"},
-  wrapper_audit={"direct_call": "ValueError", "wrapped_call": "ValueError", "conclusion": "tool defect"},
-  diff="-        _ = variables[\"scale\"]\n+        _ = (variables or {}).get(\"scale\")",
-  test_file="tests/test_calculator.py")
+  wrapper_audit={"direct_call": "TypeError", "wrapped_call": "TypeError", "conclusion": "tool defect"},
+  diff="-        etag = headers[\"etag\"]\n+        etag = (headers or {}).get(\"etag\")",
+  test_file="tests/test_rss.py")
 ```
 
 ## Troubleshooting
