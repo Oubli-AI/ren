@@ -657,7 +657,7 @@ def build_model(
     localizes xAI's web search (https://docs.grok.com/developers/tools/web-search).
 
     xAI's own ``web_search`` is on only with ``hosted_web_search``, for the Grok searchers that every agent's
-    ``web_search`` tool (``core/web_tools.py``) and the Search page run. Every other agent has that tool, and xAI
+    ``web_search`` tool (``core/web_tools.py``) and the Search page run, and Squad's ``subagent``. Every other agent has that tool, and xAI
     refuses a request with two tools of one name ("Duplicate tool names: web_search").
 
     Every provider uses a process-shared pooled SDK client (``provider_clients.py``) and native
