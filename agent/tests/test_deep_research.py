@@ -316,9 +316,10 @@ async def test_every_agents_subagent_is_strands_own_on_grok(
     assert run["status"] == "completed", run["error"]
     # xAI's own tools come with the model (``build_model``). The agent chooses only how hard it thinks.
     assert [call[-1]["reasoning_effort"] for call in asked] == ["low", "medium", "high", "xhigh", None]
+    assert all(call[-1]["hosted_web_search"] for call in asked)
     assert {call[:-1] for call in asked} == {("xai", app_config.RON_SEARCH_AGENT_MODEL)}
     assert app_config.RON_SEARCH_AGENT_MODEL == "grok-4.7"
-    assert {"http_request", "subagent", "python_repl"} <= grok.tools["agent"] and not {"graph", "swarm"} & grok.tools["agent"]
+    assert {"http_request", "subagent", "python_repl"} <= grok.tools["agent"] and not {"graph", "swarm", "web_search"} & grok.tools["agent"]
     assert model.subagent["description"] == subagent.tool_spec["description"]
     properties = model.subagent["inputSchema"]["json"]["properties"]
     assert set(properties) == {"task", "agent_type", "instructions"}

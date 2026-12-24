@@ -268,8 +268,9 @@ def _full(item: AgentTool) -> str:
 
 
 def _grok(effort: str | None = None) -> Model:
-    """Grok with xAI's own tools (https://docs.x.ai/developers/tools/overview), which ``build_model`` gives it."""
-    model = build_model("xai", RON_SEARCH_AGENT_MODEL, reasoning_effort=effort)
+    """Grok with xAI's own tools (https://docs.x.ai/developers/tools/overview), its web search included: Squad's agents have no
+    ``web_search`` of their own to pass on."""
+    model = build_model("xai", RON_SEARCH_AGENT_MODEL, reasoning_effort=effort, hosted_web_search=True)
     model.update_config(params={"max_tokens": GROK_MAX_TOKENS})
     return model
 
