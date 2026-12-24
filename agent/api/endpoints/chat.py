@@ -173,8 +173,8 @@ After load, the chrome tab strip is the only browser:"""
 {load_block}
 - {prefix}List_tabs / {prefix}Manage_tabs — same tabs as the UI (list / new / close / select, plus `split` / `unsplit` to arrange up to 4 tabs side-by-side in the clear shell via `50-50`, `2x1-left`, `2x1-right`, or `2x2` (side by side) when comparing or cross-referencing pages helps the user).
 - {prefix}browser_navigate — loads the active tab and updates the strip.
-- {prefix}browser_snapshot — bounded text and interactive refs of that tab; selector scopes content, offset pages refs.
-- {prefix}Click_an_element / type / fill — on those refs, not Playwright locators.{screenshot_bullet} A stale
+- {prefix}browser_snapshot — Playwright's aria snapshot of that tab, a ref on every element; target (a ref) or selector scopes it.
+- {prefix}Click_an_element / type / fill — on those refs.{screenshot_bullet} A stale
 ref or obscured element is a page-state problem: inspect a {inspect_phrase}, then act. Ref identities survive snapshots, not document navigation.
 Navigation and click results already include the new URL, tab identity, text and
 refs. Use that result instead of immediately taking another identical snapshot.

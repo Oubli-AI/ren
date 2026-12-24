@@ -13,18 +13,15 @@ the updated system prompt and MCP tool schemas.
   navigation update the tab strip. Returning to an internal Ron page destroys the
   old hidden website view; snapshots report an actionable internal-page error
   instead of returning a hidden site. Supplier errors never target the app shell.
-- Foreground MCP requests are serialized. Clicks wait for loading with a bounded
-  timeout; popup clicks snapshot the newly selected foreground tab. The wait ends
-  when no main-frame navigation awaits its response and the main document's
-  `readyState` is `complete`, so iframes that ads keep loading (e.g. yahoo.com)
-  no longer produce `Navigation still loading`.
-- Snapshots return tab identity, URL/title, up to 8,000 text characters and 60
-  interactive elements. `selector` scopes the DOM and `offset`/`nextOffset` page
-  through refs. No full HTML or full AX tree is included. A scoped snapshot or
-  bounded JavaScript extraction is needed for text beyond the limit.
-- Refs map to DOM elements, not their positions in a freshly enumerated list.
-  Document navigation invalidates them. Actions scroll targets into view and
-  reject hidden/obscured targets rather than claiming a successful click.
+- Foreground MCP requests are serialized. Page actions run on Playwright, attached to Oubli over its own DevTools
+  port (`chromium.connectOverCDP`); each tab's Playwright page is the one whose DevTools target is the tab's own.
+  Navigation waits for the page's `load` event, so iframes that ads keep loading do not hold it.
+- Snapshots are Playwright's aria snapshot in `ai` mode (`page.ariaSnapshot`): a YAML tree with a ref on every
+  element, dialogs and lists keeping their structure. `target` (a ref) or `selector` scopes it; `depth` limits it.
+- Refs resolve with `page.getByRef`. Click, fill, type (`slowly` types key by key, `submit` presses Enter), hover,
+  drag and keys are Playwright's own locator, mouse and keyboard calls, with Playwright's actionability checks.
+- Playwright dismisses dialogs unless a listener is present; one empty listener keeps questions on the person's own
+  tabs for the person to answer. Network mocks use `page.route` on the agent's tab only.
 - The screenshot MCP tool returns a native PNG image block and text metadata.
   Base64 is never inserted into model-visible text. The underlying HTTP endpoint
   still supports path-only responses for non-MCP consumers.

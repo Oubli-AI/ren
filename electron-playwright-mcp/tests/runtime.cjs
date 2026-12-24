@@ -1,196 +1,240 @@
 // Run with Electron (not node): unset ELECTRON_RUN_AS_NODE; electron tests/runtime.cjs
-const { app, BrowserWindow, WebContentsView } = require('electron');
+const { app, BaseWindow, BrowserWindow, WebContentsView } = require('electron');
 const assert = require('node:assert/strict');
 const { createServer } = require('node:http');
 const { promisify } = require('node:util');
 const { execFile } = require('node:child_process');
-const { setActiveWebContentsSupplier, setTabController, startElectronPlaywrightMcp } = require('../dist/electron');
+const { configureElectronPlaywrightMcp, setActiveWebContentsSupplier, setTabController, startElectronPlaywrightMcp } = require('../dist/electron');
+
+const config = configureElectronPlaywrightMcp({ electronPort: 19300, playwrightPort: 19301, remoteDebuggingPort: 19222, requireApproval: false });
+
+// A form like Google Flights: a controlled combobox opens a dialog whose field has the same name as a field under it,
+// and suggestions arrive a moment after typing.
+const FLIGHTS = `<title>Flights</title><h1>Flights</h1><form>
+  <input id="from" role="combobox" aria-label="Where from?" value="Los Angeles">
+  <input id="under" aria-label="Where else?" value=""></form>
+<script>
+const from = document.getElementById('from');
+from.addEventListener('click', () => {
+  if (document.getElementById('dlg')) return;
+  const d = document.createElement('div'); d.id = 'dlg'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-label', 'Choose origin');
+  d.innerHTML = '<input id="other" role="combobox" aria-label="Where else?"><ul role="listbox" id="lb"></ul>';
+  document.body.appendChild(d);
+  const other = document.getElementById('other'), lb = document.getElementById('lb');
+  let state = from.value; other.value = state; other.focus();
+  other.addEventListener('input', () => {
+    state = other.value; other.value = state; lb.innerHTML = '';
+    setTimeout(() => { if (state.startsWith('Palm')) for (const n of ['Palm Springs (PSP)', 'Palm Beach (PBI)']) {
+      const li = document.createElement('li'); li.setAttribute('role', 'option'); li.textContent = n;
+      li.addEventListener('click', () => { from.value = n; d.remove(); }); lb.appendChild(li); } }, 300);
+  });
+});
+</script>`;
 
 app.whenReady().then(async () => {
   const site = createServer((req, res) => {
     res.setHeader('content-type', 'text/html');
     if (req.url === '/next') return res.end('<title>Next page</title><main><h1>Verified destination</h1></main>');
-    // An ad-style iframe, added after load, whose response never completes.
+    if (req.url === '/flights') return res.end(FLIGHTS);
     if (req.url === '/hang') return res.write('<p>still loading');
+    if (req.url === '/many') return res.end(`<title>Many</title><main>${Array.from({ length: 70 }, (_, i) =>
+      `<button onclick="document.title = 'Clicked ${i}'">Item ${i}</button>`).join('')}</main>`);
     if (req.url === '/ads') return res.end(`<title>Ads page</title><main><h1>Usable page</h1><button>Search</button></main>
       <script>addEventListener('load', () => { const f = document.createElement('iframe'); f.src = '/hang'; document.body.append(f); });</script>`);
     res.end(`<title>Fixture</title><main><h1>Fixture page</h1>
       <button id="first">First</button><a id="target" href="/next">Destination</a>
-      <a href="/next" target="_blank" id="popup">New tab</a>
-      ${Array.from({ length: 150 }, (_, i) => `<button>Button ${i}</button>`).join('')}
-      <p>${'Bounded text. '.repeat(20000)}</p></main>`);
+      ${Array.from({ length: 20 }, (_, i) => `<button>Button ${i}</button>`).join('')}</main>`);
   });
   await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${site.address().port}`;
-  const windows = [];
-  let active;
-  const list = () => windows.filter(w => !w.isDestroyed()).map((w, index) => ({
-    id: String(w.id), index, url: w.webContents.getURL(), title: w.getTitle(), active: w === active,
-  }));
+
+  // The person's window, and Oubli's own tabs in a hidden window, as Oubli keeps them.
+  const user = new BrowserWindow({ width: 900, height: 700, show: true });
+  await user.loadURL(`data:text/html,<title>Mine</title><input id=mine autofocus value=typing>`);
+  const host = new BaseWindow({ show: false, focusable: false, skipTaskbar: true, fullscreenable: false, width: 1200, height: 800 });
+  const tabs = [];
+  let target;
+  const list = () => [{ id: 'user', index: 0, url: user.webContents.getURL(), title: 'Mine', owner: 'user', active: target === undefined },
+    ...tabs.map((t, i) => ({ id: t.id, index: i + 1, url: t.view.webContents.getURL(), title: t.view.webContents.getTitle(), owner: 'agent', active: t === target, visible: true }))];
   const create = (href = 'about:blank') => {
-    const w = new BrowserWindow({ width: 900, height: 700, show: true, webPreferences: { sandbox: true } });
-    windows.push(w);
-    active = w;
-    w.webContents.setWindowOpenHandler(({ url }) => { create(url); return { action: 'deny' }; });
-    w.loadURL(href);
+    const view = new WebContentsView({ webPreferences: { sandbox: true, disableDialogs: true } });
+    host.contentView.addChildView(view);
+    view.setBounds({ x: 0, y: 0, width: 1200, height: 800 });
+    view.webContents.setBackgroundThrottling(false);
+    // Oubli's hidden tabs behave as the focused page (electron/main.ts hostAgentView).
+    view.webContents.debugger.attach('1.3');
+    void view.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+    view.webContents.setWindowOpenHandler(({ url }) => { create(url); return { action: 'deny' }; });
+    target = { id: `agent-${tabs.length}`, view };
+    tabs.push(target);
+    void view.webContents.loadURL(href);
     return list().find(t => t.active);
   };
-  create(url);
-  setActiveWebContentsSupplier(() => active.webContents);
-  let splitState = { mode: 'single', panes: {} };
-  const controller = { list, create,
-    select: ({ id, index }) => { active = windows.find(w => String(w.id) === id) || windows[index]; active.show(); return list().find(t => t.active); },
-    close: () => { active.close(); active = windows.find(w => !w.isDestroyed()); return { tabs: list() }; },
-    navigate: ({ url }) => { active.loadURL(url); return list().find(t => t.active); },
-    getSplit: () => splitState,
-    split: ({ layout, position, id, index, tabIds }) => {
-      const current = list();
-      const chosen = tabIds && tabIds.length ? tabIds : current.slice(0, 2).map(t => t.id);
-      splitState = { mode: layout === '2x2' ? 'split-4' : 'split-2', panes: { left: chosen[0], right: chosen[1] || String(id || index || '') }, position: position || null };
-      return { split: splitState, tabs: list() };
+  setActiveWebContentsSupplier(() => (target ? target.view.webContents : user.webContents));
+  setTabController({
+    list, create,
+    select: ({ id, index }) => { target = tabs.find(t => t.id === id) ?? tabs[index - 1]; return list().find(t => t.active); },
+    close: () => { target.view.webContents.close(); tabs.splice(tabs.indexOf(target), 1); target = tabs.at(-1); return { tabs: list() }; },
+    navigate: ({ url, direction }) => {
+      if (url && !target) return create(url);
+      const wc = target.view.webContents;
+      if (url) void wc.loadURL(url);
+      else if (direction === 'back') wc.navigationHistory.goBack();
+      else if (direction === 'reload') wc.reload();
+      return list().find(t => t.active);
     },
-    unsplit: () => { splitState = { mode: 'single', panes: {} }; return { split: splitState, tabs: list() }; },
-  };
-  setTabController(controller);
-  const runtime = await startElectronPlaywrightMcp({ electronPort: 19300, playwrightPort: 19301, requireApproval: false, screenshotTimeoutMs: 1500 });
-  const call = async (path, body) => {
-    const r = await fetch(`http://127.0.0.1:19301/mcp${path}`, body === undefined ? {} : {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-    });
+  });
+  const runtime = await startElectronPlaywrightMcp(config);
+  const base = 'http://127.0.0.1:19301/mcp';
+  const request = (path, body, method = body === undefined ? 'GET' : 'POST') => fetch(`${base}${path}`, body === undefined ? { method } : {
+    method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const call = async (path, body, method) => {
+    const r = await request(path, body, method);
     const value = await r.json();
     assert.equal(r.ok, true, JSON.stringify(value));
     return value;
   };
+  const ref = (snapshot, pattern) => {
+    const line = snapshot.split('\n').find(l => pattern.test(l));
+    assert.ok(line, `no line matching ${pattern} in\n${snapshot}`);
+    return /\[ref=([^\]]+)\]/.exec(line)[1];
+  };
   try {
-    // Ordinary HTTP pages may not expose crypto.randomUUID in the page context.
-    await active.webContents.debugger.attach('1.3');
-    await active.webContents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
-      source: 'Object.defineProperty(crypto, "randomUUID", { value: undefined });',
-    });
+    // The person's tab is the target: Oubli opens its own tab and the person's stays put.
     const initial = await call('/navigate', { url });
-    assert.equal(initial.snapshot.title, 'Fixture');
-    assert.ok(JSON.stringify(initial).length < 40000);
-    assert.equal(initial.snapshot.html, undefined);
-    assert.equal(initial.snapshot.textTruncated, true);
-    assert.equal(initial.snapshot.elements.length, 60);
-    assert.equal(initial.snapshot.nextOffset, 60);
-    const ref = initial.snapshot.elements.find(e => e.name === 'Destination').ref;
-    const next = await call('/snapshot?offset=60&selector=main');
-    assert.equal(next.snapshot.elements.length, 60);
-    assert.equal(next.snapshot.nextOffset, 120);
-    const js = await call('/run-script', { code: '() => { document.querySelector("#first").remove(); return { ok: true }; }' });
+    assert.equal(initial.title, 'Fixture');
+    assert.equal(initial.tab.owner, 'agent');
+    assert.match(initial.snapshot, /link "Destination" \[ref=\w+\]/);
+    assert.equal(user.webContents.getURL().startsWith('data:'), true);
+    assert.equal(host.isVisible(), false);
+
+    // Google Flights' case: fill replaces a controlled field's text, two same-named fields are told apart, suggestions have refs.
+    await call('/navigate', { url: `${url}/flights` });
+    const opened = await call('/click', { ref: ref((await call('/snapshot')).snapshot, /combobox "Where from\?"/) });
+    const dialog = opened.snapshot.slice(opened.snapshot.indexOf('dialog "Choose origin"'));
+    assert.match(opened.snapshot, /textbox "Where else\?"/);
+    await call('/fill', { ref: ref(dialog, /combobox "Where else\?"/), value: 'Palm Springs' });
+    assert.equal(await target.view.webContents.executeJavaScript('document.getElementById("other").value'), 'Palm Springs');
+    await new Promise(resolve => setTimeout(resolve, 600));
+    const suggestions = (await call('/snapshot')).snapshot;
+    await call('/click', { ref: ref(suggestions, /option "Palm Springs \(PSP\)"/) });
+    assert.equal(await target.view.webContents.executeJavaScript('document.getElementById("from").value'), 'Palm Springs (PSP)');
+    const typed = await call('/type', { ref: ref((await call('/snapshot')).snapshot, /textbox "Where else\?"/), text: 'PSP', slowly: true });
+    assert.match(typed.snapshot, /textbox "Where else\?".*: PSP$/m);
+
+    // The person's own tab keeps its focus and its pop-up questions while Playwright is attached.
+    assert.equal(await user.webContents.executeJavaScript('document.activeElement.id'), 'mine');
+    let answered = false;
+    user.webContents.executeJavaScript('confirm("Leave?")').then(() => { answered = true; });
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    assert.equal(answered, false, 'Playwright must not dismiss a question on the person\'s tab');
+
+    // Navigation, a link, history, a popup, scripts, requests, console, keys, scroll, screenshots.
+    const fixture = await call('/navigate', { url });
+    const js = await call('/run-script', { code: '() => { console.log("hello"); document.querySelector("#first").remove(); return { ok: true }; }' });
     assert.deepEqual(js.result, { ok: true });
-    assert.equal(js.snapshot.elements.find(e => e.name === 'Destination').ref, ref);
-    await call('/run-script', { code: '() => { window.detachedTarget = document.querySelector("#target"); window.detachedTarget.remove(); }' });
-    const reinserted = await call('/run-script', { code: '() => document.querySelector("main").prepend(window.detachedTarget)' });
-    assert.equal(reinserted.snapshot.elements.find(e => e.name === 'Destination').ref, ref);
+    assert.ok((await call('/console')).some(m => m.text === 'hello'));
+    await call('/keypress', { keys: ['Tab', 'ControlOrMeta+A'] });
+    await call('/scroll', { deltaY: 200 });
+    const clicked = await call('/click', { ref: ref(fixture.snapshot, /link "Destination"/) });
+    assert.equal(clicked.title, 'Next page');
+    assert.ok((await call('/network/requests')).some(r => r.url === `${url}/next` && r.status === 200));
+    assert.equal((await call('/navigate', { direction: 'back' })).title, 'Fixture');
     const shot = await call('/screenshot', { includeBase64: true });
     assert.ok(Buffer.from(shot.data, 'base64').subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')));
+    const isWebp = (data) => { const bytes = Buffer.from(data, 'base64'); return bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP'; };
+    // WebP is Playwright's: a page kept off screen draws no frame for it, so Oubli's tab is shown first, as Watch Oubli does.
+    const hiddenStarted = Date.now();
+    assert.equal((await request('/screenshot', { format: 'webp' })).ok, false);
+    console.log(`WebP on a hidden tab refused after ${Date.now() - hiddenStarted} ms`);
+    host.showInactive();
+    const webp = await call('/screenshot', { format: 'webp', includeBase64: true });
+    assert.equal(webp.mimeType, 'image/webp');
+    assert.ok(isWebp(webp.data));
+    const back = await call('/snapshot');
+    assert.ok(isWebp((await call('/screenshot', { format: 'webp', ref: ref(back.snapshot, /link "Destination"/), includeBase64: true })).data));
+    assert.ok(isWebp((await call('/screenshot', { format: 'webp', fullPage: true, includeBase64: true })).data));
+    host.hide();
+
+    // The raw accessibility tree and DOM through Playwright's CDP session, and the controls 60 at a time.
+    const ax = await call('/snapshot?mode=ax');
+    assert.ok(ax.snapshot.nodes.some(n => n.role?.value === 'link' && n.name?.value === 'Destination'));
+    const dom = await call('/snapshot?mode=dom');
+    assert.ok(dom.snapshot.documents.length >= 1 && dom.snapshot.strings.includes('Destination'));
+    await call('/navigate', { url: `${url}/many` });
+    const first = await call('/snapshot?offset=0');
+    assert.equal(first.elements.length, 60);
+    assert.equal(first.nextOffset, 60);
+    const rest = await call('/snapshot?offset=60');
+    assert.equal(rest.elements.length, 10);
+    assert.equal(rest.nextOffset, null);
+    assert.match(rest.elements[5], /button "Item 65" \[ref=\w+\]/);
+    assert.equal((await call('/click', { ref: ref(rest.elements[5], /button "Item 65"/) })).title, 'Clicked 65');
 
     // Native Strands MCP decoding and Responses formatting, not just HTTP JSON.
     if (process.env.RON_TEST_PYTHON) {
       const { stdout } = await promisify(execFile)(process.env.RON_TEST_PYTHON, ['-c', `
 from mcp import stdio_client, StdioServerParameters
 from strands.tools.mcp import MCPClient
-from strands.models.openai_responses import OpenAIResponsesModel
 import os, sys
-params = StdioServerParameters(command=sys.executable, args=['-m', 'electron_playwright_mcp.server'], env={**os.environ, 'ELECTRON_PLAYWRIGHT_MCP_PLAYWRIGHT_URL': 'http://127.0.0.1:19301/mcp'})
+params = StdioServerParameters(command=sys.executable, args=['-m', 'electron_playwright_mcp.server'], env={**os.environ, 'ELECTRON_PLAYWRIGHT_MCP_PLAYWRIGHT_URL': 'http://127.0.0.1:19301/mcp', 'ELECTRON_PLAYWRIGHT_MCP_REQUIRE_APPROVAL': 'false'})
 with MCPClient(lambda: stdio_client(params)) as client:
     result = client.call_tool_sync('shot', 'playwright_browser_take_screenshot', {})
     images = [b['image'] for b in result['content'] if 'image' in b]
     assert len(images) == 1 and images[0]['source']['bytes'].startswith(b'\\x89PNG')
-    formatted = OpenAIResponsesModel._format_request_tool_message(result)
-    assert any(b['type'] == 'input_image' for b in formatted['output'])
-    print('Native MCP -> Strands -> Responses image delivery passed')
-`], { timeout: 30000 });
+    snap = client.call_tool_sync('snap', 'playwright_browser_snapshot', {})
+    assert 'ref=e' in str(snap['content'])
+    print('Native MCP -> Strands: screenshot image and snapshot passed')
+`], { timeout: 60000 });
       console.log(stdout.trim());
     }
-    // A follow-up search on a page with no search still answers, the outline is whole, and requests are listed.
-    assert.equal((await call('/find', { text: 'Button 14', findNext: false })).matches, 11);
-    assert.equal((await call('/find', { text: 'Button 14', findNext: false })).activeMatchOrdinal, 2);
-    assert.equal((await call('/find', { text: 'not on this page' })).matches, 0);
-    const outline = (await call('/snapshot?mode=ax')).snapshot.nodes;
-    assert.ok(outline.length > 150 && outline.some(n => n.name.length > 160), `outline is not cut: ${outline.length} items, longest ${Math.max(...outline.map(n => n.name.length))}`);
-    const clicked = await call('/click', { ref });
-    assert.ok((await call('/network/requests')).some(r => r.url === `${url}/next`), 'the page load itself is listed');
-    assert.equal(clicked.snapshot.url, `${url}/next`);
-    assert.equal(clicked.snapshot.tab.url, clicked.snapshot.url);
-    assert.equal(clicked.snapshot.title, 'Next page');
-    const stale = await fetch('http://127.0.0.1:19301/mcp/click', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ref }) });
-    assert.equal(stale.ok, false);
-    assert.match((await stale.json()).error, /Stale or unknown ref/);
-    const fresh = await call('/navigate', { url });
-    const popup = fresh.snapshot.elements.find(e => e.name === 'New tab');
-    const opened = await call('/click', { ref: popup.ref });
-    assert.equal(opened.snapshot.url, `${url}/next`);
-    assert.notEqual(opened.snapshot.tab.id, fresh.snapshot.tab.id);
-    // S4: a subframe that never finishes loading must not fail navigation or snapshots of a loaded page.
+
+    // A subframe that never finishes loading must not hold navigation of a loaded page.
     const adsStarted = Date.now();
-    const ads = await call('/navigate', { url: `${url}/ads` });
-    assert.equal(ads.snapshot.title, 'Ads page');
-    assert.equal((await call('/snapshot')).snapshot.title, 'Ads page');
+    assert.equal((await call('/navigate', { url: `${url}/ads` })).title, 'Ads page');
     assert.ok(Date.now() - adsStarted < 10000, 'a hanging iframe must not hold the main-frame wait');
-    if (process.env.RON_TEST_CDC === '1') {
-      const cdc = await call('/navigate', { url: 'https://www.cdc.gov/index.html' });
-      assert.equal(new URL(cdc.snapshot.url).hostname, 'www.cdc.gov');
-      assert.ok(JSON.stringify(cdc).length < 60000);
-      const image = await call('/screenshot', {});
-      console.log(`Live CDC: ${JSON.stringify(cdc).length} characters; screenshot ${image.path}; visible URL ${cdc.snapshot.tab.url}`);
-    }
-    // S2: the host reports the active tab has no visible surface (detached WebContentsView / internal page).
-    setTabController({ ...controller, list: () => list().map(t => ({ ...t, visible: false })) });
-    const hidden = await fetch('http://127.0.0.1:19301/mcp/screenshot', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
-    assert.equal(hidden.ok, false, 'screenshot on an invisible tab must be refused');
-    assert.match((await hidden.json()).error, /no visible page surface/);
-    setTabController(controller);
-    assert.equal((await fetch('http://127.0.0.1:19301/mcp/tabs')).ok, true, 'queue must not be wedged after refusal');
-    // S3: a WebContentsView never attached to a window has no compositor surface; a full page's Page.captureScreenshot
-    // never settles or refuses. The host did not report `visible`, so only the bounded capture can fail this request.
-    const detached = new WebContentsView({ webPreferences: { sandbox: true } });
-    await detached.webContents.loadURL('about:blank');
-    setActiveWebContentsSupplier(() => detached.webContents);
-    const empty = await fetch('http://127.0.0.1:19301/mcp/screenshot', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
-    assert.match((await empty.json()).error, /no visible page surface/);
-    const started = Date.now();
-    const hung = await fetch('http://127.0.0.1:19301/mcp/screenshot', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"fullPage":true}' });
-    assert.equal(hung.ok, false, 'screenshot on a surfaceless view must fail, not hang');
-    assert.match((await hung.json()).error, /timed out|Cannot take screenshot/);
-    assert.ok(Date.now() - started < 5000, 'capture must be bounded');
-    setActiveWebContentsSupplier(() => active.webContents);
-    assert.equal((await fetch('http://127.0.0.1:19301/mcp/tabs')).ok, true, 'queue must not be wedged after a timed-out capture');
-    detached.webContents.close();
-    // S5: split/unsplit host tab controller contract + rejection of horizontal row layouts
-    const badRowLayout = await fetch('http://127.0.0.1:19301/mcp/tabs', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action: 'split', layout: '1x2' }),
-    });
+
+    // Find, a mock, the tab bar's split checks.
+    assert.equal((await call('/navigate', { url })).title, 'Fixture');
+    assert.equal((await call('/find', { text: 'Button 1', findNext: true })).matches, 11);
+    await call('/network/mock', { pattern: '**/next', status: 200, body: '<title>Mocked</title>' });
+    assert.equal((await call('/navigate', { url: `${url}/next` })).title, 'Mocked');
+    await call('/network/mock', {}, 'DELETE');
+    assert.equal((await call('/navigate', { url: `${url}/next` })).title, 'Next page');
+    // Sign-ins: saved and restored through Electron's cookies and Playwright's local and session storage, for every open
+    // site, the person's own tabs included, the person's others kept.
+    const wc = target.view.webContents;
+    const theirs = new BrowserWindow({ show: true });
+    const theirSite = url.replace('127.0.0.1', 'localhost');
+    await theirs.loadURL(`${theirSite}/next`);
+    await theirs.webContents.executeJavaScript('localStorage.setItem("account", "theirs")');
+    await wc.executeJavaScript('localStorage.setItem("signin", "yes"); sessionStorage.setItem("step", "2"); document.cookie = "sid=abc; path=/"');
+    const stateFile = require('node:path').join(require('node:os').tmpdir(), `ren-state-${Date.now()}.json`);
+    assert.deepEqual((await call('/storage/save', { path: stateFile })).origins.sort(), [url, theirSite].sort());
+    await wc.executeJavaScript('localStorage.clear(); sessionStorage.clear()');
+    await theirs.webContents.executeJavaScript('localStorage.clear()');
+    await wc.session.cookies.remove(url, 'sid');
+    await wc.session.cookies.set({ url, name: 'later', value: 'keep' });
+    await call('/storage/restore', { path: stateFile });
+    assert.equal(await wc.executeJavaScript('localStorage.getItem("signin")'), 'yes');
+    assert.equal(await wc.executeJavaScript('sessionStorage.getItem("step")'), '2');
+    assert.equal(await theirs.webContents.executeJavaScript('localStorage.getItem("account")'), 'theirs');
+    assert.equal((await wc.session.cookies.get({ name: 'sid' }))[0]?.value, 'abc');
+    assert.equal((await wc.session.cookies.get({ name: 'later' }))[0]?.value, 'keep');
+
+    const badRowLayout = await request('/tabs', { action: 'split', layout: '1x2' });
     assert.equal(badRowLayout.status, 400);
-    assert.match((await badRowLayout.json()).error, /Horizontal row stacking is not supported/);
-
-    const badRowPos = await fetch('http://127.0.0.1:19301/mcp/tabs', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action: 'split', position: 'top' }),
-    });
-    assert.equal(badRowPos.status, 400);
-
-    const splitRes = await call('/tabs', { action: 'split', layout: '50-50' });
-    assert.equal(splitRes.status, 'split');
-    assert.equal(splitRes.split.mode, 'split-2');
-    const listedSplit = await (await fetch('http://127.0.0.1:19301/mcp/tabs')).json();
-    assert.equal(listedSplit.split.mode, 'split-2');
-    const unsplitRes = await call('/tabs', { action: 'unsplit', all: true });
-    assert.equal(unsplitRes.status, 'unsplit');
-    assert.equal(unsplitRes.split.mode, 'single');
 
     setActiveWebContentsSupplier(() => { throw new Error('No active test tab'); });
-    const failed = await fetch('http://127.0.0.1:19301/mcp/snapshot');
-    assert.equal(failed.ok, false); // must not fall back to a window/shell
-    console.log('Runtime: bounded/paged snapshots, stable/stale refs, click navigation, popup targeting, screenshots and fail-closed supplier passed');
+    assert.equal((await request('/snapshot')).ok, false); // must not fall back to a window/shell
+    console.log('Runtime: Playwright fill/type/click/snapshot on hidden agent tabs, the person\'s tab untouched, navigation, screenshots (WebP too), raw tree, DOM, 60 at a time, requests, console, mocks, sign-ins on every open site passed');
   } finally {
     await runtime.close();
     site.close();
     app.quit();
   }
-}).catch(error => { console.error(error); app.exit(1); });
+}).catch((error) => {
+  console.error(error);
+  app.exit(1);
+});

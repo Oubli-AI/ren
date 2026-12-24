@@ -1,10 +1,11 @@
-import { app, BrowserWindow, dialog, session, type BrowserWindowConstructorOptions, type Cookie, type MessageBoxOptions } from "electron";
+import { app, BrowserWindow, dialog, session, webContents as electronWebContents, type BrowserWindowConstructorOptions, type Cookie, type MessageBoxOptions } from "electron";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdirSync, readFileSync } from "node:fs";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { URL } from "node:url";
 import { randomUUID } from "node:crypto";
+import { chromium, type Browser, type Page } from "playwright-core";
 
 export interface ElectronPlaywrightMcpOptions {
   envFile?: string;
@@ -96,24 +97,6 @@ interface RequestContext {
   body: Record<string, unknown>;
 }
 
-interface AutomationSnapshot {
-  title: string;
-  url: string;
-  text: string;
-  tab?: AutomationTab;
-  textTruncated: boolean;
-  nextOffset: number | null;
-  elements: Array<{
-    ref: string;
-    role: string;
-    name: string;
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-  }>;
-}
-
 const DEFAULTS = {
   electronPort: 3000,
   electronPath: "/electron",
@@ -121,24 +104,6 @@ const DEFAULTS = {
   playwrightPath: "/mcp",
   remoteDebuggingPort: 9222,
   sessionPartition: "persist:default",
-};
-
-type NetEntry = {
-  id: string;
-  url: string;
-  method: string;
-  resourceType?: string;
-  status?: number;
-  mimeType?: string;
-  error?: string;
-};
-
-type LogEntry = {
-  level: string;
-  text: string;
-  url?: string;
-  line?: number;
-  frame?: string;
 };
 
 type DownloadRecord = {
@@ -157,11 +122,6 @@ type DownloadRecord = {
 };
 
 let registeredRuntime: Promise<ElectronPlaywrightMcpRuntime> | undefined;
-const netByWc = new WeakMap<Electron.WebContents, NetEntry[]>();
-const logsByWc = new WeakMap<Electron.WebContents, LogEntry[]>();
-const cdpListeners = new WeakMap<Electron.WebContents, { msg: (...args: any[]) => void; detach: () => void; log: (...args: any[]) => void }>();
-let networkMocks: Array<{ pattern: string; status?: number; body?: string; headers?: Record<string, string> }> = [];
-let networkHooksInstalled = false;
 let downloadsHookInstalled = false;
 let downloadAutoSaveArmed = false;
 const downloads = new Map<string, DownloadRecord>();
@@ -169,11 +129,6 @@ const dlJson = ({ item: _item, ...rest }: DownloadRecord) => rest;
 /** The text each page is being searched for; a follow-up request on a page with no search never answers. */
 const searches = new WeakMap<Electron.WebContents, string>();
 let userTakeover = false;
-
-function pushCapped<T>(arr: T[], item: T, max = 500): void {
-  if (arr.length >= max) arr.shift();
-  arr.push(item);
-}
 
 export function setUserTakeover(active: boolean): void {
   userTakeover = Boolean(active);
@@ -369,18 +324,6 @@ async function dispatchPlaywrightRoute(ctx: RequestContext, config: RuntimeConfi
 
   const webContents = activeWebContents();
 
-  if (ctx.req.method === "POST" && relative === "/scroll") {
-    await approve(`Browser automation ${relative}`, config);
-    const x = Math.round(asNumber(ctx.body.x) ?? 400);
-    const y = Math.round(asNumber(ctx.body.y) ?? 300);
-    const deltaX = Math.round(asNumber(ctx.body.deltaX) ?? 0);
-    const deltaY = Math.round(asNumber(ctx.body.deltaY) ?? -480);
-    // Chromium's own input channel, so the page scrolls without taking keyboard focus from the person. The deltas
-    // keep sendInputEvent's sign (negative deltaY scrolls down); the DevTools wheel event uses the opposite one.
-    await cdp(webContents, "Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: -deltaX, deltaY: -deltaY });
-    return sendJson(ctx.res, { status: "scrolled", x, y, deltaX, deltaY });
-  }
-
   if (ctx.req.method === "GET" && relative === "/session/info") {
     const ses = runtimeSession(config);
     return sendJson(ctx.res, {
@@ -487,171 +430,6 @@ async function dispatchPlaywrightRoute(ctx: RequestContext, config: RuntimeConfi
     });
   }
 
-  await ensureCdp(webContents);
-
-  if (ctx.req.method === "GET" && relative === "/snapshot") {
-    const mode = ctx.url.searchParams.get("mode");
-    if (mode === "ax") {
-      return sendJson(ctx.res, {
-        status: "success",
-        snapshot: await axSnapshot(webContents),
-      });
-    }
-    if (mode === "dom") {
-      return sendJson(ctx.res, { status: "success", snapshot: await domSnapshot(webContents) });
-    }
-    return sendJson(ctx.res, { status: "success", snapshot: await snapshot(webContents, {
-      selector: ctx.url.searchParams.get("selector") || undefined,
-      offset: Number(ctx.url.searchParams.get("offset") || 0),
-    }) });
-  }
-
-  if (ctx.req.method !== "GET") {
-    await approve(`Browser automation ${relative}`, config);
-  }
-
-  if (ctx.req.method === "POST" && relative === "/click") {
-    await cdpClick(webContents, ctx.body);
-    await waitForLoad(webContents);
-    return sendJson(ctx.res, { status: "clicked", snapshot: await snapshot(activeWebContents()) });
-  }
-
-  if (ctx.req.method === "POST" && relative === "/type") {
-    await cdpClick(webContents, ctx.body);
-    await cdpType(webContents, requireString(ctx.body.text, "text"));
-    return sendJson(ctx.res, { status: "typed", snapshot: await snapshot(webContents) });
-  }
-
-  if (ctx.req.method === "POST" && relative === "/fill") {
-    await cdpClick(webContents, ctx.body);
-    await cdpKey(webContents, process.platform === "darwin" ? "Meta+A" : "Control+A");
-    await cdpType(webContents, requireString(ctx.body.value, "value"));
-    return sendJson(ctx.res, { status: "filled", snapshot: await snapshot(webContents) });
-  }
-
-  if (ctx.req.method === "POST" && relative === "/screenshot") {
-    requireVisibleActiveTab();
-    const format = ctx.body.format === "jpeg" || ctx.body.format === "webp" ? ctx.body.format : "png";
-    const quality = format === "png" ? undefined : asNumber(ctx.body.quality) ?? 100;
-    const element = typeof ctx.body.ref === "string" ? await refBounds(webContents, ctx.body.ref) : undefined;
-    const fullPage = !element && ctx.body.fullPage === true;
-    // Electron's capturePage also captures a page kept off screen (the host's own agent tabs) without showing it;
-    // the DevTools command, which waits for a frame such a page doesn't draw, is left for full-page and WebP shots.
-    const result = !fullPage && format !== "webp"
-      ? await captureViewport(webContents, element, format, quality)
-      : await withTimeout(cdp(webContents, "Page.captureScreenshot", {
-        format,
-        ...(quality !== undefined ? { quality } : {}),
-        fromSurface: true,
-        ...(fullPage ? { captureBeyondViewport: true } : {}),
-        ...(element
-          ? {
-              clip: {
-                x: element.x + element.scrollX,
-                y: element.y + element.scrollY,
-                width: Math.max(1, element.width),
-                height: Math.max(1, element.height),
-                scale: 1,
-              },
-            }
-          : {}),
-      }), config.screenshotTimeoutMs, `Screenshot timed out after ${config.screenshotTimeoutMs}ms: the active tab has no visible page surface (its view is not attached to a window, or it is an internal page). Navigate this tab to a website first; do not reconnect.`);
-    const image = Buffer.from(String(result.data), "base64");
-    const dir = resolve(app.getPath("temp"), "electron-playwright-mcp");
-    await mkdir(dir, { recursive: true });
-    const ext = format === "jpeg" ? "jpg" : format;
-    const path = resolve(dir, `screenshot-${Date.now()}-${randomUUID().slice(0, 8)}.${ext}`);
-    await writeFile(path, image);
-    const current = ctx.body.includeSnapshot === true ? await snapshot(webContents) : undefined;
-    return sendJson(ctx.res, {
-      status: "captured",
-      mimeType: `image/${format}`,
-      path,
-      bytes: image.byteLength,
-      ...(ctx.body.includeBase64 === true ? { data: String(result.data) } : {}),
-      ...(current ? { snapshot: current } : {}),
-    });
-  }
-
-  if (ctx.req.method === "POST" && relative === "/keypress") {
-    const keys = Array.isArray(ctx.body.keys) ? ctx.body.keys : [];
-    for (const key of keys) {
-      if (typeof key !== "string") continue;
-      await cdpKey(webContents, key);
-    }
-    return sendJson(ctx.res, { status: "pressed", snapshot: await snapshot(webContents) });
-  }
-
-  if (ctx.req.method === "POST" && relative === "/mouse/move") {
-    const point = await cdpPointFor(webContents, ctx.body);
-    await cdp(webContents, "Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y });
-    return sendJson(ctx.res, { status: "moved", snapshot: await snapshot(webContents) });
-  }
-
-  if (ctx.req.method === "POST" && relative === "/drag") {
-    await drag(webContents, ctx.body);
-    return sendJson(ctx.res, { status: "dragged", snapshot: await snapshot(webContents) });
-  }
-
-  if (ctx.req.method === "POST" && relative === "/run-script") {
-    const code = requireString(ctx.body.code, "code");
-    const result = await cdp(webContents, "Runtime.evaluate", {
-      expression: `(async () => { return await (${code})(window); })()`,
-      awaitPromise: true,
-      returnByValue: true,
-    });
-    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
-    return sendJson(ctx.res, { result: result.result?.value ?? null, snapshot: await snapshot(activeWebContents()) });
-  }
-
-  if (ctx.req.method === "GET" && relative === "/network/requests") {
-    await ensureCdpNetwork(webContents);
-    return sendJson(ctx.res, netByWc.get(webContents) ?? []);
-  }
-
-  if (ctx.req.method === "GET" && relative === "/network/body") {
-    await ensureCdpNetwork(webContents);
-    return sendJson(
-      ctx.res,
-      await cdp(webContents, "Network.getResponseBody", {
-        requestId: requireString(ctx.url.searchParams.get("requestId"), "requestId"),
-      }),
-    );
-  }
-
-  if (ctx.req.method === "GET" && relative === "/console") {
-    await ensureCdpNetwork(webContents);
-    return sendJson(ctx.res, logsByWc.get(webContents) ?? []);
-  }
-
-  if (relative === "/network/mock") {
-    if (ctx.req.method === "DELETE") {
-      networkMocks = [];
-      unhookNetworkEvents(config);
-      return sendJson(ctx.res, { status: "cleared" });
-    }
-    if (ctx.req.method === "POST") {
-      networkMocks.push({
-        pattern: requireString(ctx.body.pattern, "pattern"),
-        status: asNumber(ctx.body.status),
-        body: asString(ctx.body.body),
-        headers: isRecord(ctx.body.headers) ? stringRecord(ctx.body.headers) : undefined,
-      });
-      hookNetworkEvents(config);
-      return sendJson(ctx.res, { status: "mocked", count: networkMocks.length });
-    }
-  }
-
-  if (ctx.req.method === "POST" && relative === "/storage/save") {
-    await saveStorage(webContents, requireString(ctx.body.path, "path"), config);
-    return sendJson(ctx.res, { status: "saved" });
-  }
-
-  if (ctx.req.method === "POST" && relative === "/storage/restore") {
-    await restoreStorage(webContents, requireString(ctx.body.path, "path"), config);
-    return sendJson(ctx.res, { status: "restored" });
-  }
-
   if (relative === "/cookies") {
     const ses = runtimeSession(config);
     if (ctx.req.method === "GET") {
@@ -668,6 +446,259 @@ async function dispatchPlaywrightRoute(ctx: RequestContext, config: RuntimeConfi
       await Promise.all(cookies.map((cookie) => ses.cookies.remove(cookieUrl(cookie), cookie.name)));
       return sendJson(ctx.res, { status: "deleted" });
     }
+  }
+
+  const page = await pageFor(webContents, config);
+
+  if (ctx.req.method === "GET" && relative === "/snapshot") {
+    // The raw accessibility tree and DOM come from Chrome's own DevTools commands through Playwright's CDP session
+    // (playwright.dev/docs/api/class-cdpsession).
+    const mode = ctx.url.searchParams.get("mode");
+    if (mode === "ax" || mode === "dom") {
+      const session = await page.context().newCDPSession(page);
+      try {
+        const raw = mode === "ax"
+          ? await session.send("Accessibility.getFullAXTree")
+          : await session.send("DOMSnapshot.captureSnapshot", {
+            computedStyles: ["display", "visibility", "opacity"],
+            includePaintOrder: true,
+            includeDOMRects: true,
+          });
+        return sendJson(ctx.res, { status: "success", url: page.url(), title: await page.title(), mode, snapshot: raw });
+      } finally {
+        await session.detach();
+      }
+    }
+    const offset = ctx.url.searchParams.get("offset");
+    if (offset !== null) {
+      const start = Number(offset);
+      if (!Number.isSafeInteger(start) || start < 0) throw new Error("offset must be a non-negative integer");
+      // The page's controls 60 at a time, each as Playwright's own snapshot of it. A ref resolves against the latest snapshot
+      // of its frame (playwright.dev/docs/api/class-page#page-get-by-ref), so the scope's snapshot is taken last.
+      const selector = ctx.url.searchParams.get("selector");
+      const scope = selector ? page.locator(selector) : page;
+      const controls = await scope.locator(CONTROLS).filter({ visible: true }).all();
+      const elements: string[] = [];
+      for (const control of controls.slice(start, start + 60)) elements.push(await control.ariaSnapshot({ mode: "ai" }));
+      await scope.ariaSnapshot({ mode: "ai" });
+      return sendJson(ctx.res, {
+        url: page.url(),
+        title: await page.title(),
+        elements,
+        nextOffset: controls.length > start + 60 ? start + 60 : null,
+      });
+    }
+    const target = ctx.url.searchParams.get("target");
+    const depth = ctx.url.searchParams.get("depth");
+    return sendJson(ctx.res, await snapshot(page, {
+      target: target || undefined,
+      selector: ctx.url.searchParams.get("selector") || undefined,
+      depth: depth ? Number(depth) : undefined,
+      boxes: ctx.url.searchParams.get("boxes") === "true",
+    }));
+  }
+
+  if (ctx.req.method === "GET" && relative === "/network/requests") {
+    const requests = await page.requests();
+    return sendJson(ctx.res, await Promise.all(requests.map(async (request, id) => {
+      const response = request.existingResponse();
+      return {
+        id: String(id),
+        url: request.url(),
+        method: request.method(),
+        resourceType: request.resourceType(),
+        ...(response ? { status: response.status(), mimeType: response.headers()["content-type"] } : {}),
+        ...(request.failure() ? { error: request.failure()!.errorText } : {}),
+      };
+    })));
+  }
+
+  if (ctx.req.method === "GET" && relative === "/network/body") {
+    const id = Number(requireString(ctx.url.searchParams.get("requestId"), "requestId"));
+    const request = (await page.requests())[id];
+    if (!request) throw new Error(`No request ${id}; list the requests again.`);
+    const response = await request.response();
+    if (!response) throw new Error(`Request ${id} has no response.`);
+    const body = await response.body();
+    const text = /^(text\/|application\/(json|xml|javascript))/.test(response.headers()["content-type"] ?? "");
+    return sendJson(ctx.res, { body: text ? body.toString("utf8") : body.toString("base64"), base64Encoded: !text });
+  }
+
+  if (ctx.req.method === "GET" && relative === "/console") {
+    const messages = (await page.consoleMessages()).map((message) => ({
+      level: message.type(),
+      text: message.text(),
+      url: message.location().url,
+      line: message.location().lineNumber,
+    }));
+    const errors = (await page.pageErrors()).map((error) => ({ level: "exception", text: error.stack || error.message }));
+    return sendJson(ctx.res, [...messages, ...errors]);
+  }
+
+  if (ctx.req.method !== "GET") {
+    await approve(`Browser automation ${relative}`, config);
+  }
+
+  if (ctx.req.method === "POST" && relative === "/click") {
+    if (typeof ctx.body.ref === "string") {
+      await page.getByRef(ctx.body.ref).click({
+        button: ctx.body.button === "right" || ctx.body.button === "middle" ? ctx.body.button : "left",
+        ...(ctx.body.doubleClick === true ? { clickCount: 2 } : {}),
+      });
+    } else {
+      await page.mouse.click(requireNumber(ctx.body.x, "x"), requireNumber(ctx.body.y, "y"));
+    }
+    return sendJson(ctx.res, { status: "clicked", ...(await snapshot(await pageFor(activeWebContents(), config))) });
+  }
+
+  if (ctx.req.method === "POST" && relative === "/type") {
+    const field = page.getByRef(requireString(ctx.body.ref, "ref"));
+    const text = requireString(ctx.body.text, "text");
+    if (ctx.body.slowly === true) await field.pressSequentially(text);
+    else await field.fill(text);
+    if (ctx.body.submit === true) await field.press("Enter");
+    return sendJson(ctx.res, { status: "typed", ...(await snapshot(page)) });
+  }
+
+  if (ctx.req.method === "POST" && relative === "/fill") {
+    await page.getByRef(requireString(ctx.body.ref, "ref")).fill(requireString(ctx.body.value, "value"));
+    return sendJson(ctx.res, { status: "filled", ...(await snapshot(page)) });
+  }
+
+  if (ctx.req.method === "POST" && relative === "/screenshot") {
+    requireVisibleActiveTab();
+    const format = ctx.body.format === "jpeg" || ctx.body.format === "webp" ? ctx.body.format : "png";
+    const quality = format === "png" ? undefined : asNumber(ctx.body.quality);
+    const element = typeof ctx.body.ref === "string" ? page.getByRef(ctx.body.ref) : undefined;
+    // Electron's capturePage draws a page kept off screen (Oubli's own agent tabs) without showing it; Playwright's
+    // viewport screenshot waits for a frame such a page does not draw, so Playwright takes full pages, and WebP, which
+    // Electron's NativeImage has no encoder for (electronjs.org/docs/latest/api/native-image).
+    let image: Buffer;
+    if (format === "webp") {
+      image = element
+        ? await element.screenshot({ type: format, quality, timeout: config.screenshotTimeoutMs })
+        : await page.screenshot({ type: format, quality, fullPage: ctx.body.fullPage === true, timeout: config.screenshotTimeoutMs });
+    } else if (!element && ctx.body.fullPage === true) {
+      image = await page.screenshot({ type: format, quality, fullPage: true, timeout: config.screenshotTimeoutMs });
+    } else {
+      if (element) await element.scrollIntoViewIfNeeded();
+      const box = element ? await element.boundingBox() : null;
+      if (element && !box) throw new Error("Element is not visible; take a new snapshot.");
+      const shot = await webContents.capturePage(box ? {
+        x: Math.round(box.x), y: Math.round(box.y), width: Math.max(1, Math.round(box.width)), height: Math.max(1, Math.round(box.height)),
+      } : undefined, { stayHidden: true });
+      if (shot.isEmpty()) throw new Error("The active tab has no visible page surface. Navigate this tab to a website first; do not reconnect.");
+      image = format === "jpeg" ? shot.toJPEG(quality ?? 100) : shot.toPNG();
+    }
+    const dir = resolve(app.getPath("temp"), "electron-playwright-mcp");
+    await mkdir(dir, { recursive: true });
+    const path = resolve(dir, `screenshot-${Date.now()}-${randomUUID().slice(0, 8)}.${format === "jpeg" ? "jpg" : format}`);
+    await writeFile(path, image);
+    return sendJson(ctx.res, {
+      status: "captured",
+      mimeType: `image/${format}`,
+      path,
+      bytes: image.byteLength,
+      ...(ctx.body.includeBase64 === true ? { data: image.toString("base64") } : {}),
+      ...(ctx.body.includeSnapshot === true ? await snapshot(page) : {}),
+    });
+  }
+
+  if (ctx.req.method === "POST" && relative === "/keypress") {
+    const keys = Array.isArray(ctx.body.keys) ? ctx.body.keys : [];
+    for (const key of keys) {
+      if (typeof key === "string") await page.keyboard.press(key);
+    }
+    return sendJson(ctx.res, { status: "pressed", ...(await snapshot(page)) });
+  }
+
+  if (ctx.req.method === "POST" && relative === "/mouse/move") {
+    if (typeof ctx.body.ref === "string") await page.getByRef(ctx.body.ref).hover();
+    else await page.mouse.move(requireNumber(ctx.body.x, "x"), requireNumber(ctx.body.y, "y"));
+    return sendJson(ctx.res, { status: "moved", ...(await snapshot(page)) });
+  }
+
+  if (ctx.req.method === "POST" && relative === "/drag") {
+    const source = page.getByRef(requireString(ctx.body.sourceRef, "sourceRef"));
+    if (typeof ctx.body.targetRef === "string") {
+      await source.dragTo(page.getByRef(ctx.body.targetRef));
+    } else {
+      const target = isRecord(ctx.body.targetCoordinates) ? ctx.body.targetCoordinates : {};
+      await source.hover();
+      await page.mouse.down();
+      await page.mouse.move(requireNumber(target.x, "targetCoordinates.x"), requireNumber(target.y, "targetCoordinates.y"));
+      await page.mouse.up();
+    }
+    return sendJson(ctx.res, { status: "dragged", ...(await snapshot(page)) });
+  }
+
+  if (ctx.req.method === "POST" && relative === "/scroll") {
+    if (ctx.body.x !== undefined || ctx.body.y !== undefined) {
+      await page.mouse.move(requireNumber(ctx.body.x, "x"), requireNumber(ctx.body.y, "y"));
+    }
+    const deltaX = asNumber(ctx.body.deltaX) ?? 0;
+    const deltaY = requireNumber(ctx.body.deltaY, "deltaY");
+    await page.mouse.wheel(deltaX, deltaY);
+    return sendJson(ctx.res, { status: "scrolled", deltaX, deltaY });
+  }
+
+  if (ctx.req.method === "POST" && relative === "/run-script") {
+    const code = requireString(ctx.body.code, "code");
+    const result: unknown = await page.evaluate(`(async () => await (${code})(window))()`);
+    return sendJson(ctx.res, { result: result ?? null, ...(await snapshot(await pageFor(activeWebContents(), config))) });
+  }
+
+  if (relative === "/network/mock") {
+    if (ctx.req.method === "DELETE") {
+      await page.unrouteAll();
+      return sendJson(ctx.res, { status: "cleared" });
+    }
+    if (ctx.req.method === "POST") {
+      const status = asNumber(ctx.body.status);
+      const body = asString(ctx.body.body);
+      const headers = isRecord(ctx.body.headers) ? stringRecord(ctx.body.headers) : undefined;
+      await page.route(requireString(ctx.body.pattern, "pattern"), (route) => route.fulfill({ status, body, headers }));
+      return sendJson(ctx.res, { status: "mocked" });
+    }
+  }
+
+  // Sign-ins: cookies through Electron's own session cookies (electronjs.org/docs/latest/api/cookies), local and session
+  // storage through Playwright's page.localStorage and page.sessionStorage (playwright.dev/docs/api/class-page#page-local-storage)
+  // for every site open in a tab, the person's included.
+  if (ctx.req.method === "POST" && relative === "/storage/save") {
+    const browser = await playwright(config);
+    const origins = new Map<string, { origin: string; localStorage: StorageItem[]; sessionStorage: StorageItem[] }>();
+    for (const open of browser.contexts().flatMap((context) => context.pages())) {
+      const { origin } = new URL(open.url());
+      if (origin === "null" || origins.has(origin)) continue;
+      origins.set(origin, { origin, localStorage: await open.localStorage.items(), sessionStorage: await open.sessionStorage.items() });
+    }
+    const state = { cookies: await webContents.session.cookies.get({}), origins: [...origins.values()] };
+    await writeFile(resolve(requireString(ctx.body.path, "path")), JSON.stringify(state));
+    return sendJson(ctx.res, { status: "saved", origins: [...origins.keys()] });
+  }
+
+  if (ctx.req.method === "POST" && relative === "/storage/restore") {
+    // Electron's cookies.set adds or replaces one cookie, and setItem one key, leaving the person's other sign-ins in place.
+    const state = JSON.parse(await readFile(resolve(requireString(ctx.body.path, "path")), "utf8")) as {
+      cookies: Cookie[];
+      origins: { origin: string; localStorage: StorageItem[]; sessionStorage?: StorageItem[] }[];
+    };
+    for (const { domain, hostOnly, session: _session, ...cookie } of state.cookies) {
+      const host = (domain ?? "").replace(/^\./, "");
+      await webContents.session.cookies.set({
+        ...cookie,
+        url: `${cookie.secure ? "https" : "http"}://${host}${cookie.path ?? "/"}`,
+        ...(hostOnly ? {} : { domain }),
+      });
+    }
+    const browser = await playwright(config);
+    for (const open of browser.contexts().flatMap((context) => context.pages())) {
+      const saved = state.origins.find((entry) => entry.origin === new URL(open.url()).origin);
+      for (const { name, value } of saved?.localStorage ?? []) await open.localStorage.setItem(name, value);
+      for (const { name, value } of saved?.sessionStorage ?? []) await open.sessionStorage.setItem(name, value);
+    }
+    return sendJson(ctx.res, { status: "restored" });
   }
 
   return sendNotFound(ctx.res);
@@ -814,7 +845,6 @@ async function handleHostTabs(ctx: RequestContext, config: RuntimeConfig): Promi
 
   if (action === "new") {
     const created = tabs.create(asString(ctx.body.url));
-    await ensureCdp(activeWebContents());
     return sendJson(ctx.res, { status: "created", index: created.index, tab: created, tabs: tabs.list(), ...splitExtra() }, 201);
   }
   if (action === "select") {
@@ -828,15 +858,20 @@ async function handleHostTabs(ctx: RequestContext, config: RuntimeConfig): Promi
 async function handleHostNavigate(ctx: RequestContext, config: RuntimeConfig): Promise<void> {
   await approve("Tab navigate", config);
   const tabs = requireTabController();
+  // Oubli's tab bar picks the tab: the agent's own one goes to the address, one of the person's stays put and a new
+  // agent tab opens. Playwright then waits for that page's main-frame load event.
+  const current = tabs.list().find((tab) => tab.active);
+  const samePage = current?.owner === "agent" || (current !== undefined && typeof ctx.body.url !== "string");
+  const loaded = samePage ? (await pageFor(activeWebContents(), config)).waitForEvent("load") : undefined;
   if (typeof ctx.body.url === "string") {
     tabs.navigate({ url: ctx.body.url });
   } else {
     tabs.navigate({ direction: requireString(ctx.body.direction, "direction") });
   }
-  const webContents = activeWebContents();
-  await ensureCdp(webContents);
-  await waitForLoad(webContents);
-  return sendJson(ctx.res, { status: "success", snapshot: await snapshot(webContents) });
+  const page = await pageFor(activeWebContents(), config);
+  if (loaded) await loaded;
+  else await page.waitForURL((url) => url.href !== "about:blank", { waitUntil: "load" });
+  return sendJson(ctx.res, { status: "success", ...(await snapshot(page)) });
 }
 
 function activeWindow(): BrowserWindow {
@@ -855,165 +890,59 @@ function activeWebContents() {
   return activeWindow().webContents;
 }
 
-async function ensureCdp(webContents: Electron.WebContents): Promise<void> {
-  if (!webContents.debugger.isAttached()) {
-    webContents.debugger.attach("1.3");
-  }
-  await Promise.all([
-    cdp(webContents, "Page.enable").catch(() => undefined),
-    cdp(webContents, "Runtime.enable").catch(() => undefined),
-    ensureCdpNetwork(webContents),
-  ]);
+/** Playwright attached to this app over its own DevTools port (playwright.dev/docs/api/class-browsertype#browser-type-connect-over-cdp). */
+let connection: Promise<Browser> | undefined;
+function playwright(config: RuntimeConfig): Promise<Browser> {
+  connection ??= chromium.connectOverCDP(`http://127.0.0.1:${config.remoteDebuggingPort}`).then((browser) => {
+    browser.on("disconnected", () => { connection = undefined; });
+    // Playwright dismisses every dialog unless a listener is present (playwright.dev/docs/dialogs): with one, a question
+    // on the person's own tab stays for the person to answer. Oubli's own tabs have dialogs turned off.
+    for (const context of browser.contexts()) context.on("dialog", () => undefined);
+    return browser;
+  }, (error: unknown) => {
+    connection = undefined;
+    throw error;
+  });
+  return connection;
 }
 
-function findNetEntry(net: NetEntry[], id: unknown): NetEntry | undefined {
-  for (let i = net.length - 1; i >= 0; i--) {
-    if (net[i]!.id === id) return net[i];
-  }
-  return undefined;
-}
-
-async function ensureCdpNetwork(webContents: Electron.WebContents): Promise<void> {
-  if (cdpListeners.has(webContents)) return;
-  const net = netByWc.get(webContents) ?? [];
-  const logs = logsByWc.get(webContents) ?? [];
-  netByWc.set(webContents, net);
-  logsByWc.set(webContents, logs);
-
-  const msg = (_event: Electron.Event, method: string, params: any) => {
-    if (method === "Network.requestWillBeSent" && isRecord(params?.request)) {
-      pushCapped(net, {
-        id: String(params.requestId),
-        url: String(params.request.url ?? ""),
-        method: String(params.request.method ?? ""),
-        resourceType: asString(params.type),
-      });
-    } else if (method === "Network.responseReceived" && isRecord(params?.response)) {
-      const hit = findNetEntry(net, params.requestId);
-      if (hit) {
-        hit.status = typeof params.response.status === "number" ? params.response.status : undefined;
-        hit.mimeType = asString(params.response.mimeType);
-      }
-    } else if (method === "Network.loadingFailed") {
-      const hit = findNetEntry(net, params.requestId);
-      if (hit) hit.error = asString(params?.errorText) ?? "failed";
-    } else if (method === "Runtime.exceptionThrown" && isRecord(params?.exceptionDetails)) {
-      const d = params.exceptionDetails;
-      pushCapped(logs, {
-        level: "exception",
-        text: String(d.exception?.description || d.text || ""),
-        url: asString(d.url),
-        line: asNumber(d.lineNumber),
-      });
+/** The Playwright page of a tab, found with Electron's own lookup from a DevTools target to its WebContents
+ *  (electronjs.org/docs/latest/api/web-contents#webcontentsfromdevtoolstargetidtargetid), as Playwright's own
+ *  Electron support does. */
+const pages = new WeakMap<Electron.WebContents, Page>();
+async function pageFor(tab: Electron.WebContents, config: RuntimeConfig): Promise<Page> {
+  const known = pages.get(tab);
+  if (known && !known.isClosed()) return known;
+  const browser = await playwright(config);
+  for (;;) {
+    for (const page of browser.contexts().flatMap((context) => context.pages())) {
+      const session = await page.context().newCDPSession(page);
+      const { targetInfo } = await session.send("Target.getTargetInfo");
+      await session.detach();
+      const owner = electronWebContents.fromDevToolsTargetId(targetInfo.targetId);
+      if (owner) pages.set(owner, page);
     }
-  };
-  const log = (details: Electron.Event<Electron.WebContentsConsoleMessageEventParams>) => {
-    pushCapped(logs, {
-      level: details.level,
-      text: details.message,
-      url: details.sourceId,
-      line: details.lineNumber,
-      frame: details.frame?.url,
-    });
-  };
-  const detach = () => {
-    webContents.debugger.removeListener("message", msg);
-    webContents.removeListener("console-message", log);
-    cdpListeners.delete(webContents);
-  };
-  webContents.debugger.on("message", msg);
-  webContents.debugger.once("detach", detach);
-  webContents.on("console-message", log);
-  cdpListeners.set(webContents, { msg, detach, log });
-  await cdp(webContents, "Network.enable");
-}
-
-async function axSnapshot(wc: Electron.WebContents): Promise<Record<string, unknown>> {
-  await cdp(wc, "Accessibility.enable").catch(() => undefined);
-  const { nodes = [] } = await cdp(wc, "Accessibility.getFullAXTree");
-  const filtered = nodes.filter(
-    (n: any) => !n.ignored && n.role?.value && n.role.value !== "none" && n.role.value !== "InlineTextBox",
-  );
-  const compact = filtered.map((n: any) => {
-    const props = Object.fromEntries(
-      (n.properties ?? [])
-        .filter((p: any) => p.value?.value !== undefined)
-        .map((p: any) => [p.name, p.value.value]),
-    );
-    return {
-      nodeId: n.nodeId,
-      backendDOMNodeId: n.backendDOMNodeId,
-      role: n.role.value,
-      name: String(n.name?.value ?? ""),
-      ...(n.value?.value !== undefined ? { value: String(n.value.value) } : {}),
-      ...(Object.keys(props).length ? { props } : {}),
-    };
-  });
-  return { url: wc.getURL(), title: wc.getTitle(), mode: "ax", nodes: compact };
-}
-
-async function domSnapshot(wc: Electron.WebContents): Promise<Record<string, unknown>> {
-  const raw = await cdp(wc, "DOMSnapshot.captureSnapshot", {
-    computedStyles: ["display", "visibility", "opacity"],
-    includePaintOrder: true,
-    includeDOMRects: true,
-  });
-  return {
-    url: wc.getURL(),
-    title: wc.getTitle(),
-    mode: "dom",
-    stringsCount: raw.strings?.length ?? 0,
-    documents: (raw.documents ?? []).map((d: any) => ({
-      documentURL: raw.strings?.[d.documentURL],
-      nodes: d.nodes?.nodeName?.length ?? 0,
-    })),
-    snapshot: raw,
-  };
-}
-
-async function cdp(webContents: Electron.WebContents, method: string, params?: Record<string, unknown>): Promise<any> {
-  await ensureDebuggerAttached(webContents);
-  return webContents.debugger.sendCommand(method, params);
-}
-
-async function ensureDebuggerAttached(webContents: Electron.WebContents): Promise<void> {
-  if (!webContents.debugger.isAttached()) {
-    webContents.debugger.attach("1.3");
+    const found = pages.get(tab);
+    if (found && !found.isClosed()) return found;
+    // A tab opened a moment ago reaches Playwright as its next page.
+    await Promise.race(browser.contexts().map((context) => context.waitForEvent("page")));
   }
 }
 
-async function snapshot(webContents: Electron.WebContents, options: { selector?: string; offset?: number } = {}): Promise<AutomationSnapshot> {
-  await waitForLoad(webContents);
-  const tab = tabController?.list().find(tab => tab.active);
+type StorageItem = { name: string; value: string };
+
+const CONTROLS = 'a[href],button,input,textarea,select,summary,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[tabindex]';
+
+async function snapshot(page: Page, options: { target?: string; selector?: string; depth?: number; boxes?: boolean } = {}) {
+  const tab = tabController?.list().find((entry) => entry.active);
   if (tab?.url.startsWith("ron://")) throw new Error(`Active tab ${tab.id} is ${tab.url}, an internal Ron page. Navigate this tab to a website or select an existing website tab; do not reconnect.`);
-  const offset = options.offset ?? 0;
-  if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("offset must be a non-negative integer");
-  const result = await cdp(webContents, "Runtime.evaluate", {
-    expression: `(() => {
-      const root = ${options.selector ? `document.querySelector(${JSON.stringify(options.selector)})` : "document.body"};
-      if (!root) throw new Error('No matching snapshot scope');
-      const state = window.__ronMcpRefs ||= { prefix: ${JSON.stringify(randomUUID())}, next: 0, refs: new Map(), ids: new WeakMap() };
-      for (const [ref, el] of state.refs) if (!el.isConnected) state.refs.delete(ref);
-      const visible = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[aria-hidden="true"]');
-      const all = [...root.querySelectorAll('a[href],button,input,textarea,select,summary,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[tabindex]')].filter(visible);
-      const elements = all.slice(${offset}, ${offset + 60}).map(el => {
-        let ref = state.ids.get(el);
-        if (!ref) { ref = 'e' + state.prefix + '-' + state.next++; state.ids.set(el, ref); }
-        state.refs.set(ref, el);
-        const rect = el.getBoundingClientRect();
-        return { ref, role: (el.getAttribute('role') || el.tagName.toLowerCase()).slice(0, 40),
-          name: (el.getAttribute('aria-label') || el.innerText || el.getAttribute('placeholder') || el.getAttribute('title') || '').trim().slice(0, 160),
-          href: el.href ? String(el.href).slice(0, 500) : undefined,
-          x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) };
-      });
-      const text = root.innerText || '';
-      return { title: document.title.slice(0, 300), url: location.href, text: text.slice(0, 8000),
-        textTruncated: text.length > 8000, elements, nextOffset: all.length > ${offset + 60} ? ${offset + 60} : null };
-    })()`,
-    returnByValue: true,
-  });
-  if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
-  return { ...result.result.value, tab };
+  const scope = options.target ? page.getByRef(options.target) : options.selector ? page.locator(options.selector) : page;
+  return {
+    url: page.url(),
+    title: await page.title(),
+    ...(tab ? { tab } : {}),
+    snapshot: await scope.ariaSnapshot({ mode: "ai", depth: options.depth, boxes: options.boxes }),
+  };
 }
 
 /** Page.captureScreenshot never settles on a WebContents without a compositor surface (a view the host
@@ -1023,125 +952,6 @@ function requireVisibleActiveTab(): void {
   if (!tab) return;
   if (tab.url.startsWith("ron://") || tab.visible === false) {
     throw new Error(`Active tab ${tab.id} (${tab.url}) has no visible page surface: it is an internal Ron page or its view is not attached to a window. Navigate this tab to a website with browser_navigate or select an existing website tab first; do not reconnect.`);
-  }
-}
-
-async function captureViewport(
-  webContents: Electron.WebContents,
-  element: { x: number; y: number; width: number; height: number } | undefined,
-  format: "png" | "jpeg",
-  quality: number | undefined,
-): Promise<{ data: string }> {
-  const rect = element
-    ? { x: Math.round(element.x), y: Math.round(element.y), width: Math.max(1, Math.round(element.width)), height: Math.max(1, Math.round(element.height)) }
-    : undefined;
-  const image = await webContents.capturePage(rect, { stayHidden: true });
-  if (image.isEmpty()) throw new Error("The active tab has no visible page surface. Navigate this tab to a website first; do not reconnect.");
-  return { data: (format === "jpeg" ? image.toJPEG(quality ?? 100) : image.toPNG()).toString("base64") };
-}
-
-async function refBounds(webContents: Electron.WebContents, ref: string): Promise<{ x: number; y: number; width: number; height: number; scrollX: number; scrollY: number }> {
-  const result = await cdp(webContents, "Runtime.evaluate", {
-    expression: `(() => {
-      const el = window.__ronMcpRefs?.refs.get(${JSON.stringify(ref)});
-      if (!el?.isConnected) throw new Error('Stale or unknown ref; take a scoped snapshot of the current tab, not a reconnect.');
-      el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-      const r = el.getBoundingClientRect();
-      if (!r.width || !r.height || getComputedStyle(el).visibility === 'hidden') throw new Error('Element is hidden; take a new snapshot.');
-      const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-      if (!hit || !(hit === el || el.contains(hit))) throw new Error('Element is obscured; inspect a screenshot before retrying.');
-      return { x: r.x, y: r.y, width: r.width, height: r.height, scrollX, scrollY };
-    })()`,
-    returnByValue: true,
-  });
-  if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
-  return result.result.value;
-}
-
-async function cdpPointFor(webContents: Electron.WebContents, body: Record<string, unknown>): Promise<{ x: number; y: number }> {
-  if (typeof body.ref !== "string") {
-    return { x: Number(body.x ?? 0), y: Number(body.y ?? 0) };
-  }
-  const item = await refBounds(webContents, body.ref);
-  return {
-    x: Math.round(item.x + item.width / 2 + Number(body.x ?? 0)),
-    y: Math.round(item.y + item.height / 2 + Number(body.y ?? 0)),
-  };
-}
-
-async function cdpClick(webContents: Electron.WebContents, body: Record<string, unknown>): Promise<void> {
-  const point = await cdpPointFor(webContents, body);
-  await cdp(webContents, "Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y });
-  await cdp(webContents, "Input.dispatchMouseEvent", { type: "mousePressed", x: point.x, y: point.y, button: "left", clickCount: 1 });
-  await cdp(webContents, "Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x, y: point.y, button: "left", clickCount: 1 });
-}
-
-async function cdpType(webContents: Electron.WebContents, text: string): Promise<void> {
-  await cdp(webContents, "Input.insertText", { text });
-}
-
-async function cdpKey(webContents: Electron.WebContents, key: string): Promise<void> {
-  const normalized = normalizeKey(key);
-  await cdp(webContents, "Input.dispatchKeyEvent", {
-    type: "keyDown",
-    key: normalized.key,
-    code: normalized.code,
-    windowsVirtualKeyCode: normalized.windowsVirtualKeyCode,
-    nativeVirtualKeyCode: normalized.windowsVirtualKeyCode,
-    modifiers: normalized.modifiers,
-  });
-  await cdp(webContents, "Input.dispatchKeyEvent", {
-    type: "keyUp",
-    key: normalized.key,
-    code: normalized.code,
-    windowsVirtualKeyCode: normalized.windowsVirtualKeyCode,
-    nativeVirtualKeyCode: normalized.windowsVirtualKeyCode,
-    modifiers: normalized.modifiers,
-  });
-}
-
-async function drag(webContents: Electron.WebContents, body: Record<string, unknown>): Promise<void> {
-  const source = await cdpPointFor(webContents, { ref: body.sourceRef });
-  const target = typeof body.targetRef === "string" ? await cdpPointFor(webContents, { ref: body.targetRef }) : body.targetCoordinates as { x: number; y: number };
-  await cdp(webContents, "Input.dispatchMouseEvent", { type: "mouseMoved", x: source.x, y: source.y });
-  await cdp(webContents, "Input.dispatchMouseEvent", { type: "mousePressed", button: "left", x: source.x, y: source.y, clickCount: 1 });
-  await cdp(webContents, "Input.dispatchMouseEvent", { type: "mouseMoved", x: target.x, y: target.y });
-  await cdp(webContents, "Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", x: target.x, y: target.y, clickCount: 1 });
-}
-
-async function saveStorage(webContents: Electron.WebContents, filePath: string, config: RuntimeConfig): Promise<void> {
-  const cookies = await runtimeSession(config).cookies.get({});
-  const raw = await webContents.executeJavaScript(
-    "JSON.stringify({ localStorage: Object.fromEntries(Object.entries(localStorage)), sessionStorage: Object.fromEntries(Object.entries(sessionStorage)) })",
-  );
-  const parsed = JSON.parse(raw) as { localStorage?: Record<string, unknown>; sessionStorage?: Record<string, unknown> };
-  mkdirSync(dirname(resolve(filePath)), { recursive: true });
-  writeFileSync(
-    resolve(filePath),
-    JSON.stringify({ cookies, localStorage: parsed.localStorage ?? {}, sessionStorage: parsed.sessionStorage ?? {} }, null, 2),
-  );
-}
-
-async function restoreStorage(webContents: Electron.WebContents, filePath: string, config: RuntimeConfig): Promise<void> {
-  const state = JSON.parse(readFileSync(resolve(filePath), "utf8"));
-  if (Array.isArray(state.cookies)) {
-    await Promise.all(state.cookies.map((cookie: Cookie) => runtimeSession(config).cookies.set({ ...cookie, url: cookieUrl(cookie) })));
-  }
-  if (state.localStorage && typeof state.localStorage === "object") {
-    await webContents.executeJavaScript(`
-      (() => {
-        const state = ${JSON.stringify(state.localStorage)};
-        for (const [key, value] of Object.entries(state)) localStorage.setItem(key, String(value));
-      })()
-    `);
-  }
-  if (state.sessionStorage && typeof state.sessionStorage === "object") {
-    await webContents.executeJavaScript(`
-      (() => {
-        const state = ${JSON.stringify(state.sessionStorage)};
-        for (const [key, value] of Object.entries(state)) sessionStorage.setItem(key, String(value));
-      })()
-    `);
   }
 }
 
@@ -1159,27 +969,6 @@ async function approve(summary: string, config: RuntimeConfig): Promise<void> {
   };
   const result = focused ? await dialog.showMessageBox(focused, options) : await dialog.showMessageBox(options);
   if (result.response !== 0) throw new Error(`Rejected: ${summary}`);
-}
-
-function hookNetworkEvents(config: RuntimeConfig): void {
-  if (networkHooksInstalled || networkMocks.length === 0) return;
-  networkHooksInstalled = true;
-  const ses = runtimeSession(config);
-  const intercept = (req: Request): Response | Promise<Response> => {
-    const mock = networkMocks.find((entry) => req.url.includes(entry.pattern));
-    if (!mock) return ses.fetch(req, { bypassCustomProtocolHandlers: true });
-    return new Response(mock.body ?? "", { status: mock.status ?? 200, headers: mock.headers });
-  };
-  ses.protocol.handle("https", intercept);
-  ses.protocol.handle("http", intercept);
-}
-
-function unhookNetworkEvents(config: RuntimeConfig): void {
-  if (!networkHooksInstalled) return;
-  networkHooksInstalled = false;
-  const ses = runtimeSession(config);
-  ses.protocol.unhandle("https");
-  ses.protocol.unhandle("http");
 }
 
 function hookDownloads(config: RuntimeConfig): void {
@@ -1269,60 +1058,6 @@ function requireWindow(id: number): BrowserWindow {
   return win;
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const deadline = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); });
-  return Promise.race([promise, deadline]).finally(() => { if (timer) clearTimeout(timer); });
-}
-
-async function waitForLoad(webContents: Electron.WebContents): Promise<void> {
-  // Input dispatch resolves before navigation/window.open is necessarily started.
-  await new Promise(resolveWait => setTimeout(resolveWait, 150));
-  if (!webContents.isLoading() || (await mainDocumentComplete(webContents))) return;
-
-  await new Promise<void>((resolveWait, rejectWait) => {
-    let settled = false;
-    const finish = (err?: Error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      clearInterval(probe);
-      webContents.removeListener("did-stop-loading", onStop);
-      webContents.removeListener("did-finish-load", onStop);
-      webContents.removeListener("did-fail-load", onStop);
-      if (err) rejectWait(err);
-      else resolveWait();
-    };
-    const onStop = () => finish();
-    const timer = setTimeout(
-      () => finish(new Error(`Navigation still loading at ${webContents.getURL()}; inspect the current tab before retrying, do not reconnect.`)),
-      15000,
-    );
-    const probe = setInterval(() => {
-      if (!webContents.isLoading()) {
-        finish();
-        return;
-      }
-      void mainDocumentComplete(webContents).then((done) => {
-        if (done) finish();
-      });
-    }, 250);
-    webContents.once("did-stop-loading", onStop);
-    webContents.once("did-finish-load", onStop);
-    webContents.once("did-fail-load", onStop);
-  });
-}
-
-/** isLoading() and isLoadingMainFrame() stay true while ad/tracker iframes keep loading after the page
- *  has loaded. The page is ready once no main-frame navigation awaits its response and its document is complete. */
-async function mainDocumentComplete(webContents: Electron.WebContents): Promise<boolean> {
-  if (webContents.isWaitingForResponse()) return false;
-  const state = await withTimeout(
-    cdp(webContents, "Runtime.evaluate", { expression: "document.readyState", returnByValue: true }),
-    1000, "readyState probe timed out",
-  ).catch(() => undefined);
-  return state?.result?.value === "complete";
-}
 
 function listen(server: Server, port: number): Promise<void> {
   return new Promise((resolveListen, reject) => {
@@ -1372,6 +1107,12 @@ function asString(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+function requireNumber(value: unknown, name: string): number {
+  const number = asNumber(value);
+  if (number === undefined) throw new Error(`${name} is required`);
+  return number;
+}
+
 function asNumber(value: unknown): number | undefined {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value === "string" && value.trim() !== "") {
@@ -1396,36 +1137,6 @@ function isRuntimeConfig(config: RuntimeConfig | ElectronPlaywrightMcpOptions): 
   return typeof (config as RuntimeConfig).electronPath === "string" && typeof (config as RuntimeConfig).playwrightPath === "string";
 }
 
-function normalizeKey(key: string): { key: string; code: string; windowsVirtualKeyCode: number; modifiers: number } {
-  const parts = key.split("+");
-  const base = parts.at(-1) || key;
-  const modifiers =
-    (parts.includes("Alt") ? 1 : 0) |
-    (parts.includes("Control") || parts.includes("Ctrl") ? 2 : 0) |
-    (parts.includes("Meta") || parts.includes("Command") || parts.includes("Cmd") ? 4 : 0) |
-    (parts.includes("Shift") ? 8 : 0);
-  const table: Record<string, { code: string; vk: number }> = {
-    Enter: { code: "Enter", vk: 13 },
-    Tab: { code: "Tab", vk: 9 },
-    Escape: { code: "Escape", vk: 27 },
-    Backspace: { code: "Backspace", vk: 8 },
-    Delete: { code: "Delete", vk: 46 },
-    ArrowLeft: { code: "ArrowLeft", vk: 37 },
-    ArrowUp: { code: "ArrowUp", vk: 38 },
-    ArrowRight: { code: "ArrowRight", vk: 39 },
-    ArrowDown: { code: "ArrowDown", vk: 40 },
-  };
-  const mapped = table[base];
-  if (mapped) return { key: base, code: mapped.code, windowsVirtualKeyCode: mapped.vk, modifiers };
-  const upper = base.length === 1 ? base.toUpperCase() : base;
-  return {
-    key: base,
-    code: base.length === 1 ? `Key${upper}` : base,
-    windowsVirtualKeyCode: base.length === 1 ? upper.charCodeAt(0) : 0,
-    modifiers,
-  };
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -1433,3 +1144,4 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function stringRecord(value: Record<string, unknown>): Record<string, string> {
   return Object.fromEntries(Object.entries(value).filter(([, entry]) => typeof entry === "string")) as Record<string, string>;
 }
+
