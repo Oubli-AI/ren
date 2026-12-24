@@ -3,8 +3,9 @@
 The lead is a ``create_harness`` agent on the panel's runtime, like the Build Agent: the user talks with it, and it
 keeps Strands' own ``graph`` and ``swarm`` tools with a skill for each, ``tool_catalog``, which shows it every tool it
 can give an agent, Strands' ``handoff_to_user`` as ``ask_user``, and its memory. Each agent of a team is a
-``create_harness`` agent too, made by the ``builder`` those tools take. It has Strands' ``subagent`` on Grok with xAI's own
-tools, for research, and ``python_repl``, which runs Python here, and otherwise the tools the lead chose for its role.
+``create_harness`` agent too, made by the ``builder`` those tools take. It has ``python_repl``, which runs Python here, and
+otherwise the tools the lead chose for its role. Every agent, the lead too, has two helpers: Strands' ``subagent`` on Grok
+with xAI's own tools, for research, and ``use_skill``, for work a skill covers (Tim, 2026-12-24).
 Strands takes ``graph`` off a graph's agents and ``swarm`` off a swarm's, so a team inside a team is the other kind,
 started by the agent whose part it is.
 
@@ -81,6 +82,8 @@ LEAD_INSTRUCTIONS: Final[str] = """You are Squad's lead. The user tells you what
 - `graph` runs a team in the order you connect it.
 - `swarm` runs a team whose agents hand the work to each other.
 - The graph skill and the swarm skill explain how to design each. Load the one you need before you design, or both when an agent will start a team of its own.
+- `subagent` is Grok, which searches the web and X, reads pages, pictures and videos, and runs code by itself. It can look something up for you while you plan or talk with the user.
+- `use_skill` hands a task to a helper that follows one of the skills. It has the file tools, `python_repl` and Grok. It can do a small piece of work that doesn't need a team.
 - `ask_user` asks the user a question and waits for the answer. Only you have it: have each agent put what it needs from the user in its result, then ask, and run its part again with the answer.
 - Squad's outputs, from a report to a podcast or a live round table, are roles you can give an agent, with its `agent_type`. Each role says what its agent does and what it needs from you.
 - `save_for_reuse` keeps a team, one of its steps or one agent for this user's later work.
@@ -92,6 +95,7 @@ The skills are roles too, and so are the user's saved specialists and saved step
 
 Every agent you define has:
 - `subagent`, for research. It is Grok, which searches the web and X, reads pages, pictures and videos, and runs code by itself. It can also use the agent's own tools. Any agent can look up what it needs, and can send several lookups at once. A research step of its own helps when several agents need the same findings: it gathers them once and they all work from that.
+- `use_skill`, which hands a task to a helper that follows one of the skills, and `skills`, which opens a skill for the agent itself.
 - `python_repl`, which runs Python on Oubli's server, where the run's files are.
 - Its own to-do list.
 
@@ -112,7 +116,7 @@ These combine. Many requests need one or two agents, and some need several teams
 
 Some tools act outside the workspace: they send, call, post, buy, order, publish or delete. Give one only when the user's request calls for it. Before a risky call the agent waits by itself for the user's yes or no.
 
-**Choose skills.** When a skill covers an agent's whole job, set it as the agent's `agent_type`. When an agent may need several, or makes an output as well, give it `use_skill`.
+**Choose skills.** When a skill covers an agent's whole job, set it as the agent's `agent_type`. Any agent can open the others when it needs them, so name the ones that would help in its instructions.
 
 **Write each agent's instructions.** An agent sees its own `instructions`, the team's `task`, and the results of the steps connected to it. It doesn't see your conversation with the user, so tell it what matters from there.
 - `task` goes to the whole team. It is the background: what the team is making and what you learned from the user. Say in it that each agent does the part in its own instructions.
@@ -134,8 +138,6 @@ BUILTINS: Final[dict[str, str]] = {
     "write": "Write a file.",
     "edit": "Change part of a file.",
     "programmatic_tool_caller": "Call its other tools from Python, for many calls or large results.",
-    "use_skill": "Open any of Oubli's skills, or hand a task to an agent that follows one. An agent whose whole job is one "
-                 "skill gets it through `agent_type` instead.",
 }
 #: The ones an agent that makes an output, or follows a skill with scripts, always has.
 FILE_TOOLS: Final[frozenset[str]] = frozenset({"shell", "read", "write", "edit"})
@@ -275,14 +277,14 @@ def _grok(effort: str | None = None) -> Model:
     return model
 
 
-def grok_subagent() -> AgentTool:
+def grok_subagent(tools: Fixed | None = None) -> AgentTool:
     """Strands' own ``subagent`` with only its model set. The harness's switch for this tool takes only a depth; its
     documentation gives this way, with the switch off, to set the model (``create_harness``, ``builtin_tools``).
     The agent chooses the reasoning effort with the tool's own ``agent_type``: the SDK's generalist, once as it is
-    (xAI's default effort) and once for each effort Grok takes."""
+    (xAI's default effort) and once for each effort Grok takes. Without ``tools`` it can use the agent's own."""
     efforts = {f"{effort}_effort": replace(GENERALIST, model=_grok(effort))
                for effort in xai_reasoning_efforts(RON_SEARCH_AGENT_MODEL)}
-    return make_subagent(model=Fixed(_grok()), presets={"generalist": GENERALIST, **efforts})
+    return make_subagent(model=Fixed(_grok()), tools=tools, presets={"generalist": GENERALIST, **efforts})
 
 
 def _summary(description: str) -> str:
@@ -417,10 +419,28 @@ class SquadCrew:
         for client in held:
             client.add_consumer(self._id)
         self.tools |= _tools(self.user_id, clients)
-        self._approval = HumanInTheLoop(ask=partial(deep_research.ask, self._run), classifier=True, allowed_tools=[*NEVER_ASK, *(
+        self._approval = self._asks()
+        return held
+
+    def _asks(self) -> HumanInTheLoop:
+        """Strands' question to the user before a risky call, shown on the run's page."""
+        return HumanInTheLoop(ask=partial(deep_research.ask, self._run), classifier=True, allowed_tools=[*NEVER_ASK, *(
             name for name, item in self.tools.items() if isinstance(item, MCPAgentTool)
             and item.mcp_tool.annotations is not None and item.mcp_tool.annotations.readOnlyHint)])
-        return held
+
+    def lead_helpers(self) -> list[AgentTool]:
+        """The lead's own ``subagent`` and ``use_skill``. Grok takes none of the lead's tools, which run teams and ask the
+        user; a skill's helper has the files, Python and Grok, and is asked about like a team's agent."""
+        from agent.api.core.use_skill import with_use_skill
+
+        skills = [*self._skills.values()]
+        helpers = with_use_skill(create_harness, {
+            "model": self._model, "tools": [python_repl, grok_subagent()], "builtin_plugins": [], "caching": False,
+            "builtin_tools": {"*": False, **dict.fromkeys(sorted(FILE_TOOLS), True)},
+            "skills": AgentSkills(skills=[*skills]) if skills else None, "plugins": ensure_pacific_clock([Todos()]),
+            "interventions": [*self._interventions, self._asks()], "callback_handler": None,
+        }, skills)
+        return [grok_subagent(tools=Fixed([])), *(helper for helper in helpers if helper.tool_name == "use_skill")]
 
     async def close(self) -> None:
         """Let go of the connected tools, once the lead's turn is over."""
@@ -535,8 +555,7 @@ class SquadCrew:
             "write": "write" in chosen, "edit": "edit" in chosen,
             "programmatic_tool_caller": {"timeout": None} if "programmatic_tool_caller" in chosen else False,
         }
-        # Its own skill's folder, for the scripts; all of them with `use_skill`.
-        skills = [*self._skills.values()] if "use_skill" in chosen else [skill] if skill is not None else []
+        skills = [*self._skills.values()]
         harness: dict[str, Any] = {
             "model": self._model, "tools": tools, "builtin_tools": builtin, "builtin_plugins": [],
             "skills": AgentSkills(skills=[*skills]) if skills else None, "plugins": ensure_pacific_clock([Todos(), loop]),
@@ -547,8 +566,7 @@ class SquadCrew:
             "background_tasks": False,
             "load_tools_from_directory": False, "sort_tools": True, "callback_handler": None,
         }
-        if "use_skill" in chosen:
-            harness["tools"] = with_use_skill(create_harness, harness, skills)
+        harness["tools"] = with_use_skill(create_harness, harness, skills)
         references = knowledge_base(skill) if skill is not None else None
         return create_harness(
             **harness, name=spec.name, instructions=instructions, session=False,
@@ -625,7 +643,7 @@ def create_squad_lead(run: Run, *, model: Model, saved: Saved, hooks: Sequence[H
     agent = create_harness(
         name="squad", description="Squad's lead: designs the team that does the work", model=model,
         instructions=instructions, tools=[crew.graph, crew.swarm, crew.catalog, make_handoff_to_user(name="ask_user"),
-                                          make_save_tool(crew)],
+                                          make_save_tool(crew), *crew.lead_helpers()],
         builtin_tools={"*": False}, builtin_plugins=[], skills=AgentSkills(skills=[str(LEAD_SKILLS_DIR), *saved.teams]),
         plugins=ensure_pacific_clock([*plugins]),
         memory=brain_memory(user_id, "deep-research"), interventions=[*interventions], session=False,
