@@ -202,7 +202,9 @@ def open_mcp_clients() -> None:
     from agent.api.core.ren_mcp import local_computer_clients, phone_clients, workspace_clients
     from agent.api.core.web_tools import hosted_web_clients
 
-    live_browser_client(default_browser())
+    # The user's window too: a server's default is its own (cloud), and a voice call into the user's window must not be its first connection.
+    for browser in {default_browser(), "user"}:
+        live_browser_client(browser)
     hosted_web_clients(wait=False)
     mcp_app_clients(wait=False)
     phone_clients(wait=False)
