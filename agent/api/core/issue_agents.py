@@ -328,7 +328,8 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
     - ``caching=False``: on a pre-built ``Model`` the harness ignores caching and only warns (models.py:431-437).
     - ``interventions``: only the runtime's steering handler, no approval gate (agent.py:548); a gate would park runs
       as interrupts.
-    - ``background_tasks``: see ``_issue_chat_background``; ``subagent`` is off, so nothing is forced (agent.py:532-539).
+    - ``background_tasks``: see ``_issue_chat_background``; the harness always runs ``subagent`` in the background
+      (agent.py:72, 525-531).
     """
     from strands.tools.executors import ConcurrentToolExecutor, SequentialToolExecutor
     from strands.vended_plugins.context_offloader import ContextOffloader
@@ -396,7 +397,7 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
             *a2a_tools(),
         ],
         plugins=ensure_pacific_clock(consumer_plugins),
-        builtin_tools={"*": False},
+        builtin_tools={"*": False, "subagent": True},
         builtin_plugins=[],
         background_tasks=_issue_chat_background(options),
         context_manager={"auto": "auto", "agentic": "agentic", "sliding": False}[context],

@@ -169,22 +169,30 @@ def with_use_skill_from_kwargs(
     return with_use_skill(build_agent, {**parent, "memory": False, "session": False}, skills)
 
 
-def for_tools(model_factory: Callable[[str], Any], tools: list[Any], skills: list[Skill]) -> AgentTool | None:
-    """``use_skill`` for an agent that is not itself a harness agent (Gemini Live's ``BidiAgent``): each child is a
-    harness agent with ``tools``, the skills, its own ``subagent`` and ``use_skill``, on ``model_factory("use_skill")``
-    made when it runs."""
+def for_tools(model_factory: Callable[[str], Any], tools: list[Any], skills: list[Skill]) -> list[AgentTool]:
+    """The harness's own ``subagent`` and ``use_skill`` for an agent that is not itself a harness agent (Gemini Live's
+    ``BidiAgent``): each child is a harness agent with ``tools``, the skills, its own ``subagent`` and ``use_skill``, on
+    ``model_factory("subagent")`` or ``model_factory("use_skill")`` made when it runs. ``subagent`` is the harness's
+    ``build_default_subagent``, as ``create_harness`` builds it from its arguments."""
     from strands.vended_plugins.skills import AgentSkills
     from strands_harness import create_harness
+    from strands_harness.tools.subagent import build_default_subagent
 
-    def build_agent(**config: Any) -> Agent:
-        return create_harness(**{**config, "model": config.get("model") or model_factory("use_skill")})
+    def builder(role: str) -> Callable[..., Agent]:
+        def build_agent(**config: Any) -> Agent:
+            return create_harness(**{**config, "model": config.get("model") or model_factory(role)})
+        return build_agent
 
     tools = list(tools)
-    use_skill = build_use_skill(build_agent, {
-        "model": None, "tools": tools, "skills": AgentSkills(skills=[*skills]),
-        "plugins": ensure_pacific_clock(),
-        "builtin_tools": {"*": False, "subagent": True}, "builtin_plugins": [], "caching": False,
-    }, skills)
-    if use_skill is not None:
-        tools.append(use_skill)
-    return use_skill
+    config: dict[str, Any] = {
+        "model": None, "tools": tools, "skills": AgentSkills(skills=[*skills]), "plugins": ensure_pacific_clock(),
+        # The mapping the harness hands its subagent (``_normalize_builtin_tools``): only ``subagent`` on.
+        "builtin_tools": {name: name == "subagent" for name in defaults.BUILTIN_TOOL_NAMES},
+        "builtin_plugins": [], "caching": False, "memory": False, "session": False,
+    }
+    use_skill = build_use_skill(builder("use_skill"), config, skills)
+    if use_skill is None:
+        return [build_default_subagent(builder("subagent"), config, memory=False)]
+    # In ``tools``, so both kinds of child carry it, as ``with_use_skill`` does.
+    tools.append(use_skill)
+    return [build_default_subagent(builder("subagent"), config, memory=False), use_skill]
