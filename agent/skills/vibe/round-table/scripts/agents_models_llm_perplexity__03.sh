@@ -1,0 +1,2 @@
+PERPLEXITY_API_KEY=<your-perplexity-api-key>
+

@@ -1,0 +1,23 @@
+{
+  "items": [
+    {
+      "version": "rT4mVq8KxN2p",
+      "current": true,
+      "createdAt": "2026-01-14T18:20:05Z",
+      "deployedAt": "2026-01-14T18:20:05Z",
+      "attributes": {
+        "git_branch": "main",
+        "git_commit": "1a2b3c4"
+      },
+      "status": "Available",
+      "owner": "",
+      "draining": false,
+      "active": true
+    }
+  ],
+  "pageInfo": {
+    "nextCursor": "",
+    "hasMore": false
+  }
+}
+

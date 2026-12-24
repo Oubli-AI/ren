@@ -1,0 +1,15 @@
+{
+  "items": [
+    {
+      "projectId": "p_f9779j5lpvh",
+      "userId": "Dq7vXm3nKpR2sTwY5bZc4H",
+      "email": "kai@example.com",
+      "role": 2
+    }
+  ],
+  "pageInfo": {
+    "nextCursor": "",
+    "hasMore": false
+  }
+}
+

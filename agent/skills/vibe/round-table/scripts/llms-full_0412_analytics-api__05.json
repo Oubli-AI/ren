@@ -1,0 +1,22 @@
+{
+  sessions: [
+    {
+      sessionId,     // string
+      roomName,      // string
+      createdAt,     // Timestamp
+      endedAt,       // Timestamp
+      lastActive,    // Timestamp
+      bandwidthIn,   // bytes of bandwidth uploaded
+      bandwidthOut,  // bytes of bandwidth downloaded
+      egress,        // 0 = never started, 1 = active, 2 = ended
+      numParticipants,        // int
+      numActiveParticipants,  // int
+      connectionCounts: {
+        attempts,    // int
+        success      // int
+      },
+    },
+    // ...
+  ]
+}
+

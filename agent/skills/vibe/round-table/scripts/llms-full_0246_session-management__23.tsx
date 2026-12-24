@@ -1,0 +1,2 @@
+await session.setEncryptionEnabled(false);
+

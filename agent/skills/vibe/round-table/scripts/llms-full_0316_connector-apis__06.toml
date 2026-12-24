@@ -1,0 +1,4 @@
+# Cargo.toml
+[dependencies]
+livekit-api = { version = "0.4", features = ["services-tokio", "native-tls"] }
+

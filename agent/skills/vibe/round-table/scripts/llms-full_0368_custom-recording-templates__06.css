@@ -1,0 +1,5 @@
+.lk-focus-layout {
+  height: 100%;
+  grid-template-columns: 5fr 1fr;
+}
+

@@ -1,0 +1,7 @@
+curl "https://api.deepgram.com/v1/speak?model=aura-2-thalia-en" \
+> -H "Content-Type: application/json" \
+> -H "Authorization: Token YOUR_DEEPGRAM_API_KEY" \
+> -d "{\"text\":\"Hello how are you?\"}" \
+> --output outputfile_voice_model.wav \
+> --fail-with-body \
+> --silent || echo "Request failed"

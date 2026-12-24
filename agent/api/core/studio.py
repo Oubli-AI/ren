@@ -55,6 +55,10 @@ from strands.types.tools import AgentTool
 from agent.api.core import config
 Kind = Literal["music", "song", "sound", "speech", "voice", "image", "video", "dialogue", "stems", "isolated"]
 Provider = Literal["gemini", "elevenlabs"]
+#: What the library keeps: what the studio makes, and the podcasts and round tables the Vibe agent makes, which a Squad run
+#: plays and holds the live room for; Deepgram speaks a podcast and LiveKit holds a round table.
+Kept = Kind | Literal["podcast", "round_table"]
+Maker = Provider | Literal["deepgram", "livekit"]
 
 LIBRARY = config.SESSION_STORAGE_DIR / "vibe"
 TTS_MODEL = "gemini-3.8-flash-tts"
@@ -89,8 +93,8 @@ class Item(BaseModel):
     """One thing made in Vibe."""
 
     id: str
-    kind: Kind
-    provider: Provider
+    kind: Kept
+    provider: Maker
     title: str
     prompt: str
     mime: str
@@ -104,6 +108,8 @@ class Item(BaseModel):
     source: str | None = None
     #: What the model said with it: a song's lyrics.
     text: str = ""
+    #: The Squad run that plays a podcast and holds a round table's live room.
+    run: str | None = None
 
 
 class Voice(BaseModel):
@@ -142,7 +148,7 @@ def folder(user: str) -> Path:
     return path
 
 
-def keep(user: str, kind: Kind, provider: Provider, prompt: str, title: str, audio: bytes, mime: str, voice: str | None = None,
+def keep(user: str, kind: Kept, provider: Maker, prompt: str, title: str, audio: bytes, mime: str, voice: str | None = None,
          **made: str | None) -> Item:
     """Adds [audio] (or a picture, a clip, a zip of stems) to the user's library; [made] fills the item's other fields."""
     item = Item(

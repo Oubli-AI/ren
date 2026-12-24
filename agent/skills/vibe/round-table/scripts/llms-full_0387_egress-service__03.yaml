@@ -1,0 +1,9 @@
+logging:
+  level: debug
+api_key: your-api-key
+api_secret: your-api-secret
+ws_url: ws://192.168.65.2:7880
+insecure: true
+redis:
+  address: 192.168.65.2:6379
+

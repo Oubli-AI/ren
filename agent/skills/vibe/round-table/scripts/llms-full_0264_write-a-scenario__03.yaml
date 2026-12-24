@@ -1,0 +1,6 @@
+agent_expectations: >
+  Captures the corrected value each time rather than the first thing said, and
+  reads key values back for confirmation: check-in June 13th (not the 30th),
+  three guests (not two), and a phone number ending 0197 (not 0190). Booking the
+  30th, two guests, or the 0190 number is a fail.
+

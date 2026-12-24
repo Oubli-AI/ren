@@ -1,0 +1,28 @@
+name: Agent Simulations
+
+on:
+  pull_request:
+
+jobs:
+  simulate:
+    runs-on: ubuntu-latest
+    env:
+      LIVEKIT_LEGACY_AUTH: '1'
+      LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
+      LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
+      LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
+      # Any keys your agent plugins read.
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+
+      - name: Install the LiveKit CLI
+        run: curl -sSL https://get.livekit.io/cli | bash
+
+      - name: Run simulations
+        run: lk agent simulate text --scenarios scenarios.yaml agent.ts
+

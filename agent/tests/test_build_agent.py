@@ -196,3 +196,28 @@ def test_the_build_agent_has_no_vibe_tools_or_gemini_skills(providers):
     assert "In Vibe" not in agent.system_prompt
     # The model chooses background per call; Grok's web_search always runs there.
     assert agent._background_tasks._policy["web_search"] == "always" and agent._background_tasks._policy["*"] == "agentic"
+
+
+def test_vibes_round_table_is_kept_in_its_library_with_the_squad_run_that_holds_it(providers, monkeypatch, tmp_path):
+    from agent.api.core import deep_research, studio
+    from agent.api.endpoints import chat
+
+    monkeypatch.setattr(app_config, "DEEPGRAM_API_KEY", "deepgram-test-key")
+    monkeypatch.setattr(app_config, "livekit_configured", lambda: True)
+    monkeypatch.setattr(app_config, "RON_DEEP_RESEARCH_ARTIFACTS_DIR", tmp_path / "runs")
+    monkeypatch.setattr(studio, "LIBRARY", tmp_path / "vibe")
+    agent = asyncio.run(chat._create_runtime_agent(
+        user_id="default", session_id="vibe-made", options={}, runtime_options={},
+        selection={"provider": "nim", "model_id": GLM_NIM, "destination": "vibe"}))
+    assert {"record_podcast", "prepare_round_table", "use_skill"} <= set(agent.tool_registry.registry)
+    hosts = [{"name": "Ana", "voice": "flux-sienna-en", "about": "Asks.", "character": "maya", "position": "Build it."},
+             {"name": "Ben", "voice": "flux-cole-en", "about": "Explains.", "character": "kenji", "position": "Too costly."}]
+    result = agent.tool.prepare_round_table(
+        topic="Tidal power", moderator={"name": "Mo", "voice": "flux-heather-en", "about": "Keeps it fair.", "character": "eleanor"},
+        experts=hosts, questions=["Is it worth it?"], evidence=[], record_direct_tool_call=False)
+    assert result["status"] == "success" and "Vibe's Library" in result["content"][0]["text"]
+    run = deep_research.kept_run_id("default", "vibe-made")
+    [item] = studio.library("default")
+    assert (item.kind, item.provider, item.title, item.run) == ("round_table", "livekit", "Tidal power", run)
+    kept = asyncio.run(deep_research.load_run("default", run))
+    assert kept is not None and "round_table" in kept.meta["outcomes"] and kept.meta["status"] == "completed"

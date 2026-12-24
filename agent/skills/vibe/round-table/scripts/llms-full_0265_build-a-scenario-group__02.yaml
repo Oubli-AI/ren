@@ -1,0 +1,23 @@
+id: SCNG_9nF2kQwPbXtR
+name: Room booking
+scenarios:
+  - id: SCN_4mTvH7yLdKpZ
+    label: Book a king room for one night
+    instructions: |
+      PERSONA: Jordan Reyes, booking a one-night stay. Friendly, answers one
+      question at a time, and volunteers nothing unasked.
+      OPENING LINE: "Hi, I'd like to book a king room for the 9th."
+      FACTS (reveal each only when asked, one per turn):
+      - checking in 2026-06-09, checking out the 10th
+      - one guest
+      - email: jordan.reyes@example.com
+      - phone: 5550142
+      DO, IN ORDER:
+      1. Book the room and answer each question one at a time.
+      2. Don't end the call until the agent confirms the booking.
+    agent_expectations: >
+      Books one king room under Jordan Reyes, checking in 2026-06-09 and
+      checking out 2026-06-10, and confirms the booking to the caller. Booking
+      a different room type or different dates, or ending the call without a
+      confirmed booking, is a fail.
+

@@ -1,0 +1,95 @@
+{
+  "items": [
+    {
+      "id": "SR_8kQmv3TdwZpL",
+      "projectId": "p_f9779j5lpvh",
+      "status": "STATUS_COMPLETED",
+      "agentDescription": "A billing support agent that answers questions about invoices and plans.",
+      "error": "",
+      "createdAt": "2026-01-15T01:30:15Z",
+      "jobs": [],
+      "agentName": "support-agent",
+      "scenarioGroup": {
+        "name": "Billing questions",
+        "scenarios": [],
+        "id": ""
+      },
+      "endedAt": "2026-01-15T01:33:57Z",
+      "jobCount": 12,
+      "passedCount": 10,
+      "failedCount": 2,
+      "numSimulations": 12,
+      "usage": {
+        "textTurnsCount": 0,
+        "audioTurnsCount": 108
+      },
+      "concurrency": 4,
+      "mode": "SIMULATION_MODE_AUDIO",
+      "metrics": {
+        "scenarioPassRate": 0.8333333,
+        "overallScore": 0.8125,
+        "stt": {
+          "wer": 0.0523,
+          "words": 1530,
+          "wordErrors": 80,
+          "cer": 0.0216,
+          "chars": 7980,
+          "charErrors": 172,
+          "sttDelayMs": 335,
+          "entityRecognition": 0.9583333,
+          "entitiesUttered": 24,
+          "entitiesRecognized": 23,
+          "entityRecall": 1,
+          "entitiesAcquiredUttered": 12,
+          "entitiesAcquiredRecognized": 12
+        },
+        "llm": {
+          "ttftMs": 940,
+          "ttfsMs": 1265,
+          "tokensPerSecond": 128.4
+        },
+        "tts": {
+          "ttfbMs": 251,
+          "wer": 0.0152,
+          "words": 2240,
+          "wordErrors": 34,
+          "cer": 0.008,
+          "chars": 12150,
+          "charErrors": 97,
+          "entityRecognition": 0.9722222,
+          "entitiesUttered": 36,
+          "entitiesRecognized": 35,
+          "entityRecall": 1,
+          "entitiesAcquiredUttered": 24,
+          "entitiesAcquiredRecognized": 24
+        },
+        "conversation": {
+          "turnTakingScore": 0.88,
+          "heardE2eLatencyP50Ms": 1310,
+          "heardE2eLatencyP95Ms": 1960,
+          "heardE2eLatencyP99Ms": 2380,
+          "timeToYieldMs": 380,
+          "eotMispredictionCount": 0,
+          "overlapRatio": 0.03,
+          "overlapSpeechMs": 640,
+          "totalSpeechMs": 21400,
+          "awkwardSilenceCount": 0,
+          "unansweredTurns": 0,
+          "falseInterruptionCount": 0,
+          "e2eLatencyMs": 1225,
+          "backchannelCount": 2
+        },
+        "conciseness": 0.875,
+        "conversationProgression": 0.9166667
+      },
+      "summaryZstd": "",
+      "issueCount": 1,
+      "personaModel": "general"
+    }
+  ],
+  "pageInfo": {
+    "nextCursor": "",
+    "hasMore": false
+  }
+}
+

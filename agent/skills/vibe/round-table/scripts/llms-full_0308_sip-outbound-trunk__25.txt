@@ -1,0 +1,2 @@
+SIPTrunkID: <your-trunk-id>
+

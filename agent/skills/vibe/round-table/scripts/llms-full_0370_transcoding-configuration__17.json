@@ -1,0 +1,19 @@
+{
+    "input_type": 1 (WHIP only)
+    "name": "Name of the egress goes here",
+    "room_name": "Name of the room to connect to",
+    "participant_identity": "Unique identity for the room participant the Ingress service will connect as",
+    "participant_name": "Name displayed in the room for the participant",
+    "enable_transcoding": true
+    "video": {
+        "name": "track name",
+        "source": "SCREEN_SHARE",
+        "preset": "Video preset enum value"
+    },
+    "audio": {
+        "name": "track name",
+        "source": "SCREEN_SHARE_AUDIO",
+        "preset": "Audio preset enum value"
+    }
+}
+

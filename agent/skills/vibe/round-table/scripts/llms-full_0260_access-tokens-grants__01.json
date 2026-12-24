@@ -1,0 +1,12 @@
+{
+  "exp": 1621657263,
+  "iss": "APIMmxiL8rquKztZEoZJV9Fb",
+  "sub": "myidentity",
+  "nbf": 1619065263,
+  "video": {
+    "room": "myroom",
+    "roomJoin": true
+  },
+  "metadata": ""
+}
+

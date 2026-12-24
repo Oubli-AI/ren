@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Dial>
+    <Sip username="<english_trunk_username>" password="<english_trunk_password>">
+      sip:<english_phone_number>@<your SIP endpoint>;transport=tcp
+    </Sip>
+  </Dial>
+</Response>
+

@@ -1,0 +1,2 @@
+wss://model-<your-model-id>.api.baseten.co/environments/production/websocket
+

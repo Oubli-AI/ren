@@ -1,0 +1,19 @@
+{
+  "privateLink": {
+    "link": {
+      "privateLinkId": "CAPL_Tq8wNe3HzY6c",
+      "name": "customer-redis",
+      "region": "us-east",
+      "port": 6379,
+      "endpoint": "com.amazonaws.vpce.us-east-1.vpce-svc-0a1b2c3d4e5f67890",
+      "connectionEndpoint": "customer-redis-p123.link",
+      "cloudRegion": "us-east-1"
+    },
+    "status": {
+      "status": "PRIVATE_LINK_STATUS_UNKNOWN",
+      "updatedAt": "2026-01-15T01:12:40Z",
+      "reason": ""
+    }
+  }
+}
+

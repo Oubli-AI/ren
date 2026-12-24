@@ -1,0 +1,2 @@
+session.setEncryptionEnabled(false)
+

@@ -1,0 +1,14 @@
+> For clean Markdown of any page, append .md to the page URL.
+> For a complete documentation index, see https://developers.deepgram.com/text-to-speech/flux-tts/streaming-web-socket/llms.txt.
+
+# Streaming (WebSocket)
+
+## Docs
+
+- [Getting started with Flux TTS](https://developers.deepgram.com/docs/flux-tts/quickstart.md): Flux TTS is Deepgram's streaming-first, voice-agent-first text-to-speech API. The /v2/speak WebSocket treats synthesis as a conversation — turn-based, interruptible, and context-aware — instead of a one-shot text-to-audio pipe.
+- [Flux TTS feature overview](https://developers.deepgram.com/docs/flux-tts/feature-overview.md): A matrix of Flux TTS (/v2/speak) capabilities — the streaming-first, voice-agent-first text-to-speech surface.
+- [Client messages](https://developers.deepgram.com/docs/flux-tts/client-messages.md): The messages you send to the Flux TTS /v2/speak WebSocket — Speak, Flush, Interrupt, Configure, and Close.
+- [Server messages](https://developers.deepgram.com/docs/flux-tts/server-messages.md): The messages Flux TTS sends back on /v2/speak — Connected, lifecycle and metadata events, interruption and configuration responses, warnings, errors, and the code reference.
+- [Interruption handling](https://developers.deepgram.com/docs/flux-tts/interrupt-handling.md): Handle barge-in on the Flux TTS WebSocket — stop playback, send Interrupt, and use the server's text_spoken / text_remaining report to keep your LLM context in sync.
+- [The speech lifecycle and state machine](https://developers.deepgram.com/docs/flux-tts/state.md): How Flux TTS models a conversation as turns — Idle, Generating, Finalizing, Closing — and which events fire at each boundary.
+- [Cross-turn context](https://developers.deepgram.com/docs/flux-tts/context.md): How Flux TTS keeps prosody consistent across a multi-turn conversation by persisting model state — with no new API parameters to manage.

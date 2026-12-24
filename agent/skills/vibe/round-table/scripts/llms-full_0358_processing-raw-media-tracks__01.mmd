@@ -1,0 +1,7 @@
+flowchart TD
+AudioTrack --> AudioStream
+subgraph Loop
+AudioStream -->|async for| AudioFrame
+AudioFrame -->|loop| AudioStream
+end
+AudioFrame --> Logic(Consume frames)

@@ -1,0 +1,2 @@
+code --add-mcp '{"name":"livekit-docs","type":"http","url":"https://docs.livekit.io/mcp"}'
+

@@ -1,0 +1,2 @@
+Add a tool that looks up the current weather for a city with the Open-Meteo API. Write simulation scenarios for a real city and a made-up one, then try both with the agent debugger.
+

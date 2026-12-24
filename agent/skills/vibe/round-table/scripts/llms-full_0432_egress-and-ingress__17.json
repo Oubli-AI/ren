@@ -1,0 +1,8 @@
+{
+  "input_type": "RTMP_INPUT",
+  "name": "my-ingress",
+  "room_name": "my-room",
+  "participant_identity": "rtmp-publisher",
+  "participant_name": "RTMP publisher"
+}
+

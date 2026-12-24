@@ -1,0 +1,19 @@
+{
+  "label": {
+    "labelId": "LBL_9hRk3VmPz6Jy",
+    "kind": "SESSION_LABEL_KIND_OUTCOME",
+    "name": "Resolved",
+    "description": "The agent answered the question or finished the task, and the caller did not ask for a person.",
+    "agents": [
+      "support-agent"
+    ],
+    "active": false,
+    "createdAt": "2026-01-06T15:02:11Z",
+    "updatedAt": "2026-01-06T15:02:11Z",
+    "updatedBy": "LIYM4YkVTydCfM4Jm1kXpq",
+    "updatedSource": "EVAL_SOURCE_API",
+    "rating": "SESSION_LABEL_RATING_GOOD"
+  },
+  "referencingEvals": []
+}
+

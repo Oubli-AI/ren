@@ -1,0 +1,16 @@
+/**:
+  ros__parameters:
+    path: ROS Portal
+    connection_health:
+      type: diagnostic_aggregator/GenericAnalyzer
+      path: Connection Health
+      contains: ['connection_health']
+    ros_portal_status:
+      type: diagnostic_aggregator/GenericAnalyzer
+      path: Node Status
+      contains: ['ros_portal_status']
+    video_sources:
+      type: diagnostic_aggregator/GenericAnalyzer
+      path: Video Sources
+      contains: ['video_source/']
+

@@ -1,0 +1,27 @@
+flowchart LR
+subgraph Robot["Robot host"]
+H[Hardware<br/>cameras + motors]
+RP[Robot<br/>publish frames/state<br/>subscribe actions]
+H --> RP
+end
+
+subgraph Cloud["LiveKit room"]
+V[(Video tracks)]
+S[(State stream)]
+A[(Action stream)]
+end
+
+subgraph Operator["Operator host"]
+OP[Operator<br/>subscribe + match<br/>publish actions]
+M[Policy /<br/>teleop / recorder]
+OP --> M
+M --> OP
+end
+
+RP -- stamped frames --> V
+RP -- stamped state --> S
+A --> RP
+
+V --> OP
+S --> OP
+OP -- actions --> A

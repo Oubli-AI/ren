@@ -1,0 +1,35 @@
+{
+  "trunk": {
+    "sipTrunkId": "ST_Wd9pXk4RmNcT",
+    "name": "Support inbound",
+    "metadata": "",
+    "numbers": [
+      "+14155550188",
+      "+14155550199"
+    ],
+    "allowedAddresses": [],
+    "allowedNumbers": [],
+    "authUsername": "acme-support",
+    "authPassword": "********",
+    "authRealm": "",
+    "headers": {},
+    "headersToAttributes": {
+      "X-Account-Id": "accountId"
+    },
+    "attributesToHeaders": {},
+    "includeHeaders": "SIP_NO_HEADERS",
+    "ringingTimeout": "30s",
+    "ringingTimeoutStatus": "SIP_STATUS_UNKNOWN",
+    "maxCallDuration": "3600s",
+    "krispEnabled": true,
+    "mediaEncryption": "SIP_MEDIA_ENCRYPT_DISABLE",
+    "media": {
+      "onlyListedCodecs": false,
+      "codecs": [],
+      "dropAudioDuringDtmf": false
+    },
+    "createdAt": "2025-11-12T10:04:31Z",
+    "updatedAt": "2025-11-12T10:04:31Z"
+  }
+}
+

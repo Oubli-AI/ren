@@ -1,0 +1,14 @@
+{
+  "room_name": "my-room",
+  "template": { "layout": "grid" },
+  "outputs": [{ "file": { "file_type": "MP4", "filepath": "my-room.mp4" } }],
+  "storage": {
+    "s3": {
+      "access_key": "",
+      "secret": "",
+      "region": "",
+      "bucket": "my-bucket"
+    }
+  }
+}
+

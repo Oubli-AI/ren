@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Dial>
+    <Sip username="<sip_trunk_username>" password="<sip_trunk_password>">
+      sip:123e4567-e89b-12d3-a456-426614174000@<your SIP endpoint>;transport=tcp
+    </Sip>
+  </Dial>
+</Response>
+

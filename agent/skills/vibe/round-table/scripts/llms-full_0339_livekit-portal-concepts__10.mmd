@@ -1,0 +1,22 @@
+sequenceDiagram
+participant R as Robot
+participant L as LiveKit room
+participant O as Operator
+participant M as Policy
+
+loop every tick
+R->>R: read hardware
+R->>L: send_video_frame(cam1, frame) ts=T
+R->>L: send_state(joints) ts=T
+end
+
+L-->>O: video frames (variable latency)
+L-->>O: state packet
+
+Note over O: match frames to state<br/>within the search window
+
+O-->>M: on_observation({frames, state, ts})
+M-->>O: action
+O->>L: send_action(action)
+L-->>R: on_action(action) if sender is active
+R->>R: drive the motors

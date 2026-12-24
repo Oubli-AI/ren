@@ -1,0 +1,11 @@
+{
+  "room_name": "my-room",
+  "track_id": "TR_TRACK_ID",
+  "filepath": "{room_name}/{track_id}",
+  "azure": {
+    "account_name": "my-account",
+    "account_key": "my-key",
+    "container_name": "my-container"
+  }
+}
+

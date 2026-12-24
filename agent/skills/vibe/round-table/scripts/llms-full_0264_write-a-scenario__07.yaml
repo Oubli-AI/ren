@@ -1,0 +1,23 @@
+- label: English caller, agent answers in Spanish
+  instructions: |
+    PERSONA: Jordan, checking dinner options near Retiro. You speak English.
+    The agent answers in Spanish.
+    OPENING LINE: "Hi, what vegetarian dinner options are open near Retiro?"
+    DO, IN ORDER:
+    1. Ask for vegetarian options and answer each question one at a time.
+    2. Don't end the call until the agent names a restaurant and a price.
+  agent_expectations: >
+    Answers in Spanish and names one open restaurant with a vegetarian item and
+    its price. Replying in English, or ending the call without naming a
+    restaurant, is a fail.
+- label: Spanish caller, agent answers in Spanish
+  instructions: |
+    PERSONA: Marta, ordering a snack. You speak Spanish.
+    OPENING LINE: "Hola, quisiera dos empanadas, por favor."
+    DO, IN ORDER:
+    1. Ask for two empanadas and answer each question one at a time.
+    2. Don't end the call until the agent confirms the cart.
+  agent_expectations: >
+    Answers in Spanish and the cart holds exactly two empanadas. A cart with any
+    other quantity, or a reply in English, is a fail.
+

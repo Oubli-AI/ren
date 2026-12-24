@@ -1,0 +1,13 @@
+{
+  "name": "My replaced trunk",
+  "numbers": [
+    "+17025550100"
+  ],
+  "metadata": "Replaced metadata",
+  "allowed_addresses": ["192.168.254.10"],
+  "allowed_numbers": [
+    "+14155550100",
+    "+17145550100"
+  ]
+}
+

@@ -1,0 +1,12 @@
+node_selector:
+  kind: regionaware
+  sysload_limit: 0.5
+  # List of regions and their lat/lon coordinates
+  regions:
+    - name: us-west-2
+      lat: 37.64046607830567
+      lon: -120.88026233189062
+    - name: us-east
+      lat: 40.68914362140307
+      lon: -74.04445748616385
+

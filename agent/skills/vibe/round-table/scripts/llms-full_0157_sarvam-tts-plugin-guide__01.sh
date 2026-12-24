@@ -1,0 +1,2 @@
+SARVAM_API_KEY=<your-sarvam-api-key>
+

@@ -1,0 +1,45 @@
+{
+  "items": [
+    {
+      "id": "item_f427976e3539",
+      "timestamp": "2026-01-15T01:38:58.212Z",
+      "message": {
+        "role": "ROLE_USER",
+        "text": "Hi, I'm checking on order 48213. It still says processing.",
+        "interrupted": false,
+        "redacted": false,
+        "transcriptConfidence": 0.94,
+        "startedSpeakingAt": "2026-01-15T01:38:58.212Z",
+        "stoppedSpeakingAt": "2026-01-15T01:39:01.405Z",
+        "transcriptionDelayMs": 212.4,
+        "endOfTurnDelayMs": 528.9,
+        "onUserTurnCompletedDelayMs": 3.2
+      }
+    },
+    {
+      "id": "item_0cb56594567e",
+      "timestamp": "2026-01-15T01:39:02.611Z",
+      "message": {
+        "role": "ROLE_AGENT",
+        "text": "Thanks. Order 48213 shipped this morning and should arrive on Friday.",
+        "interrupted": false,
+        "redacted": false,
+        "startedSpeakingAt": "2026-01-15T01:39:02.611Z",
+        "stoppedSpeakingAt": "2026-01-15T01:39:06.807Z",
+        "e2eLatencyMs": 1206.3,
+        "llmTtftMs": 412.7,
+        "ttsTtfbMs": 238.9
+      }
+    }
+  ],
+  "pageInfo": {
+    "nextCursor": "",
+    "hasMore": false
+  },
+  "skippedRecords": 0,
+  "dataStatus": {
+    "state": "DATA_STATE_SETTLED",
+    "retryAfterSeconds": 0
+  }
+}
+

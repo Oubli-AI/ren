@@ -1,0 +1,9 @@
+{
+  "name": "My replaced trunk",
+  "address": "sip.telnyx.com",
+  "numbers": ["+17025550100"],
+  "metadata": "{\"is_internal\": true}",
+  "auth_username": "<username>",
+  "auth_password": "<password>"
+}
+

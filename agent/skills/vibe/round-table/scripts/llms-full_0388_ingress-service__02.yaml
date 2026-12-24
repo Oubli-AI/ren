@@ -1,0 +1,4 @@
+ingress:
+  rtmp_base_url: 'rtmps://my.domain.com/live'
+  whip_base_url: 'https://my.domain.com/whip'
+

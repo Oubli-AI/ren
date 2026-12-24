@@ -1,0 +1,33 @@
+ros_portal:
+  version: "0.0.1"
+  video_sources:
+    - track_name: "demo_camera"
+      source:
+        type: "gstreamer"
+        # videotestsrc pattern=smpte is the classic SMPTE 100% color bars with
+        # the television-snow block in the bottom right — an instantly
+        # recognizable reference for checking colors, scaling and tearing.
+        # clockoverlay stamps wall-clock date + time on every frame so uplink
+        # latency and frozen/stale video are obvious at a glance.
+        pipeline: >-
+          videotestsrc is-live=true do-timestamp=true pattern=smpte
+          ! video/x-raw,width=640,height=480,framerate=30/1
+          ! clockoverlay time-format="%Y-%m-%d %H:%M:%S" halignment=center
+          valignment=top shaded-background=true font-desc="Sans Bold 20"
+          ! videoconvert ! video/x-raw,format=I420
+          ! vp8enc name=lk_encoder deadline=1 cpu-used=8 keyframe-max-dist=30
+          lag-in-frames=0 target-bitrate=2500000
+          ! video/x-vp8
+          ! appsink name=lk_appsink sync=false max-buffers=2 drop=true
+        codec: "vp8"
+        resolution:
+          width: 640
+          height: 480
+        rate_control:
+          element: "lk_encoder"
+          property: "target-bitrate"
+          unit: "bps"
+      publish_options:
+        max_bitrate_bps: 2500000
+        max_framerate: 30
+
