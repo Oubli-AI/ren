@@ -126,9 +126,10 @@ def _release_mcp_client(client: Any) -> None:
 
 
 def mcp_client_connected(client: Any) -> bool:
-    """True when a pooled client's tools are loaded, so an agent registers them without waiting."""
+    """True when a pooled client is connected and its tools are loaded, so an agent registers them without waiting. A
+    server that lists no tools yet (the hub before Oubli desktop attaches) counts: its list refreshes when it announces a change."""
     load = _mcp_loads.get(client)
-    return load is not None and load.done() and load.exception() is None and bool(load.result()) and not client.connection_failed
+    return load is not None and load.done() and load.exception() is None and not client.connection_failed
 
 
 def get_mcp_client(key: tuple[Any, ...], factory: Callable[[], Any], *, wait: bool = True, refresh: bool = False) -> Any:
