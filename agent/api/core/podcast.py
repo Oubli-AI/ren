@@ -38,6 +38,16 @@ VOICES: Final[dict[str, str]] = {
 }
 VOICE_LIST: Final[str] = "; ".join(f"{model} ({about})" for model, about in VOICES.items())
 
+#: The people on the stage, by name: Talking Avatar's (https://www.npmjs.com/package/@interviewflowai/talking-avatar).
+CHARACTERS: Final[dict[str, str]] = {
+    "arjun": "a man with a dark beard", "eleanor": "an older woman with grey hair and glasses",
+    "freya": "a woman with red hair", "kenji": "a man with black hair and glasses",
+    "maya": "a woman with wavy brown hair", "omar": "a man with a grey and black beard",
+    "sofia": "a woman with a dark ponytail", "zuri": "a woman with curly black hair",
+}
+CHARACTER_FILES: Final[Path] = app_config.REPO_ROOT / "agent" / "assets" / "characters"
+CHARACTER_LIST: Final[str] = "; ".join(f"{name} ({about})" for name, about in CHARACTERS.items())
+
 PODCAST_NOTE: Final[str] = (
     "Write a podcast episode with two or more hosts from the checked research, and record it with `record_podcast`. "
     "The hosts talk with each other the way people do: they ask, react, disagree and explain, and every fact is one the "
@@ -53,6 +63,9 @@ class Speaker(BaseModel):
     voice: str = Field(description=f"A voice no one else here has: {VOICE_LIST}.")
     about: str = Field(description="Who they are, what they know and how they talk. They answer the user's questions as "
                                    "this person.")
+    #: Empty in what was made before the characters, and for a ninth speaker.
+    character: str = Field("", description="How they look on the stage, a person no one else here is and who suits their "
+                                           f"voice: {CHARACTER_LIST}.")
 
 
 class Evidence(BaseModel):
@@ -97,6 +110,9 @@ def cast_problem(speakers: list[Speaker], evidence: list[Evidence]) -> str | Non
         return "There are two or more people, each with their own name."
     if len({speaker.voice for speaker in speakers}) != len(speakers):
         return "Everyone needs a voice of their own."
+    characters = [speaker.character for speaker in speakers if speaker.character]
+    if not CHARACTERS.keys() >= set(characters) or len(set(characters)) != len(characters):
+        return f"Everyone is a different person on the stage: {CHARACTER_LIST}."
     if len({item.id for item in evidence}) != len(evidence):
         return "Every piece of evidence needs its own id."
     return None

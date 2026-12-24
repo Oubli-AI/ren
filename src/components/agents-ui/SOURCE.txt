@@ -1,0 +1,3 @@
+LiveKit Agents UI (https://docs.livekit.io/frontends/agents-ui/, https://github.com/livekit/components-js, Apache 2.0): the
+registry item agent-audio-visualizer-radial, unmodified, as `npx shadcn add https://livekit.com/ui/r/agent-audio-visualizer-radial.json`
+installs it here and to ../../hooks/agents-ui. tsconfig.elevenlabs.json checks it; src/index.css holds its Tailwind 4 classes.

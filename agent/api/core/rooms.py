@@ -112,16 +112,16 @@ def _table(workspace: Path, model: RoomModel) -> Cast | None:
     questions = "\n".join(f"- {question}" for question in table.questions)
     shared = "\n\n".join(filter(None, [
         f"The table:\n{people}", f"What it takes up:\n{questions}",
-        "People listen in and can join the conversation at any moment. When one does, answer them first, or hand the floor "
-        "to whoever should answer.",
+        "People listen in and can join the conversation at any moment. When one does, answer them, or hand the floor to "
+        "whoever knows best.",
         _SPOKEN, _evidence(table.evidence),
     ]))
     moderator = Seat(name=table.moderator.name, voice=table.moderator.voice, instructions=(
         f"You are {table.moderator.name}, the moderator of a live round table on {table.topic}. {table.moderator.about}\n\n"
         "Open it, take the table through its questions, put the experts' disagreements to each other and draw the people "
-        "listening in. After you speak, hand the floor to the expert who should speak next with `give_the_floor`. Keep "
-        "the floor with yourself only to hear from the people listening, or once the table has done its work and you "
-        f"have closed it.\n\n{shared}"))
+        "listening in. After you speak, hand the floor to the expert who should speak next with `give_the_floor`. You "
+        "can keep the floor to hear from the people listening, or to close the table when its work is done."
+        f"\n\n{shared}"))
     experts = [
         Seat(name=expert.name, voice=expert.voice, instructions=(
             f"You are {expert.name}, an expert at a live round table on {table.topic}. {expert.about}\n\n"

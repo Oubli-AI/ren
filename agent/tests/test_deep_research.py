@@ -854,6 +854,8 @@ async def test_endpoints_are_loopback_only_and_serve_the_workspace(isolated: Non
         assert (await client.get("/deep-research/runs/dr-files/artifacts/%2E%2E/secret.txt")).status_code == 404
         download = await client.get("/deep-research/runs/dr-files/artifacts/report.md?download=true")
         assert download.headers["content-disposition"] == 'attachment; filename="report.md"'
+        assert (await client.get("/deep-research/characters/maya.glb")).content.startswith(b"glTF")
+        assert (await client.get("/deep-research/characters/fox.glb")).status_code == 404
         assert (await client.get("/deep-research/runs/dr-missing")).status_code == 404
         assert (await client.post("/deep-research/runs", json={"query": "  "})).status_code == 422
         assert (await client.post("/deep-research/runs", json={"query": "x", "depth": "bogus"})).status_code == 422
