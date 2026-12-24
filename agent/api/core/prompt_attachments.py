@@ -15,7 +15,7 @@ exactly what the renderer's ``attachmentBlock`` writes: the panel shows the mess
 one arrives, and the two are matched by their text.
 
 ``paste_title`` names a pasted prompt for its card: a short summary from a low-latency Mistral model
-(``RON_ATTACHMENT_TITLE_MODEL``, GLM 5.3 Flash by default) built like every Oubli model (``panel_agent.build_model``)
+(``RON_ATTACHMENT_TITLE_MODEL``, Mistral 5 Flash by default) built like every Oubli model (``panel_agent.build_model``)
 and streamed through the native Strands ``Model.stream``. Ported from the v0-clone-blurple orchestrator
 (``orchestrator/attachments.py`` ``paste_title``/``_clean_title``, ``orchestrator/config.py`` ``PASTE_TITLE_*``).
 """

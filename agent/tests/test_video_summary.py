@@ -83,7 +83,7 @@ def test_video_summary_endpoint_streams_mistral_glm_and_caches(monkeypatch):
         if line.startswith("data: ")
     ]
     assert events[0]["type"] == "meta"
-    assert events[0]["model"] == "mistral/zai-glm-5-3-flash"
+    assert events[0]["model"] == "mistral/mistral-5-flash"
     assert events[0]["meta"]["duration"] == "12:34"
     assert events[-1]["type"] == "done"
     assert "## What It Covers" in events[-1]["text"]
