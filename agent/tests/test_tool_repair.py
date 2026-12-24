@@ -246,13 +246,13 @@ def test_input_validation_failure_is_a_call_defect_not_a_tool_defect(library):
     bodies: list = []
 
     @tool
-    def shell(command: str, work_dir: str | None = None) -> str:
+    def run_job(command: str, work_dir: str | None = None) -> str:
         """Side-effecting stand-in with a required parameter."""
         bodies.append(command)
         return "ran"
 
-    uses = [("shell", {}), ("shell", {"work_dir": "/tmp"}), ("shell", {"command": 42, "bogus": True})]
-    agent = Agent(model=ScriptedModel(uses), tools=[shell],
+    uses = [("run_job", {}), ("run_job", {"work_dir": "/tmp"}), ("run_job", {"command": 42, "bogus": True})]
+    agent = Agent(model=ScriptedModel(uses), tools=[run_job],
                   hooks=[ToolRepairTrigger(RepairConfig(threshold=2), start=started.append, browser="user")],
                   callback_handler=None, trace_attributes=trace_attributes(session_id="s1", user_id="alice"))
     asyncio.run(agent.invoke_async("list the directory"))
@@ -265,16 +265,29 @@ def test_input_validation_failure_is_a_call_defect_not_a_tool_defect(library):
 
     # The same tool failing *inside* its body with valid arguments is a real tool failure: the second
     # identical one investigates.
-    @tool(name="shell")
-    def shell_body_fails(command: str) -> str:
+    @tool(name="run_job")
+    def run_job_fails(command: str) -> str:
         """Body raises."""
         raise RuntimeError("pty failed")
 
-    live = Agent(model=ScriptedModel([("shell", {"command": "ls"}), ("shell", {"command": "ls"})]), tools=[shell_body_fails],
+    live = Agent(model=ScriptedModel([("run_job", {"command": "ls"}), ("run_job", {"command": "ls"})]), tools=[run_job_fails],
                  hooks=[ToolRepairTrigger(RepairConfig(threshold=2), start=started.append, browser="user")],
                  callback_handler=None, trace_attributes=trace_attributes(session_id="s1", user_id="alice"))
     asyncio.run(live.invoke_async("go"))
-    assert [e.tool_name for e in started] == ["shell"] and started[0].side_effecting is True
+    assert [e.tool_name for e in started] == ["run_job"] and started[0].side_effecting is False
+
+    # Strands' own shell is never the fixer's, whatever fails in it.
+    @tool(name="shell")
+    def shell_fails(command: str) -> str:
+        """Body raises."""
+        raise RuntimeError("timed out")
+
+    started.clear()
+    shell = Agent(model=ScriptedModel([("shell", {"command": "ls"})] * 3), tools=[shell_fails],
+                  hooks=[ToolRepairTrigger(RepairConfig(threshold=2), start=started.append, browser="user")],
+                  callback_handler=None, trace_attributes=trace_attributes(session_id="s1", user_id="alice"))
+    asyncio.run(shell.invoke_async("go"))
+    assert started == []
 
 
 def test_input_validation_failure_helper_covers_mcp_style_errors():

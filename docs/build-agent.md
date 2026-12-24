@@ -165,10 +165,8 @@ Access-Control-Allow-Origin: *
 
 ## Shells
 
-The installed `shell` tool runs every command in a PTY, so a pager or editor would wait for a keypress until
-`SHELL_DEFAULT_TIMEOUT` (900 s). `core/config.py` therefore sets `PAGER=cat`, `GIT_PAGER=cat`, `GIT_EDITOR=true` and
-`GIT_TERMINAL_PROMPT=0` for the API process (with the `BYPASS_TOOL_CONSENT` default; `RON_TOOL_CONSENT=prompt` opts
-out of both). Before this a Build run sat on `git commit … && git log --oneline` for 15 minutes.
+The agent runs commands with Strands' own `shell` (`strands.vended_tools.shell`), with nothing of ours around it. Each call runs
+in a fresh shell.
 
 ## Renderer: the Build page and its Studio
 
