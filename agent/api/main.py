@@ -82,10 +82,12 @@ async def lifespan(app: FastAPI):
     # runs as notifications.
     from agent.api.core.agent_schedules import AgentScheduler, bind_scheduler
     from agent.api.core.config import AGENT_SCHEDULE_TICK_SECONDS, AGENT_SCHEDULES_ENABLED
+    from agent.api.core.context_agent import check_phone
     from agent.api.core.grid_bots import start_due
 
+    # check_phone: the server reads the phone through the hub and wakes the Context Agent when it has news.
     schedules = AgentScheduler(manager, tick=AGENT_SCHEDULE_TICK_SECONDS, enabled=AGENT_SCHEDULES_ENABLED,
-                               also_due=(start_due,))
+                               also_due=(start_due, check_phone))
     app.state.agent_scheduler = schedules
     bind_scheduler(schedules)
     # Every shared tool server connects now, so no conversation or call waits for one.

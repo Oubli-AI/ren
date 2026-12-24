@@ -156,6 +156,9 @@ LIVE_TAKEOVER_ENABLED = os.getenv("RON_LIVE_TAKEOVER", "1") != "0"
 AGENT_SCHEDULES_ENABLED = os.getenv("RON_AGENT_SCHEDULES", "1") != "0"
 #: Seconds between checks for due schedules (a run starts at most this long after it is due).
 AGENT_SCHEDULE_TICK_SECONDS = float(os.getenv("RON_AGENT_SCHEDULE_TICK_SECONDS", "30"))
+#: RON_CONTEXT_PHONE_CHECKS=1 lets the server look at the user's phone through the hub on its own and wake the Context
+#: Agent when the phone has something new (context_agent.check_phone); off until the owner switches it on.
+CONTEXT_PHONE_CHECKS = os.getenv("RON_CONTEXT_PHONE_CHECKS", "0") == "1"
 #: Share of the model's real context window at which the native SummarizingConversationManager
 #: compresses the conversation before a model call (its ``compression_threshold``; SDK default 0.7).
 PANEL_CONTEXT_COMPRESSION_THRESHOLD = float(os.getenv("PANEL_CONTEXT_COMPRESSION_THRESHOLD", "0.87"))

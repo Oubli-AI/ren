@@ -199,6 +199,11 @@ class AgentScheduler:
                 .eq("id", agent_id).eq("owner_id", owner).limit(1).execute()).data
         return rows[0] if rows else None
 
+    @property
+    def manager(self) -> Any:
+        """The panel runtime the runs start on, for ``also_due`` checks that start their own turns."""
+        return self._manager
+
     # ------------------------------------------------------------------ schedules
 
     async def schedules(self, owner: str) -> dict[str, dict[str, Any]]:
