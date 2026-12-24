@@ -2,9 +2,9 @@
 
 A run is a conversation with its lead (``core/squad.py``) on the panel's own runtime (``core/panel_runtime.py``), under
 the run's id: ``/chat`` with ``destination="squad"``. This module keeps the rest of the run in the user's storage: its
-record, the events of its teams (``core/formation.py``), the team that has not finished, and its workspace, whose files
-(``OUTCOME_FILES``) are what Oubli shows: report.md as a Document, a Slidev deck under slides/, grid.json as a
-spreadsheet, an app listed under Applications, a podcast's episode, a round table's room.
+record, the events of its teams (``core/formation.py``), and its workspace, whose files (``OUTCOME_FILES``) are what
+Oubli shows: report.md as a Document, a Slidev deck under slides/, grid.json as a spreadsheet, an app listed under
+Applications, a podcast's episode, a round table's room.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from strands.types.exceptions import StorageError
 
 from agent.api.core import config as app_config
 from agent.api.core.context_agent import OPENCODE_BUILD, Application
-from agent.api.core.formation import JsonDict, SavedTeam, is_step_event
+from agent.api.core.formation import JsonDict, is_step_event
 from agent.api.core.grid import GRID_JSON, GRID_MARKDOWN, grid_block_html, grid_from_json
 from agent.api.core.media_understanding import EMBED_TABS_MARKDOWN, markdown_to_html
 from agent.api.core.panel_agent import (
@@ -73,9 +73,6 @@ DEFAULT_OUTCOME: Final[Outcome] = "report"
 DEEP_RESEARCH_SKILLS_DIR: Final[Path] = (
     Path(__file__).resolve().parents[2] / "skills" / "deep-research" / ".agents" / "skills"
 )
-
-#: The name a run's record keeps its teams' events under. The page reads saved runs by it.
-TEAM_EVENT: Final[str] = "form_team"
 
 #: A run's id, which is also its conversation's, starts with this.
 RUN_ID_PREFIX: Final[str] = "dr-"
@@ -193,8 +190,6 @@ class Run:
     meta: RunMeta
     events: list[JsonDict] = field(default_factory=list)
     changed: asyncio.Event = field(default_factory=asyncio.Event)
-    #: The team that has started and not finished, which a new lead continues.
-    team: SavedTeam | None = None
     saving: asyncio.Task[None] | None = None
 
 
@@ -248,8 +243,7 @@ async def _save(run: Run) -> None:
     storage = get_user_session_storage(run.meta["user_id"])
     session_id = run.meta["session_id"]
     await storage.write(_run_key(session_id, "events.json"), json.dumps(run.events, default=str).encode())
-    team = None if run.team is None else run.team.model_dump()
-    await storage.write(_run_key(session_id, "run.json"), json.dumps({**run.meta, "team": team}).encode())
+    await storage.write(_run_key(session_id, "run.json"), json.dumps(run.meta).encode())
 
 
 def _announce(run: Run) -> None:
@@ -266,22 +260,14 @@ async def _checkpoint(run: Run) -> None:
         logger.warning("session_id=<%s> | squad checkpoint not saved", run.meta["session_id"], exc_info=True)
 
 
-def record_event(run: Run, team_id: str, event: JsonDict) -> None:
+def record_event(run: Run, event: JsonDict) -> None:
     """Keep one event of a team, as the lead's tool stream carries it."""
-    run.events.append({"tool_stream_event": {"tool_use": {"toolUseId": team_id, "name": TEAM_EVENT}, "data": event}})
+    run.events.append(event)
     _announce(run)
-    # Saved when a step starts or ends, as Strands saves the team itself (``multi_agent_save_latest_on="node"``). The
-    # save runs beside the team, one at a time, so a slow bucket never holds the run's events.
+    # Saved when an agent of the team starts or ends. The save runs beside the team, one at a time, so a slow bucket
+    # never holds the run's events.
     if is_step_event(event) and (run.saving is None or run.saving.done()):
         run.saving = asyncio.create_task(_checkpoint(run))
-
-
-async def save_team(run: Run, team: SavedTeam | None) -> None:
-    """Keep the unfinished team's design and questions; ``None`` once it has finished."""
-    run.team = team
-    if run.saving is not None:
-        await run.saving
-    await _checkpoint(run)
 
 
 def made(run: Run, outcome: Outcome) -> bool:
@@ -417,7 +403,7 @@ async def _load(user_id: str, session_id: str) -> Run | None:
     if raw is None:
         return None
     saved = json.loads(raw)
-    team = saved.pop("team", None)
+    saved.pop("team", None)  # A run saved while Squad kept its unfinished team.
     meta: RunMeta = saved
     # A run saved before the levels and Documents: its depth as the level it matches, and no Document.
     meta["depth"] = LEGACY_DEPTHS.get(meta["depth"], meta["depth"])
@@ -429,7 +415,7 @@ async def _load(user_id: str, session_id: str) -> Run | None:
         meta["outcomes"], meta["applications"] = [outcome], {} if application is None else {outcome: application}
         if meta["active"]:
             meta.update(status="failed", active=False, error="The server stopped during this run.")
-    return Run(meta=meta, team=None if team is None else SavedTeam.model_validate(team))
+    return Run(meta=meta)
 
 
 async def load_run(user_id: str, session_id: str) -> Run | None:

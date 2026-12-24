@@ -1106,9 +1106,12 @@ test("a Squad team's card lists its outer steps, in the design's order, with who
       start: 'main', formations: [{ name: 'panel', steps: [{ name: 'expert' }] }, { name: 'main', steps: [{ name: 'debate' }, { name: 'writer' }] }],
     },
   }
-  assert.ok(isTeamCall(tool) && isTeamCall({ name: 'graph', input: {} }) && isTeamCall({ name: 'form_team', input: {} }))
-  // Another agent's graph is Strands' own tool.
-  assert.ok(!isTeamCall({ name: 'graph', input: { task: 't', nodes: [], edges: [] } }) && !isTeamCall({ name: 'swarm', input: {} }))
+  // Saved while Squad had team tools of its own.
+  assert.ok(isTeamCall(tool, false) && isTeamCall({ name: 'form_team', input: {} }, false))
+  // Strands' own tools are a team in a Squad run; another agent's call shows as any tool.
+  for (const call of [{ name: 'graph', input: { task: 't', nodes: [], edges: [] } }, { name: 'swarm', input: { task: 't', agents: [] } }]) {
+    assert.ok(isTeamCall(call, true) && !isTeamCall(call, false))
+  }
   const parts = [node('debate', 'start'), node('expert', 'start', ['debate'])]
   assert.deepEqual(teamSteps(tool, parts), { name: 'main', steps: [
     { name: 'debate', state: 'working', inside: ['expert'] }, { name: 'writer', state: 'waiting', inside: [] },
@@ -1118,8 +1121,13 @@ test("a Squad team's card lists its outer steps, in the design's order, with who
   assert.ok(teamSteps({ ...tool, finished: true }, after).steps.every(({ state }) => state === 'done'))
   assert.deepEqual(teamSteps({ ...tool, finished: true, status: 'error' }, []).steps.map(({ state }) => state), ['waiting', 'waiting'])
   const swarm: ToolPart = { ...tool, name: 'swarm', input: { task: 't', name: 'desk', agents: [{ name: 'debate' }, { name: 'writer' }] } }
-  assert.ok(isTeamCall(swarm))
+  assert.ok(isTeamCall(swarm, false))
   assert.deepEqual(teamSteps(swarm, [node('debate', 'start')]), { name: 'desk', steps: [
     { name: 'debate', state: 'working', inside: [] }, { name: 'writer', state: 'waiting', inside: [] },
+  ] })
+  const graph: ToolPart = { ...tool, input: { task: 't', nodes: [{ name: 'debate' }, { name: 'writer' }], edges: [{ from_node: 'debate', to_node: 'writer' }] } }
+  // The agent at work started a swarm of its own.
+  assert.deepEqual(teamSteps(graph, [node('debate', 'start'), node('expert', 'start', ['debate', 'swarm-1'])]), { name: '', steps: [
+    { name: 'debate', state: 'working', inside: ['expert'] }, { name: 'writer', state: 'waiting', inside: [] },
   ] })
 })

@@ -1,7 +1,7 @@
-"""Offline tests for Squad's runs: the lead on the panel's runtime, the team it designs, the kept events and the files.
+"""Offline tests for Squad's runs: the lead on the panel's runtime, its teams, the kept events and the files.
 
 The lead and its team run on ``ScriptedModel``, a Strands ``Model`` that calls ``graph`` where a real lead would, so
-nothing leaves the machine. The formations themselves are covered in ``test_formation.py``.
+nothing leaves the machine. The teams are Strands' own ``graph`` and ``swarm``.
 """
 
 from __future__ import annotations
@@ -27,9 +27,10 @@ from strands.multiagent.base import MultiAgentResult, NodeResult
 from strands.storage import InMemoryStorage
 from strands.tools import ToolProvider
 from strands.tools.decorator import DecoratedFunctionTool
-from strands.types.exceptions import StorageError
+from strands.types.exceptions import ModelThrottledException, StorageError
 from strands.types.streaming import StreamEvent
 from strands.types.tools import AgentTool
+from strands.vended_tools import graph, swarm
 from strands.vended_tools.subagent import subagent
 
 from agent.api.core import config as app_config
@@ -43,17 +44,20 @@ _NODE_RE = re.compile(r"You are (\w+)\.")
 _WORKSPACE_RE = re.compile(r"Every file of this run is in (\S+)\. Save")
 
 
-def _step(name: str, **fields: Any) -> dict[str, Any]:
-    return {"name": name, "description": f"{name}'s job.", "system_prompt": f"You are {name}.",
-            "user_prompt": f"Do {name}'s part.", **fields}
+def _node(name: str, **fields: Any) -> dict[str, Any]:
+    role = {} if "agent_type" in fields else {"tools": []}
+    return {"name": name, "instructions": f"You are {name}. Do {name}'s part.", **role, **fields}
+
+
+def _edge(source: str, target: str) -> dict[str, str]:
+    return {"from_node": source, "to_node": target}
 
 
 #: The scripted lead's design: a researcher, then the writer of the report.
 _DESIGN: dict[str, Any] = {
-    "task": "Research and write.", "start": "report_team", "formations": [
-        {"name": "report_team", "kind": "graph",
-         "steps": [_step("researcher", tools=["http_request"]), _step("writer", makes="report")],
-         "connections": [{"from_step": "researcher", "to_step": "writer"}]}]}
+    "task": "Research and write.",
+    "nodes": [_node("researcher", tools=["http_request"]), _node("writer", agent_type="report")],
+    "edges": [_edge("researcher", "writer")]}
 
 
 def _tool_use(tool_use_id: str, name: str, tool_input: dict[str, Any]) -> Iterator[StreamEvent]:
@@ -86,6 +90,7 @@ class ScriptedModel(Model):
         self.lead_messages = ""
         self.tools: dict[str, set[str]] = {}
         self.prompts: dict[str, str] = {}
+        self.specs: dict[str, Any] = {}
 
     @override
     def update_config(self, **model_config: Any) -> None:
@@ -114,10 +119,11 @@ class ScriptedModel(Model):
         names = {spec["name"] for spec in tool_specs or ()}
         calls = [block["toolUse"]["name"] for message in messages if message["role"] == "assistant"
                  for block in message["content"] if "toolUse" in block]
-        if "graph" in names:
+        if "You are Squad's lead." in (system_prompt or ""):
             self.lead_prompts.append(system_prompt or "")
             self.lead_messages = json.dumps(messages)
             self.tools["lead"] = names
+            self.specs = {spec["name"]: spec for spec in tool_specs or ()}
             events = self.lead(messages, "graph" in calls)
         else:
             found = _NODE_RE.search(system_prompt or "")
@@ -241,11 +247,21 @@ async def test_the_lead_can_only_design_and_its_agents_are_harness_agents(
     prompt = scripted.lead_prompts[0]
     assert "<name>graph</name>" in prompt and "<name>swarm</name>" in prompt
     assert squad.LEAD_INSTRUCTIONS in prompt and "Research depth: high" in prompt and "The user chose: report." in prompt
-    # It knows every output, and which can't be made now and why.
+    # It knows every output there is a role for, and which can't be made now and why.
     assert squad.OUTCOMES.keys() == set(deep_research.VALID_OUTCOMES)
-    assert all(f"- **{outcome}**: {about}" in prompt for outcome, about in squad.OUTCOMES.items())
-    assert all(reason in prompt for reason in deep_research.unavailable_outcomes().values())
-    assert "<name>swarm</name>" in prompt and "- slidev: " in prompt
+    assert all(f"- {outcome}: {reason}" in prompt for outcome, reason in deep_research.unavailable_outcomes().items())
+    for name, team in (("graph", graph), ("swarm", swarm)):
+        # Strands' own tool: its description, and every field it takes and no other.
+        assert scripted.specs[name]["description"] == team.tool_spec["description"]
+        schema, own = scripted.specs[name]["inputSchema"]["json"], team.tool_spec["inputSchema"]["json"]
+        assert schema["properties"].keys() == own["properties"].keys()
+        fields = schema["properties"]["nodes" if name == "graph" else "agents"]["items"]["properties"]
+        assert fields.keys() == {"name", "agent_type", "instructions", "tools"}
+        roles, given = fields["agent_type"]["description"], fields["tools"]["items"]["enum"]
+        assert all(f"- {outcome}: {squad.OUTCOMES[outcome]}" in roles for outcome in deep_research.available_outcomes())
+        assert "- slidev: " in roles
+        # A team inside a team is the other kind: Strands takes a graph's own tool off its agents, and a swarm's.
+        assert {"http_request", "calculator", "use_skill"} <= {*given} and {"graph", "swarm"} - {*given} == {name}
     # Every agent can research, and has the tools it was given and no others.
     assert scripted.tools["researcher"] == {"subagent", "python_repl", "todo_write", "http_request"}
     # The one that makes the report has the files, its format and its drawing tool.
@@ -309,24 +325,35 @@ async def test_a_team_does_not_start_without_the_grok_key(
     assert "XAI_API_KEY is not configured." in scripted.lead_messages and scripted.nodes == []
 
 
-def test_the_lead_reads_every_tool_it_can_give_and_no_agent_can_get_a_team_tool(isolated: None) -> None:
-    catalog = squad.make_tool_catalog("u1")
+def _crew(model: Model) -> squad.SquadCrew:
+    run = deep_research.Run(meta={
+        "session_id": "dr-crew", "user_id": "u1", "query": "", "context": "", "title": "", "depth": "low",
+        "outcomes": ["report"], "applications": {}, "status": "running", "active": True, "created_at": "", "updated_at": "",
+        "completed_at": None, "selection": {"provider": None, "model_id": None, "reasoning_effort": None}, "error": None,
+        "document_id": None})
+    return squad.SquadCrew(run, model, [], {"http://a2a/agents/1": "Tides. Knows tides."}, [])
+
+
+def test_the_lead_reads_every_tool_it_can_give(isolated: None) -> None:
+    catalog = _crew(ScriptedModel()).catalog
     assert isinstance(catalog, DecoratedFunctionTool)
     listed = catalog()
     names = set(re.findall(r"^- (\S+): ", listed, re.MULTILINE))
     assert {"shell", "use_skill", "http_request", "ask_user", "vibe_create", "publish_to_library", "calculator",
-            "pubmed_search"} <= names
-    assert len(names) > 150 and not names & {*squad.NOT_FOR_AGENTS, "tool_catalog", "form_team"}
-    read = catalog(names=["calculator", "rss", "swarm"])
-    assert "Input: " in read and "## rss\nCan't run now: " in read and "## swarm\nThere is no such tool." in read
+            "pubmed_search", "a2a_client"} <= names
+    assert len(names) > 150 and not names & {*squad.NOT_FOR_AGENTS, "tool_catalog"}
+    read = catalog(names=["calculator", "rss", "nothing", "a2a_client"])
+    assert "Input: " in read and "## rss\nCan't run now: " in read and "## nothing\nThere is no such tool." in read
+    # A saved specialist is asked over A2A, at its own address and no other.
+    assert "Permitted endpoints: http://a2a/agents/1." in read
 
 
 @pytest.mark.asyncio
 async def test_a_library_tool_and_use_skill_come_only_when_the_lead_gives_them(
     runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    design = {"task": "t", "start": "a", "formations": [{"name": "a", "kind": "graph", "steps": [
-        _step("counter", tools=["calculator"]), _step("designer", tools=["use_skill"]), _step("writer", makes="report")]}]}
+    design = {"task": "t", "edges": [], "nodes": [
+        _node("counter", tools=["calculator"]), _node("designer", tools=["use_skill"]), _node("writer", agent_type="report")]}
     model = ScriptedModel(design=design)
     _use(monkeypatch, model)
     meta = await deep_research.start_run(user_id="u1", query="EVs")
@@ -343,13 +370,13 @@ async def test_a_design_that_cannot_be_built_goes_back_to_the_lead(
     runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def design(**fields: Any) -> dict[str, Any]:
-        return {"task": "t", "start": "a", "formations": [{"name": "a", "kind": "graph", "steps": [_step("one", **fields)]}]}
+        return {"task": "t", "nodes": [_node("one", **fields), _node("two")], "edges": []}
 
     class Corrects(ScriptedModel):
         """Each design is refused with the reason, until the last."""
 
-        designs = [design(tools=["nothing"]), design(skill="nothing"), design(specialist="nothing"),
-                   design(makes="podcast"), design(), design(tools=["swarm", "graph"]), _DESIGN]
+        designs = [design(tools=["rss"]), design(agent_type="podcast"),
+                   {**design(), "edges": [_edge("one", "two"), _edge("two", "one")]}, _DESIGN]
 
         @override
         def lead(self, messages: Any, called: bool) -> Iterator[StreamEvent]:
@@ -363,9 +390,7 @@ async def test_a_design_that_cannot_be_built_goes_back_to_the_lead(
     meta = await deep_research.start_run(user_id="u1", query="Grid storage")
     run = await _wait_until_done("u1", meta["session_id"])
     assert run["status"] == "completed" and model.nodes == ["researcher", "writer"]
-    for reason in ("tools that aren't in the tool catalog: nothing", "a skill that doesn't exist", "a specialist that doesn't exist",
-                   "makes podcast, which is not one of", "No step makes report",
-                   "tools that aren't in the tool catalog: swarm, graph"):
+    for reason in ("one has rss, which can't run now: ", "Unknown agent_type 'podcast'", "Edges form a cycle: "):
         assert reason in model.lead_messages
 
 
@@ -374,9 +399,8 @@ async def test_any_combination_of_outputs_each_with_its_own_agent(
     runtime: PanelRuntimeManager, computer: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     makers = ("report", "deck", "datagrid", "web_app", "website")
-    design = {"task": "t", "start": "a", "formations": [{"name": "a", "kind": "graph", "steps": [
-        _step("researcher"), *(_step(f"{name}_maker", makes=name) for name in makers)],
-        "connections": [{"from_step": "researcher", "to_step": f"{name}_maker"} for name in makers]}]}
+    design = {"task": "t", "nodes": [_node("researcher"), *(_node(f"{name}_maker", agent_type=name) for name in makers)],
+              "edges": [_edge("researcher", f"{name}_maker") for name in makers]}
     model = ScriptedModel(design=design)
     _use(monkeypatch, model)
     meta = await deep_research.start_run(user_id="u1", query="EVs", outcomes=[*makers])
@@ -392,7 +416,6 @@ async def test_any_combination_of_outputs_each_with_its_own_agent(
         assert {"computer_start_process", "register_application"} <= model.tools[f"{outcome}_maker"]
     # Nothing was made, so the run isn't finished: it waits for the user or the lead.
     assert run["status"] == "waiting"
-    assert "Made: nothing yet. Not made yet: report, deck, datagrid, web_app, website." in model.lead_messages
     live = await deep_research.load_run("u1", meta["session_id"])
     assert live is not None
     for outcome in ("web_app", "website"):
@@ -403,6 +426,18 @@ async def test_any_combination_of_outputs_each_with_its_own_agent(
     for name, text in (("report.md", "# R"), ("slides/index.html", "<html>"), ("grid.json", '{"title": "bad"}')):
         (workspace / name).write_text(text, encoding="utf-8")
     assert deep_research.missing_outcomes(live) == ["datagrid"]
+
+
+def _chat(runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch) -> httpx.AsyncClient:
+    """The page's own way to the run's conversation."""
+    app = FastAPI()
+    app.include_router(chat_endpoints.router)
+    app.state.panel_runtime = runtime
+    monkeypatch.setattr(chat_endpoints, "configured_providers", lambda: ("gemini",))
+    monkeypatch.setattr(chat_endpoints, "chat_providers", lambda: ("gemini",))
+    monkeypatch.setattr(chat_endpoints, "provider_api_key", lambda _provider: "key")
+    transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 52100))
+    return httpx.AsyncClient(transport=transport, base_url="http://test")
 
 
 @pytest.mark.asyncio
@@ -422,14 +457,7 @@ async def test_the_lead_asks_and_the_answer_starts_its_team_and_a_follow_up_goes
     session_id = meta["session_id"]
     run = await _wait_until_done("u1", session_id)
     assert run["status"] == "waiting" and model.nodes == []
-    app = FastAPI()
-    app.include_router(chat_endpoints.router)
-    app.state.panel_runtime = runtime
-    monkeypatch.setattr(chat_endpoints, "configured_providers", lambda: ("gemini",))
-    monkeypatch.setattr(chat_endpoints, "chat_providers", lambda: ("gemini",))
-    monkeypatch.setattr(chat_endpoints, "provider_api_key", lambda _provider: "key")
-    transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 52100))
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    async with _chat(runtime, monkeypatch) as client:
         session = (await client.get(f"/sessions/{session_id}", params={"user_id": "u1"})).json()
         question = session["interrupts"][0]
         assert "Which country?" in json.dumps(question)
@@ -527,7 +555,7 @@ async def test_a_spreadsheet_run_gives_its_grid_and_opens_as_a_document(
     runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     design = json.loads(json.dumps(_DESIGN))
-    design["formations"][0]["steps"][1]["makes"] = "datagrid"
+    design["nodes"][1]["agent_type"] = "datagrid"
     _use(monkeypatch, ScriptedModel(design=design, files={}))
     meta = await deep_research.start_run(user_id="u1", query="EV range by model", depth="fast", outcomes=["datagrid"])
     session_id = meta["session_id"]
@@ -662,10 +690,10 @@ async def test_a_run_keeps_its_teams_events_and_reopens_from_storage(
 
     events = run["events"]
     assert isinstance(events, list)
-    assert {event["tool_stream_event"]["tool_use"]["name"] for event in events} == {deep_research.TEAM_EVENT}
+    assert {event["tool_stream_event"]["tool_use"]["name"] for event in events} == {"graph"}
     team = [event["tool_stream_event"]["data"] for event in events]
-    # The whole planned team first, then each step with its tool calls and their results.
-    assert team[0]["type"] == "formation_planned" and [step["name"] for step in team[0]["steps"]] == ["researcher", "writer"]
+    # The team's design with its first event, then each agent with its tool calls and their results.
+    assert events[0]["tool_stream_event"]["tool_use"]["input"] == _DESIGN
     assert [event["node_id"] for event in team if event["type"] == "multiagent_node_start"] == ["researcher", "writer"]
     assert [event["node_id"] for event in team if event["type"] == "multiagent_node_stop"] == ["researcher", "writer"]
     flat = list(_inner_events(team))
@@ -780,24 +808,21 @@ async def test_stopping_the_run_stops_its_team_and_the_user_can_go_on(
     cancelled = await deep_research.cancel_run(user_id="u1", session_id=session_id)
     assert cancelled is not None and cancelled["status"] == "cancelled" and not cancelled["active"]
     assert model.nodes == []
-    # The team is kept: the user's next message can have the lead continue it.
-    run = await deep_research.load_run("u1", session_id)
-    assert run is not None and run.team is not None
 
 
 @pytest.mark.asyncio
-async def test_a_restart_continues_the_lead_and_its_team_where_they_stopped(
+async def test_a_restart_continues_the_lead_which_starts_its_team_again(
     isolated: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     class Stops(ScriptedModel):
-        """The writer is working when the server stops; the restarted lead continues the team."""
+        """The writer is working when the server stops; the restarted lead reads that its call was interrupted."""
 
         writing = asyncio.Event()
 
         @override
         def lead(self, messages: Any, called: bool) -> Iterator[StreamEvent]:
             interrupted = "Tool was interrupted." in json.dumps(messages[-1])
-            return _tool_use("team-2", "graph", {}) if interrupted else super().lead(messages, called)
+            return _tool_use("team-2", "graph", _DESIGN) if interrupted else super().lead(messages, called)
 
         @override
         async def stream(
@@ -830,9 +855,8 @@ async def test_a_restart_continues_the_lead_and_its_team_where_they_stopped(
     assert [run["status"] for run in await deep_research.list_runs(user_id="u1")] == ["running"]
     run = await _wait_until_done("u1", session_id)
     assert run["status"] == "completed" and run["report_markdown"]
-    # The finished step did not run again.
-    assert model.nodes == ["researcher", "writer"]
-    assert "Unfinished team" in model.lead_prompts[-1]
+    # Strands keeps a team only while it waits for the user, so this one ran from its start.
+    assert model.nodes == ["researcher", "researcher", "writer"]
     await manager.shutdown()
     deep_research.bind_runtime(None)
 
@@ -958,24 +982,101 @@ async def test_a_failing_model_gets_fresh_leads_on_the_chosen_model_until_the_ru
 
 
 @pytest.mark.asyncio
-async def test_a_teammates_failed_model_call_is_tried_again_and_the_team_goes_on(
+async def test_a_teammate_whose_provider_is_too_busy_is_tried_again_and_the_team_goes_on(
     runtime: PanelRuntimeManager, quick: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    class Flaky(ScriptedModel):
+    class Busy(ScriptedModel):
         failed = False
 
         @override
         async def stream(
             self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None, **kwargs: Any
         ) -> AsyncIterator[StreamEvent]:
-            if "You are researcher." in (system_prompt or "") and not self.failed:
+            if "You are writer." in (system_prompt or "") and not self.failed:
                 self.failed = True
-                raise RuntimeError("stream went silent") from httpx.ReadTimeout("timed out")
+                raise ModelThrottledException("429 Too Many Requests")
             async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
                 yield event
 
-    model = Flaky()
+    model = Busy()
     _use(monkeypatch, model)
-    meta = await deep_research.start_run(user_id="u1", query="Retry test")
+    meta = await deep_research.start_run(user_id="u1", query="Grid storage")
     run = await _wait_until_done("u1", meta["session_id"])
     assert run["status"] == "completed" and model.failed and model.nodes == ["researcher", "writer"]
+
+
+@pytest.mark.asyncio
+async def test_steps_run_in_the_order_they_are_connected(
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    design = {"task": "t", "nodes": [_node("plan"), _node("east"), _node("west"), _node("check"), _node("writer", agent_type="report")],
+              "edges": [_edge("plan", "east"), _edge("plan", "west"), _edge("east", "check"), _edge("west", "check"),
+                        _edge("check", "writer")]}
+    model = ScriptedModel(design=design)
+    _use(monkeypatch, model)
+    meta = await deep_research.start_run(user_id="u1", query="Grid storage")
+    run = await _wait_until_done("u1", meta["session_id"])
+    assert run["status"] == "completed", run["error"]
+    assert model.nodes[0] == "plan" and {*model.nodes[1:3]} == {"east", "west"} and model.nodes[3:] == ["check", "writer"]
+
+
+@pytest.mark.asyncio
+async def test_an_agent_starts_a_team_of_its_own_whose_agent_asks_the_user(
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Nests(ScriptedModel):
+        """The researcher has a swarm do its part; the finder in it asks the user, then hands the work to the checker."""
+
+        calls = {"You are researcher.": ("swarm-1", "swarm", {"task": "Find it.", "agents": [
+                     _node("finder", tools=["ask_user", "graph"]), _node("checker")]}),
+                 "You are finder.": ("ask-1", "ask_user", {"message": "Which country?"})}
+
+        @override
+        async def stream(
+            self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None, **kwargs: Any
+        ) -> AsyncIterator[StreamEvent]:
+            said, call = json.dumps(messages), next(
+                (call for who, call in self.calls.items() if who in (system_prompt or "")), None)
+            if call is not None and call[0] not in said:
+                events = _tool_use(*call)
+            elif call is not None and call[1] == "ask_user" and "hand-1" not in said:
+                self.finder = {spec["name"] for spec in tool_specs or ()}
+                events = _tool_use("hand-1", "handoff_to_agent", {"agent_name": "checker", "message": "Spain it is."})
+            else:
+                async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                    yield event
+                return
+            for event in events:
+                yield event
+
+    design = {**_DESIGN, "nodes": [_node("scout"), _node("researcher", tools=["swarm"]), _DESIGN["nodes"][1]],
+              "edges": [_edge("scout", "researcher"), _edge("researcher", "writer")]}
+    model = Nests(design=design)
+    _use(monkeypatch, model)
+    meta = await deep_research.start_run(user_id="u1", query="Grid storage")
+    session_id = meta["session_id"]
+    run = await _wait_until_done("u1", session_id)
+    assert run["status"] == "waiting" and model.nodes == ["scout"], run["error"]
+    async with _chat(runtime, monkeypatch) as client:
+        session = (await client.get(f"/sessions/{session_id}", params={"user_id": "u1"})).json()
+        question = session["interrupts"][0]
+        assert "Which country?" in json.dumps(question)
+        answered = await client.post("/chat", json={
+            "message": "", "user_id": "u1", "session_id": session_id, "destination": "squad", "action": "interrupt_response",
+            "interrupt_responses": [{"interruptId": question["id"], "response": "Spain"}]})
+        assert answered.status_code == 200, answered.text
+        run = await _wait_until_done("u1", session_id)
+    # The team went on from the question: the scout's finished work was not done again.
+    assert run["status"] == "completed", run["error"]
+    assert model.nodes[0] == "scout" and model.nodes.count("scout") == 1 and model.nodes[-1] == "writer"
+    assert "checker" in model.nodes
+    # An agent that can start a team sees the tools it can give; Strands gives a swarm's agents their handoff.
+    assert {"graph", "tool_catalog", "ask_user", "handoff_to_agent"} <= model.finder and "swarm" not in model.finder
+    # The nested team's events are in the run, under the agent that started it.
+    events = run["events"]
+    assert isinstance(events, list)
+    nested = [event["tool_stream_event"]["data"]["event"]["tool_stream_event"] for event in events
+              if "tool_stream_event" in event["tool_stream_event"]["data"].get("event", {})]
+    assert {part["tool_use"]["name"] for part in nested} == {"swarm"}
+    assert [part["data"]["to_node_ids"] for part in nested
+            if isinstance(part["data"], dict) and part["data"].get("type") == "multiagent_handoff"] == [["checker"]]
