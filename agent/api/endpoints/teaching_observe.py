@@ -231,8 +231,7 @@ async def observe(websocket: WebSocket, session_id: str, user_id: str, agent_id:
         )
         from agent.api.core.teaching import agent_skills
         from agent.api.core.use_skill import for_tools
-        use_skill = for_tools(lambda _name: teaching_model(), [], agent_skills(user_id, agent_id))
-        learned = [*learned, *([use_skill] if use_skill is not None else [])]
+        learned = [*learned, *for_tools(lambda _name: teaching_model(), [], agent_skills(user_id, agent_id))]
         tools = [create_lesson_journal(workspace, journal), create_copy_tool(workspace, journal), finish_observation, *learned,
                  *MemoryManager(stores=[brain], injection=False).tools]
         outputs = [WebSocketOutput(websocket), TranscriptJournal(websocket, journal), LessonLog(session_id)]

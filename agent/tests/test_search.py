@@ -114,7 +114,7 @@ def quickwit(monkeypatch) -> list[tuple[str, dict]]:
     async def post(url, headers, body, params=None):
         asked.append((url, body))
         source = {"scholarly": SCHOLARLY_HIT, "entertainment": ENTERTAINMENT_HIT, "sites": SITE_HIT,
-                  "web": STORY_HIT if "bool" in body["query"] else PAGE_HIT}[url.split("/")[-2]]
+                  "web*": STORY_HIT if "bool" in body["query"] else PAGE_HIT}[url.split("/")[-2]]
         return {"hits": {"total": {"value": 1, "relation": "eq"}, "hits": [{"_index": "x", "_score": 9.1, "_source": source}]}}
 
     monkeypatch.setattr(sa.app_config, "QUICKWIT_URL", "http://quickwit:7280")
@@ -153,8 +153,8 @@ def test_the_engine_finds_websites_and_older_news(quickwit):
     engine = "http://quickwit:7280/api/v1/_elastic"
     assert sorted(quickwit, key=lambda asked: (asked[0], asked[1]["size"])) == [
         (f"{engine}/sites/_search", {"query": {"match": {"names": "Trek"}}, "sort": [{"sitelinks": "desc"}], "size": 1}),
-        (f"{engine}/web/_search", {"query": pages, "sort": ["_score"], "size": 20}),
-        (f"{engine}/web/_search", {"query": {"bool": {"must": [pages], "filter": [{"term": {"news": "true"}}]}},
+        (f"{engine}/web*/_search", {"query": pages, "sort": ["_score"], "size": 20}),
+        (f"{engine}/web*/_search", {"query": {"bool": {"must": [pages], "filter": [{"term": {"news": "true"}}]}},
                                    "sort": ["_score"], "size": 20})]
     assert [(item.kind, item.title, item.source, item.age) for item in web.items] == [
         ("web", "Trek", "trekbikes.com", None), ("web", "E-bike guide", "bikes.example", "Saved Sep 14, 2026")]
@@ -268,7 +268,7 @@ def test_native_strands_harness_configs_and_progressive_efforts(monkeypatch, tmp
         assert type(agent.model) is OpenAIResponsesModel
         assert agent.model.config["model_id"] == "mistral-5-flash"
         assert not any(name.startswith("x_") for name in agent.tool_names)
-        assert {"subagent", "use_skill"} <= set(agent.tool_names)
+        assert {"subagent", "shopping", "use_skill"} <= set(agent.tool_names)
         assert "manage_background_task" in set(agent.tool_names)
         assert {"web_search", "http_request", "web_fetch"} <= set(agent.tool_names)
         assert not any(name.startswith("brave_") for name in agent.tool_names)
@@ -457,7 +457,7 @@ def test_new_search_is_brave_answers_plus_glm_shopping_and_follow_up_is_the_glm_
         async def stream_async(self, prompt: str):
             self.prompts.append(prompt)
             yield {"data": f"Follow-up answer for: {prompt}"}
-            tool_use = {"name": "subagent", "toolUseId": "sub-1", "input": {"agent_type": "shopping"}}
+            tool_use = {"name": "shopping", "toolUseId": "sub-1", "input": {"agent_type": "shopping"}}
             yield ToolStreamEvent(tool_use, {"data": SHOPPING_REPORT})  # type: ignore[arg-type]
 
     fake_agent = FakeSearchAgent()
@@ -720,7 +720,7 @@ def test_grok_runs_the_search_with_its_own_tools_and_fills_the_tabs(grok, quickw
     assert (web.user_location.country, web.user_location.city) == ("US", "Salt Lake City")
     assert hosted == {"web_search", "x_search", "code_execution", "image_generation"}
     names = {t.function.name for t in request.tools if t.HasField("function")}
-    assert "subagent" in names
+    assert {"subagent", "shopping"} <= names
     assert "web_search" not in names and not any(n.startswith(("brave", "quickwit")) for n in names)
     assert "Salt Lake City" in request.messages[0].content[0].text
 
@@ -751,7 +751,7 @@ def test_the_pages_grok_finds_are_saved_for_the_next_search(monkeypatch, quickwi
     found = [sa.WebResult(title="Verve+", url=url, description="The bike.").item()
              for url in ("https://www.trek.com/verve", "https://paywalled.example/", PAGE_HIT["url"])]
     asyncio.run(web_search.save_pages(found, news=False))
-    assert quickwit == [("http://quickwit:7280/api/v1/_elastic/web/_search",
+    assert quickwit == [("http://quickwit:7280/api/v1/_elastic/web*/_search",
                          {"query": {"terms": {"url": [item.url for item in found]}}, "size": 3})]
     (request,) = sent
     assert str(request.url) == "http://quickwit:7280/api/v1/web/ingest"
@@ -761,15 +761,26 @@ def test_the_pages_grok_finds_are_saved_for_the_next_search(monkeypatch, quickwi
 
 
 def test_every_agents_web_search_is_a_grok_agent_with_xais_own_tools(grok):
-    from agent.api.core.web_tools import web_search
+    from agent.api.core.web_tools import search_for_mcp, web_search
+
+    streamed: list[object] = []
+
+    async def answer(query: str) -> object:
+        """Strands' tool streaming: every value but the last is progress, the last is the tool's result."""
+        values = [value async for value in web_search(query)]
+        streamed.extend(values[:-1])
+        return values[-1]
 
     async def two_at_once():
         async with grok():
-            return await asyncio.gather(web_search("best e-bikes?"), web_search("e-bike rules in Utah?"))
+            return await asyncio.gather(answer("best e-bikes?"), answer("e-bike rules in Utah?"),
+                                        search_for_mcp("e-bikes for the ElevenLabs agents?"))
 
-    for answer in asyncio.run(two_at_once()):
-        assert "The Verve+ is best.[[1]](https://trek.com/verve)" in answer
-    assert len(grok.requests) == 2
+    for found in asyncio.run(two_at_once()):
+        assert isinstance(found, str) and "The Verve+ is best.[[1]](https://trek.com/verve)" in found
+    # The Grok agent's own events stream out while it searches.
+    assert any(isinstance(event, dict) and "data" in event for event in streamed)
+    assert len(grok.requests) == 3
     for request in grok.requests:
         assert request.model == "grok-4.7"
         assert {t.WhichOneof("tool") for t in request.tools} == {"web_search", "x_search", "code_execution", "image_generation"}

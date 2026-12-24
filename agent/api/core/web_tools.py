@@ -16,6 +16,7 @@ tokens kept on disk, on with ``RON_FIRECRAWL_MCP=1`` and a sign-in. Deepgram's o
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncGenerator
 from typing import Any
 
 from fastmcp import FastMCP
@@ -34,7 +35,8 @@ SEMANTIC_SCHOLAR_PREFIX = "semantic_scholar"
 #: (quickwit.io/docs/overview/concepts/querying#scoring).
 QUICKWIT_PROMPT = """
 
-quickwit_search ranks its results only when its body has "sort": ["_score"].""" if app_config.QUICKWIT_URL else ""
+quickwit_search ranks its results only when its body has "sort": ["_score"]. Its web pages are in several indexes, searched \
+together as "web*".""" if app_config.QUICKWIT_URL else ""
 
 DEEPGRAM_PREFIX = "deepgram"
 #: Deepgram's own MCP server, run by uv in its own environment (it needs a newer MCP SDK than Strands does), from its
@@ -52,25 +54,60 @@ SEARCH_PROMPT = (
 search_mcp = FastMCP("oubli-search")
 
 
-@tool
-@search_mcp.tool
-async def web_search(query: str) -> str:
-    """Search the web and X (Twitter) through a search agent that runs the searches, reads the pages and answers with
-    its sources' links.
+#: What both ``web_search`` tools tell the model.
+SEARCH_DESCRIPTION = """Search the web and X (Twitter) through a search agent that runs the searches, reads the pages and
+answers with its sources' links."""
 
-    Args:
-        query: What to find out, in full: the question, and any place, date or site it depends on.
-    """
+
+def _search_agent() -> Agent:
     from agent.api.core.panel_agent import build_model
 
-    search_agent = Agent(
+    return Agent(
         model=build_model("xai", app_config.RON_SEARCH_AGENT_MODEL, hosted_web_search=True),
         system_prompt=SEARCH_PROMPT,
         plugins=ensure_pacific_clock(),
         callback_handler=None,
         load_tools_from_directory=False,
     )
-    return str(await search_agent.invoke_async(query))
+
+
+@tool(description=SEARCH_DESCRIPTION)
+async def web_search(query: str) -> AsyncGenerator[Any, None]:
+    """Search the web and X (Twitter).
+
+    Strands' tool streaming (strandsagents.com, tools, custom tools, "Tool Streaming"): each event of the search agent
+    is yielded as it comes, so its progress streams to the screen, and the last yielded value is the tool's result.
+    Every agent runs it in the background (Strands' ``always`` policy), where its stream reaches the callback handler.
+
+    Args:
+        query: What to find out, in full: the question, and any place, date or site it depends on.
+    """
+    result = None
+    async for event in _search_agent().stream_async(query):
+        result = event.get("result", result)
+        yield event
+    yield str(result)
+
+
+@search_mcp.tool(name="web_search", description=SEARCH_DESCRIPTION)
+async def search_for_mcp(query: str) -> str:
+    """``web_search`` for the ElevenLabs agents' MCP connection, which takes the answer whole.
+
+    Args:
+        query: What to find out, in full: the question, and any place, date or site it depends on.
+    """
+    return str(await _search_agent().invoke_async(query))
+
+
+def search_in_background(policy: Any) -> Any:
+    """An agent's ``background_tasks`` with Grok's ``web_search`` always in the background, Strands' ``always`` policy
+    (strandsagents.com, tools, background tasks: "Matching tools run in the background"). ``False`` stays off; with no
+    ``agentic`` list the SDK lets the model choose for every other tool."""
+    if policy is False:
+        return False
+    resolved = dict(policy) if isinstance(policy, dict) else {}
+    resolved["always"] = list(dict.fromkeys([*resolved.get("always", []), "web_search"]))
+    return resolved
 
 
 def _firecrawl_oauth() -> Any:
