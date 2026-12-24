@@ -16,7 +16,6 @@ It never starts a client and never reads ``.env`` itself (config.py loads it).
 
 from __future__ import annotations
 
-import logging
 import os
 import re
 import shutil
@@ -26,15 +25,13 @@ from typing import TYPE_CHECKING, Final, Literal
 
 
 if TYPE_CHECKING:
-    from strands.tools.mcp import MCPAgentTool, MCPClient
+    from strands.tools.mcp import MCPClient
     from strands.tools.mcp.mcp_client import ToolFilters
 
 BrowserName = Literal["user", "cloud"]
 BROWSERS: Final[tuple[str, ...]] = ("user", "cloud")
 
 REPO_ROOT: Final[Path] = Path(__file__).resolve().parents[3]
-logger = logging.getLogger(__name__)
-
 
 def resolve_electron_mcp_command() -> str:
     """Resolve ``electron-playwright-mcp``: project venv first when present, else PATH (e.g. Docker /usr/local/bin)."""
@@ -125,10 +122,6 @@ def is_browser_tool(name: str) -> bool:
     return any(name.startswith(f"{server_name(browser)}_") for browser in BROWSERS)
 
 
-def _tools_changed(previous: list[str], tools: list[MCPAgentTool]) -> None:
-    logger.info("the user's window's tools changed: %d before, %d now", len(previous), len(tools))
-
-
 def browser_client_factory(browser: str, *, tool_filters: ToolFilters | None = None,
                            extra_env: Mapping[str, str] | Callable[[], Mapping[str, str]] | None = None,
                            continue_on_error: bool = False) -> Callable[[], MCPClient]:
@@ -160,10 +153,8 @@ def browser_client_factory(browser: str, *, tool_filters: ToolFilters | None = N
         url, headers = hub
 
         def hub_factory() -> MCPClient:
-            # The hub announces when Oubli desktop attaches or leaves (MCP's tools list-changed); registering
-            # ``on_tools_changed`` is what makes Strands re-list the tools then, so the next agent gets the current ones.
             return MCPClient(url=url, headers=headers, prefix=_validate(browser), tool_filters=tool_filters,
-                             continue_on_error=continue_on_error, auto_reconnect=True, on_tools_changed=_tools_changed)
+                             continue_on_error=continue_on_error, auto_reconnect=True)
 
         return hub_factory
 
