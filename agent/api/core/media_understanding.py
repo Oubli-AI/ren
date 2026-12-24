@@ -8,10 +8,12 @@ capability (``media_capabilities.media_capability``, from the provider's own met
   (``strands/types/tools.py:88-101`` ``ToolResultContent``), so the lead model reads it with its own vision.
   No second model is involved.
 - **Otherwise**: ``understand_media(source, question)`` hands the same images to ``RON_MEDIA_MODEL``
-  (default ``mistral/zai-glm-5-3-flash``: input "text, image", docs.mistral.ai/models/zai-glm-5-3-flash)
+  (default ``mistral/mistral-5-flash``: image input, docs.mistral.ai/models/mistral-5-flash)
   through a native Strands ``Agent`` built with ``panel_agent.build_model`` (native ``MistralModel``;
   images go out as user-message ``image_url`` chunks, ``strands/models/mistral.py:177-185``) and returns its
-  description as text.
+  description as text. A video goes whole to ``RON_MEDIA_VIDEO_MODEL`` (default ``gemini/gemini-helium``, video
+  input per aistudio.google.com/docs/models) as a native Strands ``video`` block (``strands/types/media.py``
+  ``VideoContent``), which Strands' Gemini model sends as inline data.
 
 Sources (unchanged): an issue context file (its ``path`` in the private ``issue-attachments`` bucket, downloaded
 with the caller's own Supabase JWT so storage RLS decides access), a public HTTPS image/video URL (fetched with
@@ -23,10 +25,9 @@ What reaches a model, and what is NOT NATIVE:
   (WEBP, GIF, HEIC, larger) is re-encoded once with ffmpeg, because xAI accepts only "jpg/jpeg or png"
   (docs.x.ai/docs/guides/image-understanding), Gemini function responses only png/jpeg/webp, Mistral 10 MB per
   image and Anthropic 10 MB base64 (platform.claude.com/docs/en/build-with-claude/vision).
-- Video — NOT NATIVE: Strands tool results carry no video block (``ToolResultContent`` is document/image/json/text),
-  the vended Gemini formatter has no video branch (``strands/models/gemini.py:226``) and GLM 5.3 Flash takes no
-  video input, so a video becomes at most ``RON_MEDIA_MAX_FRAMES`` still frames sampled with ffmpeg, each with
-  its timestamp. Its audio track is not delivered.
+- Video for the lead's own eyes — NOT NATIVE: Strands tool results carry no video block (``ToolResultContent`` is document/image/json/text),
+  so ``view_media`` gives a video as at most ``RON_MEDIA_MAX_FRAMES`` still frames sampled with ffmpeg, each with
+  its timestamp, without its audio track. ``understand_media`` sends the whole video to the video model.
 - YouTube — NOT NATIVE: the video cannot be downloaded, and the vended Gemini formatter skips URI sources
   (``strands/models/gemini.py:248-250``), so the tool returns YouTube's documented oEmbed metadata (title,
   channel) and the video's thumbnail image, and says the video itself was not watched.
@@ -50,6 +51,7 @@ from urllib.parse import quote, urljoin, urlsplit
 
 import httpx
 from strands import tool
+from strands.types.media import VideoContent, VideoFormat
 from strands.types.tools import AgentTool
 
 from agent.api.core import config as app_config
@@ -57,6 +59,7 @@ from agent.api.core import config as app_config
 logger = logging.getLogger(__name__)
 
 MEDIA_MODEL = app_config.RON_MEDIA_MODEL
+VIDEO_MODEL = app_config.RON_MEDIA_VIDEO_MODEL
 MAX_FRAMES = app_config.RON_MEDIA_MAX_FRAMES
 ISSUE_ATTACHMENTS_BUCKET = "issue-attachments"
 MAX_BYTES = 200 * 1024 * 1024
@@ -70,6 +73,10 @@ YOUTUBE_OEMBED = "https://www.youtube.com/oembed"
 _PATH = re.compile(r"^[0-9a-f-]{36}/[0-9a-f-]{36}/[A-Za-z0-9._-]{1,200}$")
 _YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "music.youtube.com"}
 _PASS_THROUGH = {"image/png": "png", "image/jpeg": "jpeg", "image/jpg": "jpeg"}
+#: Strands' VideoFormat for each video type (strands/types/media.py, VideoFormat).
+_VIDEO_FORMATS: dict[str, VideoFormat] = {"video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov",
+                                          "video/mpeg": "mpeg", "video/x-matroska": "mkv", "video/x-flv": "flv",
+                                          "video/3gpp": "three_gp", "video/x-ms-wmv": "wmv"}
 
 DEFAULT_QUESTION = (
     "Describe everything in this media that matters for understanding a work item: what it shows, all legible "
@@ -92,6 +99,8 @@ class Media:
     size: int
     images: list[tuple[str, bytes, str]] = field(default_factory=list)  # (label, bytes, "png"|"jpeg")
     notes: list[str] = field(default_factory=list)
+    #: The whole video as a Strands video block, for the video model (``VIDEO_MODEL``).
+    video: VideoContent | None = None
 
     def header(self) -> dict[str, Any]:
         return {"source": self.source, "media_type": self.media_type, "bytes": self.size,
@@ -303,7 +312,9 @@ async def load_media(source: str, identity: Any) -> Media:
         return Media(value, media, len(data), [("image", image, fmt)], notes)
     if media.startswith("video/"):
         frames = await sample_frames(data, media)
-        return Media(value, media, len(data), frames, [
+        video_format = _VIDEO_FORMATS.get(media)
+        video: VideoContent | None = {"format": video_format, "source": {"bytes": data}} if video_format else None
+        return Media(value, media, len(data), frames, video=video, notes=[
             f"NOT NATIVE: the video is given as {len(frames)} still frames sampled with ffmpeg at the labelled "
             "timestamps; motion between frames and the audio track are not included.",
         ])
@@ -335,31 +346,43 @@ def _view_media_tool(identity: Callable[[], Any]) -> AgentTool:
 
 # --- a vision model looks for a lead model that cannot ---------------------------------------------
 
-def media_model() -> tuple[str, str]:
-    """``RON_MEDIA_MODEL`` as ``(provider, model id)``."""
+def media_model(name: str | None = None) -> tuple[str, str]:
+    """``RON_MEDIA_MODEL`` (or ``RON_MEDIA_VIDEO_MODEL``) as ``(provider, model id)``."""
     from agent.api.core.panel_agent import PROVIDERS
 
-    provider, _, model_id = MEDIA_MODEL.partition("/")
+    name = name or MEDIA_MODEL
+    provider, _, model_id = name.partition("/")
     if provider not in PROVIDERS or not model_id:
-        raise ValueError(f"RON_MEDIA_MODEL must be <provider>/<model id> with a provider in {PROVIDERS}, got {MEDIA_MODEL!r}")
+        raise ValueError(f"A media model must be <provider>/<model id> with a provider in {PROVIDERS}, got {name!r}")
     return provider, model_id
 
 
-def build_media_model() -> Any:
+def build_media_model(name: str | None = None) -> Any:
     """The media model, built like every Ron model (``panel_agent.build_model``, no hosted tools)."""
     from agent.api.core.panel_agent import build_model
 
-    provider, model_id = media_model()
+    provider, model_id = media_model(name)
     return build_model(provider, model_id, hosted_tools=False)  # type: ignore[arg-type]
 
 
 async def describe_media(media: Media, question: str = "") -> str:
-    """The media model's description of ``media``: a native Strands Agent call with native image blocks."""
+    """The media model's description of ``media``: a native Strands Agent call with native image blocks, or with
+    the whole video as a native video block on ``VIDEO_MODEL`` (``strands/models/gemini.py`` formats it as inline
+    data)."""
     from strands import Agent
 
     from agent.api.core.clock import pacific_clock
     from agent.api.core.media_capabilities import load_capability
 
+    if media.video is not None:
+        watcher = Agent(model=build_media_model(VIDEO_MODEL), system_prompt=DESCRIBER_PROMPT, tools=[],
+                        callback_handler=None, plugins=[pacific_clock()], load_tools_from_directory=False,
+                        name="Oubli media reader")
+        watched = str(await watcher.invoke_async([{"text": f"Video from {media.source} ({media.media_type})."},
+                                                  {"video": media.video}, {"text": question or DEFAULT_QUESTION}])).strip()
+        if not watched:
+            raise RuntimeError(f"{VIDEO_MODEL} returned no description")
+        return watched
     provider, model_id = media_model()
     capability = await load_capability(provider, model_id)
     if not capability.image:
@@ -382,8 +405,8 @@ def _understand_media_tool(identity: Callable[[], Any]) -> AgentTool:
 
         Your model cannot see images, so call this for every image, screenshot, recording or video in an issue's
         context (an entry's `files[].path`, its `images[].url`, image/video URLs) and for YouTube links. A vision
-        model looks at it and returns a description with all legible text; a video is read as still frames with
-        timestamps. Read the `notes`: they say what could not be included.
+        model looks at it and returns a description with all legible text; a video is watched whole by a video
+        model. Read the `notes`: they say what could not be included.
 
         Args:
             source: An issue context file's `path` (`<project_id>/<issue_id>/<file>` in issue-attachments), a public
@@ -392,6 +415,9 @@ def _understand_media_tool(identity: Callable[[], Any]) -> AgentTool:
         """
         media = await load_media(source, identity())
         description = await describe_media(media, question)
+        if media.video is not None:
+            return {**media.header(), "images": [], "notes": [f"The whole video was given to {VIDEO_MODEL}."],
+                    "model": VIDEO_MODEL, "description": description}
         return {**media.header(), "model": MEDIA_MODEL, "description": description}
 
     return understand_media
