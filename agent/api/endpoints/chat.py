@@ -409,6 +409,10 @@ def bind_repair_service(service: Any) -> None:
     _REPAIR_SERVICE = service
 
 
+#: Fixer runs being resumed after a restart, held until each finishes (asyncio keeps only weak references to tasks).
+_RESUMING: set[asyncio.Task[int]] = set()
+
+
 def repair_service() -> Any:
     return _REPAIR_SERVICE
 
@@ -454,7 +458,11 @@ async def _create_runtime_agent(*, user_id, session_id, selection, options, runt
         from agent.api.core.tool_repair import ensure_active_markers_restored
 
         await ensure_active_markers_restored(user_id)
-        await service.resume_interrupted(user_id)
+        # A fixer run that a restart cut off continues in the background: the answer never waits on reading the stored
+        # fixes it looks for.
+        resuming = asyncio.get_running_loop().create_task(service.resume_interrupted(user_id))
+        _RESUMING.add(resuming)
+        resuming.add_done_callback(_RESUMING.discard)
         # The service's trigger is a native HookProvider; create_panel_agent recognises it among the
         # runtime hooks and does not add its own bare trigger.
         runtime_options = {
@@ -615,7 +623,7 @@ async def _create_build_agent(*, user_id, session_id, selection, options, runtim
 
 async def _create_squad_lead(*, user_id, session_id, selection, runtime_options):
     """The lead of a Squad run (``core/squad.py``); a lead that can't be built ends the run with the reason."""
-    from agent.api.core.squad import create_squad_lead, saved_specialists
+    from agent.api.core.squad import create_squad_lead, load_saved
 
     run = await deep_research.load_run(user_id, session_id)
     if run is None:
@@ -624,7 +632,7 @@ async def _create_squad_lead(*, user_id, session_id, selection, runtime_options)
         model = await asyncio.to_thread(build_model, selection["provider"], selection["model_id"],
                                         selection.get("reasoning_effort"), session_id=session_id, hosted_tools=False)
         return await asyncio.to_thread(create_squad_lead, run, model=model,
-                                       specialists=await saved_specialists(user_id), **runtime_options)
+                                       saved=await load_saved(user_id), **runtime_options)
     except Exception as error:
         await deep_research.finish(run, "failed", str(error) or type(error).__name__)
         raise

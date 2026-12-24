@@ -2,7 +2,7 @@ import asyncio
 import os
 import sys
 from pathlib import Path
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 
 _project_root = str(Path(__file__).resolve().parent.parent.parent)
 if _project_root not in sys.path:
@@ -10,9 +10,11 @@ if _project_root not in sys.path:
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastmcp import Client
+from fastmcp.server.providers.proxy import FastMCPProxy
 
 from agent.api.core import public_tunnel
-from agent.api.core.config import CORS_ORIGINS, RON_MEMORY_DREAMING, SESSION_STORAGE_DIR
+from agent.api.core.config import CORS_ORIGINS, GLOBE_MCP_URL, RON_MEMORY_DREAMING, SESSION_STORAGE_DIR
 from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory, run_dreams
 from agent.api.core.panel_storage import flush_panel_storage, get_panel_storage
 from agent.api.core.provider_clients import (
@@ -136,7 +138,7 @@ async def lifespan(app: FastAPI):
                 mounted_routes = [route for route in app.routes if route not in previous]
         # Opt-in (RON_NGROK=1); only allow-listed webhook paths are reachable.
         app.state.public_url = await public_tunnel.start()
-        async with skills_mcp_app.lifespan(app), ren_mcp_app.lifespan(app), memory_mcp_app.lifespan(app), search_mcp_app.lifespan(app), connections_mcp_app.lifespan(app):
+        async with skills_mcp_app.lifespan(app), ren_mcp_app.lifespan(app), memory_mcp_app.lifespan(app), search_mcp_app.lifespan(app), connections_mcp_app.lifespan(app), globe_mcp_app.lifespan(app) if globe_mcp_app is not None else nullcontext():
             # Joined to Oubli's hub (REN_HUB_URL), Oubli desktop serves its MCP server there too, so the phone and the
             # agents outside this machine can reach it.
             hub = ren_mcp.hub_url() if os.getenv("REN_HUB_ATTACH", "1") != "0" else None
@@ -240,6 +242,12 @@ app.mount("/search/mcp", search_mcp_app)
 from agent.api.core import connections  # noqa: E402
 connections_mcp_app = connections.server.http_app(path="/")
 app.mount("/connections/mcp", connections_mcp_app)
+# God's Eye View's own MCP server, which answers only its own machine, for Oubli's pages and the ElevenLabs agents: FastMCP's
+# own proxy (https://gofastmcp.com/servers/providers/proxy), stateless with JSON answers as that server's own transport is.
+# Its client is a plain one because create_proxy's sends the caller's headers on, and the globe refuses Caddy's.
+globe_mcp_app = FastMCPProxy(client_factory=lambda: Client(GLOBE_MCP_URL), name="globe").http_app(path="/mcp", stateless_http=True, json_response=True) if GLOBE_MCP_URL else None
+if globe_mcp_app is not None:
+    app.mount("/globe", globe_mcp_app)
 app.include_router(connections.router, tags=["connections"])
 # Stored harness specialists over native A2A (<PANEL_A2A_URL>/agents/<id>). Mounted before the
 # lifespan's /a2a mount so this prefix wins; loopback-only like /a2a (never on the ngrok allowlist).

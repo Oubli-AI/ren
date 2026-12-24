@@ -7,6 +7,9 @@ can give an agent, Strands' ``handoff_to_user`` as ``ask_user``, and its memory.
 tools, for research, and ``python_repl``, which runs Python here, and otherwise the tools the lead chose for its role.
 Strands takes ``graph`` off a graph's agents and ``swarm`` off a swarm's, so a team inside a team is the other kind,
 started by the agent whose part it is.
+
+Each agent of a team has Strands' ``GoalLoop`` on its own assignment and ``HumanInTheLoop`` on what it does outside. The
+judges' reviews come back to the lead with the team's result, and what worked it can save: a team, a step or an agent.
 """
 
 from __future__ import annotations
@@ -16,21 +19,25 @@ from collections.abc import Container, Sequence
 import json
 import logging
 import math
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 import sys
-from typing import Any, Final, override
-from uuid import UUID, uuid4
+from typing import Any, Final, Literal, override
+from uuid import uuid4
 
 from strands import Agent, tool
-from strands.hooks import AfterInvocationEvent, BeforeInvocationEvent, HookProvider, HookRegistry
+from strands.hooks import AfterInvocationEvent, AfterToolCallEvent, BeforeInvocationEvent, HookProvider, HookRegistry
 from strands.models import Model
 from strands.multiagent import AgentSpec, Choice, Fixed, Preset
-from strands.tools.mcp import MCPClient
-from strands.types.tools import AgentTool
+from strands.tools.decorator import DecoratedFunctionTool
+from strands.tools.mcp import MCPAgentTool, MCPClient
+from strands.types.tools import AgentTool, ToolContext
+from strands.vended_interventions.hitl import HumanInTheLoop
+from strands.vended_plugins.goal import GoalLoop
 from strands.vended_plugins.skills import AgentSkills, Skill
 from strands.vended_plugins.todos import Todos
-from strands.vended_tools import make_a2a_client, make_graph, make_handoff_to_user, make_swarm, python_repl
+from strands.vended_tools import make_graph, make_handoff_to_user, make_swarm, python_repl
 from strands.vended_tools.subagent import make_subagent
 from strands.vended_tools.subagent.types import GENERALIST
 from strands_harness import BuiltinToolsConfig, build_system_prompt, create_harness
@@ -42,10 +49,14 @@ from agent.api.core.context_agent import computer_client, register_application_t
 from agent.api.core.deep_research import BUILD_OUTCOMES, VALID_DEPTHS, VALID_OUTCOMES, Outcome, Run
 from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
 from agent.api.core.document_skills import _library_tools
-from agent.api.core.formation import keep_teams
+from agent.api.core.formation import TEAM_TOOLS, keep_teams
+from agent.api.core.harness_agents import (
+    RESEARCH_SPECIALIST_DESCRIPTION, RESEARCH_SPECIALIST_NAME, SignInRequired, build_research_specialist, build_specialist,
+    create_harness_tools, harness_table, owner_uuid)
 from agent.api.core.music_generation import music_generation_tools
 from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, build_model, xai_reasoning_efforts
 from agent.api.core.panel_browser import default_browser, live_browser_client
+from agent.api.core.panel_storage import get_user_session_storage
 from agent.api.core.panel_tools import UNFUNDED_TOOL_NAMES, installed_http_request, load_library_tool
 from agent.api.core.podcast import record_podcast_tool
 from agent.api.core.provider_clients import mcp_client_connected
@@ -70,11 +81,12 @@ LEAD_INSTRUCTIONS: Final[str] = """You are Squad's lead. The user tells you what
 - `graph` runs a team in the order you connect it.
 - `swarm` runs a team whose agents hand the work to each other.
 - The graph skill and the swarm skill explain how to design each. Load the one you need before you design, or both when an agent will start a team of its own.
-- `ask_user` asks the user a question and waits for the answer.
+- `ask_user` asks the user a question and waits for the answer. Only you have it: have each agent put what it needs from the user in its result, then ask, and run its part again with the answer.
 - Squad's outputs, from a report to a podcast or a live round table, are roles you can give an agent, with its `agent_type`. Each role says what its agent does and what it needs from you.
+- `save_for_reuse` keeps a team, one of its steps or one agent for this user's later work.
 - Your memory holds what you have learned about this user.
 
-The skills are roles too. The tools are in the catalog.
+The skills are roles too, and so are the user's saved specialists and saved steps. Use one when it fits the work. The teams you saved are among your skills. The tools are in the catalog.
 
 ## What an agent has
 
@@ -98,7 +110,7 @@ These combine. Many requests need one or two agents, and some need several teams
 
 **Choose the tools.** Before you design a team, open `tool_catalog` and go through the whole list. Then read the full entry of each tool that might fit. For each agent, ask what its role and goal require it to do, and give it the tools for that. Too few and it can't finish; too many and it loses time choosing. Agents in one team will usually have different tools. If two tools do the same thing, pick the one that fits better. If nothing fits, see whether `shell`, `http_request` or a skill can do it, and tell the user if something important can't be done.
 
-Some tools act outside the workspace: they send, call, post, buy, order, publish or delete. Give one only when the user's request calls for it, together with `ask_user`, so that the agent shows the user what it is about to do and has their yes first.
+Some tools act outside the workspace: they send, call, post, buy, order, publish or delete. Give one only when the user's request calls for it. Before a risky call the agent waits by itself for the user's yes or no.
 
 **Choose skills.** When a skill covers an agent's whole job, set it as the agent's `agent_type`. When an agent may need several, or makes an output as well, give it `use_skill`.
 
@@ -108,6 +120,10 @@ Some tools act outside the workspace: they send, call, post, buy, order, publish
 - They also hold its assignment: this agent's part in what the team is making, the questions its part needs answered, what is already known, what its teammates are finding out so nothing is looked up twice, what to produce and where to save it. How it gets there is up to the agent.
 
 **Decide how much checking the work needs.** Good research answers the question with evidence that holds up; length doesn't make it better. Let agents judge when they have enough. Agents check their own work as they go. Where a mistake could do harm, such as health, money or law, a second pair of eyes on the few claims that matter can help.
+
+**Read the reviews.** When an agent finishes, a judge checks its work against its own `instructions`, and the agent corrects what the judge found, up to three attempts in all. So write instructions a judge can check. The reviews come back to you with the team's result.
+
+**Save what worked.** When the reviews show that a team, a step or an agent did well and this user is likely to need it again, keep it with `save_for_reuse`.
 
 **Finish.** When the team is done, compare what was made with what the user asked for. If something is missing or weak, run a team for that part. Then tell the user what was made, what you assumed, and anything they should know before they use it. If they want a change, use the smallest team that can make it."""
 
@@ -128,10 +144,21 @@ FILE_TOOLS: Final[frozenset[str]] = frozenset({"shell", "read", "write", "edit"}
 #: generations", https://docs.x.ai/developers/rest-api-reference/inference/chat-completions).
 GROK_MAX_TOKENS: Final = 500_000
 #: Library tools no agent of a team gets: they start agents or teams another way than Strands' `graph` and `swarm`, load
-#: such a tool by path, or (`handoff_to_user`) wait for a terminal the server doesn't have; `ask_user` is the one that
-#: reaches the user.
+#: such a tool by path, or (`handoff_to_user`) wait for a terminal the server doesn't have. The lead asks the user for them.
 NOT_FOR_AGENTS: Final[frozenset[str]] = frozenset({
     "graph", "swarm", "agent_graph", "workflow", "use_agent", "load_tool", "handoff_to_user"})
+#: The tools that never ask the user first, beside the connected ones their servers mark read-only: files, an agent's own
+#: list, handoffs, and what starts agents that are asked about themselves or makes one of the run's outputs.
+#: Strands' risk check decides on every other call (Tim, 2026-12-24).
+NEVER_ASK: Final[tuple[str, ...]] = (
+    "read", "write", "edit", "todo_write", "skills", "use_skill", "search_memory", "web_search", "handoff_to_agent", "subagent",
+    "graph", "swarm", "tool_catalog", "render_workflow", "record_podcast", "prepare_round_table",
+    "register_application")
+#: The number Strands' own examples give ``GoalLoop``, whose page asks for a bound: "Set at least one bound in production
+#: to prevent runaway loops" (https://strandsagents.com/docs/user-guide/sdk/plugins/goal-loop/).
+GOAL_ATTEMPTS: Final = 3
+#: Where a user's saved teams and steps are kept.
+_SAVED: Final[str] = "squad/saved"
 #: Every output there is, as the lead is told of it: what the user gets, what its agent does, what to give that agent.
 OUTCOMES: Final[dict[Outcome, str]] = {
     "report": "A written report with its sources, which opens as a Document. Its agent writes it. Give it the checked findings, "
@@ -170,7 +197,7 @@ def _clients(user_id: str) -> list[MCPClient]:
     return [client for client in clients if mcp_client_connected(client)]
 
 
-def _tools(user_id: str, clients: Sequence[MCPClient], specialists: dict[str, str]) -> dict[str, AgentTool]:
+def _tools(user_id: str, clients: Sequence[MCPClient]) -> dict[str, AgentTool]:
     """The connected and built tools a lead can give an agent, by name. Each client keeps its own loaded
     (``ToolProvider.load_tools``)."""
     from agent.api.endpoints.library import library_tools
@@ -179,11 +206,9 @@ def _tools(user_id: str, clients: Sequence[MCPClient], specialists: dict[str, st
         return [tool for client in clients for tool in await client.load_tools()]
 
     named: list[AgentTool] = [
-        installed_http_request(), python_repl, render_workflow, make_handoff_to_user(name="ask_user"),
+        installed_http_request(), python_repl, render_workflow,
         *music_generation_tools(user_id), *VibeTools(user_id).tools, *library_tools(user_id), *asyncio.run(loaded()),
     ]
-    if specialists:
-        named.append(make_a2a_client(allowed_endpoints=[*specialists]))
     return {tool.tool_name: tool for tool in named}
 
 
@@ -243,8 +268,9 @@ def _full(item: AgentTool) -> str:
 
 
 def _grok(effort: str | None = None) -> Model:
-    """Grok with xAI's own tools (https://docs.x.ai/developers/tools/overview), which ``build_model`` gives it."""
-    model = build_model("xai", RON_SEARCH_AGENT_MODEL, reasoning_effort=effort)
+    """Grok with xAI's own tools (https://docs.x.ai/developers/tools/overview), its web search included: Squad's agents have no
+    ``web_search`` of their own to pass on."""
+    model = build_model("xai", RON_SEARCH_AGENT_MODEL, reasoning_effort=effort, hosted_web_search=True)
     model.update_config(params={"max_tokens": GROK_MAX_TOKENS})
     return model
 
@@ -263,24 +289,78 @@ def _summary(description: str) -> str:
     return description.strip().partition("\n")[0]
 
 
-async def saved_specialists(user_id: str) -> dict[str, str]:
-    """The user's saved specialists, by address: name and description."""
-    from agent.api.core.a2a_tools import a2a_enabled
-    from agent.api.core.harness_agents import (
-        RESEARCH_SPECIALIST_DESCRIPTION, RESEARCH_SPECIALIST_ID, RESEARCH_SPECIALIST_NAME, agent_url, harness_table)
+@dataclass
+class Saved:
+    """What the user saved: specialists by name with their harness config (none for Oubli's own), steps by name with their
+    descriptions, and teams."""
 
-    if not a2a_enabled():
-        return {}
-    found = {agent_url(RESEARCH_SPECIALIST_ID): f"{RESEARCH_SPECIALIST_NAME}. {RESEARCH_SPECIALIST_DESCRIPTION}"}
+    specialists: dict[str, dict[str, Any] | None] = field(default_factory=dict)
+    steps: dict[str, tuple[str, dict[str, Any]]] = field(default_factory=dict)
+    teams: list[Skill] = field(default_factory=list)
+
+
+async def load_saved(user_id: str) -> Saved:
+    """What a new lead can use again. A saved team is a skill of the lead's, with the call that ran it."""
+    saved = Saved(specialists={RESEARCH_SPECIALIST_NAME: None})
     try:
-        owner = str(UUID(user_id))
-        rows = (await (await harness_table()).select("id,name,description").eq("owner_id", owner).execute()).data
-    except ValueError:
-        return found
+        rows = (await (await harness_table()).select("name,config").eq("owner_id", owner_uuid(user_id)).execute()).data
+        saved.specialists |= {row["name"]: row["config"] for row in rows}
+    except SignInRequired:
+        pass
     except Exception:
         logger.warning("user=<%s> | saved specialists not read; the lead has the built-in one", user_id, exc_info=True)
-        return found
-    return found | {agent_url(row["id"]): f"{row['name']}. {row['description']}" for row in rows}
+    storage = get_user_session_storage(user_id)
+    for raw in await asyncio.gather(*(storage.read(key) for key in await storage.list(f"{_SAVED}/"))):
+        item = json.loads(raw or b"{}")
+        if "step" in item:
+            saved.steps[item["name"]] = item["description"], item["step"]
+        elif "team" in item:
+            saved.teams.append(Skill(name=item["name"], description=item["description"], instructions=(
+                f"A team you saved. Call `{item['tool']}` with this input, changed to fit the request:\n\n"
+                f"```json\n{json.dumps(item['team'], indent=2)}\n```")))
+    return saved
+
+
+def make_save_tool(crew: SquadCrew) -> AgentTool:
+    """The lead's ``save_for_reuse``."""
+
+    @tool(context=True)
+    async def save_for_reuse(kind: Literal["formation", "node", "agent"], name: str, description: str,
+                             tool_context: ToolContext, step: str = "") -> str:
+        """Keep a team you ran, one of its steps, or one agent, for this user's later work.
+
+        - formation: the whole team, as you called it. It is a skill of yours from the next run on.
+        - node: one step, with its instructions, tools and role. It is an `agent_type` from the next run on.
+        - agent: one agent, as a saved specialist. All of Oubli's agents can call it, and it is an `agent_type` here.
+
+        Saving under a name that is taken replaces what had it.
+
+        Args:
+            kind: What to keep.
+            name: Its name, in lowercase words joined by hyphens.
+            description: What it does and when to use it.
+            step: The step to keep, by the name you gave it. For a formation, a step of the team you mean; without it,
+                the last team you ran.
+        """
+        calls = [block["toolUse"] for message in reversed(tool_context.agent.messages) for block in message["content"]
+                 if "toolUse" in block and block["toolUse"]["name"] in TEAM_TOOLS]
+        for call in calls:
+            members = {member["name"]: member for member in call["input"].get("nodes") or call["input"].get("agents") or []}
+            if step in members or (kind == "formation" and not step):
+                break
+        else:
+            raise ValueError(f"No team you ran has a step named {step!r}." if calls else "Run a team first.")
+        if kind == "agent":
+            create = create_harness_tools(crew.user_id)[0]
+            assert isinstance(create, DecoratedFunctionTool)
+            made = await create(config={"name": name, "description": description, **crew.portable(crew.whole(members[step]))})
+            return f"Saved {name}. Its tools: {', '.join(made['registered_tools'])}."
+        item = {"team": call["input"], "tool": call["name"]} if kind == "formation" else {"step": crew.whole(members[step])}
+        await get_user_session_storage(crew.user_id).write(
+            f"{_SAVED}/{kind}/{name}.json", json.dumps({"name": name, "description": description, **item}).encode())
+        return f"Saved {name}."
+
+    return save_for_reuse
 
 
 class SquadCrew:
@@ -289,42 +369,57 @@ class SquadCrew:
     (https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/graph/)."""
 
     _subagent: AgentTool
+    _approval: HumanInTheLoop
 
-    def __init__(self, run: Run, model: Model, skills: list[Skill], specialists: dict[str, str],
-                 interventions: list[Any]) -> None:
+    def __init__(self, run: Run, model: Model, skills: list[Skill], saved: Saved, interventions: list[Any]) -> None:
         self._run, self._model, self._interventions = run, model, interventions
-        self._user_id = run.meta["user_id"]
+        self.user_id = run.meta["user_id"]
         self._skills = {skill.name: skill for skill in skills}
-        self._specialists = specialists
+        self._loops: list[tuple[Agent, GoalLoop]] = []
         self._id = f"squad-{uuid4().hex}"
         self._held: list[MCPClient] | None = None
         self._computer: list[MCPClient] = []
         self._holding = asyncio.Lock()
-        self.tools = _tools(self._user_id, _clients(self._user_id), specialists)
+        self.tools = _tools(self.user_id, _clients(self.user_id))
         self.library = _library(BUILTINS.keys() | self.tools.keys())
         self.catalog = make_tool_catalog(self)
         files = sorted(FILE_TOOLS)
-        roles = {"generalist": replace(GENERALIST, tools=[python_repl.tool_name]),
-                 **{outcome: Preset(description=OUTCOMES[outcome], tools=files)
-                    for outcome in deep_research.available_outcomes()},
-                 **{skill.name: Preset(description=skill.description, tools=files) for skill in skills}}
+        own = {"generalist": replace(GENERALIST, tools=[python_repl.tool_name]),
+               **{outcome: Preset(description=OUTCOMES[outcome], tools=files)
+                  for outcome in deep_research.available_outcomes()},
+               **{skill.name: Preset(description=skill.description, tools=files) for skill in skills}}
+        # Oubli's own names win over the user's, and a specialist's over a step's.
+        self._specialists = {name: config for name, config in saved.specialists.items() if name not in own}
+        self._steps = {name: item for name, item in saved.steps.items() if name not in {*own, *self._specialists}}
+        self._roles = own | {
+            name: Preset(instructions=step.get("instructions"), description=f"A step you saved. {about}",
+                         tools=step.get("tools", own[step["agent_type"]].tools if step.get("agent_type") in own else None))
+            for name, (about, step) in self._steps.items()
+        } | {
+            name: Preset(description="The user's saved specialist, with its own instructions and tools. "
+                                     + (RESEARCH_SPECIALIST_DESCRIPTION if config is None else config["description"]))
+            for name, config in self._specialists.items()
+        }
         given = sorted({*BUILTINS, *self.tools, *self.library})
         # No time limit (Strands' defaults are 15 and 5 minutes); a swarm's are its own unless they are set.
-        self.graph: AgentTool = make_graph(builder=self.build, presets=roles, tools=Choice([*given, "swarm"], multiple=True),
+        self.graph: AgentTool = make_graph(builder=self.build, presets=self._roles, tools=Choice([*given, "swarm"], multiple=True),
                                            execution_timeout=None, node_timeout=None)
-        self.swarm: AgentTool = make_swarm(builder=self.build, presets=roles, tools=Choice([*given, "graph"], multiple=True),
+        self.swarm: AgentTool = make_swarm(builder=self.build, presets=self._roles, tools=Choice([*given, "graph"], multiple=True),
                                            execution_timeout=math.inf, node_timeout=math.inf)
 
     def _hold(self) -> list[MCPClient]:
         self._subagent = grok_subagent()
-        clients = _clients(self._user_id)
+        clients = _clients(self.user_id)
         computer = computer_client(wait=False)
         self._computer = [computer] if computer is not None and mcp_client_connected(computer) else []
         # A pooled client can be replaced while a team works; it stays open for the agents that have its tools.
         held = [*clients, *self._computer]
         for client in held:
             client.add_consumer(self._id)
-        self.tools |= _tools(self._user_id, clients, self._specialists)
+        self.tools |= _tools(self.user_id, clients)
+        self._approval = HumanInTheLoop(ask=partial(deep_research.ask, self._run), classifier=True, allowed_tools=[*NEVER_ASK, *(
+            name for name, item in self.tools.items() if isinstance(item, MCPAgentTool)
+            and item.mcp_tool.annotations is not None and item.mcp_tool.annotations.readOnlyHint)])
         return held
 
     async def close(self) -> None:
@@ -336,7 +431,7 @@ class SquadCrew:
     def tool(self, name: str) -> AgentTool:
         """A tool by name, a library one loaded the first time it is asked for."""
         if name not in self.tools:
-            self.tools[name] = _load(self._user_id, self.library[name])
+            self.tools[name] = _load(self.user_id, self.library[name])
         return self.tools[name]
 
     def _given(self, spec: AgentSpec) -> list[AgentTool]:
@@ -353,13 +448,64 @@ class SquadCrew:
                     raise ValueError(f"{spec.name} has {name}, which can't run now: {error}") from error
         return given
 
+    def whole(self, step: dict[str, Any]) -> dict[str, Any]:
+        """A step with what its saved role adds to it, so that a saved step never rests on another one."""
+        _, base = self._steps.get(step.get("agent_type", ""), ("", None))
+        return step if base is None else {**{key: value for key, value in step.items() if key != "agent_type"}, **{
+            key: value for key, value in base.items() if key == "agent_type" or key not in step}}
+
+    def portable(self, step: dict[str, Any]) -> dict[str, Any]:
+        """A step as the harness's portable config: its instructions, its tools from Oubli's library, and its skill."""
+        role = step.get("agent_type", "")
+        skill = self._skills.get(role)
+        return {
+            "instructions": step.get("instructions") or self._goal(AgentSpec(agent_type=role or "generalist")),
+            "tools": [{"module": f"./{self.library[name]['path']}", "export": name}
+                      for name in step.get("tools") or [] if name in self.library],
+            "skills": [str(skill.path)] if skill is not None and skill.path is not None else [],
+        }
+
+    def _goal(self, spec: AgentSpec) -> str:
+        """What an agent's work is judged by: its instructions, or its role's when the lead wrote none."""
+        return spec.instructions or self._roles[spec.agent_type or "generalist"].description
+
+    def reviews(self) -> str:
+        """The judges' reviews since the last call, for the lead."""
+        lines: list[str] = []
+        for agent, loop in self._loops:
+            result = loop.last_result(agent)
+            if result is not None:
+                last = result.attempts[-1].feedback if result.attempts and not result.passed else None
+                lines.append(f"- {agent.name}: {'passed' if result.passed else 'did not pass'}, attempts: "
+                             f"{len(result.attempts)}" + (f". {last}" if last else ""))
+        self._loops.clear()
+        return "The judges' reviews:\n" + "\n".join(lines) if lines else ""
+
     async def build(self, spec: AgentSpec) -> Agent:
         async with self._holding:
             if self._held is None:
                 self._held = await asyncio.to_thread(self._hold)
-        return await asyncio.to_thread(self._build, spec)
+        if spec.agent_type in self._steps:
+            # A saved step goes on in the role it had: an output, a skill or a specialist.
+            spec = replace(spec, agent_type=self._steps[spec.agent_type][1].get("agent_type"))
+        loop = GoalLoop(goal=self._goal(spec), max_attempts=GOAL_ATTEMPTS)
+        agent = await asyncio.to_thread(self._specialist if spec.agent_type in self._specialists else self._build,
+                                        spec, loop)
+        self._loops.append((agent, loop))
+        return agent
 
-    def _build(self, spec: AgentSpec) -> Agent:
+    def _specialist(self, spec: AgentSpec, loop: GoalLoop) -> Agent:
+        """A saved specialist as a step, with what the lead wrote for it after its own instructions."""
+        config = self._specialists[spec.agent_type or ""]
+        given: dict[str, Any] = {"name": spec.name, "plugins": [loop],
+                                 "interventions": [*self._interventions, self._approval]}
+        agent: Agent = (build_research_specialist(self.user_id, **given) if config is None
+                        else build_specialist(config, self.user_id, **given))
+        if spec.instructions:
+            agent.system_prompt = f"{agent.system_prompt}\n\n{spec.instructions}"
+        return agent
+
+    def _build(self, spec: AgentSpec, loop: GoalLoop) -> Agent:
         from agent.api.core.build_agent import _context_kwargs
         from agent.api.core.use_skill import knowledge_base, with_use_skill
 
@@ -373,7 +519,7 @@ class SquadCrew:
             chosen |= FILE_TOOLS
         if outcome is not None:
             deep_research.add_outcome(self._run, outcome)
-            parts.append("## What you make\n" + deep_research.outcome_note(outcome, self._user_id, self._run.meta["outcomes"]))
+            parts.append("## What you make\n" + deep_research.outcome_note(outcome, self.user_id, self._run.meta["outcomes"]))
             tools += self._outcome_tools(outcome, given)
         workspace = deep_research.artifacts_dir(self._run.meta["session_id"]).resolve()
         parts.append(f"## Workspace\nEvery file of this run is in {workspace}. Save files there, under absolute paths.\n"
@@ -393,10 +539,10 @@ class SquadCrew:
         skills = [*self._skills.values()] if "use_skill" in chosen else [skill] if skill is not None else []
         harness: dict[str, Any] = {
             "model": self._model, "tools": tools, "builtin_tools": builtin, "builtin_plugins": [],
-            "skills": AgentSkills(skills=[*skills]) if skills else None, "plugins": ensure_pacific_clock([Todos()]),
+            "skills": AgentSkills(skills=[*skills]) if skills else None, "plugins": ensure_pacific_clock([Todos(), loop]),
             "caching": False,
             # The team's agents share the lead's handlers, so the user can message any of them.
-            "interventions": self._interventions,
+            "interventions": [*self._interventions, self._approval],
             # A tool streams to the page only in the foreground (``ToolExecutor._execute_background``).
             "background_tasks": False,
             "load_tools_from_directory": False, "sort_tools": True, "callback_handler": None,
@@ -419,12 +565,13 @@ class SquadCrew:
             return [prepare_round_table_tool(workspace)]
         if outcome in BUILD_OUTCOMES:
             return [*self._computer, register_application_tool(
-                self._user_id, lambda application: deep_research.keep_application(self._run, outcome, application))]
+                self.user_id, lambda application: deep_research.keep_application(self._run, outcome, application))]
         return [render_workflow] if outcome in ("report", "deck") and render_workflow.tool_name not in given else []
 
 
 class RunStatusHook(HookProvider):
-    """Keeps the run's status in step with its lead's turns, and the connected tools open only while it works."""
+    """Keeps the run's status in step with its lead's turns, the connected tools open only while it works, and puts the
+    judges' reviews after a team's result."""
 
     def __init__(self, run: Run, crew: SquadCrew) -> None:
         self._run, self._crew = run, crew
@@ -433,6 +580,11 @@ class RunStatusHook(HookProvider):
     def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
         registry.add_callback(BeforeInvocationEvent, self._started)
         registry.add_callback(AfterInvocationEvent, self._stopped)
+        registry.add_callback(AfterToolCallEvent, self._reviewed)
+
+    def _reviewed(self, event: AfterToolCallEvent) -> None:
+        if event.tool_use["name"] in TEAM_TOOLS and (reviews := self._crew.reviews()):
+            event.result = {**event.result, "content": [*event.result["content"], {"text": reviews}]}
 
     async def _started(self, event: BeforeInvocationEvent) -> None:
         deep_research.lead_started(self._run)
@@ -442,8 +594,8 @@ class RunStatusHook(HookProvider):
         await deep_research.lead_stopped(self._run, event.result)
 
 
-def lead_instructions(run: Run, specialists: dict[str, str]) -> str:
-    """The instructions, then this run's outputs, depth and workspace, and the saved specialists."""
+def lead_instructions(run: Run) -> str:
+    """The instructions, then this run's outputs, depth and workspace."""
     missing = "".join(f"\n- {outcome}: {reason}" for outcome, reason in deep_research.unavailable_outcomes().items())
     parts = [
         LEAD_INSTRUCTIONS,
@@ -455,14 +607,10 @@ def lead_instructions(run: Run, specialists: dict[str, str]) -> str:
         f"Research depth: {run.meta['depth']}, on the scale {', '.join(VALID_DEPTHS)}. It says how far to go; it is not "
         f"a quota.\n\nWorkspace: {deep_research.artifacts_dir(run.meta['session_id']).resolve()}. Every agent works in it.",
     ]
-    if specialists:
-        parts.append("## Saved specialists\nAgents the user saved. Give an agent `a2a_client` and the address in its "
-                     "instructions, and it asks the specialist.\n"
-                     + "\n".join(f"- {address}: {about}" for address, about in specialists.items()))
     return "\n\n".join(parts) + MEMORY_PROTOCOL
 
 
-def create_squad_lead(run: Run, *, model: Model, specialists: dict[str, str], hooks: Sequence[HookProvider] = (),
+def create_squad_lead(run: Run, *, model: Model, saved: Saved, hooks: Sequence[HookProvider] = (),
                       plugins: Sequence[Any] = (), interventions: Sequence[Any] = (), **agent_kwargs: Any) -> Agent:
     """The run's lead; callers offload this synchronous constructor. ``plugins``, ``interventions``, ``hooks`` and
     ``agent_kwargs`` are the panel runtime's."""
@@ -472,12 +620,13 @@ def create_squad_lead(run: Run, *, model: Model, specialists: dict[str, str], ho
     user_id, session_id = run.meta["user_id"], run.meta["session_id"]
     workspace = deep_research.artifacts_dir(session_id).resolve()
     workspace.mkdir(parents=True, exist_ok=True)
-    crew = SquadCrew(run, model, agent_skills(user_id, "deep-research"), specialists, [*interventions])
-    instructions = lead_instructions(run, specialists)
+    crew = SquadCrew(run, model, agent_skills(user_id, "deep-research"), saved, [*interventions])
+    instructions = lead_instructions(run)
     agent = create_harness(
         name="squad", description="Squad's lead: designs the team that does the work", model=model,
-        instructions=instructions, tools=[crew.graph, crew.swarm, crew.catalog, make_handoff_to_user(name="ask_user")],
-        builtin_tools={"*": False}, builtin_plugins=[], skills=[str(LEAD_SKILLS_DIR)],
+        instructions=instructions, tools=[crew.graph, crew.swarm, crew.catalog, make_handoff_to_user(name="ask_user"),
+                                          make_save_tool(crew)],
+        builtin_tools={"*": False}, builtin_plugins=[], skills=AgentSkills(skills=[str(LEAD_SKILLS_DIR), *saved.teams]),
         plugins=ensure_pacific_clock([*plugins]),
         memory=brain_memory(user_id, "deep-research"), interventions=[*interventions], session=False,
         mcp_servers=None, caching=False, background_tasks=False, load_tools_from_directory=False, sort_tools=True,

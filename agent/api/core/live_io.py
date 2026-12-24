@@ -24,10 +24,11 @@ from agent.api.core import config
 
 
 def local_origin(websocket: WebSocket) -> bool:
-    """Only the local renderer, or a page origin the deployment allows (``CORS_ORIGINS``: Oubli mobile's bundled pages,
-    behind the server's token), may open a Live socket: these agents run host tools."""
+    """Only the local renderer, Oubli.app's own pages (``ron-app://shell``, as CORS allows them in ``main.py``), or a page
+    origin the deployment allows (``CORS_ORIGINS``: Oubli mobile's bundled pages, behind the server's token), may open a
+    Live socket: these agents run host tools."""
     origin = websocket.headers.get("origin")
-    return (origin in (None, "", "null", "file://", *config.CORS_ORIGINS)
+    return (origin in (None, "", "null", "file://", "ron-app://shell", *config.CORS_ORIGINS)
             or urlparse(origin).hostname in ("localhost", "127.0.0.1", "::1"))
 
 

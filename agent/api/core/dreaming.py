@@ -73,8 +73,8 @@ from agent.api.core.panel_storage import get_panel_storage, get_user_session_sto
 
 logger = logging.getLogger(__name__)
 
-#: The dream's model: the first of the owner's list (2026-11-15), with no fallback.
-DREAM_MODEL: Final[tuple[Literal["nim"], str]] = ("nim", "minimaxai/minimax-m3.1-flash")
+#: The dream's model: Mistral 5 Flash, the default for every agent (owner, 2026-12-17), with no fallback.
+DREAM_MODEL: Final[tuple[Literal["mistral"], str]] = ("mistral", config.MISTRAL_DEFAULT_MODEL)
 #: Journal characters per dream call: about 50,000 tokens, inside the 200,000-token window the SDK assumes for a
 #: model whose window it does not know.
 DREAM_BATCH_CHARS: Final = 200_000

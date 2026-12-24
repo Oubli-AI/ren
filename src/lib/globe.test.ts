@@ -16,14 +16,14 @@ test('a shown view is found in structured content, text blocks, joined text and 
     { structuredContent: shown },
     { output: text },
     { output: `Open San Francisco Bay\n${JSON.stringify(shown)}`, input: '{"area":{"place":"San Francisco Bay"}}' },
-    { name: 'oubli-globe_show_in_gods_eye_view', output: JSON.stringify({ content: text, isError: false }) },
+    { name: 'oubli-globe_show_in_gods_eye_view', output: JSON.stringify({ content: text, structuredContent: shown, isError: false }) },
   ]
   for (const fields of results) {
     const view = globeViewFromToolPart(part(fields))
     assert.equal(view?.title, 'San Francisco Bay')
     assert.equal(view?.url, url)
     assert.equal(view?.shown, true)
-    assert.deepEqual(view?.part.structuredContent, shown)
+    assert.deepEqual(view?.result.structuredContent, shown)
   }
 })
 

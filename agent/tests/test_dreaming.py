@@ -409,7 +409,7 @@ def test_the_dream_runs_on_one_model_with_no_fallback(monkeypatch: pytest.Monkey
         await dreaming.dream("u1")
 
     asyncio.run(run())
-    assert built == [("nim", "minimaxai/minimax-m3.1-flash")]
+    assert built == [("mistral", "mistral-5-flash")]
 
 
 def test_a_failed_dream_keeps_that_agents_journal_and_still_files_the_others(monkeypatch: pytest.MonkeyPatch) -> None:
