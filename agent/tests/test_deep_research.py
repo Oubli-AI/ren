@@ -247,9 +247,9 @@ async def test_the_lead_can_only_design_and_its_agents_are_harness_agents(
     assert all(reason in prompt for reason in deep_research.unavailable_outcomes().values())
     assert "<name>swarm</name>" in prompt and "- slidev: " in prompt
     # Every agent can research, and has the tools it was given and no others.
-    assert scripted.tools["researcher"] == {"subagent", "todo_write", "http_request"}
+    assert scripted.tools["researcher"] == {"subagent", "python_repl", "todo_write", "http_request"}
     # The one that makes the report has the files, its format and its drawing tool.
-    assert scripted.tools["writer"] == {"subagent", "todo_write", "shell", "read", "write", "edit", "render_workflow"}
+    assert scripted.tools["writer"] == {"subagent", "python_repl", "todo_write", "shell", "read", "write", "edit", "render_workflow"}
     assert deep_research.OUTCOME_FILES["report"] in scripted.prompts["writer"]
 
 
@@ -289,7 +289,7 @@ async def test_every_agents_subagent_is_strands_own_on_grok(
     assert [call[-1]["reasoning_effort"] for call in asked] == ["low", "medium", "high", "xhigh", None]
     assert {call[:-1] for call in asked} == {("xai", app_config.RON_SEARCH_AGENT_MODEL)}
     assert app_config.RON_SEARCH_AGENT_MODEL == "grok-4.7"
-    assert {"http_request", "subagent"} <= grok.tools["agent"] and not {"graph", "swarm"} & grok.tools["agent"]
+    assert {"http_request", "subagent", "python_repl"} <= grok.tools["agent"] and not {"graph", "swarm"} & grok.tools["agent"]
     assert model.subagent["description"] == subagent.tool_spec["description"]
     properties = model.subagent["inputSchema"]["json"]["properties"]
     assert set(properties) == {"task", "agent_type", "instructions"}
@@ -332,8 +332,8 @@ async def test_a_library_tool_and_use_skill_come_only_when_the_lead_gives_them(
     meta = await deep_research.start_run(user_id="u1", query="EVs")
     run = await _wait_until_done("u1", meta["session_id"])
     assert run["status"] == "completed", run["error"]
-    assert model.tools["counter"] == {"subagent", "todo_write", "calculator"}
-    assert model.tools["designer"] == {"subagent", "todo_write", "use_skill", "skills"}
+    assert model.tools["counter"] == {"subagent", "python_repl", "todo_write", "calculator"}
+    assert model.tools["designer"] == {"subagent", "python_repl", "todo_write", "use_skill", "skills"}
     # The skills an agent sees are Oubli's library, not the lead's own on swarms.
     assert "<name>swarm</name>" not in model.prompts["designer"]
 
@@ -893,6 +893,13 @@ async def test_a_run_saved_before_the_levels_is_listed_and_opened(isolated: None
                 for run in listed.json()["runs"]] == [("medium", None, ["report"], {})]
         opened = await client.get("/deep-research/runs/dr-legacy", params={"user_id": "u1"})
         assert opened.status_code == 200 and opened.json()["depth"] == "medium"
+        # The browser's own copy is good until the run or one of its files changes.
+        again = {"params": {"user_id": "u1"}, "headers": {"If-None-Match": opened.headers["etag"]}}
+        same = await client.get("/deep-research/runs/dr-legacy", **again)
+        assert same.status_code == 304 and same.content == b""
+        deep_research.artifacts_dir("dr-legacy").mkdir(parents=True)
+        (deep_research.artifacts_dir("dr-legacy") / "report.md").write_text("# New", encoding="utf-8")
+        assert (await client.get("/deep-research/runs/dr-legacy", **again)).json()["report_markdown"] == "# New"
 
 
 @pytest.mark.asyncio
