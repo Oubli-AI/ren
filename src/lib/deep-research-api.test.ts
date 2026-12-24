@@ -579,3 +579,12 @@ test("Strands' own graph is drawn from its call, a swarm an agent starts stands 
   assert.equal(state.nodes['g-1/s-1/finder']?.status, 'executing')
   assert.equal(state.nodes['lead'], undefined)
 })
+
+test('a risky call an agent waits on is open until it is answered', () => {
+  const asked = run([
+    { type: 'approval_asked', id: 'a-1', prompt: 'Approve "send_email"?' },
+    { type: 'approval_asked', id: 'a-2', prompt: 'Approve "buy_domain"?' },
+  ])
+  assert.deepEqual(asked.approvals, [{ id: 'a-1', prompt: 'Approve "send_email"?' }, { id: 'a-2', prompt: 'Approve "buy_domain"?' }])
+  assert.deepEqual(run([{ type: 'approval_closed', id: 'a-1' }], asked).approvals?.map((item) => item.id), ['a-2'])
+})
