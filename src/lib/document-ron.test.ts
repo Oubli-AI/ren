@@ -27,7 +27,7 @@ test('the message names what Oubli writes, carries the request, facts and curren
   assert.match(page, /Request: a release runbook/)
   assert.match(page, /<current>\n# Old\n<\/current>/)
   assert.match(page, /call render_workflow/)
-  assert.match(page, /research it first with web_search/)
+  assert.match(page, /research it first with research_agent/)
   assert.match(page, /When it adds to the page .* write just that new content and do not repeat what is already there/)
   assert.match(page, /When it asks for the whole page .* write all of it: the user overwrites the page with it\./)
   assert.match(documentRetryMessage('  shorter, with sources '), /^Feedback on your draft: shorter, with sources\n\nWrite the complete revised draft again/)

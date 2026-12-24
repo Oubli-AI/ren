@@ -64,7 +64,7 @@ CORE_TOOL_NAMES = (
 #: Core tools NOT supplied by `create_harness` `builtin_tools` (used when `create_harness` enables
 #: `read`/`write`/`edit`/`shell`/`programmatic_tool_caller` natively).
 PANEL_EXTRA_CORE_TOOL_NAMES = (
-    "mcp_router", "http_request", "web_search", "render_ui", "render_workflow",
+    "mcp_router", "http_request", "research_agent", "render_ui", "render_workflow",
 )
 
 #: Library tools whose services refuse Oubli's accounts (no credit or suspended, 2026-12-23), kept out of the catalog.
@@ -73,7 +73,7 @@ UNFUNDED_TOOL_NAMES = ("exa_search", "exa_get_contents", "bright_data")
 #: Scoped research + diagram tool set for the Document Agent (no host shell/editor/MCP/UI tools).
 DOCUMENT_TOOL_NAMES = (
     "http_request",
-    "web_search",
+    "research_agent",
     "render_workflow",
 )
 
@@ -748,7 +748,7 @@ def scan_vendored_tools(root: Path, *, exclude: Sequence[str] = ()) -> list[dict
 def create_tool_catalog(catalog: PanelToolCatalog, project_tools_dir: Path) -> AgentTool:
     """`tool_catalog`: list/search/describe/load tools from the project library."""
     root = project_tools_dir.expanduser().resolve()
-    excluded = (*CORE_TOOL_NAMES, "web_search", "ask_user", "think", *UNFUNDED_TOOL_NAMES)
+    excluded = (*CORE_TOOL_NAMES, "research_agent", "ask_user", "think", *UNFUNDED_TOOL_NAMES)
 
     def entries() -> list[dict[str, Any]]:
         return scan_vendored_tools(root, exclude=excluded)
@@ -859,7 +859,7 @@ def build_core_tools(project_tools_dir: Path, *, names: Sequence[str] | None = N
             tools.append(router)
     if allowed is None or "http_request" in allowed:
         tools.append(installed_http_request())
-    if allowed is None or "web_search" in allowed:
+    if allowed is None or "research_agent" in allowed:
         from agent.api.core.web_tools import web_tools
 
         tools.extend(web_tools())

@@ -195,4 +195,4 @@ def test_the_build_agent_has_no_vibe_tools_or_gemini_skills(providers):
     assert not {"vibe_create", "vibe_voices", "vibe_library"} & set(agent.tool_registry.registry)
     assert "In Vibe" not in agent.system_prompt
     # The model chooses background per call; Grok's web_search always runs there.
-    assert agent._background_tasks._policy["web_search"] == "always" and agent._background_tasks._policy["*"] == "agentic"
+    assert agent._background_tasks._policy["research_agent"] == "always" and agent._background_tasks._policy["*"] == "agentic"

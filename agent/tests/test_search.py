@@ -270,7 +270,7 @@ def test_native_strands_harness_configs_and_progressive_efforts(monkeypatch, tmp
         assert not any(name.startswith("x_") for name in agent.tool_names)
         assert {"subagent", "shopping", "use_skill"} <= set(agent.tool_names)
         assert "manage_background_task" in set(agent.tool_names)
-        assert {"web_search", "http_request", "web_fetch"} <= set(agent.tool_names)
+        assert {"research_agent", "http_request", "web_fetch"} <= set(agent.tool_names)
         assert not any(name.startswith("brave_") for name in agent.tool_names)
         assert "brave_" not in cfg["instructions"]
         assert agent._session_manager is not None
@@ -283,7 +283,7 @@ def test_native_strands_harness_configs_and_progressive_efforts(monkeypatch, tmp
     shop_agent = sa.build_shopping_harness(location={"location": "Seattle, WA"}, country="US")
     assert type(shop_agent.model) is OpenAIResponsesModel
     assert shop_agent.model.config["model_id"] == "mistral-5-flash"
-    assert "web_search" in shop_agent.tool_names
+    assert "research_agent" in shop_agent.tool_names
     assert "Seattle, WA" in (shop_agent.system_prompt or "")
 
 
@@ -760,44 +760,63 @@ def test_the_pages_grok_finds_are_saved_for_the_next_search(monkeypatch, quickwi
                                             "summary": "The bike.", "text": "The whole page.", "news": False}
 
 
-def test_every_agents_web_search_is_a_grok_agent_with_xais_own_tools(grok):
-    from agent.api.core.web_tools import search_for_mcp, web_search
+def test_every_agents_research_agent_is_strands_subagent_on_grok_with_xais_own_tools(grok):
+    from agent.api.core import web_tools
 
+    web_tools._presets.cache_clear()
+    web_tools.research_agent.cache_clear()
+    research = web_tools.research_agent()
     streamed: list[object] = []
 
-    async def answer(query: str) -> object:
-        """Strands' tool streaming: every value but the last is progress, the last is the tool's result."""
-        values = [value async for value in web_search(query)]
+    async def answer(task: str, effort: str) -> object:
+        """Strands' subagent streams the child's events as tool stream events; the last event is the tool's result."""
+        use = {"toolUseId": task, "name": "research_agent", "input": {"task": task, "agent_type": effort}}
+        values = [value async for value in research.stream(use, {})]
         streamed.extend(values[:-1])
         return values[-1]
 
     async def two_at_once():
         async with grok():
-            return await asyncio.gather(answer("best e-bikes?"), answer("e-bike rules in Utah?"),
-                                        search_for_mcp("e-bikes for the ElevenLabs agents?"))
+            return await asyncio.gather(answer("best e-bikes?", "fast"), answer("e-bike rules in Utah?", "max"),
+                                        web_tools.research_for_mcp("e-bikes for the ElevenLabs agents?", "medium"))
 
-    for found in asyncio.run(two_at_once()):
-        assert isinstance(found, str) and "The Verve+ is best.[[1]](https://trek.com/verve)" in found
-    # The Grok agent's own events stream out while it searches.
-    assert any(isinstance(event, dict) and "data" in event for event in streamed)
+    try:
+        *results, by_mcp = asyncio.run(two_at_once())
+    finally:
+        web_tools._presets.cache_clear()
+        web_tools.research_agent.cache_clear()
+    for found in [*(json.dumps(result["tool_result"]) for result in results), by_mcp]:
+        assert "The Verve+ is best.[[1]](https://trek.com/verve)" in found
+    # The research agent's own events stream out while it searches.
+    assert any("tool_stream_event" in event for event in streamed)
     assert len(grok.requests) == 3
     for request in grok.requests:
         assert request.model == "grok-4.7"
         assert {t.WhichOneof("tool") for t in request.tools} == {"web_search", "x_search", "code_execution", "image_generation"}
+        assert not any(t.HasField("function") for t in request.tools), "Grok's own tools only"
+    from xai_sdk.proto import chat_pb2
+
+    assert sorted(chat_pb2.ReasoningEffort.Name(request.reasoning_effort) for request in grok.requests) == [
+        "EFFORT_LOW", "EFFORT_MEDIUM", "EFFORT_XHIGH"], "fast, medium and max"
 
 
-def test_the_elevenlabs_agents_get_the_same_web_search_over_mcp(grok):
+def test_the_elevenlabs_agents_get_the_same_research_agent_over_mcp(grok):
     from fastmcp import Client
 
-    from agent.api.core.web_tools import search_mcp, web_search
+    from agent.api.core import web_tools
+
+    web_tools._presets.cache_clear()
 
     async def run():
-        async with grok(), Client(search_mcp) as client:
-            return await client.list_tools(), await client.call_tool("web_search", {"query": "best e-bikes?"})
+        async with grok(), Client(web_tools.search_mcp) as client:
+            return await client.list_tools(), await client.call_tool("research_agent", {"task": "best e-bikes?", "agent_type": "high"})
 
-    (listed,), answer = asyncio.run(run())
-    assert (listed.name, web_search.tool_name) == ("web_search", "web_search")
-    assert listed.inputSchema["required"] == ["query"]
+    try:
+        (listed,), answer = asyncio.run(run())
+    finally:
+        web_tools._presets.cache_clear()
+    assert listed.name == "research_agent" and listed.inputSchema["required"] == ["task"]
+    assert listed.inputSchema["properties"]["agent_type"]["enum"] == list(web_tools.SEARCH_EFFORTS)
     assert "The Verve+ is best.[[1]](https://trek.com/verve)" in answer.data
 
 

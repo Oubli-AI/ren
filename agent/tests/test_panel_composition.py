@@ -118,7 +118,7 @@ def test_real_constructor_defaults_stream_and_complete_cleanup(offline):
     kwargs = constructed[-1][1]
     assert isinstance(agent, Agent)
     # The model chooses background per call; Grok's web_search always runs there.
-    assert agent._background_tasks is not None and agent._background_tasks._policy["web_search"] == "always"
+    assert agent._background_tasks is not None and agent._background_tasks._policy["research_agent"] == "always"
     assert agent._background_tasks._policy["*"] == "agentic"
     assert kwargs["tools"][:-1] == catalogs and kwargs["tools"][-1].tool_name == "use_skill"
     assert isinstance(kwargs["session_manager"], SnapshotSessionManager)

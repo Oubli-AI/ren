@@ -259,7 +259,7 @@ def test_options_reach_the_harness_agent(harness_calls):
     assert call["checkpointing"] is True and call["context_manager"] is False
     assert call["background_tasks"] == {
         "agentic": ["*"],
-        "always": ["web_search"],
+        "always": ["research_agent"],
         "wait_for_completion": True,
         "never": ["todo_write", "deep_research_cancel", "deep_research_start", "deep_research_status"],
     }

@@ -1,9 +1,9 @@
 """Web search and reading tools for every Oubli agent.
 
-``web_search`` is a search agent on Grok (``RON_SEARCH_AGENT_MODEL``) with xAI's own tools: web search with images, X
-search, code execution and image generation (docs.x.ai/developers/tools). It is Strands' "agents as tools" pattern as its
-documentation writes it, an ``Agent`` built and called inside an ``@tool``
-(strandsagents.com, multi-agent, agents as tools), and joins where ``XAI_API_KEY`` is set.
+``research_agent`` is Strands' own ``subagent`` tool (``make_subagent``, its ``name`` and ``description`` set as the
+SDK's parameters allow) on Grok (``RON_SEARCH_AGENT_MODEL``) with xAI's own tools: web search with images, X search, code
+execution and image generation (docs.x.ai/developers/tools). Its ``agent_type`` is the search effort, from fast to max,
+and joins where ``XAI_API_KEY`` is set.
 
 The hosted MCP servers are Strands ``MCPClient``s. Quickwit's own MCP server (quickwit.io/docs/reference/mcp-api), at
 ``RON_QUICKWIT_URL``, searches Oubli's indexes: the web, official sites, scholarly works, entertainment and places. Ai2's MCP server over
@@ -16,14 +16,16 @@ tokens kept on disk, on with ``RON_FIRECRAWL_MCP=1`` and a sign-in. Deepgram's o
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator
-from typing import Any
+from functools import cache
+from typing import Any, Literal
 
 from fastmcp import FastMCP
-from strands import Agent, tool
+from strands import Agent
+from strands.multiagent import AgentSpec, Fixed, Preset
 from strands.tools.mcp import MCPClient, MCPServerConfig
 from strands.tools.mcp.mcp_tasks import DEFAULT_TASK_CONFIG
 from strands.types.tools import AgentTool
+from strands.vended_tools.subagent import make_subagent
 
 from agent.api.core import config as app_config
 from agent.api.core.clock import ensure_pacific_clock
@@ -43,70 +45,84 @@ DEEPGRAM_PREFIX = "deepgram"
 #: repository: the release on PyPI (0.1.1) doesn't start with the MCP SDK it installs (checked 2026-12-23).
 DEEPGRAM_MCP_SERVER = "git+https://github.com/deepgram/mcp@561b9872301d9fb0ce67815c69c31b8c831b239d"
 
-#: What the search agent is told; which of xAI's tools it runs, and how often, is its own choice.
+#: What the research agent is told; which of xAI's tools it runs, and how often, is its own choice.
 SEARCH_PROMPT = (
     "You search for another agent. Answer its question from what your tools find, in plain text, "
     "with the link of the source beside each fact."
 )
 
-#: ``web_search`` for the ElevenLabs agents, which connect to it as an MCP server
+#: ``research_agent`` for the ElevenLabs agents, which connect to it as an MCP server
 #: (elevenlabs.io/docs/eleven-agents/customization/tools/mcp). Mounted at ``/search/mcp``.
 search_mcp = FastMCP("oubli-search")
 
+RESEARCH_AGENT = "research_agent"
 
-#: What both ``web_search`` tools tell the model.
-SEARCH_DESCRIPTION = """Search the web and X (Twitter) through a search agent that runs the searches, reads the pages and
-answers with its sources' links."""
+#: What both ``research_agent`` tools tell the model.
+RESEARCH_DESCRIPTION = """A research agent that searches the web and X (Twitter), reads the pages and answers with its
+sources' links. Its agent_type is the search effort, from fast to max: how much you need from it."""
+
+#: The search effort, fast to max, on the one setting xAI documents for how much Grok works on a request:
+#: ``reasoning.effort``, which grok-4.7 takes as low, medium, high (its default) or xhigh, each described in xAI's own
+#: words (https://docs.grok.com/docs/guides/reasoning). Fast and low both run low; xhigh and max both run xhigh.
+SEARCH_EFFORTS: dict[str, str] = {
+    "fast": "low", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "xhigh"}
+_XAI_EFFORT_WORDS = {
+    "low": "Uses some reasoning tokens, but still fast.",
+    "medium": "More thinking for less-latency sensitive applications.",
+    "high": "Uses more reasoning tokens for deeper thinking.",
+    "xhigh": "Maximum reasoning depth, with correspondingly higher latency.",
+}
 
 
-def _search_agent() -> Agent:
-    from agent.api.core.panel_agent import build_model
-
-    return Agent(
-        model=build_model("xai", app_config.RON_SEARCH_AGENT_MODEL, hosted_web_search=True),
-        system_prompt=SEARCH_PROMPT,
-        plugins=ensure_pacific_clock(),
-        callback_handler=None,
-        load_tools_from_directory=False,
-    )
+def _child(spec: AgentSpec) -> Agent:
+    """The research agent for one call: the subagent's documented ``builder``, for the Pacific clock
+    (``_default_builder``: "a child that needs them requires a custom builder")."""
+    return Agent(model=spec.model, system_prompt=spec.instructions or "", name=spec.name,
+                 plugins=ensure_pacific_clock(), callback_handler=None, load_tools_from_directory=False)
 
 
-@tool(description=SEARCH_DESCRIPTION)
-async def web_search(query: str) -> AsyncGenerator[Any, None]:
-    """Search the web and X (Twitter).
+@cache
+def _presets() -> dict[str, Preset]:
+    from agent.api.core.panel_agent import build_model, xai_reasoning_efforts
 
-    Strands' tool streaming (strandsagents.com, tools, custom tools, "Tool Streaming"): each event of the search agent
-    is yielded as it comes, so its progress streams to the screen, and the last yielded value is the tool's result.
-    Every agent runs it in the background (Strands' ``always`` policy), where its stream reaches the callback handler.
+    taken = xai_reasoning_efforts(app_config.RON_SEARCH_AGENT_MODEL)
+    return {level: Preset(
+        model=build_model("xai", app_config.RON_SEARCH_AGENT_MODEL, hosted_web_search=True,
+                          reasoning_effort=effort if effort in taken else None),
+        description=_XAI_EFFORT_WORDS[effort]) for level, effort in SEARCH_EFFORTS.items()}
+
+
+@cache
+def research_agent() -> AgentTool:
+    """Strands' ``subagent``, named ``research_agent``: each call streams the child's events, so its progress reaches
+    the screen, and every agent runs it in the background (Strands' ``always`` policy, ``search_in_background``)."""
+    return make_subagent(builder=_child, presets=_presets(), default_preset="high", instructions=Fixed(SEARCH_PROMPT),
+                         tools=Fixed([]), name=RESEARCH_AGENT, description=RESEARCH_DESCRIPTION)
+
+
+@search_mcp.tool(name=RESEARCH_AGENT, description=RESEARCH_DESCRIPTION)
+async def research_for_mcp(task: str, agent_type: Literal["fast", "low", "medium", "high", "xhigh", "max"] = "high") -> str:
+    """``research_agent`` for the ElevenLabs agents' MCP connection, which takes the answer whole: the same child, built
+    the same way.
 
     Args:
-        query: What to find out, in full: the question, and any place, date or site it depends on.
+        task: What to find out, in full: the question, and any place, date or site it depends on.
+        agent_type: The search effort, from fast to max: how much you need from it.
     """
-    result = None
-    async for event in _search_agent().stream_async(query):
-        result = event.get("result", result)
-        yield event
-    yield str(result)
-
-
-@search_mcp.tool(name="web_search", description=SEARCH_DESCRIPTION)
-async def search_for_mcp(query: str) -> str:
-    """``web_search`` for the ElevenLabs agents' MCP connection, which takes the answer whole.
-
-    Args:
-        query: What to find out, in full: the question, and any place, date or site it depends on.
-    """
-    return str(await _search_agent().invoke_async(query))
+    preset = _presets()[agent_type]
+    child = _child(AgentSpec(name=RESEARCH_AGENT, agent_type=agent_type, instructions=SEARCH_PROMPT, tools=[],
+                             model=preset.model))
+    return str(await child.invoke_async(task))
 
 
 def search_in_background(policy: Any) -> Any:
-    """An agent's ``background_tasks`` with Grok's ``web_search`` always in the background, Strands' ``always`` policy
+    """An agent's ``background_tasks`` with ``research_agent`` always in the background, Strands' ``always`` policy
     (strandsagents.com, tools, background tasks: "Matching tools run in the background"). ``False`` stays off; with no
     ``agentic`` list the SDK lets the model choose for every other tool."""
     if policy is False:
         return False
     resolved = dict(policy) if isinstance(policy, dict) else {}
-    resolved["always"] = list(dict.fromkeys([*resolved.get("always", []), "web_search"]))
+    resolved["always"] = list(dict.fromkeys([*resolved.get("always", []), RESEARCH_AGENT]))
     return resolved
 
 
@@ -141,10 +157,10 @@ def firecrawl_sign_in() -> None:
 
 
 def web_tools() -> list[AgentTool]:
-    """``web_search``, where ``XAI_API_KEY`` is set."""
+    """``research_agent``, where ``XAI_API_KEY`` is set."""
     from agent.api.core.panel_agent import provider_api_key
 
-    return [web_search] if provider_api_key("xai") else []
+    return [research_agent()] if provider_api_key("xai") else []
 
 
 def close_pooled_web_clients() -> None:
