@@ -371,6 +371,23 @@ def test_nested_translation_ids_results_and_background_callback_threads():
         await asyncio.sleep(0)
         if session._callback_tasks:
             await asyncio.gather(*session._callback_tasks)
+        # Strands copies the agent's invocation state onto each delta; the page gets only what the delta says.
+        state = {"messages": [{"role": "user", "content": [{"text": "x" * 10_000}]}], "system_prompt": "private",
+                 "tool_config": {"tools": []}, "agent": session.agent}
+        delta = {"data": "live", "delta": {"text": "live"}}
+        call = {"type": "tool_use_stream", "delta": {}, "current_tool_use": {"toolUseId": "t", "name": "read", "input": "{"}}
+        progress = {"type": "progress", "percent": 50}
+        for data in (
+            {**delta, **state}, {**call, **state}, {"init_event_loop": True, **state}, progress,
+            {"tool_stream_event": {"tool_use": use, "data": {
+                "type": "multiagent_node_stream", "node_id": "child", "event": {**delta, **state}}}},
+        ):
+            session._callback(tool_stream_event={"tool_use": use, "data": data})
+        await asyncio.sleep(0)
+        await asyncio.gather(*session._callback_tasks)
+        streamed = [e["event"]["tool_stream_event"]["data"] for e in list(session._history)[-4:]]
+        assert streamed == [delta, call, progress, {"tool_stream_event": {"tool_use": use, "data": {
+            "type": "multiagent_node_stream", "node_id": "child", "event": delta}}}]
         events = [e async for e in session.events(before)]
         assert events[0]["node_path"] == ["parent", "graph", "child"]
         assert events[0]["data"] == "child text"
