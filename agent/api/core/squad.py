@@ -31,9 +31,11 @@ from strands.models import Model
 from strands.multiagent import AgentSpec, Choice, Fixed, Preset
 from strands.tools.decorator import DecoratedFunctionTool
 from strands.tools.mcp import MCPAgentTool, MCPClient
+from strands.types.content import Message
 from strands.types.tools import AgentTool, ToolContext
 from strands.vended_interventions.hitl import HumanInTheLoop
-from strands.vended_plugins.goal import GoalLoop
+from strands.vended_plugins.goal import (
+    JUDGE_SYSTEM_PROMPT, GoalLoop, JudgeOutcome, ValidationOutcome, Validator, build_judge_prompt)
 from strands.vended_plugins.skills import AgentSkills, Skill
 from strands.vended_plugins.todos import Todos
 from strands.vended_tools import make_graph, make_handoff_to_user, make_swarm, python_repl
@@ -362,6 +364,29 @@ def make_save_tool(crew: SquadCrew) -> AgentTool:
     return save_for_reuse
 
 
+def _waits(message: Message) -> bool:
+    """Whether an agent's last message is a call without its result: it stopped to ask the user."""
+    return message["role"] == "assistant" and any("toolUse" in block for block in message["content"])
+
+
+def goal(description: str) -> Validator:
+    """An agent's goal as ``GoalLoop`` takes it: a ``Validator``, which "receives the last assistant message and the host
+    agent". A message that asks the user is no answer to judge, and the loop ends there; it starts again with the user's
+    reply. Everything else goes to Strands' own judge, as its page builds one
+    (https://strandsagents.com/docs/user-guide/sdk/plugins/goal-loop/#building-a-custom-judge)."""
+
+    async def judge(response: Message, agent: Agent, **kwargs: Any) -> ValidationOutcome:
+        if _waits(response):
+            return ValidationOutcome(passed=True)
+        judging = Agent(model=agent.aux_model, callback_handler=None, system_prompt=JUDGE_SYSTEM_PROMPT,
+                        structured_output_model=JudgeOutcome)
+        outcome = (await judging.invoke_async(build_judge_prompt(description, agent.messages))).structured_output
+        assert isinstance(outcome, JudgeOutcome)
+        return ValidationOutcome(passed=outcome.passed, feedback=outcome.feedback)
+
+    return judge
+
+
 class SquadCrew:
     """What the agents of the lead's teams are made from. ``graph`` and ``swarm`` are Strands' own tools, with a role
     (``Preset``) for each output and skill, a choice of tools, and ``build``, the ``builder`` they take
@@ -474,7 +499,7 @@ class SquadCrew:
         lines: list[str] = []
         for agent, loop in self._loops:
             result = loop.last_result(agent)
-            if result is not None:
+            if result is not None and not _waits(agent.messages[-1]):
                 last = result.attempts[-1].feedback if result.attempts and not result.passed else None
                 lines.append(f"- {agent.name}: {'passed' if result.passed else 'did not pass'}, attempts: "
                              f"{len(result.attempts)}" + (f". {last}" if last else ""))
@@ -488,7 +513,7 @@ class SquadCrew:
         if spec.agent_type in self._steps:
             # A saved step goes on in the role it had: an output, a skill or a specialist.
             spec = replace(spec, agent_type=self._steps[spec.agent_type][1].get("agent_type"))
-        loop = GoalLoop(goal=self._goal(spec), max_attempts=GOAL_ATTEMPTS)
+        loop = GoalLoop(goal=goal(self._goal(spec)), max_attempts=GOAL_ATTEMPTS)
         agent = await asyncio.to_thread(self._specialist if spec.agent_type in self._specialists else self._build,
                                         spec, loop)
         self._loops.append((agent, loop))
@@ -497,7 +522,7 @@ class SquadCrew:
     def _specialist(self, spec: AgentSpec, loop: GoalLoop) -> Agent:
         """A saved specialist as a step, with what the lead wrote for it after its own instructions."""
         config = self._specialists[spec.agent_type or ""]
-        given: dict[str, Any] = {"name": spec.name, "plugins": [loop], "hooks": [AnswerFirst()],
+        given: dict[str, Any] = {"name": spec.name, "plugins": [loop],
                                  "interventions": [*self._interventions, self._approval]}
         agent: Agent = (build_research_specialist(self.user_id, **given) if config is None
                         else build_specialist(config, self.user_id, **given))
@@ -540,7 +565,6 @@ class SquadCrew:
         harness: dict[str, Any] = {
             "model": self._model, "tools": tools, "builtin_tools": builtin, "builtin_plugins": [],
             "skills": AgentSkills(skills=[*skills]) if skills else None, "plugins": ensure_pacific_clock([Todos(), loop]),
-            "hooks": [AnswerFirst()],
             "caching": False,
             # The team's agents share the lead's handlers, so the user can message any of them.
             "interventions": [*self._interventions, self._approval],
@@ -568,23 +592,6 @@ class SquadCrew:
             return [*self._computer, register_application_tool(
                 self.user_id, lambda application: deep_research.keep_application(self._run, outcome, application))]
         return [render_workflow] if outcome in ("report", "deck") and render_workflow.tool_name not in given else []
-
-
-class AnswerFirst(HookProvider):
-    """An agent that stopped to ask the user goes on with the answer, not with a judge's review.
-
-    ``GoalLoop`` reviews every stop, this one too, and Strands refuses to go on from a question with anything but its
-    answer (``Agent._run_loop``: "will raise TypeError if the resume input is not valid interrupt responses").
-    ``resume`` is the field hooks set (https://strandsagents.com/docs/user-guide/sdk/agents/hooks/#invocation-resume).
-    """
-
-    @override
-    def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
-        registry.add_callback(AfterInvocationEvent, self._stopped)
-
-    def _stopped(self, event: AfterInvocationEvent) -> None:
-        if event.result is not None and event.result.stop_reason == "interrupt":
-            event.resume = None
 
 
 class RunStatusHook(HookProvider):

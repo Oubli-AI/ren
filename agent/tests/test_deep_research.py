@@ -1108,7 +1108,7 @@ async def test_a_judge_sends_work_back_and_the_lead_reads_its_reviews_after_a_qu
     runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     class Judged(ScriptedModel):
-        """The researcher asks the user first. Its judge fails the stop for the question and the first answer."""
+        """The researcher asks the user first. Its judge fails the first answer."""
 
         verdicts = 0
 
@@ -1118,7 +1118,7 @@ async def test_a_judge_sends_work_back_and_the_lead_reads_its_reviews_after_a_qu
             if verdict is None or verdict[0] != "JudgeOutcome" or "You are researcher." not in asked:
                 return verdict
             self.verdicts += 1
-            return "JudgeOutcome", {"passed": self.verdicts > 2, "feedback": "Name the source."}
+            return "JudgeOutcome", {"passed": self.verdicts > 1, "feedback": "Name the source."}
 
         @override
         async def stream(
@@ -1145,7 +1145,9 @@ async def test_a_judge_sends_work_back_and_the_lead_reads_its_reviews_after_a_qu
     assert model.nodes == ["researcher", "researcher", "writer"]
     assert "Spain" in model.researched and "Name the source." in model.researched
     assert "The judges' reviews:" in model.lead_messages
-    assert "- researcher: passed" in model.lead_messages and "- writer: passed" in model.lead_messages
+    # The stop for the question was not judged, and is no review.
+    assert model.verdicts == 2 and model.lead_messages.count("- researcher: passed, attempts: 2") == 1
+    assert model.lead_messages.count("- researcher:") == 1 and "- writer: passed" in model.lead_messages
 
 
 @pytest.mark.asyncio
