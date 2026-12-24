@@ -111,7 +111,8 @@ def cast_problem(speakers: list[Speaker], evidence: list[Evidence]) -> str | Non
     if len({speaker.voice for speaker in speakers}) != len(speakers):
         return "Everyone needs a voice of their own."
     characters = [speaker.character for speaker in speakers if speaker.character]
-    if not CHARACTERS.keys() >= set(characters) or len(set(characters)) != len(characters):
+    if (len(characters) < min(len(speakers), len(CHARACTERS)) or not CHARACTERS.keys() >= set(characters)
+            or len(set(characters)) != len(characters)):
         return f"Everyone is a different person on the stage: {CHARACTER_LIST}."
     if len({item.id for item in evidence}) != len(evidence):
         return "Every piece of evidence needs its own id."

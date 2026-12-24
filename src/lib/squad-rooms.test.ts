@@ -16,6 +16,7 @@ function answering(body: unknown, status = 200) {
 test('citations are shown beside the words, never in them', () => {
   assert.deepEqual(citations('It rises twice [e1]. Yes [e1] [note].', evidence), { text: 'It rises twice. Yes [note].', cited: evidence })
   assert.equal(citations('It rises twice [e', evidence).text, 'It rises twice')
+  assert.equal(citations('It rises **twice**.', evidence).text, 'It rises twice.')
 })
 
 test('a segment is one turn, in its latest words, after what was said before', () => {
