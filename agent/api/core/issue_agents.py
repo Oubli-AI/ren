@@ -278,13 +278,15 @@ def bind_issue_chat_identity(user_id: str, session_id: str, identity: ProjectIde
 
 
 def _issue_chat_background(options: dict[str, Any]) -> bool | BackgroundTasksConfig:
-    """``background_tasks`` for the ``background`` option (on by default: native ``agentic=['*']``, the model chooses per call)."""
+    """``background_tasks`` for the ``background`` option (on by default: native ``agentic=['*']``, the model chooses per
+    call; Grok's ``web_search`` always runs in the background)."""
     if not options.get("background", True):
         return False
     from agent.api.core.deep_research_tools import DEEP_RESEARCH_TOOL_NAMES
 
     return {
         "agentic": ["*"],
+        "always": ["web_search"],
         "never": ["todo_write", *sorted(DEEP_RESEARCH_TOOL_NAMES)],
         "wait_for_completion": True,
     }
@@ -577,7 +579,8 @@ class IssueAgentRuntime:
                     builtin_tools={"*": False, "subagent": True}, builtin_plugins=[], caching=False,
                     context_manager=False, session=False,
                     # The SDK's own manage-tool name (the harness renames it).
-                    background_tasks={"agentic": ["*"], "manage_tool_name": "strands_manage_background_task"},
+                    background_tasks={"agentic": ["*"], "always": ["web_search"],
+                                      "manage_tool_name": "strands_manage_background_task"},
                 )
                 harness["tools"] = with_use_skill(create_harness, harness, skills)
                 agent = create_harness(**harness, name="Task Oubli", system_prompt=prompt + QUICKWIT_PROMPT + MEMORY_PROTOCOL,
