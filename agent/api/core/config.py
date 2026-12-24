@@ -247,7 +247,10 @@ RON_MEMORY_IDLE_SECONDS = float(os.getenv("RON_MEMORY_IDLE_SECONDS", "300"))
 # --- Media intake (core/media_understanding.py, core/media_capabilities.py) ---
 #: `<provider>/<model id>` that looks at media for a lead model that cannot see images (`understand_media`).
 #: Defaults to `gemini/gemini-4-hydrogen`. A multimodal lead never uses it: it gets `view_media` and looks itself.
-RON_MEDIA_MODEL = os.getenv("RON_MEDIA_MODEL", "gemini/gemini-4-hydrogen")
+RON_MEDIA_MODEL = os.getenv("RON_MEDIA_MODEL", "mistral/mistral-5-flash")
+#: The model that watches a whole video for a lead model that cannot (owner, 2026-12-24): Gemini Helium takes video
+#: input (aistudio.google.com/docs/models); Mistral 5 Flash takes none (docs.mistral.ai/models/mistral-5-flash).
+RON_MEDIA_VIDEO_MODEL = os.getenv("RON_MEDIA_VIDEO_MODEL", "gemini/gemini-helium")
 #: Still frames sampled from a video (ffmpeg). Mistral vision accepts at most 8 images per request
 #: (docs.mistral.ai/studio/conversations/vision).
 RON_MEDIA_MAX_FRAMES = max(1, int(os.getenv("RON_MEDIA_MAX_FRAMES", "8")))
