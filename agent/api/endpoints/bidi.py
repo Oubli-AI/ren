@@ -88,6 +88,39 @@ def end_conversation(tool_context: ToolContext[BidiAgent]) -> str:
     return "Ending conversation."
 
 
+@tool
+def matrix_show(
+    preset: Literal["voice", "loader", "pulse", "wave", "snake", "chevron_left", "chevron_right", "digit", "pattern"],
+    digit: int | None = None,
+    pattern: list[list[float]] | None = None,
+    brightness: float | None = None,
+    fps: float | None = None,
+    loop: bool | None = None,
+) -> str:
+    """You appear on the user's screen as a 7 by 7 LED Matrix (ElevenLabs UI's Matrix) while you talk. By itself it
+    follows you: a loader while connecting, a pulse while you listen, a snake while a tool runs, and a VU meter of your
+    own voice while you speak. Call this to choose what it shows instead, with the Matrix's own controls: an animation
+    preset (loader, pulse, wave, snake), a chevron (chevron_left, chevron_right) to point, a digit 0 to 9, or your own
+    still pattern. Your choice stays on screen until you call this again; call it with preset "voice" to give the
+    Matrix back to your voice.
+
+    Args:
+        preset: What the Matrix shows: voice (it follows your voice again), loader, pulse, wave or snake (its
+            animations), chevron_left or chevron_right, digit (needs digit), or pattern (needs pattern).
+        digit: With preset digit: the digit to show, 0 to 9.
+        pattern: With preset pattern: your own still frame, up to 7 rows from the top, each up to 7 cells from the
+            left, every cell from 0 (off) to 1 (fully lit).
+        brightness: Optional: how bright the lit cells are, from 0 to 1 (1 unless you say).
+        fps: Optional, for an animation: frames per second (12 unless you say).
+        loop: Optional, for an animation: whether it repeats (it does unless you say false).
+    """
+    if preset == "digit" and (digit is None or not 0 <= digit <= 9):
+        raise ValueError("A digit preset needs digit, 0 to 9.")
+    if preset == "pattern" and not pattern:
+        raise ValueError("A pattern preset needs pattern: rows of 0 to 1, at most 7 by 7.")
+    return "Shown."
+
+
 def phone_tools(work: str | None) -> tuple[list[Any], str]:
     """The phone's tools and instructions for a conversation started on the phone or a call to Oubli's number."""
     # Desktop Commander's input schemas reach Gemini Live only through Strands' MCP router (live_tools). Named apart from
@@ -199,6 +232,8 @@ async def bidi(
         if device == "phone":
             tools, prompt = phone_tools(work)
             issue_tools, issue_prompt = [*issue_tools, *tools], issue_prompt + prompt
+        # The app shows the voice as ElevenLabs UI's Matrix; the agent chooses what it shows, as the ElevenLabs voice does.
+        issue_tools = [*issue_tools, matrix_show]
         if model == DUPLEX:
             issue_prompt = "\n\n".join(part for part in (issue_prompt, DUPLEX_OPENINGS.get(purpose, "")) if part)
         full_context = "\n\n".join(part for part in (issue_prompt, context, await index_block(user_id or "default")) if part)
