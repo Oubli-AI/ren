@@ -75,10 +75,11 @@ def _now() -> str:
 
 
 def teaching_model() -> Any:
-    """Gemini, the teaching model."""
+    """Mistral 5 Flash, the default for every agent (owner, 2026-12-24), for Teach's text agents: the reviewer, the
+    compiler and learned skills. The lesson itself is live on Gemini Live Duplex 1 (endpoints/teaching_observe.py)."""
     from agent.api.core.panel_agent import build_model
 
-    return build_model("gemini", config.GEMINI_DEFAULT_MODEL, hosted_tools=False)
+    return build_model("mistral", config.MISTRAL_DEFAULT_MODEL, hosted_tools=False)
 
 
 def _scope(user_id: str, agent_id: str) -> str:
