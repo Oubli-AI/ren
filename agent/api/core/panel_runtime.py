@@ -160,11 +160,14 @@ def _config(value: Mapping[str, Any] | None) -> dict[str, Any]:
 
 
 def _wire(value: Any) -> Any:
-    """Explicitly retain AgentResult extras missing from SDK to_dict()."""
+    """Explicitly retain AgentResult extras missing from SDK to_dict(), without the metrics' traces: each holds a whole
+    message (strands/telemetry/metrics.py ``Trace.message``), so together they are the conversation once more."""
     if isinstance(value, AgentResult):
+        metrics = value.metrics.get_summary()
+        metrics.pop("traces")
         return {
             **serializable_event(value),
-            "metrics": serializable_event(value.metrics.get_summary()),
+            "metrics": serializable_event(metrics),
             "interrupts": serializable_event(value.interrupts or []),
             "structured_output": serializable_event(value.structured_output),
         }

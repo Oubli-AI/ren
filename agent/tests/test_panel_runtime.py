@@ -137,6 +137,7 @@ def test_reservation_disconnect_reconnect_and_long_lived_agent():
         assert [e["data"] for e in events if e["type"] == "reasoning_delta"] == ["thinking"]
         assert not any(e["type"] == "background_event" for e in events)
         assert events[-1]["result"]["metrics"]["accumulated_usage"]["totalTokens"] == 5
+        assert "traces" not in events[-1]["result"]["metrics"]
         cursor = session.sequence
         same = await manager.start("u", "s", "next")
         assert same is session
