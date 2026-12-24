@@ -35,7 +35,8 @@ SEMANTIC_SCHOLAR_PREFIX = "semantic_scholar"
 #: (quickwit.io/docs/overview/concepts/querying#scoring).
 QUICKWIT_PROMPT = """
 
-quickwit_search ranks its results only when its body has "sort": ["_score"].""" if app_config.QUICKWIT_URL else ""
+quickwit_search ranks its results only when its body has "sort": ["_score"]. Its web pages are in several indexes, searched \
+together as "web*".""" if app_config.QUICKWIT_URL else ""
 
 DEEPGRAM_PREFIX = "deepgram"
 #: Deepgram's own MCP server, run by uv in its own environment (it needs a newer MCP SDK than Strands does), from its

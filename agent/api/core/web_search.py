@@ -53,7 +53,9 @@ EXA_ANSWER_URL = "https://api.exa.ai/answer"
 APIFY_RUN_SYNC_URL = "https://api.apify.com/v2/acts/{actor}/run-sync-get-dataset-items"
 #: Exa's ``numResults`` is 1-100.
 EXA_MAX_RESULTS = 100
-#: The sections Quickwit answers, each from its index of that name (``news`` from ``web``) and these of its fields.
+#: The web pages' indexes, searched together (quickwit.io/docs/reference/es_compatible_api#search-multiple-indices).
+QUICKWIT_WEB = "web*"
+#: The sections Quickwit answers, each from its index of that name (``web`` and ``news`` from ``QUICKWIT_WEB``) and these of its fields.
 QUICKWIT_SECTIONS = {
     "web": ["title", "site", "text"],
     "news": ["title", "site", "text"],
@@ -323,12 +325,12 @@ async def _quickwit(index: str, body: dict[str, Any]) -> list[Any]:
 
 
 async def quickwit_items(kind: str, q: str, count: int) -> list[DiscoverItem]:
-    """The best BM25 matches for ``q`` in the section's index, each with all of its words in one field."""
+    """The best BM25 matches for ``q`` in the section's indexes, each with all of its words in one field."""
     query: dict[str, Any] = {"multi_match": {"query": q, "fields": QUICKWIT_SECTIONS[kind], "operator": "AND"}}
     if kind == "news":
         query = {"bool": {"must": [query], "filter": [{"term": {"news": "true"}}]}}
     item = {"web": _web_item, "news": _web_item, "scholarly": _scholarly_item, "entertainment": _entertainment_item}[kind]
-    found = await _quickwit("web" if kind == "news" else kind, {"query": query, "sort": ["_score"], "size": count})
+    found = await _quickwit(QUICKWIT_WEB if kind in ("web", "news") else kind, {"query": query, "sort": ["_score"], "size": count})
     return [item(source) for source in found]
 
 
@@ -347,7 +349,7 @@ async def save_pages(items: list[DiscoverItem], *, news: bool) -> None:
     if not items or not app_config.QUICKWIT_URL:
         return
     urls = [item.url for item in items]
-    have = {page["url"] for page in await _quickwit("web", {"query": {"terms": {"url": urls}}, "size": len(urls)})}
+    have = {page["url"] for page in await _quickwit(QUICKWIT_WEB, {"query": {"terms": {"url": urls}}, "size": len(urls)})}
     pages = await asyncio.gather(*(_page_document(item, news) for item in items if item.url not in have), return_exceptions=True)
     documents = [json.dumps(page) for page in pages if not isinstance(page, BaseException)]
     logger.info("pages=<%d>, saved=<%d> | saving found pages", len(pages), len(documents))

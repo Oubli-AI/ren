@@ -114,7 +114,7 @@ def quickwit(monkeypatch) -> list[tuple[str, dict]]:
     async def post(url, headers, body, params=None):
         asked.append((url, body))
         source = {"scholarly": SCHOLARLY_HIT, "entertainment": ENTERTAINMENT_HIT, "sites": SITE_HIT,
-                  "web": STORY_HIT if "bool" in body["query"] else PAGE_HIT}[url.split("/")[-2]]
+                  "web*": STORY_HIT if "bool" in body["query"] else PAGE_HIT}[url.split("/")[-2]]
         return {"hits": {"total": {"value": 1, "relation": "eq"}, "hits": [{"_index": "x", "_score": 9.1, "_source": source}]}}
 
     monkeypatch.setattr(sa.app_config, "QUICKWIT_URL", "http://quickwit:7280")
@@ -153,8 +153,8 @@ def test_the_engine_finds_websites_and_older_news(quickwit):
     engine = "http://quickwit:7280/api/v1/_elastic"
     assert sorted(quickwit, key=lambda asked: (asked[0], asked[1]["size"])) == [
         (f"{engine}/sites/_search", {"query": {"match": {"names": "Trek"}}, "sort": [{"sitelinks": "desc"}], "size": 1}),
-        (f"{engine}/web/_search", {"query": pages, "sort": ["_score"], "size": 20}),
-        (f"{engine}/web/_search", {"query": {"bool": {"must": [pages], "filter": [{"term": {"news": "true"}}]}},
+        (f"{engine}/web*/_search", {"query": pages, "sort": ["_score"], "size": 20}),
+        (f"{engine}/web*/_search", {"query": {"bool": {"must": [pages], "filter": [{"term": {"news": "true"}}]}},
                                    "sort": ["_score"], "size": 20})]
     assert [(item.kind, item.title, item.source, item.age) for item in web.items] == [
         ("web", "Trek", "trekbikes.com", None), ("web", "E-bike guide", "bikes.example", "Saved Sep 14, 2026")]
@@ -751,7 +751,7 @@ def test_the_pages_grok_finds_are_saved_for_the_next_search(monkeypatch, quickwi
     found = [sa.WebResult(title="Verve+", url=url, description="The bike.").item()
              for url in ("https://www.trek.com/verve", "https://paywalled.example/", PAGE_HIT["url"])]
     asyncio.run(web_search.save_pages(found, news=False))
-    assert quickwit == [("http://quickwit:7280/api/v1/_elastic/web/_search",
+    assert quickwit == [("http://quickwit:7280/api/v1/_elastic/web*/_search",
                          {"query": {"terms": {"url": [item.url for item in found]}}, "size": 3})]
     (request,) = sent
     assert str(request.url) == "http://quickwit:7280/api/v1/web/ingest"
