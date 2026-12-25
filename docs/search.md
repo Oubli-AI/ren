@@ -21,11 +21,15 @@ On Mistral (the default `RON_SEARCH_PROVIDER`; owner, 2026-12-24: "We want Crawl
 the query, with `AsyncUrlSeeder.extract_head_for_urls` (docs.crawl4ai.com/core/url-seeding). Ours: a website has 10 seconds to
 send its page (`PAGE_SECONDS`), and one page adds at most 10 links (`SITE_PAGES`). Every address must be public, and the linked
 pages' robots.txt is checked with Crawl4AI's `RobotsParser` in an httpx request hook, as the seeder doesn't check it. Oubli
-names itself `Oubli`. It doesn't list whole websites by their sitemaps: some have tens of thousands of them, which Crawl4AI asks
+names itself `Oubli`. Crawl4AI's own server has no tool for this (0.9.7, tried 2026-12-25): its `crawl` tool returns whole raw
+pages, and with its link previews on (`link_preview_config`) the server waits for its own proxy until each times out, 5 seconds a
+page in which it answers nothing else. So this is a tool of ours, a Strands `@tool` async generator
+(strandsagents.com, tools, custom tools), on Crawl4AI's Python SDK. It doesn't list whole websites by their sitemaps: some have tens of thousands of them, which Crawl4AI asks
 for at once. `images` are the found pages' own pictures (`og:image`). `places` come from OpenStreetMap's Nominatim, one request a
 second for the whole app and its answers kept, as its policy asks (operations.osmfoundation.org/policies/nominatim).
 Search engines' result pages are not read: their robots.txt or terms forbid it (checked 2026-12-25: Google, Bing, Brave, Yahoo,
-DuckDuckGo, YouTube). The agent asks Nano again only when it calls another of its tools (`web_search`, `shopping`, `web_fetch`).
+DuckDuckGo, YouTube). The agent asks Nano again only when it calls another of its tools: `crawl4ai_md` (Crawl4AI's own page
+reader, over its MCP server), `shopping`, `web_fetch`.
 Its results stay in the conversation whole (`contextManager.strategies` leaves out the harness's own setting aside of long results), as fetching one back would
 be a request more.
 

@@ -9,7 +9,8 @@ Built exclusively on the native ``strands_harness`` configuration system:
 - The Search Agent runs every search on Mistral 5 Nano (``mistral-5-nano``) in two requests: it gets what Oubli's own
   engine has and names websites' pages for every section (``web_search.search_sites``), then writes the answer.
   Crawl4AI finds the pages, which the tool streams to the results page (``TABS``) without another request; the web pages
-  and news are saved into the engine (``web_search.save_pages``). ``web_search.crawl_web`` reads pages in full when it needs them.
+  and news are saved into the engine (``web_search.save_pages``). Crawl4AI's own MCP server (``web_tools.crawl4ai_clients``)
+  reads pages in full when it needs them.
 - On another ``RON_SEARCH_PROVIDER`` the Search Agent searches with ``web_tools()`` and answers follow-ups, and a new
   search is Exa's streamed answer (``web_search.exa_answer``), or Brave Answers (``BraveAnswersClient.stream``) while
   ``RON_BRAVE_TOOLS=1``, beside the Shopping agent.
@@ -64,7 +65,7 @@ from agent.api.core.panel_agent import (
     mistral_reasoning_efforts,
     provider_api_key, telnyx_reasoning_efforts, xai_reasoning_efforts,
 )
-from agent.api.core.web_search import FoundSection, crawl_web, found_text, save_pages, search_sites
+from agent.api.core.web_search import FoundSection, found_text, save_pages, search_sites
 
 REPO_ROOT = app_config.REPO_ROOT
 RON_SEARCH_PROVIDER = app_config.RON_SEARCH_PROVIDER
@@ -216,7 +217,7 @@ def build_harness_from_config(
         base_inst = str(merged.get("instructions") or "").rstrip()
         merged["instructions"] = f"{base_inst}\n\n{instructions_suffix.strip()}" if base_inst else instructions_suffix.strip()
     from agent.api.core.provider_clients import connected_mcp_clients
-    from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, search_in_background, web_tools
+    from agent.api.core.web_tools import CRAWL4AI_PREFIX, QUICKWIT_PROMPT, crawl4ai_clients, hosted_web_clients, search_in_background, web_tools
 
     own_tools = agentic(provider)
     if QUICKWIT_PROMPT and not own_tools:
@@ -260,7 +261,8 @@ def build_harness_from_config(
 
     existing = list(kwargs.get("tools", []))
     seen = {getattr(t, "tool_name", None) for t in existing if getattr(t, "tool_name", None)}
-    searching = [crawl_web] if own_tools else [*web_tools(), *connected_mcp_clients(hosted_web_clients(wait=False))]
+    searching = connected_mcp_clients(crawl4ai_clients(wait=False)) if own_tools else [
+        *web_tools(), *connected_mcp_clients(hosted_web_clients(wait=False))]
     added = [*searching, installed_http_request(), *ptc_tools, *extra_tools]
     kwargs["tools"] = [*existing, *(t for t in added if getattr(t, "tool_name", None) not in seen)]
     kwargs["plugins"] = ensure_pacific_clock(kwargs.get("plugins"))
@@ -275,7 +277,7 @@ def build_harness_from_config(
     kwargs["background_tasks"] = search_in_background(kwargs.get("background_tasks"))
     if own_tools and kwargs["background_tasks"]:
         # The answer waits for its search: in the background, it would cost requests to the model that say only that.
-        kwargs["background_tasks"] = {**kwargs["background_tasks"], "never": [search_sites, crawl_web]}
+        kwargs["background_tasks"] = {**kwargs["background_tasks"], "never": [search_sites, f"{CRAWL4AI_PREFIX}_md"]}
     return create_harness(callback_handler=None, **kwargs)
 
 

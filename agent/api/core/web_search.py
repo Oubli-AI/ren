@@ -412,7 +412,8 @@ def _found_item(section: SectionName, url: str, title: str, meta: dict[str, str 
 
 async def _site_pages(query: str, sites: list[SitePage]) -> dict[str, list[DiscoverItem]]:
     """The pages at ``sites``, and the ones they link to whose link holds a word of ``query``."""
-    from crawl4ai import AsyncUrlSeeder, SeedingConfig
+    from crawl4ai import AsyncUrlSeeder, AsyncWebCrawler, BrowserConfig, CrawlerRunConfig, SeedingConfig
+    from crawl4ai.async_crawler_strategy import AsyncHTTPCrawlerStrategy
     from crawl4ai.utils import RobotsParser
 
     robots = RobotsParser()
@@ -433,8 +434,21 @@ async def _site_pages(query: str, sites: list[SitePage]) -> dict[str, list[Disco
     words = {word for word in query.lower().split() if len(word) > 3}
     found: dict[SectionName, dict[str, DiscoverItem]] = {}
     linked: dict[str, SectionName] = {}
-    pages, _ = await _crawl(list(sections), pictures=False)
+    named: list[str] = []
+    for address in sections:
+        try:
+            # Pages name addresses too, so none may be of a private network.
+            _ = await public_address(address)
+            named.append(address)
+        except (NonRetryableSourceError, OSError) as error:
+            logger.info("address=<%s>, error=<%s> | page not read", address, error)
+    pages: list[CrawlResult] = []
+    async with AsyncWebCrawler(crawler_strategy=AsyncHTTPCrawlerStrategy(), config=BrowserConfig(user_agent=USER_AGENT, verbose=False)) as crawler:
+        pages.extend(await crawler.arun_many(named, config=CrawlerRunConfig(
+            verbose=False, check_robots_txt=True, page_timeout=PAGE_SECONDS * 1000)))
     for page in pages:
+        if not page.success:
+            continue
         section = sections[page.url]
         meta: dict[str, str | None] = page.metadata or {}
         if title := meta.get("title"):
@@ -524,55 +538,6 @@ def found_text(sections: dict[str, list[DiscoverItem]]) -> str:
         f"- [{item.title}]({item.url})" + (f" ({item.published})" if item.published else "")
         + (f": {item.description}" if item.description and section != "scholarly" else "") for item in items)
         for section, items in sections.items() if items)
-
-
-async def _crawl(addresses: list[str], pictures: bool) -> tuple[list[CrawlResult], list[dict[str, str]]]:
-    """The pages at ``addresses`` that could be read, and why the others could not."""
-    from crawl4ai import AsyncWebCrawler, BrowserConfig, CrawlerRunConfig, DefaultMarkdownGenerator
-    from crawl4ai.async_crawler_strategy import AsyncHTTPCrawlerStrategy
-
-    pages: list[CrawlResult] = []
-    failed: list[dict[str, str]] = []
-    public: list[str] = []
-    for address in addresses:
-        try:
-            # Pages name addresses too, so none may be of a private network.
-            _ = await public_address(address)
-            public.append(address)
-        except (NonRetryableSourceError, OSError) as error:
-            failed.append({"url": address, "error": str(error)})
-    async with AsyncWebCrawler(crawler_strategy=AsyncHTTPCrawlerStrategy(), config=BrowserConfig(user_agent=USER_AGENT, verbose=False)) as crawler:
-        for page in await crawler.arun_many(public, config=CrawlerRunConfig(
-                verbose=False, check_robots_txt=True, page_timeout=PAGE_SECONDS * 1000,
-                markdown_generator=DefaultMarkdownGenerator(options={"ignore_images": not pictures}))):
-            if page.success:
-                pages.append(page)
-            else:
-                failed.append({"url": page.url, "error": str(page.error_message)})
-    return pages, failed
-
-
-async def _read_pages(addresses: list[str], pictures: bool) -> str:
-    pages, failed = await _crawl(addresses, pictures)
-    return json.dumps({"results": [{"url": page.url, "title": (page.metadata or {}).get("title") or hostname(page.url),
-                                    "text": page.markdown.raw_markdown if page.markdown else ""} for page in pages], "failed": failed}, ensure_ascii=False)
-
-
-@tool(name="web_search")
-def crawl_web(query: str, addresses: list[str], pictures: bool = False) -> str:
-    """Search the live web with Crawl4AI. It reads the addresses you name, all at once, and returns each page's text with
-    its links. Name the addresses likeliest to answer the query: pages you know, websites' own search pages and open databases
-    with the query in the address; then, when you need more, pages their results link to. Not the result pages of search
-    engines: they don't allow it, and an address whose site refuses automated readers comes back as failed. It reads web
-    pages and JSON, not RSS; ask a database only for the fields and the number of results you need.
-
-    Args:
-        query: What you are looking for.
-        addresses: Full https addresses that open without a key or a sign-in.
-        pictures: Also return the addresses of the pictures on the pages.
-    """
-    # A plain function, which Strands runs in a thread: Crawl4AI reads pages without giving way to the server's other work.
-    return asyncio.run(_read_pages(addresses, pictures))
 
 
 async def web_items(q: str, count: int) -> list[DiscoverItem]:

@@ -1,11 +1,12 @@
 """Web search and reading tools for every Oubli agent.
 
 ``research_agent`` is Strands' own ``subagent`` tool (``make_subagent``, its ``name`` and ``description`` set as the
-SDK's parameters allow) on Mistral 5 Nano (``RON_SEARCH_AGENT_MODEL``) with Crawl4AI (``web_search.crawl_web``) and the
-hosted MCP servers below. Its ``agent_type`` is the search effort, from fast to max, and it joins where the model's
-provider has its key.
+SDK's parameters allow) on Mistral 5 Nano (``RON_SEARCH_AGENT_MODEL``) with the MCP servers below. Its ``agent_type`` is
+the search effort, from fast to max, and it joins where the model's provider has its key.
 
-The hosted MCP servers are Strands ``MCPClient``s. Quickwit's own MCP server (quickwit.io/docs/reference/mcp-api), at
+The MCP servers are Strands ``MCPClient``s, as the harness docs connect a search provider of one's own (user-guide/harness/
+tools/web-access). Crawl4AI's own server (docs.crawl4ai.com/core/self-hosting), at ``RON_CRAWL4AI_URL``, reads web pages.
+Quickwit's own MCP server (quickwit.io/docs/reference/mcp-api), at
 ``RON_QUICKWIT_URL``, searches Oubli's indexes: the web, official sites, scholarly works, entertainment and places. Ai2's MCP server over
 Semantic Scholar's papers (allenai.org/asta/resources/mcp) needs no key; ``ASTA_API_KEY`` raises its limit. Firecrawl's
 (https://mcp.firecrawl.dev/v2/mcp-oauth) signs in with OAuth: FastMCP's ``OAuth`` is the client's ``auth_provider``, its
@@ -33,6 +34,7 @@ from agent.api.core.clock import ensure_pacific_clock
 FIRECRAWL_PREFIX = "firecrawl"
 QUICKWIT_PREFIX = "quickwit"
 SEMANTIC_SCHOLAR_PREFIX = "semantic_scholar"
+CRAWL4AI_PREFIX = "crawl4ai"
 #: Told to every agent that has Quickwit's tools: Quickwit scores by relevance only when a query asks for it
 #: (quickwit.io/docs/overview/concepts/querying#scoring).
 QUICKWIT_PROMPT = """
@@ -48,7 +50,9 @@ DEEPGRAM_MCP_SERVER = "git+https://github.com/deepgram/mcp@561b9872301d9fb0ce678
 #: What the research agent is told, before its search effort; which of its tools it runs, and how often, is its own choice.
 SEARCH_PROMPT = (
     "You search for another agent. Answer its question from what your tools find, in plain text, "
-    "with the link of the source beside each fact. Name every address you need in one call." + QUICKWIT_PROMPT
+    "with the link of the source beside each fact. To search the live web, read the pages likeliest to answer, several at "
+    "once: pages you know, websites' own search pages and open databases with the question in the address, then pages they "
+    "link to. Not the result pages of search engines: they don't allow it." + QUICKWIT_PROMPT
 )
 
 #: ``research_agent`` for the ElevenLabs agents, which connect to it as an MCP server
@@ -78,12 +82,11 @@ def _child(spec: AgentSpec) -> Agent:
     (``_default_builder``: "a child that needs them requires a custom builder"), its tools and its search effort."""
     from agent.api.core.panel_agent import build_model
     from agent.api.core.provider_clients import connected_mcp_clients
-    from agent.api.core.web_search import crawl_web
 
     level = spec.agent_type or DEFAULT_EFFORT
     return Agent(model=build_model(app_config.RON_SEARCH_PROVIDER, app_config.RON_SEARCH_AGENT_MODEL),
                  system_prompt=f"{SEARCH_PROMPT}\n\nSearch effort: {level}. {SEARCH_EFFORTS[level]}",
-                 name=spec.name, tools=[crawl_web, *connected_mcp_clients(hosted_web_clients(wait=False))],
+                 name=spec.name, tools=connected_mcp_clients(hosted_web_clients(wait=False)),
                  plugins=ensure_pacific_clock(), callback_handler=None, load_tools_from_directory=False)
 
 
@@ -161,7 +164,7 @@ def close_pooled_web_clients() -> None:
     """Release the lifespan consumer on hosted web ``MCPClient``s during server shutdown."""
     from agent.api.core.provider_clients import evict_mcp_clients
 
-    evict_mcp_clients(lambda key: bool(key) and key[0] in ("firecrawl", "quickwit", "semantic_scholar", "deepgram"))
+    evict_mcp_clients(lambda key: bool(key) and key[0] in ("firecrawl", "quickwit", "semantic_scholar", "deepgram", "crawl4ai"))
 
 
 def deepgram_client(*, wait: bool = True) -> MCPClient | None:
@@ -182,6 +185,25 @@ def deepgram_client(*, wait: bool = True) -> MCPClient | None:
     )
 
 
+def crawl4ai_clients(*, wait: bool = True) -> list[MCPClient]:
+    """Crawl4AI's own MCP server as a lifespan-owned ``MCPClient``; none without ``RON_CRAWL4AI_URL``. Agents get its page
+    reader, ``md``: its other tools return whole raw pages, files kept on its server, or Crawl4AI's own manual. It speaks
+    SSE, which ``auto_reconnect`` doesn't cover, so the pool's ``refresh`` brings a new connection."""
+    from mcp.client.sse import sse_client
+
+    from agent.api.core.provider_clients import get_mcp_client
+
+    url, token = app_config.CRAWL4AI_URL, app_config.CRAWL4AI_API_TOKEN
+    if not url:
+        return []
+    return [get_mcp_client(
+        ("crawl4ai", url, token),
+        lambda: MCPClient(lambda: sse_client(f"{url}/mcp/sse", headers={"Authorization": f"Bearer {token}"}),
+                          prefix=CRAWL4AI_PREFIX, tool_filters={"allowed": ["md"]}, continue_on_error=True),
+        wait=wait, refresh=True,
+    )]
+
+
 def hosted_web_mcp_servers() -> dict[str, MCPServerConfig]:
     """Quickwit's own MCP server and Semantic Scholar's (Ai2's), key or not."""
     servers: dict[str, MCPServerConfig] = {}
@@ -194,7 +216,7 @@ def hosted_web_mcp_servers() -> dict[str, MCPServerConfig]:
 
 
 def hosted_web_clients(*, wait: bool = True) -> list[MCPClient]:
-    """Quickwit, Semantic Scholar, Firecrawl and Deepgram (``deepgram_client``) as lifespan-owned ``MCPClient``s.
+    """Crawl4AI (``crawl4ai_clients``), Quickwit, Semantic Scholar, Firecrawl and Deepgram (``deepgram_client``) as lifespan-owned ``MCPClient``s.
 
     Uses Strands' native ``auto_reconnect=True``, ``continue_on_error=True``, and ``ToolProvider``
     consumer ref-counting so every agent reuses the already-initialized remote MCP sessions and
@@ -202,7 +224,7 @@ def hosted_web_clients(*, wait: bool = True) -> list[MCPClient]:
     """
     from agent.api.core.provider_clients import get_mcp_client
 
-    clients: list[MCPClient] = []
+    clients: list[MCPClient] = crawl4ai_clients(wait=wait)
     deepgram = deepgram_client(wait=wait)
     if deepgram is not None:
         clients.append(deepgram)

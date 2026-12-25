@@ -68,6 +68,10 @@ def brave_tools_enabled() -> bool:
 # Quickwit (quickwit.io), Oubli's search engine over open datasets: the Search page's Web, Scholarly and Entertainment tabs, the
 # older stories in its News, and its own MCP server on every agent, on when RON_QUICKWIT_URL is its REST address (e.g. http://quickwit:7280).
 QUICKWIT_URL = os.getenv("RON_QUICKWIT_URL", "").rstrip("/")
+# Crawl4AI's own server (docs.crawl4ai.com/core/self-hosting), whose MCP tools read web pages for every agent: its address
+# (e.g. http://crawl4ai:11235) and its CRAWL4AI_API_TOKEN, which it needs to answer other machines.
+CRAWL4AI_URL = os.getenv("RON_CRAWL4AI_URL", "").rstrip("/")
+CRAWL4AI_API_TOKEN = os.getenv("CRAWL4AI_API_TOKEN", "")
 
 # Semantic Scholar (Ai2): its Academic Graph API on the Search page's Scholarly section, and Ai2's own MCP server over the
 # same papers on every agent (allenai.org/asta/resources/mcp). Both work without a key, within the limit all keyless users
