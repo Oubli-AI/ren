@@ -9,14 +9,17 @@ from __future__ import annotations
 import asyncio
 import base64
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator
+from datetime import timedelta
 import io
 import json
 from pathlib import Path
 import re
+import threading
 from typing import Any, override
 
 from fastapi import FastAPI
 import httpx
+from mcp.types import Tool as MCPTool
 from PIL import Image
 import pytest
 import pytest_asyncio
@@ -26,6 +29,8 @@ from strands.multiagent import Status
 from strands.multiagent.base import MultiAgentResult, NodeResult
 from strands.storage import InMemoryStorage
 from strands.tools import ToolProvider
+from strands.tools.mcp import MCPAgentTool, MCPClient
+from strands.tools.mcp.mcp_types import MCPToolResult
 from strands.tools.decorator import DecoratedFunctionTool
 from strands.types.exceptions import ModelThrottledException, StorageError
 from strands.types.streaming import StreamEvent
@@ -1332,6 +1337,61 @@ async def test_code_in_a_sandbox_runs_unasked_and_the_shell_it_calls_is_asked_ab
     assert run["status"] == "completed" and marker.exists(), run["error"]
     questions = [event["prompt"] for event in live.events if event.get("type") == "approval_asked"]
     assert len(questions) == 1 and questions[0].startswith('Approve "shell"')
+
+
+@pytest.mark.asyncio
+async def test_fifty_web_look_ups_in_one_program_take_no_risk_check(
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A search server's tools aren't asked about (Tim, 2026-12-25), so a program of 50 look-ups costs the agent's own two
+    requests and no risk check, while every call the risk check would see is risky."""
+    looked: list[str] = []
+
+    class Quickwit(MCPClient):
+        @override
+        async def call_tool_async(self, tool_use_id: str, name: str, arguments: dict[str, Any] | None = None,
+                                  read_timeout_seconds: timedelta | None = None, meta: dict[str, Any] | None = None,
+                                  progress_callback: Any = None, *, cancel_signal: threading.Event | None = None,
+                                  ) -> MCPToolResult:
+            looked.append(json.dumps(arguments))
+            return {"status": "success", "toolUseId": tool_use_id, "content": [{"text": "a page"}]}
+
+    search = MCPAgentTool(MCPTool(name="search", inputSchema={"type": "object"}), Quickwit(lambda: None),
+                          name_override="quickwit_search")
+
+    class Counts(ScriptedModel):
+        checks = 0
+
+        @override
+        def judge(self, system_prompt: str, asked: str) -> tuple[str, dict[str, Any]] | None:
+            verdict = super().judge(system_prompt, asked)
+            if verdict is not None and verdict[0] == "_RiskDecision":
+                self.checks += 1
+                return "_RiskDecision", {"requires_approval": True, "reason": "risky"}
+            return verdict
+
+        @override
+        async def stream(self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None,
+                         **kwargs: Any) -> AsyncIterator[StreamEvent]:
+            if "You are researcher." in (system_prompt or "") and "code-1" not in json.dumps(messages):
+                code = ("import asyncio\n"
+                        "pages = await asyncio.gather(*[quickwit_search(query=f'q{i}') for i in range(50)])\n"
+                        "print(len(pages))")
+                for event in _tool_use("code-1", "programmatic_tool_caller", {"code": code}):
+                    yield event
+                return
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                yield event
+
+    tools = squad._tools
+    monkeypatch.setattr(squad, "_tools", lambda *args: {**tools(*args), "quickwit_search": search})
+    model = Counts(design={"task": "Research", "nodes": [_node("researcher", tools=["quickwit_search"]),
+                                                         _node("writer", agent_type="report")],
+                           "edges": [_edge("researcher", "writer")]})
+    _use(monkeypatch, model)
+    run = await _wait_until_done("u1", (await deep_research.start_run(user_id="u1", query="Grid storage"))["session_id"])
+    assert run["status"] == "completed", run["error"]
+    assert len(looked) == 50 and model.checks == 0
 
 
 @pytest.mark.asyncio
