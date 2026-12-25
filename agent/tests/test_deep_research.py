@@ -1340,14 +1340,15 @@ async def test_code_in_a_sandbox_runs_unasked_and_the_shell_it_calls_is_asked_ab
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["quickwit_search", "crawl4ai_md"])
 async def test_fifty_web_look_ups_in_one_program_take_no_risk_check(
-    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
-    """A search server's tools aren't asked about (Tim, 2026-12-25), so a program of 50 look-ups costs the agent's own two
+    """Neither a search server's tools nor Crawl4AI's page reader are asked about (Tim, 2026-12-25), so a program of 50 look-ups costs the agent's own two
     requests and no risk check, while every call the risk check would see is risky."""
     looked: list[str] = []
 
-    class Quickwit(MCPClient):
+    class Server(MCPClient):
         @override
         async def call_tool_async(self, tool_use_id: str, name: str, arguments: dict[str, Any] | None = None,
                                   read_timeout_seconds: timedelta | None = None, meta: dict[str, Any] | None = None,
@@ -1356,8 +1357,8 @@ async def test_fifty_web_look_ups_in_one_program_take_no_risk_check(
             looked.append(json.dumps(arguments))
             return {"status": "success", "toolUseId": tool_use_id, "content": [{"text": "a page"}]}
 
-    search = MCPAgentTool(MCPTool(name="search", inputSchema={"type": "object"}), Quickwit(lambda: None),
-                          name_override="quickwit_search")
+    search = MCPAgentTool(MCPTool(name=name, inputSchema={"type": "object"}), Server(lambda: None),
+                          name_override=name)
 
     class Counts(ScriptedModel):
         checks = 0
@@ -1375,7 +1376,7 @@ async def test_fifty_web_look_ups_in_one_program_take_no_risk_check(
                          **kwargs: Any) -> AsyncIterator[StreamEvent]:
             if "You are researcher." in (system_prompt or "") and "code-1" not in json.dumps(messages):
                 code = ("import asyncio\n"
-                        "pages = await asyncio.gather(*[quickwit_search(query=f'q{i}') for i in range(50)])\n"
+                        f"pages = await asyncio.gather(*[{name}(query=f'q{{i}}') for i in range(50)])\n"
                         "print(len(pages))")
                 for event in _tool_use("code-1", "programmatic_tool_caller", {"code": code}):
                     yield event
@@ -1384,8 +1385,8 @@ async def test_fifty_web_look_ups_in_one_program_take_no_risk_check(
                 yield event
 
     tools = squad._tools
-    monkeypatch.setattr(squad, "_tools", lambda *args: {**tools(*args), "quickwit_search": search})
-    model = Counts(design={"task": "Research", "nodes": [_node("researcher", tools=["quickwit_search"]),
+    monkeypatch.setattr(squad, "_tools", lambda *args: {**tools(*args), name: search})
+    model = Counts(design={"task": "Research", "nodes": [_node("researcher", tools=[name]),
                                                          _node("writer", agent_type="report")],
                            "edges": [_edge("researcher", "writer")]})
     _use(monkeypatch, model)

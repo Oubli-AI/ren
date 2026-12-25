@@ -96,7 +96,7 @@ input when a required decision or permission is genuinely missing."""
 
 ## Core tools (always available)
 - read / write / edit: read, create and edit files on the host.
-- http_request: make HTTP requests (any method, auth, JSON).
+- http_request: call APIs (any method, auth, JSON). To read a web page, use crawl4ai_md.
 - deep_research_start / deep_research_status / deep_research_cancel: launch, inspect, or cancel asynchronous multi-stage Deep Research formations (returns `ron://research/<session_id>` immediately).
 - end_conversation: end the live voice conversation when the user asks to stop or says goodbye."""
     return task_section + f"""
@@ -104,7 +104,7 @@ input when a required decision or permission is genuinely missing."""
 ## Core tools (always available)
 - mcp_router: connect to configured MCP servers, list their tools and call them.
 - read / write / edit: read, create and edit files on the host.
-- http_request: make HTTP requests (any method, auth, JSON).
+- http_request: call APIs (any method, auth, JSON). To read a web page, use crawl4ai_md.
 - deep_research_start / deep_research_status / deep_research_cancel: launch, inspect, or cancel asynchronous multi-stage Deep Research formations (returns `ron://research/<session_id>` immediately).
 - tool_catalog: discover and load additional tools from the project library ({PROJECT_TOOLS_DIR}).
 - ask_user: pause and ask the user a question when you genuinely need their input.
