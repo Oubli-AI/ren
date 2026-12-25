@@ -42,6 +42,7 @@ from strands import Agent
 from strands.agent.agent_result import AgentResult
 from strands.memory import MemoryManager
 from strands.memory.types import MemoryStore
+from strands.middleware import InvokeModelContext, InvokeModelStage
 from strands.multiagent.spec import AgentSpec, Choice, Fixed, Preset
 from strands.types.content import Message
 from strands.types.tools import AgentTool, ToolResult
@@ -115,6 +116,11 @@ _saving: set[asyncio.Task[None]] = set()
 def agentic(provider: str | None = None) -> bool:
     """True when the Search Agent itself runs every search, with Crawl4AI (Mistral)."""
     return (provider or app_config.RON_SEARCH_PROVIDER).strip().lower() == "mistral"
+
+
+def _search_first(context: InvokeModelContext) -> InvokeModelContext:
+    """A search starts with ``search_sites``: left to choose, Nano answered from the user's memory (Tim, 2026-12-25)."""
+    return context.replace(tool_choice={"tool": {"name": search_sites.tool_name}}) if len(context.messages) == 1 else context
 
 
 class SearchAgentError(Exception):
@@ -431,7 +437,7 @@ def create_search_agent(
     from agent.api.core.deep_research_tools import DEEP_RESEARCH_DIRECTIVE, deep_research_tools
 
     suffix_parts = [part for part in (loc_note, DEEP_RESEARCH_DIRECTIVE.strip()) if part]
-    return build_harness_from_config(
+    agent = build_harness_from_config(
         config,
         provider=resolved_provider,
         model_id=resolved_model_id,
@@ -443,6 +449,9 @@ def create_search_agent(
         skills=skills,
         user_location=_user_location(location, country),
     )
+    if agentic(resolved_provider):
+        agent.add_middleware(InvokeModelStage.Input, _search_first)
+    return agent
 
 
 class _SearchSessionEntry:

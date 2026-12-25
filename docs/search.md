@@ -16,6 +16,12 @@ On Mistral (the default `RON_SEARCH_PROVIDER`; owner, 2026-12-24: "We want Crawl
 2. `search_sites` streams what it found to the page, section by section, with no request to a model, and returns it to the
    agent, which writes the answer.
 
+The first request of a new search has to call `search_sites`: `_search_first`, Strands' model middleware
+(strandsagents.com/docs/user-guide/sdk/agents/middleware), sets its `tool_choice`, which Mistral's Responses API takes with a
+function's name (docs.mistral.ai/api/endpoint/responses). Left to choose, Nano answered from the user's memory (Tim,
+2026-12-25: "The search agent isn't pulling anything in"). A shopping search so takes a request more, as `shopping` is called
+after it. The answer and the follow-ups are the model's own choice.
+
 `search_sites` (`core/web_search.py`) reads the pages with Crawl4AI: `arun_many` over its HTTP strategy with
 `check_robots_txt=True` (docs.crawl4ai.com/api/arun_many), then the heads of the pages they link to whose link holds a word of
 the query, with `AsyncUrlSeeder.extract_head_for_urls` (docs.crawl4ai.com/core/url-seeding). Ours: a website has 10 seconds to
