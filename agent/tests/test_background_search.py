@@ -10,7 +10,9 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from strands import Agent, tool
@@ -151,43 +153,93 @@ def test_the_search_effort_is_strands_agent_type() -> None:
     assert "instructions" not in spec["inputSchema"]["json"]["properties"]
 
 
+class OneProgram(SlowSearcher):
+    """Writes ``code`` as its first request, then answers."""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        self.requests: list[tuple[list, set[str], str]] = []
+
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+        self.requests.append((copy.deepcopy(messages), {spec["name"] for spec in tool_specs or ()}, system_prompt))
+        if len(self.requests) > 1:
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                yield event
+            return
+        yield {"messageStart": {"role": "assistant"}}
+        yield {"contentBlockStart": {"contentBlockIndex": 0,
+                                     "start": {"toolUse": {"toolUseId": "code-1", "name": "programmatic_tool_caller"}}}}
+        yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"toolUse": {"input": json.dumps({"code": self.code})}}}}
+        yield {"contentBlockStop": {"contentBlockIndex": 0}}
+        yield {"messageStop": {"stopReason": "tool_use"}}
+
+
+def research(monkeypatch: pytest.MonkeyPatch, model: OneProgram, servers: list) -> str:
+    """One research job on ``model`` with ``servers`` connected: what its program printed."""
+    from agent.api.core import panel_agent, provider_clients
+
+    monkeypatch.setattr(panel_agent, "build_model", lambda *args: model)
+    monkeypatch.setattr(provider_clients, "connected_mcp_clients", lambda clients: servers)
+    child = web_tools._child(AgentSpec(name="research_agent", agent_type="high", instructions="", tools=[]))
+    assert "e-bike" in str(asyncio.run(child.invoke_async("Which e-bike is best?")))
+    assert len(model.requests) == 2, "one request writes the program, one answers"
+    return model.requests[1][0][-1]["content"][0]["toolResult"]["content"][0]["text"]
+
+
 def test_research_does_twenty_look_ups_in_two_requests(monkeypatch: pytest.MonkeyPatch) -> None:
     """The research agent has Strands' ``programmatic_tool_caller`` and is told to use it (Tim, 2026-12-25), so a whole job
     can be one request that writes the look-ups as a program and one that answers."""
-    from agent.api.core import panel_agent, provider_clients
-
-    read: list[str] = []
 
     @tool
     async def crawl4ai_md(url: str) -> str:
         """Convert a web page into Markdown."""
-        read.append(url)
         return f"The page at {url}"
 
-    class OneProgram(SlowSearcher):
-        requests: list[tuple[list, str]] = []
+    model = OneProgram("calls = [crawl4ai_md(url=f'https://example.com/{i}') for i in range(20)]\n"
+                       "for call in calls:\n    print(await call)")
+    printed = research(monkeypatch, model, [crawl4ai_md])
+    assert printed.splitlines() == [f"The page at https://example.com/{i}" for i in range(20)]
+    _, tools, prompt = model.requests[0]
+    assert tools == {"crawl4ai_md", "http_request", "programmatic_tool_caller"}
+    assert web_tools.ONE_STEP in prompt and web_tools.READ_WITH_CRAWL4AI in prompt
 
-        async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
-            self.requests.append((copy.deepcopy(messages), system_prompt))
-            if len(self.requests) > 1:
-                async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
-                    yield event
-                return
-            code = ("import asyncio\n"
-                    "pages = await asyncio.gather(*[crawl4ai_md(url=f'https://example.com/{i}') for i in range(20)])\n"
-                    "print('\\n'.join(pages))")
-            yield {"messageStart": {"role": "assistant"}}
-            yield {"contentBlockStart": {"contentBlockIndex": 0,
-                                         "start": {"toolUse": {"toolUseId": "code-1", "name": "programmatic_tool_caller"}}}}
-            yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"toolUse": {"input": json.dumps({"code": code})}}}}
-            yield {"contentBlockStop": {"contentBlockIndex": 0}}
-            yield {"messageStop": {"stopReason": "tool_use"}}
 
-    model = OneProgram()
-    monkeypatch.setattr(panel_agent, "build_model", lambda *args: model)
-    monkeypatch.setattr(provider_clients, "connected_mcp_clients", lambda clients: [crawl4ai_md])
-    child = web_tools._child(AgentSpec(name="research_agent", agent_type="high", instructions="", tools=[]))
-    assert "e-bike" in str(asyncio.run(child.invoke_async("Which e-bike is best?")))
-    assert len(read) == 20 and len(model.requests) == 2
-    assert web_tools.ONE_STEP in model.requests[0][1]
-    assert "https://example.com/19" in json.dumps(model.requests[1][0])
+@pytest.fixture
+def website():
+    """A website with a page, an address that moved to it, and a closed page."""
+    class Pages(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response({"/page": 200, "/moved": 301}.get(self.path, 403))
+            if self.path == "/moved":
+                self.send_header("Location", "/page")
+            self.end_headers()
+            if self.path == "/page":
+                self.wfile.write(b"<p>The Verve+</p>")
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Pages)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+    server.server_close()
+
+
+def test_research_opens_web_pages_without_any_tool_server(monkeypatch: pytest.MonkeyPatch, website: str) -> None:
+    """With no tool server connected the research agent still opens pages, with Strands' ``http_request`` (Tim, 2026-12-25:
+    "There's literally an http_request tool"), is told of no tool it lacks, and one closed page doesn't lose the others."""
+    model = OneProgram(f"""urls = ["{website}/closed", "{website}/page", "{website}/moved"]
+calls = [http_request(method="GET", url=u) for u in urls]
+for u, call in zip(urls, calls):
+    try:
+        page = await call
+        print(page["status"], page["body"])
+    except Exception as error:
+        print("failed", u)""")
+    printed = research(monkeypatch, model, [])
+    assert printed.splitlines() == [f"failed {website}/closed", *["200 <p>The Verve+</p>"] * 2]
+    _, tools, prompt = model.requests[0]
+    assert tools == {"http_request", "programmatic_tool_caller"}
+    assert web_tools.READ_WITH_HTTP_REQUEST in prompt and web_tools.EACH_CALL in prompt
+    assert "crawl4ai" not in prompt and "quickwit" not in prompt
