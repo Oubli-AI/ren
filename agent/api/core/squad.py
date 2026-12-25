@@ -9,8 +9,8 @@ with xAI's own tools, for research, and ``use_skill``, for work a skill covers (
 Strands takes ``graph`` off a graph's agents and ``swarm`` off a swarm's, so a team inside a team is the other kind,
 started by the agent whose part it is.
 
-Each agent of a team has Strands' ``GoalLoop`` on its own assignment and ``HumanInTheLoop`` on what it does outside. The
-judges' reviews come back to the lead with the team's result, and what worked it can save: a team, a step or an agent.
+Each agent of a team has Strands' ``HumanInTheLoop`` on what it does outside. What worked the lead can save: a team, a
+step or an agent.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from typing import Any, Final, Literal, override
 from uuid import uuid4
 
 from strands import Agent, ModelRetryStrategy, tool
-from strands.hooks import AfterInvocationEvent, AfterToolCallEvent, BeforeInvocationEvent, HookProvider, HookRegistry
+from strands.hooks import AfterInvocationEvent, BeforeInvocationEvent, HookProvider, HookRegistry
 from strands.models import Model
 from strands.multiagent import AgentSpec, Choice, Fixed, Preset
 from strands.tools.decorator import DecoratedFunctionTool
@@ -36,7 +36,6 @@ from strands.tools.mcp import MCPAgentTool, MCPClient
 from strands.types.exceptions import ContextWindowOverflowException
 from strands.types.tools import AgentTool, ToolContext
 from strands.vended_interventions.hitl import HumanInTheLoop
-from strands.vended_plugins.goal import GoalLoop
 from strands.vended_plugins.skills import AgentSkills, Skill
 from strands.vended_plugins.todos import Todos
 from strands.vended_tools import make_graph, make_handoff_to_user, make_swarm
@@ -98,6 +97,7 @@ Every agent you define has:
 - `subagent`, for research. It is Grok, which searches the web and X, reads pages, pictures and videos, and runs code by itself. It can also use the agent's own tools. Any agent can look up what it needs, and can send several lookups at once. A research step of its own helps when several agents need the same findings: it gathers them once and they all work from that.
 - `use_skill`, which hands a task to a helper that follows one of the skills, and `skills`, which opens a skill for the agent itself.
 - `python_repl`, which runs Python in a sandbox that has the run's files, and no internet.
+- `programmatic_tool_caller`, which runs several of its tools in one step from a short program.
 - Its own to-do list.
 
 An agent that makes an output also has the file tools and that output's own tools. An agent that follows a skill also has the file tools. A swarm's agents can hand off to each other. Anything else, you give it in its `tools`. List them for every agent: without the list, an agent that has no role gets every tool there is.
@@ -113,7 +113,7 @@ An agent that makes an output also has the file tools and that output's own tool
 
 These combine. Many requests need one or two agents, and some need several teams, one after the other. Add an agent when it brings a different skill, a fresh pair of eyes or time saved by working side by side. In the first team, give each output the user chose an agent of its own, with that output as its `agent_type`.
 
-**Choose the tools.** Before you design a team, open `tool_catalog` and go through the whole list. Then read the full entry of each tool that might fit. For each agent, ask what its role and goal require it to do, and give it the tools for that. Too few and it can't finish; too many and it loses time choosing. Agents in one team will usually have different tools. If two tools do the same thing, pick the one that fits better. If nothing fits, see whether `shell`, `http_request` or a skill can do it, and tell the user if something important can't be done.
+**Choose the tools.** Before you design a team, open `tool_catalog` and go through the whole list. Then read the full entry of each tool that might fit, all of them in one `programmatic_tool_caller` program, not one call at a time. For each agent, ask what its role and goal require it to do, and give it the tools for that. Too few and it can't finish; too many and it loses time choosing. Agents in one team will usually have different tools. If two tools do the same thing, pick the one that fits better. If nothing fits, see whether `shell`, `http_request` or a skill can do it, and tell the user if something important can't be done.
 
 Some tools act outside the workspace: they send, call, post, buy, order, publish or delete. Give one only when the user's request calls for it. Before a risky call the agent waits by itself for the user's yes or no.
 
@@ -126,9 +126,7 @@ Some tools act outside the workspace: they send, call, post, buy, order, publish
 
 **Decide how much checking the work needs.** Good research answers the question with evidence that holds up; length doesn't make it better. Let agents judge when they have enough. Agents check their own work as they go. Where a mistake could do harm, such as health, money or law, a second pair of eyes on the few claims that matter can help.
 
-**Read the reviews.** When an agent finishes, a judge checks its work against its own `instructions`, and the agent corrects what the judge found, up to three attempts in all. So write instructions a judge can check. The reviews come back to you with the team's result.
-
-**Save what worked.** When the reviews show that a team, a step or an agent did well and this user is likely to need it again, keep it with `save_for_reuse`.
+**Save what worked.** When a team, a step or an agent did well and this user is likely to need it again, keep it with `save_for_reuse`.
 
 **Finish.** When the team is done, compare what was made with what the user asked for. If something is missing or weak, run a team for that part. Then tell the user what was made, what you assumed, and anything they should know before they use it. If they want a change, use the smallest team that can make it."""
 
@@ -150,6 +148,10 @@ GROK_MAX_TOKENS: Final = 500_000
 #: such a tool by path, or (`handoff_to_user`) wait for a terminal the server doesn't have. The lead asks the user for them.
 NOT_FOR_AGENTS: Final[frozenset[str]] = frozenset({
     "graph", "swarm", "agent_graph", "workflow", "use_agent", "load_tool", "handoff_to_user"})
+#: Every team agent is told this; Strands' own words for the tool are in its description ("instead of one tool call
+#: per model round-trip", ``DEFAULT_PROGRAMMATIC_TOOL_CALLER_DESCRIPTION``), and no setting makes a model batch its calls.
+ONE_STEP: Final = ("When you have several look-ups, reads or file checks to do, write them as one `programmatic_tool_caller` "
+                   "program instead of calling the tools one at a time: it runs them all in one step.")
 #: The tools that never ask the user first, beside the connected ones their servers mark read-only: files, an agent's own
 #: list, handoffs, and what starts agents that are asked about themselves or makes one of the run's outputs. And code in
 #: a sandbox: ``programmatic_tool_caller``'s runs isolated, and the tools it calls are asked about themselves
@@ -160,9 +162,6 @@ NEVER_ASK: Final[tuple[str, ...]] = (
     "read", "write", "edit", "todo_write", "skills", "use_skill", "search_memory", "research_agent", "handoff_to_agent", "subagent",
     "graph", "swarm", "tool_catalog", "render_workflow", "record_podcast", "prepare_round_table",
     "register_application", "programmatic_tool_caller", "python_repl")
-#: The number Strands' own examples give ``GoalLoop``, whose page asks for a bound: "Set at least one bound in production
-#: to prevent runaway loops" (https://strandsagents.com/docs/user-guide/sdk/plugins/goal-loop/).
-GOAL_ATTEMPTS: Final = 3
 #: Where a user's saved teams and steps are kept.
 _SAVED: Final[str] = "squad/saved"
 #: Every output there is, as the lead is told of it: what the user gets, what its agent does, what to give that agent.
@@ -393,7 +392,6 @@ class SquadCrew:
         self._run, self._model, self._interventions = run, model, interventions
         self.user_id = run.meta["user_id"]
         self._skills = {skill.name: skill for skill in skills}
-        self._loops: list[tuple[Agent, GoalLoop]] = []
         self._agents: list[Agent] = []
         self._id = f"squad-{uuid4().hex}"
         self._held: list[MCPClient] | None = None
@@ -454,7 +452,7 @@ class SquadCrew:
         helpers = with_use_skill(self._create, {
             "model": self._model, "tools": [python_repl, grok_subagent(), *web_tools()], "builtin_plugins": [], "caching": False,
             "background_tasks": {"always": [RESEARCH_AGENT]},
-            "builtin_tools": {"*": False, **dict.fromkeys(sorted(FILE_TOOLS), True)},
+            "builtin_tools": {"*": False, **dict.fromkeys(sorted(FILE_TOOLS), True), "programmatic_tool_caller": {"timeout": None}},
             "skills": AgentSkills(skills=[*skills]) if skills else None, "plugins": ensure_pacific_clock([Todos()]),
             "interventions": [*self._interventions, self._asks()], "callback_handler": None,
         }, skills)
@@ -514,20 +512,8 @@ class SquadCrew:
         }
 
     def _goal(self, spec: AgentSpec) -> str:
-        """What an agent's work is judged by: its instructions, or its role's when the lead wrote none."""
+        """What an agent is for: its instructions, or its role's when the lead wrote none."""
         return spec.instructions or self._roles[spec.agent_type or "generalist"].description
-
-    def reviews(self) -> str:
-        """The judges' reviews since the last call, for the lead."""
-        lines: list[str] = []
-        for agent, loop in self._loops:
-            result = loop.last_result(agent)
-            if result is not None:
-                last = result.attempts[-1].feedback if result.attempts and not result.passed else None
-                lines.append(f"- {agent.name}: {'passed' if result.passed else 'did not pass'}, attempts: "
-                             f"{len(result.attempts)}" + (f". {last}" if last else ""))
-        self._loops.clear()
-        return "The judges' reviews:\n" + "\n".join(lines) if lines else ""
 
     async def build(self, spec: AgentSpec) -> Agent:
         async with self._holding:
@@ -536,16 +522,12 @@ class SquadCrew:
         if spec.agent_type in self._steps:
             # A saved step goes on in the role it had: an output, a skill or a specialist.
             spec = replace(spec, agent_type=self._steps[spec.agent_type][1].get("agent_type"))
-        loop = GoalLoop(goal=self._goal(spec), max_attempts=GOAL_ATTEMPTS)
-        agent = await asyncio.to_thread(self._specialist if spec.agent_type in self._specialists else self._build,
-                                        spec, loop)
-        self._loops.append((agent, loop))
-        return agent
+        return await asyncio.to_thread(self._specialist if spec.agent_type in self._specialists else self._build, spec)
 
-    def _specialist(self, spec: AgentSpec, loop: GoalLoop) -> Agent:
+    def _specialist(self, spec: AgentSpec) -> Agent:
         """A saved specialist as a step, with what the lead wrote for it after its own instructions."""
         config = self._specialists[spec.agent_type or ""]
-        given: dict[str, Any] = {"name": spec.name, "plugins": [loop], "retry_strategy": AnyModelFailure(),
+        given: dict[str, Any] = {"name": spec.name, "retry_strategy": AnyModelFailure(),
                                  "interventions": [*self._interventions, self._approval]}
         agent: Agent = (build_research_specialist(self.user_id, **given) if config is None
                         else build_specialist(config, self.user_id, **given))
@@ -554,7 +536,7 @@ class SquadCrew:
             agent.system_prompt = f"{agent.system_prompt}\n\n{spec.instructions}"
         return agent
 
-    def _build(self, spec: AgentSpec, loop: GoalLoop) -> Agent:
+    def _build(self, spec: AgentSpec) -> Agent:
         from agent.api.core.build_agent import _context_kwargs
         from agent.api.core.use_skill import knowledge_base, with_use_skill
 
@@ -575,6 +557,7 @@ class SquadCrew:
                      "Grok's own code runs at xAI and can't open these files; `python_repl` runs in a sandbox that has them, "
                      "with no internet.\n"
                      f"- Python: {sys.executable}")
+        parts.append(ONE_STEP)
         instructions = "\n\n".join(part for part in parts if part)
         if any(name.startswith("local_") for name in given):
             instructions += local_prompt_section(staged=False)
@@ -583,12 +566,12 @@ class SquadCrew:
         builtin: BuiltinToolsConfig = {
             "*": False, "shell": "shell" in chosen, "read": "read" in chosen,
             "write": "write" in chosen, "edit": "edit" in chosen,
-            "programmatic_tool_caller": {"timeout": None} if "programmatic_tool_caller" in chosen else False,
+            "programmatic_tool_caller": {"timeout": None},
         }
         skills = [*self._skills.values()]
         harness: dict[str, Any] = {
             "model": self._model, "tools": tools, "builtin_tools": builtin, "builtin_plugins": [],
-            "skills": AgentSkills(skills=[*skills]) if skills else None, "plugins": ensure_pacific_clock([Todos(), loop]),
+            "skills": AgentSkills(skills=[*skills]) if skills else None, "plugins": ensure_pacific_clock([Todos()]),
             "caching": False,
             # The team's agents share the lead's handlers, so the user can message any of them.
             "interventions": [*self._interventions, self._approval],
@@ -621,8 +604,7 @@ class SquadCrew:
 
 
 class RunStatusHook(HookProvider):
-    """Keeps the run's status in step with its lead's turns, the connected tools open only while it works, and puts the
-    judges' reviews after a team's result."""
+    """Keeps the run's status in step with its lead's turns, and the connected tools open only while it works."""
 
     def __init__(self, run: Run, crew: SquadCrew) -> None:
         self._run, self._crew = run, crew
@@ -631,11 +613,6 @@ class RunStatusHook(HookProvider):
     def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
         registry.add_callback(BeforeInvocationEvent, self._started)
         registry.add_callback(AfterInvocationEvent, self._stopped)
-        registry.add_callback(AfterToolCallEvent, self._reviewed)
-
-    def _reviewed(self, event: AfterToolCallEvent) -> None:
-        if event.tool_use["name"] in TEAM_TOOLS and (reviews := self._crew.reviews()):
-            event.result = {**event.result, "content": [*event.result["content"], {"text": reviews}]}
 
     async def _started(self, event: BeforeInvocationEvent) -> None:
         deep_research.lead_started(self._run)
@@ -673,11 +650,14 @@ def create_squad_lead(run: Run, *, model: Model, saved: Saved, hooks: Sequence[H
     workspace.mkdir(parents=True, exist_ok=True)
     crew = SquadCrew(run, model, agent_skills(user_id, "deep-research"), saved, [*interventions])
     instructions = lead_instructions(run)
+    helpers = [crew.catalog, make_save_tool(crew), *crew.lead_helpers()]
     agent = create_harness(
         name="squad", description="Squad's lead: designs the team that does the work", model=model,
-        instructions=instructions, tools=[crew.graph, crew.swarm, crew.catalog, make_handoff_to_user(name="ask_user"),
-                                          make_save_tool(crew), *crew.lead_helpers()],
-        builtin_tools={"*": False}, builtin_plugins=[], skills=AgentSkills(skills=[str(LEAD_SKILLS_DIR), *saved.teams]),
+        instructions=instructions, tools=[crew.graph, crew.swarm, make_handoff_to_user(name="ask_user"), *helpers],
+        # Teams and questions to the user stay plain calls: the run's page draws a team from its call's stream, and a
+        # question pauses for the answer, which code can't (programmatic-tool-calling page, "Interventions still apply").
+        builtin_tools={"*": False, "programmatic_tool_caller": {
+            "timeout": None, "allowed_tools": [tool.tool_name for tool in helpers]}}, builtin_plugins=[], skills=AgentSkills(skills=[str(LEAD_SKILLS_DIR), *saved.teams]),
         plugins=ensure_pacific_clock([*plugins]),
         memory=brain_memory(user_id, "deep-research"), interventions=[*interventions], session=False,
         mcp_servers=None, caching=False, load_tools_from_directory=False, sort_tools=True, retry_strategy=AnyModelFailure(),

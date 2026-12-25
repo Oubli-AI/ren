@@ -30,9 +30,9 @@ from strands.tools.decorator import DecoratedFunctionTool
 from strands.types.exceptions import ModelThrottledException, StorageError
 from strands.types.streaming import StreamEvent
 from strands.types.tools import AgentTool
-from strands.vended_plugins.goal import JUDGE_SYSTEM_PROMPT
 from strands.vended_tools import graph, swarm
 from strands.vended_tools.subagent import subagent
+from strands_harness import HARNESS_CONTRACT
 
 from agent.api.core import config as app_config
 from agent.api.core import deep_research, formation, panel_storage, squad
@@ -109,9 +109,7 @@ class ScriptedModel(Model):
         yield {}
 
     def judge(self, system_prompt: str, asked: str) -> tuple[str, dict[str, Any]] | None:
-        """Strands' own judge and risk check, which run on the agent's model: every work passes and no call is risky."""
-        if system_prompt.startswith(JUDGE_SYSTEM_PROMPT):
-            return "JudgeOutcome", {"passed": True}
+        """Strands' own risk check, which runs on the agent's model: no call is risky."""
         if system_prompt.startswith("You are a risk evaluator"):
             return "_RiskDecision", {"requires_approval": False, "reason": "harmless"}
         return None
@@ -257,10 +255,12 @@ async def test_the_lead_can_only_design_and_its_agents_are_harness_agents(
     assert {"graph", "swarm", "tool_catalog", "skills", "ask_user"} <= scripted.tools["lead"]
     # It has both helpers, like every agent, and nothing that does a team's work itself.
     assert {"subagent", "use_skill"} <= scripted.tools["lead"]
+    # Strands' code tool, over the lead's own tools but its teams and its questions to the user.
+    assert "programmatic_tool_caller" in scripted.tools["lead"]
     # The lead and its team choose background per call (Strands' agentic policy).
     assert "strands_manage_background_task" in scripted.tools["lead"]
     assert not {"shell", "read", "write", "edit", "http_request", "python_repl",
-                "programmatic_tool_caller", "todo_write"} & scripted.tools["lead"]
+                "todo_write"} & scripted.tools["lead"]
     prompt = scripted.lead_prompts[0]
     assert "<name>graph</name>" in prompt and "<name>swarm</name>" in prompt
     assert squad.LEAD_INSTRUCTIONS in prompt and "Research depth: high" in prompt and "The user chose: report." in prompt
@@ -281,11 +281,16 @@ async def test_the_lead_can_only_design_and_its_agents_are_harness_agents(
         assert {"http_request", "current_time"} <= {*given} and "use_skill" not in given and {"graph", "swarm"} - {*given} == {name}
     # Every agent has both helpers and the skills, the tools it was given and no others.
     assert scripted.tools["researcher"] == {
-        "subagent", "use_skill", "skills", "python_repl", "todo_write", "http_request", "manage_background_task"}
+        "subagent", "use_skill", "skills", "python_repl", "todo_write", "http_request", "manage_background_task",
+        "programmatic_tool_caller"}
     # The one that makes the report has the files, its format and its drawing tool.
     assert scripted.tools["writer"] == {"subagent", "use_skill", "skills", "python_repl", "todo_write", "shell", "read", "write",
-                                        "edit", "render_workflow", "manage_background_task"}
+                                        "edit", "render_workflow", "manage_background_task", "programmatic_tool_caller"}
     assert deep_research.OUTCOME_FILES["report"] in scripted.prompts["writer"]
+    # Each agent is told to run a row of look-ups as one code-tool program, under Strands' own harness contract.
+    assert all(squad.ONE_STEP in scripted.prompts[name] for name in ("researcher", "writer"))
+    assert all(HARNESS_CONTRACT in scripted.prompts[name] for name in ("researcher", "writer"))
+    assert HARNESS_CONTRACT in scripted.lead_prompts[0] and "one `programmatic_tool_caller` program" in scripted.lead_prompts[0]
 
 
 @pytest.mark.asyncio
@@ -379,8 +384,10 @@ async def test_a_library_tool_comes_only_when_the_lead_gives_it_and_the_skills_c
     run = await _wait_until_done("u1", meta["session_id"])
     assert run["status"] == "completed", run["error"]
     assert model.tools["counter"] == {
-        "subagent", "use_skill", "skills", "python_repl", "todo_write", "current_time", "manage_background_task"}
-    assert model.tools["designer"] == {"subagent", "use_skill", "skills", "python_repl", "todo_write", "manage_background_task"}
+        "subagent", "use_skill", "skills", "python_repl", "todo_write", "current_time", "manage_background_task",
+        "programmatic_tool_caller"}
+    assert model.tools["designer"] == {"subagent", "use_skill", "skills", "python_repl", "todo_write", "manage_background_task",
+                                       "programmatic_tool_caller"}
     # The skills an agent sees are Oubli's library, not the lead's own on swarms.
     assert "<name>swarm</name>" not in model.prompts["designer"]
 
@@ -1116,51 +1123,14 @@ async def test_an_agent_starts_a_team_of_its_own(
 
 
 @pytest.mark.asyncio
-async def test_a_judge_sends_work_back_and_the_lead_reads_its_reviews(
-    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    class Judged(ScriptedModel):
-        """The researcher's judge fails its first answer."""
-
-        verdicts = 0
-
-        @override
-        def judge(self, system_prompt: str, asked: str) -> tuple[str, dict[str, Any]] | None:
-            verdict = super().judge(system_prompt, asked)
-            if verdict is None or verdict[0] != "JudgeOutcome" or "You are researcher." not in asked:
-                return verdict
-            self.verdicts += 1
-            return "JudgeOutcome", {"passed": self.verdicts > 1, "feedback": "Name the source."}
-
-        @override
-        async def stream(
-            self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None, **kwargs: Any
-        ) -> AsyncIterator[StreamEvent]:
-            if "You are researcher." in (system_prompt or ""):
-                self.researched = json.dumps(messages)
-            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
-                yield event
-
-    model = Judged()
-    _use(monkeypatch, model)
-    meta = await deep_research.start_run(user_id="u1", query="Grid storage")
-    run = await _wait_until_done("u1", meta["session_id"])
-    assert run["status"] == "completed", run["error"]
-    # Strands' loop sent the first answer back with the judge's words, and the second one passed.
-    assert model.nodes == ["researcher", "researcher", "writer"] and "Name the source." in model.researched
-    assert "- researcher: passed, attempts: 2" in model.lead_messages and "- writer: passed" in model.lead_messages
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("response", ["yes", "no", "cancel"])
 async def test_a_risky_call_waits_for_the_users_yes(
     runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch, response: str
 ) -> None:
-    """The agent waits inside Strands' ``ask``, so the goal loop judges only finished work, and here fails the first."""
+    """The agent waits inside Strands' ``ask`` while the rest of the team works on."""
 
     class Risky(ScriptedModel):
         asked: list[str]
-        verdicts = 0
         researched = ""
 
         @override
@@ -1169,10 +1139,7 @@ async def test_a_risky_call_waits_for_the_users_yes(
             if verdict is not None and verdict[0] == "_RiskDecision":
                 self.asked.append(asked)
                 return "_RiskDecision", {"requires_approval": True, "reason": "buys"}
-            if verdict is None or "You are researcher." not in asked:
-                return verdict
-            self.verdicts += 1
-            return "JudgeOutcome", {"passed": self.verdicts > 1, "feedback": "Name the source."}
+            return verdict
 
         @override
         async def stream(
@@ -1197,7 +1164,7 @@ async def test_a_risky_call_waits_for_the_users_yes(
     assert live is not None
     while not live.approvals:
         await live.changed.wait()
-    assert live.meta["status"] == "running" and model.verdicts == 0 and not marker.exists()
+    assert live.meta["status"] == "running" and not marker.exists()
     question = next(event for event in live.events if event.get("type") == "approval_asked")
     assert question["prompt"].startswith('Approve "shell" — buys?')
     if response == "cancel":
@@ -1214,7 +1181,7 @@ async def test_a_risky_call_waits_for_the_users_yes(
         assert run["status"] == "cancelled" and model.nodes == []
         return
     assert run["status"] == "completed", run["error"]
-    assert model.nodes == ["researcher", "researcher", "writer"] and "Name the source." in model.researched
+    assert model.nodes == ["researcher", "writer"]
     # The writer's file was never asked about.
     assert all("shell" in asked for asked in model.asked)
     assert ("the human rejected the call" in model.researched) is (response == "no")
@@ -1472,7 +1439,7 @@ async def test_a_saved_specialist_is_a_step_when_the_lead_picks_it(
     assert model.nodes == ["researcher", "writer"]
     # Its own instructions and tools, then what the lead wrote.
     assert harness_agents.RESEARCH_SPECIALIST_INSTRUCTIONS[:60] in model.prompts["researcher"]
-    assert "read" in model.tools["researcher"] and "- researcher: passed" in model.lead_messages
+    assert "read" in model.tools["researcher"]
 
 
 @pytest.mark.asyncio
