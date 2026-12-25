@@ -204,6 +204,26 @@ def test_research_does_twenty_look_ups_in_two_requests(monkeypatch: pytest.Monke
     assert web_tools.ONE_STEP in prompt and web_tools.READ_WITH_CRAWL4AI in prompt
 
 
+def test_research_tries_a_failed_connection_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Strands' ``ModelRetryStrategy``, as its docs extend it to other failures: one lost connection doesn't end the search."""
+    class Drops(OneProgram):
+        dropped = False
+
+        async def stream(self, *args, **kwargs):
+            if not self.dropped:
+                self.dropped = True
+                raise RuntimeError("Connection error.")
+            async for event in super().stream(*args, **kwargs):
+                yield event
+
+    async def no_wait(_delay: float, _cancel_signal: object) -> None:
+        return None
+
+    monkeypatch.setattr("strands.event_loop._retry._wait_for_retry_delay", no_wait)
+    model = Drops("print('found')")
+    assert research(monkeypatch, model, []).strip() == "found" and model.dropped
+
+
 @pytest.fixture
 def website():
     """A website with a page, an address that moved to it, and a closed page."""

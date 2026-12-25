@@ -18,14 +18,15 @@ from __future__ import annotations
 
 import asyncio
 from functools import cache
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, override
 
 import httpx
 from fastmcp import FastMCP
-from strands import Agent
+from strands import Agent, ModelRetryStrategy
 from strands.multiagent import AgentSpec, Fixed, Preset
 from strands.tools.mcp import MCPClient, MCPServerConfig
 from strands.tools.mcp.mcp_tasks import DEFAULT_TASK_CONFIG
+from strands.types.exceptions import ContextWindowOverflowException
 from strands.types.tools import AgentTool
 from strands.vended_tools.subagent import make_subagent
 
@@ -97,6 +98,18 @@ SEARCH_EFFORTS: dict[str, str] = {
 DEFAULT_EFFORT: Final = "high"
 
 
+class AnyModelFailure(ModelRetryStrategy):
+    """Strands' own waits and tries for any failed model call, not only a throttled one: the retry-strategies page's
+    "subclass ``ModelRetryStrategy`` and override ``is_retryable``"
+    (https://strandsagents.com/docs/user-guide/sdk/agents/retry-strategies/). The agent tries again with its whole
+    conversation. A full context window is the conversation manager's to reduce. Each agent gets its own instance, as
+    the page asks."""
+
+    @override
+    def is_retryable(self, exception: Exception) -> bool:
+        return not isinstance(exception, ContextWindowOverflowException)
+
+
 def _child(spec: AgentSpec) -> Agent:
     """The research agent for one call: the subagent's documented ``builder``, for the Pacific clock
     (``_default_builder``: "a child that needs them requires a custom builder"), its tools and its search effort.
@@ -113,7 +126,7 @@ def _child(spec: AgentSpec) -> Agent:
     child = Agent(model=build_model(app_config.RON_SEARCH_PROVIDER, app_config.RON_SEARCH_AGENT_MODEL), name=spec.name,
                   tools=[*connected_mcp_clients(hosted_web_clients(wait=False)),
                          make_http_request(client=httpx.AsyncClient(follow_redirects=True)), make_programmatic_tool_caller()],
-                  plugins=ensure_pacific_clock(), callback_handler=None, load_tools_from_directory=False)
+                  plugins=ensure_pacific_clock(), retry_strategy=AnyModelFailure(), callback_handler=None, load_tools_from_directory=False)
     reading = READ_WITH_CRAWL4AI if f"{CRAWL4AI_PREFIX}_md" in child.tool_names else READ_WITH_HTTP_REQUEST
     ranking = QUICKWIT_PROMPT if f"{QUICKWIT_PREFIX}_search" in child.tool_names else ""
     child.system_prompt = f"{SEARCH_PROMPT}{reading}{ranking}\n\nSearch effort: {level}. {SEARCH_EFFORTS[level]}"
