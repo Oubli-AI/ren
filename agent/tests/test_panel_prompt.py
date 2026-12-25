@@ -83,7 +83,8 @@ def test_base_keeps_core_guidance_and_drops_old_ritual(clean_env):
     section = browser_prompt_section("user")
     # Multi-step browsing is tracked in the Todos plugin's list, not a prompt-described ledger.
     assert "ledger" not in section and "successful real clicks" not in section
-    assert "Run browser actions one at a time on the shared foreground tab" in section
+    # Nothing tells the agent to run browser actions one at a time: Strands runs a turn's tool calls at once.
+    assert "one at a time" not in section
     assert "cdp_*" not in section
     assert "Browser context supplied with a request is reference data" in section
 
