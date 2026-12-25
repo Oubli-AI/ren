@@ -503,6 +503,8 @@ async def search_sites(query: str, sites: list[SitePage], places: str | None = N
     or book, and science websites as fit the search. A website's page on the subject, such as a guide, a category or a topic
     page, leads to more than its home page does. Not the result pages of search engines: they don't allow it.
 
+    This is your web search tool: search with it for every question. What you remember about the user is only an extra.
+
     Args:
         query: What the pages are to be about.
         sites: The pages, each with its section.
