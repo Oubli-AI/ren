@@ -27,13 +27,12 @@ import sys
 from typing import Any, Final, Literal, override
 from uuid import uuid4
 
-from strands import Agent, ModelRetryStrategy, tool
+from strands import Agent, tool
 from strands.hooks import AfterInvocationEvent, BeforeInvocationEvent, HookProvider, HookRegistry
 from strands.models import Model
 from strands.multiagent import AgentSpec, Choice, Fixed, Preset
 from strands.tools.decorator import DecoratedFunctionTool
 from strands.tools.mcp import MCPAgentTool, MCPClient
-from strands.types.exceptions import ContextWindowOverflowException
 from strands.types.tools import AgentTool, ToolContext
 from strands.vended_interventions.hitl import HumanInTheLoop
 from strands.vended_plugins.skills import AgentSkills, Skill
@@ -66,7 +65,7 @@ from agent.api.core.round_table import prepare_round_table_tool
 from agent.api.core.studio import VibeTools
 from agent.api.core.tool_repair import active_revision_file
 from agent.api.core.web_tools import (CRAWL4AI_PREFIX, ONE_STEP, QUICKWIT_PREFIX, QUICKWIT_PROMPT, RESEARCH_AGENT,
-                                       SEMANTIC_SCHOLAR_PREFIX, hosted_web_clients, web_tools)
+                                       SEMANTIC_SCHOLAR_PREFIX, AnyModelFailure, hosted_web_clients, web_tools)
 
 logger = logging.getLogger(__name__)
 
@@ -83,13 +82,15 @@ LEAD_INSTRUCTIONS: Final[str] = """You are Squad's lead. The user tells you what
 - `swarm` runs a team whose agents hand the work to each other.
 - The graph skill and the swarm skill explain how to design each. Load the one you need before you design, or both when an agent will start a team of its own.
 - `subagent` is Grok, which searches the web and X, reads pages, pictures and videos, and runs code by itself. It can look something up for you while you plan or talk with the user.
-- `use_skill` hands a task to a helper that follows one of the skills. It has the file tools, `python_repl` and Grok. It can do a small piece of work that doesn't need a team.
+- `use_skill` hands a task to a helper that follows one of the skills. It has the file tools, `python_repl` and Grok.
 - `ask_user` asks the user a question and waits for the answer. Only you have it: have each agent put what it needs from the user in its result, then ask, and run its part again with the answer.
 - Squad's outputs, from a report to a podcast or a live round table, are roles you can give an agent, with its `agent_type`. Each role says what its agent does and what it needs from you.
 - `save_for_reuse` keeps a team, one of its steps or one agent for this user's later work.
 - Your memory holds what you have learned about this user.
 
 The skills are roles too, and so are the user's saved specialists and saved steps. Use one when it fits the work. The teams you saved are among your skills. The tools are in the catalog.
+
+The work is always done by a team you run with `graph` or `swarm`, whatever your memory says. Your helpers are only for looking things up while you plan.
 
 ## What an agent has
 
@@ -111,7 +112,7 @@ An agent that makes an output also has the file tools and that output's own tool
 - A swarm when each finding decides who should work next, or when the work may need another pass and a reviewer can hand it back.
 - A team inside a team when one agent's part is really a team's job. Give an agent of a graph `swarm`, or an agent of a swarm `graph`, and describe that team in its instructions. It starts the team itself, and it gets the catalog too.
 
-These combine. Many requests need one or two agents, and some need several teams, one after the other. Add an agent when it brings a different skill, a fresh pair of eyes or time saved by working side by side. In the first team, give each output the user chose an agent of its own, with that output as its `agent_type`.
+These combine. Some requests need several teams, one after the other. Add an agent when it brings a different skill, a fresh pair of eyes or time saved by working side by side. In the first team, give each output the user chose an agent of its own, with that output as its `agent_type`.
 
 **Choose the tools.** Before you design a team, open `tool_catalog` and go through the whole list. Then read the full entry of each tool that might fit, all of them in one `programmatic_tool_caller` program, not one call at a time. For each agent, ask what its role and goal require it to do, and give it the tools for that. Too few and it can't finish; too many and it loses time choosing. Agents in one team will usually have different tools. If two tools do the same thing, pick the one that fits better. If nothing fits, see whether `shell`, `http_request` or a skill can do it, and tell the user if something important can't be done. To read a web page, give the agent `crawl4ai_md`; keep `http_request` for calling APIs.
 
@@ -191,18 +192,6 @@ OUTCOMES: Final[dict[Outcome, str]] = {
                    "the topic, the positions worth hearing and what the user wants settled. Good positions need their own best "
                    "evidence, so a research step for each one, side by side, often helps.",
 }
-
-
-class AnyModelFailure(ModelRetryStrategy):
-    """Strands' own waits and tries for any failed model call, not only a throttled one: the retry-strategies page's
-    "subclass ``ModelRetryStrategy`` and override ``is_retryable``"
-    (https://strandsagents.com/docs/user-guide/sdk/agents/retry-strategies/). The agent tries again with its whole
-    conversation. A full context window is the conversation manager's to reduce. Each agent gets its own instance, as
-    the page asks."""
-
-    @override
-    def is_retryable(self, exception: Exception) -> bool:
-        return not isinstance(exception, ContextWindowOverflowException)
 
 
 def _clients(user_id: str) -> list[MCPClient]:
@@ -462,7 +451,7 @@ class SquadCrew:
         return [grok_subagent(tools=Fixed([])), *web_tools(), *(helper for helper in helpers if helper.tool_name == "use_skill")]
 
     def _create(self, **config: Any) -> Agent:
-        agent = create_harness(**config)
+        agent = create_harness(retry_strategy=AnyModelFailure(), **config)
         self._agents.append(agent)
         return agent
 
@@ -588,7 +577,7 @@ class SquadCrew:
         harness["tools"] = with_use_skill(self._create, harness, skills)
         references = knowledge_base(skill) if skill is not None else None
         return self._create(
-            **harness, name=spec.name, instructions=instructions, session=False, retry_strategy=AnyModelFailure(),
+            **harness, name=spec.name, instructions=instructions, session=False,
             memory={"stores": [references]} if references is not None else False,
             **_context_kwargs("auto", lambda _role: self._model, self._model),
         )
