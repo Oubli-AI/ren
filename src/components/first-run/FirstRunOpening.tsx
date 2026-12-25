@@ -1,112 +1,86 @@
 /**
  * Oubli's first run, before the Create account form (Tim's brief, 2026-12-25).
  *
- * It plays in the website's own room: its laptop, phone, rigid orange caret, paper floor and sun, copied byte for byte
- * into ./room, with the real app's pictures on the screens. The phone shows the approved voice screen (the app's copy
- * of the design, ../agent-panel/voice-screen), driven through the design's own list of states (./voice/states.js).
+ * It is the website's film (its fifth cut) taken into the app. The room, laptop, phone, caret, family, the laptop's pages and
+ * the phone's voice screen are the film's own files, byte for byte, in ./room (SHA256SUMS), and they run to the film's own
+ * clock. This file only chooses which stretches of that clock play, and what lies around them.
  *
- * 0. The family, as the website's film introduces them (its own story.js, people.js and figures, byte for byte): the
- *    caret writes the day a line at a time, and You, Maya, Ellie, Theo, Mom and Dad step up as they are named, then
- *    everyone together with Sam: "So you write it all down."
- * 1. The caret on paper writes "Forget the busywork."; the afternoon's messages, calls, clashes and tabs fly in, and
- *    the caret takes them.
- * 2. Say it: the phone in front, the laptop behind. Oubli calls Maya and asks before it moves anything; Approve (or a
- *    short wait) sends one orange pulse into the laptop.
- * 3. Done for you: square on to the laptop, the calendar, the deck and the brief, while the ask oubli rail checks off.
- * 4. Remembered: Build, Vibe and People, then both devices at rest: Library on the laptop, the recap on the phone.
- * 5. The caret sweeps across and leaves the Create account form behind it.
+ * 0. The family, as the film introduces them: the caret writes the day a line at a time, and You, Maya, Ellie, Theo, Mom and
+ *    Dad step up as they are named, then everyone together with Sam: "So you write it all down."
+ * 1. The caret writes "Forget the busywork."; the afternoon's messages, calls, clashes and tabs fly in, and it takes them.
+ * 2. The film from "You just say it" until Squad: the phone alone, People calling Maya on the laptop, both of them when she
+ *    says yes. The clock waits at Approve for your tap (or a short wait). Then Calendar, Execute and Documents.
+ * 3. The film's Build, Vibe and People.
+ * 4. Its last look at both: Library on the laptop, "Thursday, handled." on the phone. The caret sweeps across and leaves the
+ *    Create account form behind it.
  *
  * Nothing here calls a model or a server. Skip, Escape, the chapters and the arrow keys are always there.
  */
 import { useEffect, useRef, useState } from 'react'
 import { Matrix4, Quaternion, Vector3 } from './room/vendor/three.js'
 import { CARET, createStage, type Screen, type Stage } from './room/js/stage.js'
-import { clamp, cubicIn, cubicInOut, mix, ramp, settle, smooth, spring } from './room/js/choreo.js'
-import { AT, LINES as FILM, reading as said } from './room/js/story.js'
+import { clamp, cubicIn, cubicInOut, cubicOut, mix, placeCaret, ramp, settle, smooth, spring } from './room/js/choreo.js'
+import { AT, LINES as FILM, LOG, PULSES, S, at, reading as said } from './room/js/story.js'
 import { createCast } from './room/js/people.js'
+import { createPhone, type Phone } from './room/js/phone.js'
+import { createScreens } from './room/js/screens.js'
 import castHtml from './room/cast.html?raw'
-import { createPanel, type Panel, type PanelSay } from '../agent-panel/voice-screen/js/panel.js'
-import { LINES, STATES, type VoiceState } from './voice/states.js'
-import '../agent-panel/voice-screen/css/panel.css'
+import './room/css/panel.css'
 import './first-run.css'
 import paperUrl from './room/img/paper.webp?url'
 import paperSmallUrl from './room/img/paper-small.webp?url'
-import homeUrl from './room/img/home.webp?url'
-import movedUrl from './room/img/moved.webp?url'
-import issueUrl from './room/img/issue.webp?url'
-import documentsUrl from './room/img/documents.webp?url'
-import buildUrl from './room/img/build.webp?url'
-import vibeUrl from './room/img/vibe.webp?url'
-import peopleUrl from './room/img/mom2.webp?url'
-import libraryUrl from './room/img/library.webp?url'
-import recapUrl from './img/phone-recap.webp?url'
-import orbUrl from '../agent-panel/voice-screen/img/orb-listening.webp?url'
+import orbUrl from './room/img/orb-listening.webp?url'
 
 export type Finish = 'paper' | 'obsidian' | 'glass'
 
 const RAD = Math.PI / 180
-/** The family's figures. One object for good, so React never writes them again after they have been placed. */
-const CAST = { __html: castHtml }
 const BLINK = 1.06
 const HEADLINE = 'Forget the busywork.'
+/** The family's figures. One object for good, so React never writes them again after they have been placed. */
+const CAST = { __html: castHtml }
 
-// ---- The voice screen's part: the design's own states, in the order the call goes, and how long each stays. ----------
-
-const SAY_IT: readonly (readonly [string, number])[] = [
-  ['ready', 0.9], ['listening', 3.9], ['thinking', 0.8], ['speaking', 2.8], ['calling', 2], ['maya', 2.6], ['ended', 1.1], ['approve', 1.7], ['approved', 2.2],
-]
-/** In the approve state: when the clock waits for your tap, and when the tap lands if you leave it to Oubli. */
-const ASKS_AT = 1.3, TAPPED = 0.05
-const VOICE = SAY_IT.map(([id, long]) => {
-  const state = STATES.find((s) => s.id === id)
-  if (!state) throw new Error(`voice screen has no state ${id}`)
-  return { state, long }
-})
-const VOICE_LONG = VOICE.reduce((sum, v) => sum + v.long, 0)
+/** The film's pictures of Oubli's own pages that the stretches below show. */
+const PAGES = import.meta.glob<string>('./room/img/*.webp', { query: '?url', import: 'default', eager: true })
+const PICTURES = ['home', 'context', 'context0', 'maya', 'maya0', 'maya2', 'wave', 'empty', 'clash', 'moved', 'project', 'issue', 'deck', 'documents', 'documents2', 'build', 'build2', 'game-q0', 'game-q1', 'song', 'song2', 'mom', 'mom1', 'mom2', 'library']
 
 // ---- The clock -------------------------------------------------------------------------------------------------------
 
+/** The stretches of the film's clock that play, one after another: from, to. */
+const STRETCHES: readonly (readonly [number, number])[] = [[S.voice - 0.6, S.squad], [S.build, S.tie], [S.last - 1.5, S.last + 5.4]]
+
 const T = (() => {
   // The family's opening is the film's own, to its own clock; the rest follows it.
-  const family = AT.flood, type = family + 0.9, signals = family + 2.7, take = family + 5.7, desk = family + 6.5, say = family + 8.3
+  const family = AT.flood, type = family + 0.9, signals = family + 2.7, take = family + 5.7, desk = family + 6.5, call = desk + 1.9
   const starts: number[] = []
-  let at = say
-  for (const v of VOICE) { starts.push(at); at += v.long }
-  const approve = starts[SAY_IT.findIndex(([id]) => id === 'approve')] ?? say
-  const approved = starts[SAY_IT.findIndex(([id]) => id === 'approved')] ?? say
-  const work = say + VOICE_LONG, read = work + 1.5
-  const deck = read + 2.6, brief = deck + 2.6, build = brief + 2.8, vibe = build + 2.2, people = vibe + 2.2, rest = people + 2.4, handled = rest + 1.4
-  const sweep = handled + 3.4, end = sweep + 1.9
-  return { family, type, signals, take, desk, say, starts, hold: approve + ASKS_AT, approved, pulse: approved + 0.15, arrive: approved + 0.95, work, read, deck, brief, build, vibe, people, rest, handled, sweep, end }
+  let now = call
+  for (const [from, to] of STRETCHES) { starts.push(now); now += to - from }
+  /** Our time for a moment of the film's, inside a stretch that plays. */
+  const mine = (film: number) => { let x = call; STRETCHES.forEach(([from, to], i) => { if (film >= from && film <= to) x = (starts[i] ?? call) + film - from }); return x }
+  const sweep = now - 0.6
+  return { family, type, signals, take, desk, call, starts, mine, hold: mine(at.approve - 0.15), done: mine(S.calendar), remembered: starts[1] ?? call, last: starts[2] ?? call, sweep, end: sweep + 1.9 }
 })()
+
+/** Where in the film's clock we are at `t` of ours. Before the first stretch it waits at its start. */
+function filmAt(t: number) {
+  let f = STRETCHES[0]?.[0] ?? 0
+  STRETCHES.forEach(([from], i) => { const start = T.starts[i]; if (start !== undefined && t >= start) f = from + t - start })
+  return f
+}
+const plays = (film: number) => STRETCHES.some(([from, to]) => film >= from && film < to)
 
 const CHAPTERS = [
   { name: 'Your family', at: 0 },
   { name: 'Your day', at: T.family },
-  { name: 'Say it', at: T.desk },
-  { name: 'Done for you', at: T.work },
-  { name: 'Remembered', at: T.build },
+  { name: 'Say it', at: T.call },
+  { name: 'Done for you', at: T.done },
+  { name: 'Remembered', at: T.remembered },
 ] as const
 
-/** The floating pill: the time, and what is happening. */
+/** The floating pill: the film's own time and line for each moment that plays, and its last one. */
 const PILLS: readonly (readonly [number, string, string])[] = [
-  [T.say + 0.6, '3:05', 'You just say it.'],
-  [T.starts[7] ?? T.hold, '3:06', 'Nothing changes until you approve.'],
-  [T.read, '3:07', 'Oubli moves the pitch, the deck and your brief.'],
-  [T.build, '3:18', 'Theo’s study game, built.'],
-  [T.vibe, '3:21', 'A song for Ellie’s recital.'],
-  [T.people, '3:24', 'Mom’s remote, found.'],
-  [T.handled, '4:00', 'Thursday, handled.'],
-]
-
-/** What the laptop shows, from when, and its address. */
-const LID: readonly (readonly [number, string, string])[] = [
-  [0, 'home', 'oubli://home'], [T.arrive, 'moved', 'oubli://calendar'], [T.deck, 'issue', 'oubli://execute'], [T.brief, 'documents', 'oubli://documents'],
-  [T.build, 'build', 'oubli://build'], [T.vibe, 'vibe', 'oubli://vibe'], [T.people, 'people', 'oubli://people'], [T.rest - 0.3, 'library', 'oubli://library'],
-]
-/** The ask oubli rail on the laptop: each step, and when it is done. */
-const STEPS: readonly (readonly [string, number])[] = [
-  ['Move the Northwind pitch to 5:00', T.read + 1], ['Update the pitch deck', T.deck + 1.2], ['Draft your briefing for Maya', T.brief + 1.1], ['Tell Priya the new time', T.brief + 2.1],
+  [T.signals, LOG[0]?.[1] ?? '', LOG[0]?.[2] ?? ''],
+  ...LOG.flatMap(([when, time, line]) => (time && line && plays(when) ? [[T.mine(when), time, line] as const] : [])),
+  [T.last, '8:40', 'Library keeps it all.'],
 ]
 
 /** What flies in before you have signed up: the afternoon as it arrives, in Oubli's own words for it. */
@@ -119,17 +93,24 @@ const SIGNALS = [
   { kind: 'orb', at: [0.075, 0.5], from: [-0.3, 0], tilt: 0 },
 ] as const
 
-// ---- The room's own geometry, as the website's film places it ---------------------------------------------------------
+// ---- The room, placed and looked at the way the film does it ---------------------------------------------------------
 
 interface Seat { x: number; z: number; yaw: number; scale: number }
-const SEATS = { laptop: { x: -2, z: 0, yaw: 0, scale: 1 }, phone: { x: 3.05, z: 3.2, yaw: -0.1, scale: 1.5 }, caret: { x: 1.5, z: 1.8 } }
-const LEAN = 12 * RAD
-
 interface Cam { x: number; y: number; z: number; yaw: number; pitch: number; roll: number; fov: number; sx: number; sy: number }
-const between = (a: Cam, b: Cam, x: number): Cam => ({
-  x: mix(a.x, b.x, x), y: mix(a.y, b.y, x), z: mix(a.z, b.z, x), yaw: mix(a.yaw, b.yaw, x), pitch: mix(a.pitch, b.pitch, x),
-  roll: mix(a.roll, b.roll, x), fov: mix(a.fov, b.fov, x), sx: mix(a.sx, b.sx, x), sy: mix(a.sy, b.sy, x),
-})
+/** A shot (the film's): what it looks at, where on the page that falls, how many pixels a unit takes there, and where the phone stands. */
+interface Shot { x: number; y: number; z: number; X: number; Y: number; px: number; fov: number; ox: number; oy: number; dim: number; away: number; phone?: Seat | undefined; aside?: Seat | undefined }
+const EDGE = 3.9 // the front of the laptop's keys
+const LAPTOP: Seat = { x: -2, z: 0, yaw: 0, scale: 1 }
+const glide = (x: number) => x * x * x * (x * (6 * x - 15) + 10)
+const seatBetween = (a: Seat, b: Seat, e: number): Seat => ({ x: mix(a.x, b.x, e), z: mix(a.z, b.z, e), yaw: mix(a.yaw, b.yaw, e), scale: mix(a.scale, b.scale, e) })
+/** The film's between_: the phone waits off to the side while the view is on the laptop. */
+function shotBetween(a: Shot, b: Shot, e: number): Shot {
+  const phone = a.phone && b.phone ? seatBetween(a.phone, b.phone, e) : b.phone ? (b.aside ? seatBetween(b.aside, b.phone, e) : b.phone) : a.phone && (a.aside ? seatBetween(a.phone, a.aside, e) : a.phone)
+  return {
+    ...b, phone, px: Math.exp(mix(Math.log(a.px), Math.log(b.px), e)), x: mix(a.x, b.x, e), y: mix(a.y, b.y, e), z: mix(a.z, b.z, e),
+    X: mix(a.X, b.X, e), Y: mix(a.Y, b.Y, e), fov: mix(a.fov, b.fov, e), ox: mix(a.ox, b.ox, e), oy: mix(a.oy, b.oy, e), dim: mix(a.dim, b.dim, e), away: mix(a.away, b.away, e),
+  }
+}
 
 /** The map from a w x h box onto four points on the page, as a CSS transform. */
 function onto(w: number, h: number, p: readonly { x: number; y: number }[]): string {
@@ -143,97 +124,41 @@ function onto(w: number, h: number, p: readonly { x: number; y: number }[]): str
 }
 
 function room(stage: Stage) {
-  const { camera, lid, deck, phone, caret } = stage
-  const seat = new Matrix4(), step = new Matrix4(), at = new Vector3(), turn = new Quaternion(), size = new Vector3(), up = new Vector3(0, 1, 0), side = new Vector3(1, 0, 0)
+  const { camera, lid, deck } = stage
+  const seat = new Matrix4(), step = new Matrix4(), place = new Vector3(), turn = new Quaternion(), size = new Vector3(), up = new Vector3(0, 1, 0), side = new Vector3(1, 0, 0)
   return {
-    /** The laptop, `open` from 0 (shut) to 1. */
+    /** The laptop, `open` from 0 (shut) to 1 (its screen upright, as the film stands it). */
     laptop({ x, z, yaw, scale }: Seat, open: number) {
       lid.mesh.visible = deck.mesh.visible = true
-      seat.compose(at.set(x, 0, z), turn.setFromAxisAngle(up, yaw), size.setScalar(scale))
-      deck.place.compose(at.set(0, deck.size.z / 2, deck.size.y / 2), turn.setFromAxisAngle(side, -90 * RAD), size.setScalar(1)).premultiply(seat)
-      lid.place.makeTranslation(0, lid.size.y / 2, -lid.size.z / 2).premultiply(step.makeRotationX(mix(90 * RAD, -LEAN, open))).premultiply(step.makeTranslation(0, deck.size.z + 0.004, 0)).premultiply(seat)
-      deck.uniforms.uOpen.value = open
+      seat.compose(place.set(x, 0, z), turn.setFromAxisAngle(up, yaw), size.setScalar(scale))
+      deck.place.compose(place.set(0, deck.size.z / 2, deck.size.y / 2), turn.setFromAxisAngle(side, -90 * RAD), size.setScalar(1)).premultiply(seat)
+      lid.place.makeTranslation(0, lid.size.y / 2, -lid.size.z / 2).premultiply(step.makeRotationX(90 * RAD * (1 - open))).premultiply(step.makeTranslation(0, deck.size.z + 0.004, 0)).premultiply(seat)
     },
     /** The phone, on its end. */
-    handset({ x, z, yaw, scale }: Seat) {
-      phone.mesh.visible = true
-      seat.compose(at.set(x, 0, z), turn.setFromAxisAngle(up, yaw), size.setScalar(scale))
-      phone.place.makeTranslation(0, phone.size.y / 2, 0).premultiply(seat)
+    upright(slab: Screen, { x, z, yaw, scale }: Seat) {
+      slab.mesh.visible = true
+      seat.compose(place.set(x, 0, z), turn.setFromAxisAngle(up, yaw), size.setScalar(scale))
+      slab.place.makeTranslation(0, slab.size.y / 2, 0).premultiply(seat)
     },
-    /** The caret, standing straight, its foot at (x, z). */
-    stand(x: number, z: number, on: boolean) {
-      caret.mesh.visible = on
-      caret.bend.set(0, 0.4, 0, 1)
-      caret.thick.set(1, 1)
-      caret.place.makeTranslation(x, 0, z)
-    },
-    /** Where a spot of a screen is in the room, given in that screen's own pixels. */
-    spot(screen: Screen, px: number, py: number) {
+    /** Where a spot of a screen, in that screen's own pixels, is on the page. */
+    onPage(screen: Screen, px: number, py: number) {
       const { pane, size: s, across } = screen, k = pane.w / across[0]
-      return new Vector3(pane.x + px * k - pane.w / 2, pane.y + pane.h / 2 - py * k, s.z / 2).applyMatrix4(screen.place)
-    },
-    /** The four corners of a screen on the page. */
-    corners(screen: Screen) {
-      const [w, h] = screen.across
-      return [[0, 0], [w, 0], [w, h], [0, h]].map(([u = 0, v = 0]) => { const p = this.spot(screen, u, v); return stage.project(p.x, p.y, p.z) })
+      const p = new Vector3(pane.x + px * k - pane.w / 2, pane.y + pane.h / 2 - py * k, s.z / 2).applyMatrix4(screen.place)
+      return stage.project(p.x, p.y, p.z)
     },
     look(c: Cam, W: number, H: number) {
       camera.fov = c.fov
       camera.position.set(c.x, c.y, c.z)
       const away = Math.hypot(c.x, c.y, c.z)
-      camera.near = Math.max(0.02, (away - 20) * 0.6); camera.far = away + 120
+      camera.near = Math.max(0.02, (away - 20) * 0.3); camera.far = away + 120
       camera.rotation.set(c.pitch * RAD, c.yaw * RAD, c.roll * RAD)
       camera.setViewOffset(W, H, -c.sx * W, c.sy * H, W, H)
+      camera.updateMatrixWorld()
     },
   }
 }
 
-/** A camera placed by what it has to see: `fit` units across and up around `at`, whatever shape the page is. */
-function see(W: number, H: number, { at, az = 0, el = 0, fov = 28, fit, sx = 0, sy = 0 }: { at: readonly [number, number, number]; az?: number; el?: number; fov?: number; fit: readonly [number, number]; sx?: number; sy?: number }): Cam {
-  const half = Math.tan((fov * RAD) / 2), d = Math.max(fit[1] / 2 / half, fit[0] / 2 / (half * (W / H))), c = Math.cos(el * RAD)
-  return { x: at[0] + d * Math.sin(az * RAD) * c, y: at[1] + d * Math.sin(el * RAD), z: at[2] + d * Math.cos(az * RAD) * c, yaw: az, pitch: -el, roll: 0, fov, sx, sy }
-}
-
-// ---- The voice screen, worked out from the clock alone, so any moment can be drawn on its own -------------------------
-
-const SOFT = { call: 3.6, show: 5, open: 5.5, type: 5.5, ring: 7, turn: 6, beside: 5, offered: 5, done: 6, shared: 5, over: 4 } as const
-type SoftKey = keyof typeof SOFT
-const goals = (s: VoiceState): Record<SoftKey, number> => {
-  const g = { call: s.call ?? 0, show: s.show ?? 0, open: s.open ?? 0, type: s.type ?? 0, ring: s.ring ?? 0, turn: s.turn ?? 0, beside: s.aside ? 1 : 0, offered: s.offer ? 1 : 0, done: s.done ?? 0, shared: s.sharing ? 1 : 0, over: s.over ?? 0 }
-  if (g.open && g.show) g.show = 0
-  return g
-}
-const voiced = (t: number, long = 0) => (long && t > 0 && t < long ? 0.35 + 0.65 * Math.abs(Math.sin(t * 7.3) * Math.sin(t * 3.1 + 0.6)) : 0)
-
-function voiceAt(t: number, calm: boolean) {
-  const soft: Record<SoftKey, number> = { call: 0, show: 0, open: 0, type: 0, ring: 0, turn: 0, beside: 0, offered: 0, done: 0, shared: 0, over: 0 }
-  let says: PanelSay[] = [], kept = { aside: '', offer: '', sharing: '' }, current = VOICE[0]?.state, local = 0, previous: VoiceState | undefined
-  for (let i = 0; i < VOICE.length; i++) {
-    const v = VOICE[i], start = T.starts[i]
-    if (!v || start === undefined || t < start) break
-    const s = v.state, next = T.starts[i + 1], spent = Math.min(t, next ?? Infinity) - start
-    const same = says.find((x) => x.until === undefined && s.say && x.text === s.say[1] && s.say[2] === 0)
-    for (const x of says) if (x.until === undefined && x !== same) x.until = start
-    if (s.say && !same) { const [who, text, each, small] = s.say; says.push({ who, text, small, each, at: start + (previous ? 0.32 : 0) + (s.call && !previous?.call ? 0.45 : 0) }) }
-    says = says.filter((x) => x.until === undefined || start - x.until < 1)
-    const g = goals(s)
-    for (const k of Object.keys(SOFT) as SoftKey[]) soft[k] += (g[k] - soft[k]) * (calm ? 1 : 1 - Math.exp(-Math.max(0, spent) * SOFT[k]))
-    kept = { aside: s.aside ?? kept.aside, offer: s.offer ?? kept.offer, sharing: s.sharing ?? kept.sharing }
-    current = s; local = spent; previous = s
-  }
-  const s = current ?? STATES[0]
-  if (!s) return null
-  const press = s.id === 'approve' ? smooth(clamp((local - ASKS_AT - TAPPED) / 0.16)) : s.done ? 1 - smooth(clamp(local / 0.3)) : 0
-  const count = (s.since ?? 0) + Math.floor(local), length = s.since === undefined ? '' : `${Math.floor(count / 60)}:${String(count % 60).padStart(2, '0')}`
-  return {
-    ...s, ...soft, ...kept, with: s.with ?? 'maya', says, now: t, voice: voiced(local - 0.4, s.loud), press, length,
-    lines: LINES.slice(0, s.heard), typed: '', height: 780,
-  }
-}
-
 // ---- The opening -----------------------------------------------------------------------------------------------------
-
-const lidPicture = (t: number) => { let pick: readonly [number, string, string] = [0, 'home', 'oubli://home']; for (const l of LID) if (t >= l[0]) pick = l; return pick }
 
 export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; onFinish: (finish: Finish) => void; onDone: () => void }) {
   const root = useRef<HTMLDivElement>(null)
@@ -247,69 +172,104 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
     const el: HTMLDivElement = found
     const $ = <E extends Element>(selector: string) => { const node = el.querySelector<E>(selector); if (!node) throw new Error(`first run: ${selector}`); return node }
     const canvas = $<HTMLCanvasElement>('.fr-stage'), headline = $<HTMLElement>('.fr-headline'), letters = [...headline.querySelectorAll<HTMLElement>('b')]
-    const signals = [...el.querySelectorAll<HTMLElement>('.fr-signal')], phoneHost = $<HTMLElement>('.fr-phone'), lidHost = $<HTMLElement>('.fr-lid')
-    const address = $<HTMLElement>('.fr-address-text'), dim = $<HTMLElement>('.fr-dim'), rail = $<HTMLElement>('.fr-rail'), steps = [...rail.querySelectorAll<HTMLElement>('li')]
-    const pill = $<HTMLElement>('.fr-pill'), pillTime = $<HTMLElement>('.fr-pill b'), pillLine = $<HTMLElement>('.fr-pill span')
+    const signals = [...el.querySelectorAll<HTMLElement>('.fr-signal')], phoneHost = $<HTMLElement>('.fr-phone')
+    const pill = $<HTMLElement>('.fr-pill'), pillTime = $<HTMLElement>('.fr-pill b'), pillLine = $<HTMLElement>('.fr-pill span'), chapterBar = $<HTMLElement>('.fr-chapters')
     const big = $<HTMLElement>('.fr-big'), ground = $<HTMLElement>('.fr-cast'), sayOpen = $<HTMLElement>('.say-open'), sayKeep = $<HTMLElement>('.say-keep')
     const cast = createCast($('.cast'), (node, name, value) => { node.style.setProperty(name, value) })
-    const pulse = $<SVGPathElement>('.fr-pulse path'), chapters = [...el.querySelectorAll<HTMLButtonElement>('.fr-chapters button')]
+    const pulse = $<HTMLElement>('.fr-pulse'), ring = $<HTMLElement>('.fr-pulse b'), beads = [...pulse.querySelectorAll<HTMLElement>('i')], carried = $<HTMLElement>('.fr-pulse p')
+    const chapters = [...el.querySelectorAll<HTMLButtonElement>('.fr-chapters button')]
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
-    let stage: Stage | undefined, panel: Panel | undefined, frame = 0, gone = false
-    let W = 1, H = 1, t = calm ? T.handled + 0.5 : 0, before = 0, waited = 0, approved = false, shown = ''
-    const textures = new Map<string, Stage['blank']>()
+    let stage: Stage | undefined, phone: Phone | undefined, works: ((t: number) => void) | undefined, frame = 0, gone = false
+    let W = 1, H = 1, t = calm ? T.last + 2.6 : 0, before = 0, waited = 0, approved = false
     let giant = { w: 1, h: 1 }, stands = 1, restOpen = { x: 0, y: 0, w: 1, h: 1 }, tall = false
-    let caretShot = { big: null as Cam | null, x0: 0, x1: 0, y: 0, px: 0 }, deskShot: Cam | null = null, readShot: Cam | null = null, restShot: Cam | null = null
+    let caretShot = { x0: 0, x1: 0, y: 0, px: 0 }
+    let desk: { moves: readonly (readonly [number, Shot, number])[]; plain: Shot; caret: { x: number; z: number; scale: number; away: number } } | undefined
 
     const finishNow = () => { if (gone) return; gone = true; cancelAnimationFrame(frame); done.current() }
     const jump = (to: number) => { t = to; if (to > T.hold) approved = true; waited = 0 }
-    const approve = () => { if (!approved && t >= T.hold - 0.01) { approved = true } }
+    const approve = () => { if (!approved && t >= T.hold - 0.01) approved = true }
+
+    /** The film's aim(): a camera dead level and square, its lens shifted so `x, y, z` falls at `X, Y`, `px` pixels to a unit. */
+    const aim = ({ x, y, z, X, Y, px, fov, ox, oy }: Shot): Cam => ({ x: x + ox, y: y + oy, z: z + H / (2 * Math.tan((fov * RAD) / 2) * px), yaw: 0, pitch: 0, roll: 0, fov, sx: (X - W / 2 + ox * px) / W, sy: -(Y - H / 2 - oy * px) / H })
 
     function layout() {
       if (!stage) return
       W = el.clientWidth || innerWidth; H = el.clientHeight || innerHeight
       stage.resize(W, H, Math.min(devicePixelRatio || 1, 2))
+      const o = el.getBoundingClientRect()
       // The film's own measures: its giant caret, and where the caret rests before the day is written.
       tall = H > W * 1.05
       stands = ground.clientHeight || H // the family stands on the chapters' line, not under it
-      giant.h = Math.min(H * (tall ? 0.42 : 0.5), 620); giant.w = (giant.h * CARET.width) / CARET.height
-      const line = sayOpen.firstElementChild, was = line?.textContent ?? '', o = el.getBoundingClientRect()
+      giant = { h: Math.min(H * (tall ? 0.42 : 0.5), 620), w: 0 }; giant.w = (giant.h * CARET.width) / CARET.height
+      const line = sayOpen.firstElementChild, was = line?.textContent ?? ''
       if (line) line.textContent = ''
       const m = sayOpen.lastElementChild?.getBoundingClientRect()
       if (m) restOpen = { x: m.left - o.left, y: m.top - o.top, w: m.width, h: m.height }
       if (line) line.textContent = was
       // The headline, and the caret standing at the end of what is typed.
       const box = headline.getBoundingClientRect(), last = letters[letters.length - 1]?.getBoundingClientRect()
-      const px = box.height * 0.84
-      caretShot = {
-        big: see(W, H, { at: [SEATS.caret.x, CARET.height / 2, SEATS.caret.z], fov: 26, fit: [0.01, CARET.height / Math.min(0.5, 620 / H)] }),
-        x0: box.left, x1: last ? last.right : box.right, y: box.top + box.height * 0.53, px,
+      caretShot = { x0: box.left - o.left, x1: (last ? last.right : box.right) - o.left, y: box.top - o.top + box.height * 0.53, px: box.height * 0.84 }
+
+      // The film's desks(): the laptop filling the page; both of them standing on one line with the caret in the gap; the phone alone.
+      const MIDDLE = { x: -2, y: 2.034, z: 0 }, half8 = Math.tan(8 * RAD), AWAY = tall ? 4 : 1.2, size = stage.phone.size
+      const roof = pill.getBoundingClientRect().bottom - o.top, sill = chapterBar.offsetTop + 7, edge = W * 0.044
+      const top = tall ? 100 : Math.max(H * 0.14, roof + 8), foot = tall ? H - 52 : Math.min(H * 0.94, sill - 6)
+      const whole: Shot = { ...MIDDLE, X: W / 2, Y: (top + foot) / 2, px: Math.min((foot - top) / 3.5, tall ? 250 : (W * 0.94) / 5.6), fov: 10, ox: 0, oy: 0.6 - MIDDLE.y, dim: 1, away: 1 }
+      const high = tall ? Math.min(H * 0.7, (W * 0.78) / 0.475) : Math.min(H * 0.8, W * 0.5, sill - roof - 14), broad = high * 0.475, low = tall ? H - 54 : Math.min(H * 0.525 + high / 2, sill - 8)
+      const gap = W * 0.085, pf = tall ? high / 4.2 : Math.min((W - 2 * edge - broad - gap) / 5.8, high / 4.6), pl = tall ? (W * 0.94) / 5.8 : pf / (1 + (2 * half8 * EDGE * pf) / H), left = (W - 5.8 * pf - gap - broad) / 2
+      const d = H / (2 * half8 * pl), z = d * (1 - pl / pf), eye = tall ? (low - 3.874 * pl - 104) / (pf - pl) : 2.6, xl = tall ? W / 2 : left + 2.9 * pf, xp = tall ? W / 2 : W - left - broad / 2, scale = high / (size.y * pf)
+      const stood: Seat = { x: -2 + (xp - xl) / pf, z: z - (size.z / 2) * scale, yaw: 0, scale }
+      const both: Shot = { ...MIDDLE, X: xl, Y: low - eye * pf + (eye - MIDDLE.y) * pl, px: pl, fov: 16, ox: 0, oy: eye - MIDDLE.y, phone: stood, aside: { ...stood, x: stood.x + AWAY }, dim: 0.75, away: 0 }
+      const zc = z - CARET.depth / 2, pc = (pl * d) / (d - zc), xc = tall ? (W + xp + broad / 2) / 2 : W - left - broad - gap / 2, sc = (tall ? eye * (pf - (pl * d) / (d - EDGE)) - 16 : eye * pf + (3.874 - eye) * pl) / (CARET.height * pc)
+      const near = (pl * d) / (d - zc - (CARET.depth / 2) * sc), rear = (pl * d) / (d - zc + (CARET.depth / 2) * sc)
+      const pa = (tall ? Math.min(H - 152, (W * 0.92) / 0.475) : Math.min(H * 0.82, W * 0.7, sill - roof - 12)) / 4.2
+      const alone: Shot = { x: 9, y: 2.1, z: 3.075, X: W / 2, Y: tall ? (98 + H - 54) / 2 : Math.min(H * 0.54, sill - 2.1 * pa), px: pa, fov: 16, ox: 0, oy: 0.5, phone: { x: 9, z: 3, yaw: 0, scale: 1.5 }, dim: 1, away: 1 }
+      const plain: Shot = { ...both, dim: 1 }
+      desk = {
+        plain,
+        caret: { x: -2 + (2 * (xc - xl) - (CARET.width / 2) * sc * (near - rear)) / (near + rear), z: zc, scale: sc, away: AWAY },
+        // The film's own moves, as far as the stretches that play reach.
+        moves: [[STRETCHES[0]?.[0] ?? 0, plain, 0], [S.voice - 0.1, alone, 1.4], [S.people, whole, 1.4], [S.approve, both, 1.4], [S.calendar, whole, 1.3], [S.build + 2.8, both, 1.4], [S.vibe, whole, 1.3], [S.last - 1.5, plain, 1.5]],
       }
-      const room_ = { w: 12.6, h: 5.7 }
-      deskShot = see(W, H, { at: [-0.6, 2.1, 1.6], az: SEATS.phone.yaw / RAD, fov: 28, fit: [room_.w, room_.h], sy: 0.035 })
-      restShot = see(W, H, { at: [-0.6, 2.1, 1.6], az: SEATS.phone.yaw / RAD, el: 4, fov: 28, fit: [room_.w * 1.02, room_.h * 1.02], sy: 0.04 })
-      const r = room(stage)
-      r.laptop(SEATS.laptop, 1)
-      const middle = r.spot(stage.lid, 600, 375)
-      readShot = see(W, H, { at: [middle.x, middle.y, middle.z], el: 12, fov: 26, fit: [stage.lid.pane.w * 1.1, stage.lid.pane.h * 1.3], sy: -0.045 })
     }
 
-    /** The caret close to, at the end of the first `n` letters (or, before them, big in the middle). */
-    function caretCam(typedTo: number, grow: number): Cam {
-      const { big, x0, x1, y, px } = caretShot
-      const end = typedTo <= 0 ? x0 : (letters[typedTo - 1]?.getBoundingClientRect().right ?? x1) - el.getBoundingClientRect().left
-      const X = end + px * 0.06 + (CARET.width / CARET.height) * px / 2
-      const close = see(W, H, { at: [SEATS.caret.x, CARET.height / 2, SEATS.caret.z], fov: 26, fit: [0.01, CARET.height * H / px], sx: X / W - 0.5, sy: y / H - 0.5 })
-      return big ? between(big, close, grow) : close
+    /** The film's shot(): where the camera is at film time `f`. At rest it still creeps in, a hair at a time, and never all the way. */
+    function shotAt(f: number): Shot | undefined {
+      if (!desk) return undefined
+      const { moves, plain } = desk
+      let i = 0
+      moves.forEach(([from], j) => { if (f >= from) i = j })
+      const creep = (s: Shot, age: number): Shot => { const k = 1 + 0.014 * (1 - Math.exp(-Math.max(0, age) / 8)); return { ...s, px: s.px * k, X: W / 2 + (s.X - W / 2) * k, Y: H / 2 + (s.Y - H / 2) * k } }
+      const [from, to, over] = moves[i] ?? [0, plain, 0], here = creep(to, f - from), prev = moves[i - 1]
+      if (!prev || f >= from + over) return here
+      return shotBetween(creep(prev[1], f - prev[0]), here, glide(ramp(f, from, from + over)))
     }
+
+    /**
+     * The caret already stands where it will stand between the laptop and the phone. Before the desk the camera is close on it:
+     * big in the middle of the page, then at the end of the first `n` letters of the headline. From there the desk is one move out.
+     */
+    function caretView(typedTo: number, grow: number): Shot {
+      const c = desk?.caret ?? { x: 0, z: 0, scale: 1 }, { x0, x1, y, px } = caretShot, high = CARET.height * c.scale
+      const end = typedTo <= 0 ? x0 : (letters[typedTo - 1]?.getBoundingClientRect().right ?? x1) - el.getBoundingClientRect().left
+      const at_ = { x: c.x, y: high / 2, z: c.z, fov: 26, ox: 0, oy: 0, dim: 1, away: 0 }
+      const big_: Shot = { ...at_, X: W / 2, Y: H / 2, px: giant.h / high }, close: Shot = { ...at_, X: end + px * 0.06 + ((CARET.width / CARET.height) * px) / 2, Y: y, px: px / high }
+      return shotBetween(big_, close, grow)
+    }
+
+    /** The sweep's caret: from off the right of the page to off its left, in front of everything. */
+    const sweepAt = (x: number) => { const c = desk?.caret ?? { x: 0, z: 0, scale: 1 }, reach = (W / (desk?.plain.px ?? 100)) * 0.75; return { x: mix(c.x + reach, c.x - reach * 1.9, cubicInOut(x)), z: c.z, scale: c.scale * 1.15 } }
 
     function draw() {
-      if (!stage || !deskShot || !readShot || !restShot) return
-      const r = room(stage)
+      if (!stage || !desk) return
+      const r = room(stage), f = filmAt(t), { uniforms } = stage
+      for (const s of [stage.paper, stage.wall, stage.caret, stage.lid, stage.deck, stage.tablet, stage.phone]) s.mesh.visible = false
+
       // 0. The family, the way the film brings them in.
       const write = (host: HTMLElement, line: { text: string; on: boolean }) => {
-        const words = host.firstElementChild, caret = host.lastElementChild
+        const words = host.firstElementChild, mark = host.lastElementChild
         if (words && words.textContent !== line.text) words.textContent = line.text
-        if (caret instanceof HTMLElement) caret.style.opacity = line.on ? '1' : '0'
+        if (mark instanceof HTMLElement) mark.style.opacity = line.on ? '1' : '0'
       }
       if (t < AT.write + 0.3) {
         const x = settle(ramp(t, AT.write, AT.write + 0.3)), from = { x: (W - giant.w) / 2, y: (H - giant.h) / 2, w: giant.w, h: giant.h }
@@ -327,93 +287,77 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
       // 1. The caret, the headline and what flies in.
       const typedTo = Math.floor(clamp((t - T.type) / 1.5) * letters.length), grow = settle(ramp(t, T.type - 0.35, T.type + 0.5))
       const idle = t < T.type || (t > T.type + 1.5 && t < T.take)
-      const blinkOn = !idle || (t % BLINK) < BLINK / 2
+      const blinkOn = !idle || t % BLINK < BLINK / 2
       letters.forEach((b, i) => {
-        const shown_ = i < typedTo, gone_ = settle(ramp(t, T.take + 0.03 * i, T.take + 0.03 * i + 0.7))
-        b.style.opacity = shown_ ? String(1 - gone_) : '0'
-        b.style.filter = gone_ > 0 ? `blur(${(gone_ * 7).toFixed(2)}px)` : ''
-        b.style.transform = gone_ > 0 ? `translateY(${(-gone_ * 10).toFixed(2)}px)` : ''
+        const away = settle(ramp(t, T.take + 0.03 * i, T.take + 0.03 * i + 0.7))
+        b.style.opacity = i < typedTo ? String(1 - away) : '0'
+        b.style.filter = away > 0 ? `blur(${(away * 7).toFixed(2)}px)` : ''
+        b.style.transform = away > 0 ? `translateY(${(-away * 10).toFixed(2)}px)` : ''
       })
       headline.style.visibility = t < T.take + 1.2 ? 'visible' : 'hidden'
-      const caretAt = stage.project(SEATS.caret.x, CARET.height / 2, SEATS.caret.z)
-      signals.forEach((s, i) => {
+
+      // 2. The light, where we look from, and what stands in the room: the film's white room, then its lamp round the laptop.
+      const atDesk = t >= T.desk, s = !atDesk ? caretView(typedTo, grow) : t < T.call ? shotBetween(caretView(letters.length, 1), desk.plain, cubicInOut(ramp(t, T.desk, T.desk + 1.7))) : shotAt(f)
+      uniforms.uShade.value = 1
+      uniforms.uSoft.value = atDesk ? 0.4 : 0.045
+      if (atDesk) { stage.focus.set(-0.4, 1.2, 2.6); stage.sun(180, 66) } else { stage.focus.set(0, 0, 0); stage.sun(-146, 32) }
+      if (s) r.look(aim(s), W, H)
+      const caretAt = stage.project(desk.caret.x, (CARET.height * desk.caret.scale) / 2, desk.caret.z)
+      signals.forEach((n, i) => {
         const spec = SIGNALS[i]
         if (!spec) return
         const arrive = T.signals + i * 0.32, p = spring(t - arrive, 1.1, 6.5), q = cubicIn(ramp(t, T.take + i * 0.05, T.take + i * 0.05 + 0.6))
-        const bx = spec.at[0] * W, by = spec.at[1] * H
-        const x = mix(bx + spec.from[0] * W * (1 - p), caretAt.x, q), y = mix(by + spec.from[1] * H * (1 - p), caretAt.y, q)
-        s.style.visibility = t >= arrive && q < 1 ? 'visible' : 'hidden'
-        s.style.opacity = String(clamp(p * 2) * (1 - q))
-        s.style.filter = q > 0 ? `blur(${(q * 8).toFixed(2)}px)` : ''
-        s.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%) rotate(${(spec.tilt * (1 - q)).toFixed(2)}deg) scale(${(1 - 0.75 * q).toFixed(3)})`
+        const x = mix(spec.at[0] * W + spec.from[0] * W * (1 - p), caretAt.x, q), y = mix(spec.at[1] * H + spec.from[1] * H * (1 - p), caretAt.y, q)
+        n.style.visibility = t >= arrive && q < 1 ? 'visible' : 'hidden'
+        n.style.opacity = String(clamp(p * 2) * (1 - q))
+        n.style.filter = q > 0 ? `blur(${(q * 8).toFixed(2)}px)` : ''
+        n.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%) rotate(${(spec.tilt * (1 - q)).toFixed(2)}deg) scale(${(1 - 0.75 * q).toFixed(3)})`
       })
-
-      // 2. Where we look from.
-      let cam: Cam
-      const pull = cubicInOut(ramp(t, T.desk, T.desk + 1.7)), toRead = cubicInOut(ramp(t, T.work, T.work + 1.5)), toRest = cubicInOut(ramp(t, T.rest, T.rest + 1.6))
-      if (t < T.desk) cam = caretCam(typedTo, grow)
-      else if (t < T.work) cam = between(caretCam(letters.length, 1), deskShot, pull)
-      else if (t < T.rest) cam = between(deskShot, readShot, toRead)
-      else cam = between(readShot, restShot, toRest)
-      r.look(cam, W, H)
-
-      // 3. What stands in the room.
-      const devices = t >= T.desk
-      if (devices) {
-        r.laptop(SEATS.laptop, settle(ramp(t, T.desk + 0.35, T.desk + 1.6)))
-        const slide = 1 - settle(ramp(t, T.desk + 0.2, T.desk + 1.5))
-        r.handset({ ...SEATS.phone, x: SEATS.phone.x + slide * 6 })
-      } else stage.lid.mesh.visible = stage.deck.mesh.visible = stage.phone.mesh.visible = false
       const sweeping = ramp(t, T.sweep, T.end)
-      const reading = t >= T.work + 0.6 && t < T.rest + 0.4
-      if (sweeping > 0) r.stand(mix(9, -9, cubicInOut(sweeping)), 4.7, true)
-      else r.stand(SEATS.caret.x, SEATS.caret.z, t >= T.family && (t < T.take + 0.9 ? blinkOn : true) && !reading && !(t > T.take + 0.25 && t < T.desk + 0.6))
-
-      // 4. The screens.
-      const [, name, url] = lidPicture(t)
-      const pic = textures.get(name)
-      if (pic && stage.lid.uniforms.uPicture.value !== pic) stage.lid.uniforms.uPicture.value = pic
-      const recap = textures.get('recap')
-      stage.phone.uniforms.uPicture.value = t >= T.work + 1 && recap ? recap : stage.blank
-      if (url !== shown) { shown = url; const [scheme, rest] = url.split('://'); address.innerHTML = ''; const a = document.createElement('i'); a.textContent = `${scheme}://`; address.append(a, rest ?? '') }
-
+      if (atDesk) {
+        r.laptop(LAPTOP, settle(ramp(t, T.desk + 0.35, T.desk + 1.6)))
+        stage.lid.uniforms.uDim.value = s?.dim ?? 1
+        if (s?.phone) r.upright(stage.phone, s.phone)
+        works?.(f)
+      }
+      if (sweeping > 0) placeCaret(stage, sweepAt(sweeping))
+      else if (atDesk) placeCaret(stage, { x: desk.caret.x + (s?.away ?? 0) * desk.caret.away, z: desk.caret.z, scale: desk.caret.scale })
+      else placeCaret(stage, { x: desk.caret.x, z: desk.caret.z, scale: desk.caret.scale, on: t >= T.family && blinkOn })
       stage.render()
 
-      // 5. What lies on the glass: the voice screen on the phone, the address and the rail on the laptop.
-      if (devices) {
-        const phoneOn = t < T.work + 1
-        phoneHost.style.visibility = phoneOn ? 'visible' : 'hidden'
-        if (phoneOn) phoneHost.style.transform = onto(360, 780, r.corners(stage.phone))
-        lidHost.style.visibility = 'visible'
-        lidHost.style.transform = onto(1200, 750, r.corners(stage.lid))
-        dim.style.opacity = String(0.28 * (1 - toRead) * (t < T.rest ? 1 : 1 - toRest))
-        rail.style.opacity = String(smooth(ramp(t, T.read - 0.4, T.read + 0.2)) * (1 - smooth(ramp(t, T.build - 0.6, T.build))))
-        steps.forEach((li, i) => { const at = STEPS[i]?.[1] ?? Infinity; li.toggleAttribute('data-done', t >= at) ; li.toggleAttribute('data-now', t >= (STEPS[i - 1]?.[1] ?? T.read) && t < at) })
-      } else { phoneHost.style.visibility = 'hidden'; lidHost.style.visibility = 'hidden' }
-      if (panel && t >= T.desk) { const m = voiceAt(t, calm); if (m) panel.draw(m) }
+      // 3. On the phone's glass: the film's own voice screen, at the film's own moment.
+      const onPhone = atDesk && stage.phone.mesh.visible
+      phoneHost.style.visibility = onPhone ? 'visible' : 'hidden'
+      if (onPhone && phone) {
+        const [w, h] = stage.phone.across
+        phoneHost.style.transform = onto(360, 780, [r.onPage(stage.phone, 0, 0), r.onPage(stage.phone, w, 0), r.onPage(stage.phone, w, h), r.onPage(stage.phone, 0, h)])
+        phone.draw(f)
+      }
 
-      // 6. The orange pulse, from your Approve into the laptop.
-      const run = ramp(t, T.pulse, T.arrive)
-      if (run > 0 && run < 1 && panel) {
-        const yes = panel.el.querySelector('.panel-yes')?.getBoundingClientRect(), o = el.getBoundingClientRect()
-        const lidMid = r.spot(stage.lid, 600, 375), to = stage.project(lidMid.x, lidMid.y, lidMid.z)
-        const from = yes ? { x: yes.left + yes.width / 2 - o.left, y: yes.top + yes.height / 2 - o.top } : to
-        pulse.setAttribute('d', `M${from.x.toFixed(1)} ${from.y.toFixed(1)} Q${((from.x + to.x) / 2).toFixed(1)} ${(Math.min(from.y, to.y) - H * 0.22).toFixed(1)} ${to.x.toFixed(1)} ${to.y.toFixed(1)}`)
-        const length = pulse.getTotalLength(), head = settle(run) * 1.15
-        pulse.style.strokeDasharray = `${(length * 0.2).toFixed(1)} ${(length * 2).toFixed(1)}`
-        pulse.style.strokeDashoffset = String((-(head - 0.2) * length).toFixed(1))
-        pulse.style.opacity = String(1 - smooth(ramp(run, 0.8, 1)))
-      } else pulse.style.opacity = '0'
+      // 4. The film's pulse: whatever crosses from one of them to the other, and what it carries.
+      const p = atDesk ? PULSES.find(([a, b]) => plays(a) && f >= a && f < b + 0.6) : undefined
+      pulse.style.visibility = p ? 'visible' : 'hidden'
+      if (p) {
+        const [from, to, toward, text] = p, there = r.onPage(stage.phone, 180, 330), here = r.onPage(stage.lid, 700, 330), [a, b] = toward === 'phone' ? [here, there] : [there, here]
+        const high = Math.min(a.y, b.y) - H * 0.2, along = (x: number) => { const u = 1 - x; return { x: u * u * a.x + 2 * u * x * ((a.x + b.x) / 2) + x * x * b.x, y: u * u * a.y + 2 * u * x * high + x * x * b.y } }
+        const reach = (s_: number) => glide(ramp(s_, from, to)), off = smooth(ramp(f, to - 0.05, to + 0.12)), come = smooth(ramp(f, from, from + 0.15))
+        beads.forEach((bead, i) => { const q = along(reach(f - i * 0.026)); bead.style.transform = `translate(${q.x.toFixed(1)}px, ${q.y.toFixed(1)}px) scale(${((1 - i / 11) * come).toFixed(3)})`; bead.style.opacity = ((1 - off) * Math.pow(1 - i / 11, 1.6)).toFixed(3) })
+        const q = along(reach(f)), rung = ramp(f, to - 0.03, to + 0.55)
+        if (carried.textContent !== text) carried.textContent = text
+        const wide = carried.offsetWidth / 2 + 12
+        ring.style.transform = `translate(${b.x.toFixed(1)}px, ${b.y.toFixed(1)}px) scale(${(0.2 + 2.6 * cubicOut(rung)).toFixed(3)})`; ring.style.opacity = (rung > 0 ? 0.9 * (1 - rung) : 0).toFixed(3)
+        carried.style.opacity = (come * (1 - off)).toFixed(3)
+        carried.style.transform = `translate(${clamp(q.x, wide, W - wide).toFixed(1)}px, ${(q.y - 24).toFixed(1)}px) translate(-50%, -100%) scale(${(0.86 + 0.14 * come).toFixed(3)})`
+      }
 
-      // 7. The pill, the chapters, and the sweep that leaves the account form behind.
-      let p: (typeof PILLS)[number] | undefined
-      for (const x of PILLS) if (t >= x[0]) p = x
-      const pillOn = p && t < T.sweep
-      pill.style.opacity = pillOn ? '1' : '0'
-      if (p && pillTime.textContent !== p[1]) { pillTime.textContent = p[1]; pillLine.textContent = p[2] }
+      // 5. The pill, the chapters, and the sweep that leaves the account form behind.
+      let now: (typeof PILLS)[number] | undefined
+      for (const x of PILLS) if (t >= x[0]) now = x
+      pill.style.opacity = now && t < T.sweep ? '1' : '0'
+      if (now && (pillTime.textContent !== now[1] || pillLine.textContent !== now[2])) { pillTime.textContent = now[1]; pillLine.textContent = now[2] }
       chapters.forEach((b, i) => b.setAttribute('aria-current', String(t >= (CHAPTERS[i]?.at ?? 0) && t < (CHAPTERS[i + 1]?.at ?? Infinity))))
       if (sweeping > 0) {
-        const edge = stage.project(mix(9, -9, cubicInOut(sweeping)) + CARET.width / 2, CARET.height / 2, 4.7).x
+        const c = sweepAt(sweeping), edge = stage.project(c.x + (CARET.width * c.scale) / 2, 0, c.z).x
         el.style.clipPath = `inset(0 ${Math.max(0, W - edge).toFixed(1)}px 0 0)`
       } else el.style.clipPath = ''
       el.toggleAttribute('data-asking', t >= T.hold - 0.05 && !approved)
@@ -436,9 +380,9 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
       if (e.key === 'Escape') { e.preventDefault(); finishNow() }
       else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
         e.preventDefault()
-        let now = 0
-        CHAPTERS.forEach((c, i) => { if (t >= c.at) now = i })
-        const to = e.key === 'ArrowRight' ? now + 1 : t - (CHAPTERS[now]?.at ?? 0) > 1.2 ? now : now - 1
+        let here = 0
+        CHAPTERS.forEach((c, i) => { if (t >= c.at) here = i })
+        const to = e.key === 'ArrowRight' ? here + 1 : t - (CHAPTERS[here]?.at ?? 0) > 1.2 ? here : here - 1
         const chapter = CHAPTERS[clamp(to, 0, CHAPTERS.length - 1)]
         if (to >= CHAPTERS.length) jump(T.sweep); else if (chapter) jump(chapter.at)
       } else if ((e.key === 'Enter' || e.key === ' ') && el.hasAttribute('data-asking')) { e.preventDefault(); approve() }
@@ -453,21 +397,17 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
       const made = await createStage(canvas, { paper: small ? paperSmallUrl : paperUrl })
       if (gone) { made.dispose(); return }
       stage = made
-      stage.paper.mesh.visible = false
-      stage.wall.mesh.visible = false
-      stage.tablet.mesh.visible = false
-      stage.uniforms.uShade.value = 1
-      stage.focus.set(-1.2, 1.2, 1.4)
-      stage.sun(-128, 28)
-      const pictures: readonly (readonly [string, string, number])[] = [
-        ['home', homeUrl, 2160], ['moved', movedUrl, 2160], ['issue', issueUrl, 2160], ['documents', documentsUrl, 2160], ['build', buildUrl, 2160],
-        ['vibe', vibeUrl, 2160], ['people', peopleUrl, 2160], ['library', libraryUrl, 2160], ['recap', recapUrl, 720],
-      ]
-      await Promise.all(pictures.map(async ([name, url, width]) => { textures.set(name, await made.picture(url, width)) }))
-      panel = createPanel({ calm })
-      phoneHost.append(panel.el)
-      void panel.wake()
-      panel.el.querySelector('.panel-yes')?.addEventListener('click', approve)
+      // The film's own pictures, at the film's own widths.
+      const pictures: Record<string, Stage['blank']> = {}
+      await Promise.all(PICTURES.map(async (name) => {
+        const url = PAGES[`./room/img/${name}.webp`]
+        if (url) pictures[name] = await made.picture(url, small && !/^(deck|wave|game)/.test(name) ? 1800 : 0)
+      }))
+      works = createScreens(made, pictures, {}).works
+      phone = createPhone({ calm })
+      phoneHost.append(phone.el)
+      void phone.wake()
+      phone.el.querySelector('.panel-yes')?.addEventListener('click', approve)
       await made.prepare()
       if (gone) return
       layout()
@@ -505,16 +445,8 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
           </div>
         ))}
       </div>
-      <div className="fr-lid" aria-hidden="true">
-        <div className="fr-dim" />
-        <div className="fr-address"><span className="fr-address-text" /></div>
-        <aside className="fr-rail">
-          <header><b />ask oubli</header>
-          <ol>{STEPS.map(([step]) => <li key={step}><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>{step}</li>)}</ol>
-        </aside>
-      </div>
       <div className="fr-phone oubli-first-run-voice" />
-      <svg className="fr-pulse" aria-hidden="true"><path /></svg>
+      <div className="fr-pulse" aria-hidden="true"><b />{Array.from({ length: 9 }, (_, i) => <i key={i} />)}<p /></div>
       <p className="fr-pill" aria-live="polite"><b /><span /></p>
       <button type="button" className="fr-skip" onClick={onDone}>Skip to account setup <span aria-hidden="true">→</span></button>
       <nav className="fr-chapters" aria-label="Chapters">{CHAPTERS.map((c) => <button key={c.name} type="button">{c.name}</button>)}</nav>

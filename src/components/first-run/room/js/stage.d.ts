@@ -11,17 +11,18 @@ export interface Screen extends Solid {
   across: readonly [number, number]
   uniforms: { uPicture: Uniform<Texture>; uAcross: Uniform<Vector2> }
 }
-export interface Deck extends Solid { uniforms: { uOpen: Uniform<number> } }
+export interface Lid extends Screen { uniforms: Screen['uniforms'] & { uDim: Uniform<number> } }
+export type Deck = Solid
 export interface Stage {
   camera: PerspectiveCamera
   caret: Caret
-  lid: Screen
+  lid: Lid
   deck: Deck
   phone: Screen
   tablet: Screen
   paper: { mesh: { visible: boolean } }
   wall: { mesh: { visible: boolean } }
-  uniforms: { uShade: Uniform<number> }
+  uniforms: { uShade: Uniform<number>; uSoft: Uniform<number>; uWarm: Uniform<Vector3> }
   size: { w: number; h: number; ratio: number }
   focus: Vector3
   blank: Texture

@@ -1,3 +1,0 @@
-states.js is the voice screen design's own list of states, byte for byte from
-/mnt/project-files/website-intro/v5/voice-screen-states.tgz (artifact FMiaGi39HTBaEJu9JMQU15 at version 1798171774-c170).
-Never edit it (SHA256SUMS); states.d.ts is ours. The panel itself is the app's copy in ../../agent-panel/voice-screen.

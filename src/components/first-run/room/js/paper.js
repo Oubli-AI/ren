@@ -79,14 +79,15 @@ export class Paper {
     const vertex = /* glsl */ `
       precision highp float; precision highp int;
       in vec2 position; in vec4 iAt, iTurn, iCurl, iLook;
-      uniform mat4 uView; ${LOOKUP}
+      uniform mat4 uView; uniform float uAside; ${LOOKUP}
       out vec2 vSpot; out vec3 vN, vP; flat out vec4 vNote, vCell, vLook; flat out vec2 vBlur;
       vec3 turn(vec4 q, vec3 v) { return v + 2. * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
       void main() {
         int i = int(iLook.x + .5);
         vNote = uNote[i]; vCell = uCell[i]; vLook = iLook; vBlur = vec2(max(-iLook.w, 0.), max(iLook.w, 0.));
-        vec2 size = vNote.yz, p = vec2(position.x * (size.x + 2. * vBlur.x), position.y * (size.y + 2. * vBlur.y) - vBlur.y);
-        vSpot = vec2(p.x + size.x * .5, p.y);
+        // Out of the caret's side it comes left edge first, still the right way up.
+        vec2 size = uAside > .5 ? vNote.zy : vNote.yz, p = vec2(position.x * (size.x + 2. * vBlur.x), position.y * (size.y + 2. * vBlur.y) - vBlur.y);
+        vSpot = uAside > .5 ? vec2(size.y - p.y, p.x + size.x * .5) : vec2(p.x + size.x * .5, p.y);
         // What has gone into the caret is gone, and what is about to go in is as narrow as the caret is.
         float y = vBlur.y > 0. ? p.y : max(p.y - iLook.y, 0.);
         p.x *= mix(1., mix(${MOUTH.toFixed(3)} / size.x, 1., smoothstep(0., 1.15, y)), iCurl.w);
@@ -100,7 +101,7 @@ export class Paper {
         gl_Position = uView * vec4(vP, 1.);
         if (iAt.w <= 0. || iLook.y >= size.y) gl_Position = vec4(2., 2., 2., 1.);
       }`
-    this.uniforms = { ...uniforms, ...notes(), uSheet: { value: sheet } }
+    this.uniforms = { ...uniforms, ...notes(), uSheet: { value: sheet }, uAside: { value: 0 } }
     this.material = new RawShaderMaterial({
       glslVersion: GLSL3, side: DoubleSide, uniforms: this.uniforms, vertexShader: vertex,
       fragmentShader: COMMON + LIT + FACE + /* glsl */ `
@@ -134,15 +135,16 @@ export class Paper {
     this.curl.setXYZW(i, bow, bend, tip, narrow)
     this.look.setXYZW(i, note, slide, shut, blur)
   }
-  show(count) {
+  show(count, aside = 0) {
     this.geometry.instanceCount = count
     this.mesh.visible = count > 0
+    this.uniforms.uAside.value = aside
     for (const k of ['at', 'turn', 'curl', 'look']) this[k].needsUpdate = true
   }
   /** What each sheet is to the light on the floor: a flat piece, or two where it is round. */
   shade(light) {
     for (let i = 0, count = this.mesh.visible ? this.geometry.instanceCount : 0; i < count; i++) {
-      const k = this.at.getW(i), [, w, h] = NOTES[this.look.getX(i)], long = h - this.look.getY(i)
+      const note = NOTES[this.look.getX(i)], [w, h] = this.uniforms.uAside.value ? [note[2], note[1]] : [note[1], note[2]], k = this.at.getW(i), long = h - this.look.getY(i)
       if (k <= 0 || long <= 0) continue
       q.set(this.turn.getX(i), this.turn.getY(i), this.turn.getZ(i), this.turn.getW(i)); foot.set(this.at.getX(i), this.at.getY(i), this.at.getZ(i))
       const bow = this.curl.getX(i), narrow = this.curl.getW(i), wide = w * (1 - 0.35 * narrow), [along, out] = run(h, this.curl.getY(i), this.curl.getZ(i), long / h), reach = Math.hypot(along, out)

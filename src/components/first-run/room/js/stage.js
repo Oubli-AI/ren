@@ -57,7 +57,7 @@ function slab(length, width, depth, radius, bevel, steps = 5) {
   return g
 }
 
-/** One solid slab: the caret, the window or the phone. */
+/** One solid slab: the laptop's lid, its keys, the tablet or the phone. */
 class Slab {
   constructor(size, uniforms, { radius, bevel, fragment, extra = {}, steps }) {
     this.size = size; this.radius = radius
@@ -83,7 +83,7 @@ class Slab {
 }
 
 const v = () => new Vector3(), clamp_ = (x, a, b) => Math.min(b, Math.max(a, x))
-const MAX_CASTERS = 118 // forty-seven sheets in two halves, the laptop's two, the phone, the tablet, and the caret in fourteen pieces when it bows
+const MAX_CASTERS = 99 // forty-seven sheets in two halves, the laptop's two, the tablet, the phone, and the caret
 
 /** The caret: one straight bar, cut fine enough along its height to bow. Its foot is at the origin. */
 class Bar {
@@ -181,15 +181,15 @@ class FloorLight {
       precision highp float;
       in vec2 position; in vec4 iRect, iHalf, iC; in vec3 iA, iB, iN; in float iDim;
       uniform mat4 uView;
-      out vec2 vP; flat out vec4 vC; flat out vec3 vA, vB, vN; flat out vec2 vMode; flat out float vDim;
+      out vec2 vP; out float vFar; flat out vec4 vC; flat out vec3 vA, vB, vN; flat out vec2 vMode; flat out float vDim;
       void main() {
         vec2 d = iRect.zw, p = iRect.xy + d * position.x * iHalf.x + vec2(-d.y, d.x) * position.y * iHalf.y;
-        vP = p; vC = iC; vA = iA; vB = iB; vN = iN; vMode = iHalf.zw; vDim = iDim;
+        vP = p; vFar = position.x; vC = iC; vA = iA; vB = iB; vN = iN; vMode = iHalf.zw; vDim = iDim;
         gl_Position = uView * vec4(p.x, 0., p.y, 1.);
       }`,
       fragmentShader: /* glsl */ `
       precision highp float;
-      in vec2 vP; flat in vec4 vC; flat in vec3 vA, vB, vN; flat in vec2 vMode; flat in float vDim; out vec4 o; // vMode: broad or slender, corner radius
+      in vec2 vP; in float vFar; flat in vec4 vC; flat in vec3 vA, vB, vN; flat in vec2 vMode; flat in float vDim; out vec4 o; // vMode: broad or slender, corner radius
       uniform vec3 uSun; uniform float uSoft;
       float s_(float z) { z = clamp(z * .5 + .5, 0., 1.); return z * z * (3. - 2. * z); }
       float cover(float x, float w, float r) { return s_((x + w) / r) - s_((x - w) / r); }
@@ -215,11 +215,13 @@ class FloorLight {
           float round_ = max(vMode.y - h.y + abs(dot(q, b)), 0.), in_ = vMode.y - sqrt(max(vMode.y * vMode.y - round_ * round_, 0.));
           c = cover(dot(q, a), h.x - in_ + h.z * abs(la), r * sqrt(1. + la * la)) * cover(dot(q, b), h.y + h.z * abs(lb), r * sqrt(1. + lb * lb)) * smoothstep(-.02, .02, s);
         }
+        // Under a wide lamp a shadow has no end of its own: it thins out to nothing before its rectangle does.
+        if (uSoft > .1) c *= 1. - smoothstep(.05, 1., vFar);
         vec3 q = abs(vec3(dot(d, a), dot(d, b), dot(d, n))) - h;
         q.x = length(max(q.xy + vMode.y, 0.)) - vMode.y;
         float near = length(max(q.xz, 0.));
         float size = clamp(h.y * 3., .3, 1.);
-        float ao = 1. - vDim * vC.w * (.5 * exp(-near * 7. / size) + .2 * exp(-near * 2. / size) * smoothstep(1.6, .6, near));
+        float ao = 1. - vDim * vC.w * (.5 * exp(-near * 7. / size) + .2 * exp(-near * 2. / size) * (1. - smoothstep(.6, 1.6, near)));
         o = vec4(1. - c * vC.w, 0., 0., ao);
       }`,
     })
@@ -240,7 +242,8 @@ class FloorLight {
       const y = Math.max(p.y, 0), s = y / sun.y, r = s * soft
       const gx = p.x * dx + p.z * dz, gz = -p.x * dz + p.z * dx
       lo = Math.min(lo, gx - 0.9); hi = Math.max(hi, gx + 0.9, gx + s * len + r / sun.y)
-      left = Math.min(left, gz - Math.max(0.9, r)); right = Math.max(right, gz + Math.max(0.9, r))
+      const side = Math.max(0.9, soft > 0.1 ? r * 1.7 : r)
+      left = Math.min(left, gz - side); right = Math.max(right, gz + side)
     }
     const m = (lo + hi) / 2, w = (left + right) / 2
     this.rect.setXYZW(i, m * dx - w * dz, m * dz + w * dx, dx, dz)
@@ -293,100 +296,122 @@ export async function createStage(canvas, files) {
 
   const uniforms = {
     uView: { value: new Matrix4() }, uSunView: { value: new Matrix4() }, uSunMap: { value: sunMap.depthTexture }, uSunTexel: { value: 1 / sunSize },
-    uSun: { value: new Vector3(0, 1, 0) }, uSoft: { value: 0.045 }, uEye: { value: new Vector3() }, uShade: { value: 1 },
+    uSun: { value: new Vector3(0, 1, 0) }, uSoft: { value: 0.045 }, uEye: { value: new Vector3() }, uShade: { value: 1 }, uWarm: { value: new Vector3(1, 1, 1) },
   }
   const sheet = await picture(files.paper, { format: RedFormat })
 
   const paper = new Paper(47, uniforms, sheet), wall = new Wall(420, uniforms, sheet)
   const caret = new Bar(uniforms)
-  // The laptop is a lid, with Oubli's window behind its glass, and the keys it folds down onto. The phone is all screen, and so nearly is the tablet.
-  const LID = new Vector3(5.8, 3.72, 0.09), DECK = new Vector3(5.8, 3.9, 0.15), PHONE = new Vector3(1.26, 2.73, 0.1), TABLET = new Vector3(2.93, 3.87, 0.08)
-  const blank = new Texture(new ImageData(new Uint8ClampedArray([16, 17, 21, 255]), 1, 1))
+  // The laptop is a lid, with Oubli behind its glass, and the keys it folds down onto. The phone is all screen; what is on it is
+  // the page's own, laid over its glass.
+  const LID = new Vector3(5.8, 3.72, 0.09), DECK = new Vector3(5.8, 3.9, 0.15), PHONE = new Vector3(1.33, 2.8, 0.1), TABLET = new Vector3(2.93, 3.86, 0.085)
+  const blank = new Texture(new ImageData(new Uint8ClampedArray([12, 13, 17, 255]), 1, 1))
   blank.needsUpdate = true
-  const off = () => new Vector4(2, 2, 3, 3)
-  // A lit screen: its picture as it is, only softened where a shadow crosses it. `pane` is where on the slab the picture
-  // lies (its middle and its size); `across` is how big it is in the app's own pixels.
-  const screenSlab = (size, { edge, empty, pane, corner = 0, across, ...shape }) => {
-    const s = new Slab(size, uniforms, {
-      ...shape,
-      extra: {
-        uPicture: { value: blank }, uSecond: { value: blank }, uClose: { value: blank }, uCloseAt: { value: off() }, uCloseFrom: { value: new Vector2(0, 1) }, uCut: { value: off() }, uShift: { value: new Vector3() }, uMix: { value: 0 }, uPress: { value: off() }, uPressed: { value: 0 },
-        uCover: { value: Array.from({ length: 7 }, off) }, uVeil: { value: [off(), off()] }, uVeilInk: { value: new Vector3() }, uPane: { value: new Vector4(pane.x, pane.y, pane.w / 2, pane.h / 2) }, uCorner: { value: corner }, uAcross: { value: new Vector2(...across) },
-        uInset: { value: blank }, uInsetAt: { value: off() }, uInsetHow: { value: new Vector2() }, uFilm: { value: blank }, uFilmAt: { value: off() }, uFilmHow: { value: new Vector2() }, uDots: { value: new Array(49).fill(0) }, uDotsAt: { value: new Vector3() },
-        uEdge: { value: new Vector3(...edge) }, uSize: { value: size }, uEmpty: { value: new Vector3(...empty).divideScalar(255) },
-      },
-      fragment: /* glsl */ `
-      uniform sampler2D uPicture, uSecond, uClose, uInset, uFilm; uniform vec4 uCloseAt, uCut, uPress, uCover[7], uVeil[2], uPane, uInsetAt, uFilmAt;
-      uniform vec3 uEdge, uSize, uEmpty, uVeilInk, uDotsAt, uShift; uniform vec2 uCloseFrom, uAcross, uInsetHow, uFilmHow; uniform float uMix, uPressed, uCorner, uDots[49];
-      bool within(vec2 p, vec4 r) { return p.x > r.x && p.x < r.z && p.y > r.y && p.y < r.w; }
-      vec2 inside(vec2 p, vec4 r) { return (p - r.xy) / (r.zw - r.xy); }
-      vec3 shot(sampler2D s, vec2 p) { return texture(s, vec2(p.x, 1. - p.y)).rgb; }
-      // How much of this spot a rounded card covers: its box as shares of the screen, its corners in the app's own pixels.
-      float card(vec2 at, vec4 r, float k) {
-        vec2 h = (r.zw - r.xy) * .5 * uAcross; k = min(k, min(h.x, h.y));
-        vec2 q = abs(at * uAcross - (r.xy + r.zw) * .5 * uAcross) - h + k;
-        float d = min(max(q.x, q.y), 0.) + length(max(q, 0.)) - k;
-        return clamp(.5 - d / max(fwidth(d), 1e-4), 0., 1.);
+  const off = () => new Vector4(-9, -9, -8, -8), METAL = [0.66, 0.655, 0.64]
+  // How a screen takes the light: its picture as it is, only softened where a shadow crosses it.
+  const GLASS = /* glsl */ `
+      vec3 lit(vec3 c, vec3 n) {
+        c *= mix(1., mix(.8, 1., sunlight(vP, n, gl_FragCoord.xy)), uShade * smoothstep(0., .25, dot(n, uSun)));
+        return mix(c, vec3(.96), .42 * pow(1. - max(dot(n, normalize(uEye - vP)), 0.), 5.) * uShade);
       }
-      // ElevenLabs UI's Matrix, sixteen-pixel dots six apart: left, foot, and how far it is lit.
-      vec3 matrix(vec2 at, vec3 c) {
-        vec2 p = at * uAcross - uDotsAt.xy; p.y = 148. - p.y;
-        float w = .5 * (fwidth(p.x) + fwidth(p.y));
-        vec2 cell = clamp(floor((p + 3.) / 22.), 0., 6.);
-        float v = uDots[int(cell.y) * 7 + int(cell.x)], r = 7.2 * (1. + .1 * smoothstep(.42, .58, v)), d = length(p - cell * 22. - 8.), k = d / r;
-        float on = clamp(.5 - (d - r) / max(w, 1e-4), 0., 1.), past = max(d - r, 0.);
-        vec3 ink = vec3(1., .514, .169), m = mix(c, vec3(.58), .1 * on * (1. - v));
-        m += ink * v * smoothstep(.42, .8, v) * .42 * exp(-past * past / 7.) * (1. - on) * smoothstep(11.6, 9., d);
-        m = mix(m, ink, on * v * (k < .7 ? mix(1., .85, k / .7) : mix(.85, .6, (k - .7) / .3)));
-        return mix(c, m, uDotsAt.z);
+      /** Whether this spot is on the front of the slab: its edge is as smooth as the page's own. */
+      float front(float z, float face) { return smoothstep(face - .0004 - max(fwidth(z), 1e-5), face - .0004, z); }
+      vec3 metal(vec3 n) { return srgb(lin(uEdge) * light(n, sunlight(vP, n, gl_FragCoord.xy), mix(.6, 1., smoothstep(0., .6, vP.y)), vP.y) * 1.5); }`
+  // Everything on the laptop is told in the page's own pixels, from its top left corner. One page can lie over another on its way
+  // in or out; the one that isn't plain carries whatever moves on it.
+  const lid = Object.assign(new Slab(LID, uniforms, {
+    radius: 0.13, bevel: 0.012, steps: 7,
+    extra: {
+      uPicture: { value: blank }, uSecond: { value: blank }, uNext: { value: blank }, uClose: { value: blank }, uInset: { value: blank }, uFilm: { value: blank },
+      uMix: { value: 0 }, uCover: { value: Array.from({ length: 7 }, off) }, uSoftly: { value: 14 }, uCut: { value: off() }, uCutHow: { value: new Vector4(0, 0, 0, 0) },
+      uCloseAt: { value: off() }, uCloseFrom: { value: new Vector3(0, 1, 0) }, uInsetAt: { value: off() }, uInsetFrom: { value: new Vector4(0, 0, 1, 1) }, uInsetHow: { value: new Vector2(0, 0) },
+      uFilmAt: { value: off() }, uFilmHow: { value: new Vector2(0, 1) }, uPress: { value: off() }, uPressed: { value: new Vector2(0, 99) }, uSlide: { value: new Vector3(0, 0, 1120) }, uDim: { value: 1 },
+      uAcross: { value: new Vector2(1120, 700) }, uPane: { value: new Vector4(0, 0.02, 2.8, 1.75) }, uEdge: { value: new Vector3(...METAL) }, uSize: { value: LID },
+    },
+    fragment: /* glsl */ `
+      uniform sampler2D uPicture, uSecond, uNext, uClose, uInset, uFilm;
+      uniform vec4 uCover[7], uCut, uCutHow, uCloseAt, uInsetAt, uInsetFrom, uFilmAt, uPress, uPane;
+      uniform vec3 uCloseFrom, uSlide, uEdge, uSize; uniform vec2 uInsetHow, uFilmHow, uPressed, uAcross; uniform float uMix, uSoftly, uDim;
+      ${GLASS}
+      vec2 gx, gy; float unit; // how far the page moves from one spot of the glass to the next
+      vec3 shot(sampler2D s, vec2 p) { return textureGrad(s, p / uAcross, gx / uAcross, gy / uAcross).rgb; }
+      /** A piece of a picture, \`from\` in shares of it, laid in the box \`r\`. */
+      vec3 piece(sampler2D s, vec2 p, vec4 r, vec4 from) { vec2 k = (from.zw - from.xy) / (r.zw - r.xy); return textureGrad(s, from.xy + (p - r.xy) * k, gx * k, gy * k).rgb; }
+      /** How much of this spot a rounded box covers. */
+      float card(vec2 p, vec4 r, float k) {
+        vec2 h = (r.zw - r.xy) * .5; k = min(k, min(h.x, h.y));
+        vec2 q = abs(p - (r.xy + r.zw) * .5) - h + k;
+        return clamp(.5 - (min(max(q.x, q.y), 0.) + length(max(q, 0.)) - k) / unit, 0., 1.);
+      }
+      vec3 layer(vec2 p) {
+        // What hasn't been said yet is still the page without it.
+        float hide = uMix;
+        for (int i = 0; i < 7; i++) { vec4 r = uCover[i]; if (p.y > r.y && p.y < r.w && p.x < r.z) hide = max(hide, smoothstep(r.x - uSoftly, r.x, p.x)); }
+        vec3 c = mix(shot(uPicture, p), shot(uSecond, p), hide);
+        if (uCloseFrom.z > 0.) c = mix(c, piece(uClose, p, uCloseAt, vec4(0., uCloseFrom.x, 1., uCloseFrom.x + uCloseFrom.y)), uCloseFrom.z * card(p, uCloseAt, 0.));
+        if (uInsetHow.y > 0.) c = mix(c, piece(uInset, p, uInsetAt, uInsetFrom), uInsetHow.y * card(p, uInsetAt, uInsetHow.x));
+        if (uFilmHow.y > 0.) c = mix(c, piece(uFilm, p, uFilmAt, vec4(0., 0., 1., 1.)), uFilmHow.y * card(p, uFilmAt, uFilmHow.x));
+        // A window on its way up over the page.
+        if (uCutHow.x > 0.) {
+          float round_ = card(p, uCut, uCutHow.z), under = 1. - .42 * uCutHow.x * exp(-max(length(max(abs(p - (uCut.xy + uCut.zw) * .5) - (uCut.zw - uCut.xy) * .5, 0.)), 0.) / 26.);
+          c = mix(c * under, shot(uSecond, vec2(p.x, p.y - uCutHow.y)), round_ * uCutHow.x);
+        }
+        // Pressed: something light goes darker, something dark lights up.
+        float press = uPressed.x * card(p, uPress, uPressed.y);
+        return press > 0. ? c * (1. - .3 * press) : c - vec3(.12) * press;
       }
       void main() {
         vec3 n = normalize(vN), c;
         if (vLocal.z > uSize.z * .5 - .0006) {
-          vec2 from = vLocal.xy - uPane.xy, at = from / uPane.zw * .5 + .5, near = inside(at, uCloseAt);
-          // A second picture can show through a cut in the first, moved along by the shift, and be mixed in above the cut.
-          vec3 first = shot(uPicture, at), second = shot(uSecond, vec2(at.x, max(at.y, uShift.x))), moved = shot(uSecond, vec2(at.x + uShift.z, at.y + uShift.y));
-          // A smaller one can lie over them, or run past a window in them like a conversation.
-          vec3 fine = texture(uClose, vec2(near.x, uCloseFrom.x + (1. - near.y) * uCloseFrom.y)).rgb;
-          vec3 inset = shot(uInset, inside(at, uInsetAt)), film = shot(uFilm, inside(at, uFilmAt));
-          c = within(at, uCut) ? moved : mix(first, second, uMix);
-          if (within(near, vec4(0., 0., 1., 1.))) c = fine;
-          // What Oubli hasn't said yet is still the screen's own blank.
-          for (int i = 0; i < 7; i++) if (within(at, uCover[i])) c = uEmpty;
-          if (within(at, uVeil[0]) || within(at, uVeil[1])) c = uVeilInk;
-          if (uDotsAt.z > 0.) c = matrix(at, c);
-          vec4 lip = uInsetAt + vec4(-1., -1., 1., 1.) / uAcross.xyxy;
-          c = mix(c, vec3(.17, .175, .2), uInsetHow.y * card(at, lip, uInsetHow.x + 1.));
-          c = mix(c, inset, card(at, uInsetAt, uInsetHow.x));
-          c = mix(c, film, card(at, uFilmAt, uFilmHow.x) * uFilmHow.y);
-          // Pressed: something light goes darker, something dark lights up.
-          float press = uPressed * card(at, uPress, 99.);
-          c = press > 0. ? c * (1. - .3 * press) : c - vec3(.13) * press;
-          // The glass runs on past the picture, black.
-          vec2 q = abs(from) - uPane.zw + uCorner;
-          float d = min(max(q.x, q.y), 0.) + length(max(q, 0.)) - uCorner, w = max(fwidth(d), 1e-5);
-          if (uCorner > 0.) c = mix(c, vec3(.032, .033, .039), smoothstep(-w, w, d));
-          c *= mix(1., mix(.8, 1., sunlight(vP, n, gl_FragCoord.xy)), uShade * smoothstep(0., .25, dot(n, uSun)));
-          float facing = max(dot(n, normalize(uEye - vP)), 0.);
-          c = mix(c, vec3(.96), .42 * pow(1. - facing, 5.) * uShade);
-        } else {
-          vec3 e = light(n, sunlight(vP, n, gl_FragCoord.xy), mix(.6, 1., smoothstep(0., .6, vP.y)), vP.y);
-          c = srgb(lin(uEdge) * e * 1.5);
-        }
+          vec2 from = vLocal.xy - uPane.xy, P = vec2(from.x / uPane.z * .5 + .5, .5 - from.y / uPane.w * .5) * uAcross;
+          gx = dFdx(P); gy = dFdy(P); unit = max(length(vec2(gx.x, gy.x)), length(vec2(gx.y, gy.y)));
+          float s = uSlide.x, way = uSlide.y, wide = uSlide.z;
+          if (way == 0.) c = layer(P);
+          else if (P.y < 81. || P.y > 644. || P.x > wide) {
+            // The window's own bars stay where they are, and only change what they say.
+            vec3 a = layer(P), b = shot(uNext, P);
+            c = mix(way > 0. ? b : a, way > 0. ? a : b, smoothstep(.25, .75, s));
+          } else {
+            float edge = (1. - s) * wide; bool in_ = P.x > edge;
+            vec2 p = in_ ? P - vec2(edge, 0.) : P + vec2(.35 * s * wide, 0.);
+            c = in_ == (way > 0.) ? layer(p) : shot(uNext, p);
+            if (!in_) c *= (1. - .5 * s) * (1. - .45 * exp((P.x - edge) / 34.));
+          }
+          c *= uDim;
+          // Its slim dark frame, and the metal's own edge round that.
+          vec2 q = abs(from) - uPane.zw + .05;
+          float d = min(max(q.x, q.y), 0.) + length(max(q, 0.)) - .05, w = max(fwidth(d), 1e-5);
+          c = mix(c, vec3(17., 18., 22.) / 255. * mix(1., uDim, .5), smoothstep(-w, w, d));
+          c = lit(c, n);
+          c = mix(c, metal(n) * mix(1., uDim, .4), smoothstep(-w, w, d - .052));
+        } else c = metal(n) * mix(1., uDim, .4);
         o = vec4(c, 1.);
       }`,
-    })
-    return Object.assign(s, { pane, across })
-  }
-  const METAL = [0.66, 0.655, 0.64]
-  const lid = screenSlab(LID, { edge: METAL, empty: [16, 17, 21], pane: { x: 0, y: 0.02, w: 5.6, h: 3.5 }, corner: 0.05, across: [1200, 750], radius: 0.13, bevel: 0.012, steps: 7 })
-  const phone = screenSlab(PHONE, { edge: [0.62, 0.61, 0.59], empty: [16, 17, 21], pane: { x: 0, y: 0, w: PHONE.x, h: PHONE.y }, across: [360, 780], radius: 0.17, bevel: 0.018, steps: 8 })
-  const tablet = screenSlab(TABLET, { edge: METAL, empty: [16, 17, 21], pane: { x: 0, y: 0, w: 2.79, h: 3.72 }, corner: 0.09, across: [900, 1200], radius: 0.16, bevel: 0.014, steps: 7 })
+  }), { pane: { x: 0, y: 0.02, w: 5.6, h: 3.5 }, across: [1120, 700] })
+  const phone = Object.assign(new Slab(PHONE, uniforms, {
+    radius: 0.205, bevel: 0.018, steps: 9, extra: { uEdge: { value: new Vector3(0.62, 0.61, 0.59) }, uSize: { value: PHONE } },
+    fragment: `uniform vec3 uEdge, uSize; ${GLASS} void main() { vec3 n = normalize(vN); o = vec4(mix(metal(n), lit(vec3(12., 13., 17.) / 255., n), front(vLocal.z, uSize.z * .5)), 1.); }`,
+  }), { pane: { x: 0, y: 0, w: 1.26, h: 2.73 }, across: [360, 780] })
+  // The tablet shows one page, in a slim dark frame.
+  const tablet = Object.assign(new Slab(TABLET, uniforms, {
+    radius: 0.17, bevel: 0.014, steps: 9,
+    extra: { uPicture: { value: blank }, uPane: { value: new Vector2(1.395, 1.86) }, uEdge: { value: new Vector3(...METAL) }, uSize: { value: TABLET } },
+    fragment: /* glsl */ `
+      uniform sampler2D uPicture; uniform vec3 uEdge, uSize; uniform vec2 uPane;
+      ${GLASS}
+      void main() {
+        vec3 n = normalize(vN);
+        vec2 p = vLocal.xy, q = abs(p) - uPane + .115;
+        float d = min(max(q.x, q.y), 0.) + length(max(q, 0.)) - .115, w = max(fwidth(d), 1e-5);
+        vec3 c = lit(mix(texture(uPicture, vec2(.5, .5) + vec2(.5, -.5) * p / uPane).rgb, vec3(17., 18., 22.) / 255., smoothstep(-w, w, d)), n);
+        o = vec4(mix(metal(n), c, front(vLocal.z, uSize.z * .5)), 1.);
+      }`,
+  }), { pane: { x: 0, y: 0, w: 2.79, h: 3.72 }, across: [744, 992] })
   const deck = new Slab(DECK, uniforms, {
     radius: 0.13, bevel: 0.014, steps: 7,
-    extra: { uEdge: { value: new Vector3(...METAL) }, uSize: { value: DECK }, uOpen: { value: 1 } },
+    extra: { uEdge: { value: new Vector3(...METAL) }, uSize: { value: DECK }, uDim: lid.uniforms.uDim },
     fragment: /* glsl */ `
-      uniform vec3 uEdge, uSize; uniform float uOpen;
+      uniform vec3 uEdge, uSize; uniform float uDim, uSoft;
       float box(vec2 p, vec2 b, float r) { vec2 q = abs(p) - b + r; return min(max(q.x, q.y), 0.) + length(max(q, 0.)) - r; }
       // How far the nearest key's edge is. Fourteen keys' width to a row, the wide ones at its ends.
       float keys(vec2 p) {
@@ -413,9 +438,11 @@ export async function createStage(canvas, files) {
           c = mix(c, c * .8, line * .6);
           c = mix(c, lin(vec3(.05)), soft(box(p - vec2(0., 1.9), vec2(2.5, .035), .03))); // the hinge
           // The open lid keeps some of the sky off the back of the keys.
-          ao *= 1. - .34 * uOpen * exp(-(uSize.y * .5 - p.y) * 1.1);
+          ao *= 1. - .34 * exp(-(uSize.y * .5 - p.y) * 1.1);
         }
-        o = vec4(srgb(c * light(n, sunlight(vP, n, gl_FragCoord.xy), ao, vP.y)), 1.);
+        // A wide lamp behind the lid leaves no line across the keys, only less and less of its shadow.
+        float sun = uSoft > .1 ? smoothstep(-.9, 2.9, uSize.y * .5 - vLocal.y) : sunlight(vP, n, gl_FragCoord.xy);
+        o = vec4(srgb(c * light(n, sun, ao, vP.y)) * mix(1., uDim, .6), 1.);
       }`,
   })
 
@@ -425,11 +452,11 @@ export async function createStage(canvas, files) {
     uniforms: { ...uniforms, uMask: { value: floorMask.texture }, uSize: { value: new Vector2() }, uPaper: { value: new Vector3(250 / 255, 249 / 255, 247 / 255) } },
     vertexShader: 'precision highp float; in vec2 position; void main() { gl_Position = vec4(position, 1., 1.); }',
     fragmentShader: COMMON + /* glsl */ `
-      uniform sampler2D uMask; uniform vec2 uSize; uniform float uShade; uniform vec3 uPaper; out vec4 o;
+      uniform sampler2D uMask; uniform vec2 uSize; uniform float uShade; uniform vec3 uPaper, uWarm; out vec4 o;
       void main() {
         vec4 m = texture(uMask, gl_FragCoord.xy / uSize);
         vec3 e = SKY * m.a + (vec3(1.) - SKY) * m.r * mix(1., m.a, .35);
-        vec3 c = srgb(lin(uPaper) * mix(vec3(1.), e, uShade));
+        vec3 c = srgb(lin(uPaper) * mix(vec3(1.), e, uShade) * uWarm);
         float dark = 1. - e.g;
         o = vec4(c + (grain(gl_FragCoord.xy) - .5) * min(dark * 40., 1.) / 255. * 1.5, 1.);
       }`,
@@ -440,7 +467,7 @@ export async function createStage(canvas, files) {
   floor.renderOrder = -1
 
   const world = new Scene(), floorScene = new Scene()
-  const slabs = [lid, deck, phone, tablet], solids = [caret, ...slabs]
+  const slabs = [lid, deck, tablet, phone], solids = [caret, ...slabs]
   world.add(floor, wall.mesh, paper.mesh, ...solids.map((s) => s.mesh))
   floorScene.add(floorLight.mesh)
   const casters = [paper, ...solids]
@@ -449,7 +476,7 @@ export async function createStage(canvas, files) {
   const size = { w: 1, h: 1, ratio: 1 }
 
   return {
-    camera, paper, wall, caret, lid, deck, phone, tablet, renderer, uniforms, size,
+    camera, paper, wall, caret, lid, deck, tablet, phone, renderer, uniforms, size,
     /** The middle of what the sun's own view takes in: shadows that fall on things are worked out ten units across, here. */
     focus,
     /** Fetch a picture, no wider than it needs to be, and put it on the graphics card, ready to be worn. */

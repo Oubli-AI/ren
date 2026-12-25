@@ -16,6 +16,7 @@ export const LIT = /* glsl */ `
 uniform vec3 uSun;
 uniform vec3 uEye;
 uniform float uShade;      // 0: a flat page, 1: full daylight
+uniform vec3 uWarm;        // what the hour does to the light: white at noon, honey at four
 uniform sampler2DShadow uSunMap;
 uniform mat4 uSunView;
 uniform float uSunTexel;
@@ -37,7 +38,7 @@ vec3 light(vec3 n, float sun, float ao, float y) {
   vec3 sky = SKY * mix(.8, 1., up) * ao;
   vec3 floorGlow = vec3(.36, .354, .342) * (1. - up) * mix(.6, 1., exp(-max(y, 0.) * .45)) * ao;
   vec3 key = (vec3(1.) - SKY) * max(dot(n, uSun), 0.) / max(uSun.y, .3) * .94 * sun;
-  return sky + floorGlow + key;
+  return (sky + floorGlow + key) * uWarm;
 }
 `
 

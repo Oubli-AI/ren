@@ -41,27 +41,18 @@
 .fr-signal[data-kind='orb'] small { color: var(--quiet); }
 
 /* What lies on the laptop's glass, in its own 1200 x 750 pixels: the address and the ask oubli rail. */
-.fr-lid { position: absolute; left: 0; top: 0; width: 1200px; height: 750px; transform-origin: 0 0; pointer-events: none; visibility: hidden; }
-.fr-dim { position: absolute; inset: 0; background: #000; opacity: 0; border-radius: 6px; }
-.fr-address { position: absolute; left: 318px; top: 9px; width: 508px; height: 25px; display: grid; place-items: center; background: rgb(18 20 24); font: 500 13.4px/1 'Switzer', sans-serif; letter-spacing: -0.005em; color: #e4e2dd; }
-.fr-address i { font-style: normal; color: #8b8a86; }
-.fr-rail { position: absolute; right: 14px; bottom: 14px; width: 300px; padding: 13px 16px 14px; border-radius: 14px; background: #15161b; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08), 0 16px 40px rgb(0 0 0 / 0.45); color: #f5f3ef; opacity: 0; }
-.fr-rail header { display: flex; align-items: center; gap: 8px; font: 500 13px/1.2 'Switzer', sans-serif; }
-.fr-rail header b { width: 6px; height: 6px; border-radius: 50%; background: #f5f3ef; }
-.fr-rail ol { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 7px; }
-.fr-rail li { display: flex; align-items: center; gap: 9px; font: 400 12.5px/1.3 'Switzer', sans-serif; color: #85837e; transition: color 0.4s; }
-.fr-rail li svg { flex: none; width: 15px; height: 15px; padding: 2px; border-radius: 50%; box-shadow: inset 0 0 0 1px #3a3b44; fill: none; stroke: transparent; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; transition: background 0.4s, stroke 0.4s; }
-.fr-rail li[data-now] { color: #f5f3ef; }
-.fr-rail li[data-done] { color: #c9c7c2; }
-.fr-rail li[data-done] svg { background: #f5f3ef; box-shadow: none; stroke: #101115; }
 
 /* The phone's glass: the voice screen, 360 x 780 in its own pixels. */
 .fr-phone { position: absolute; left: 0; top: 0; width: 360px; height: 780px; transform-origin: 0 0; overflow: hidden; border-radius: 48px; background: #0c0d11; visibility: hidden; }
 :where(.oubli-first-run-voice *) { box-sizing: border-box; margin: 0; }
 .oubli-first-run-voice .panel-board { display: none; }
 
-.fr-pulse { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
-.fr-pulse path { fill: none; stroke: var(--orange); stroke-width: 3; stroke-linecap: round; opacity: 0; }
+/* The film's pulse: what crosses from one device to the other (its style.css, .pulse). */
+.fr-pulse { position: absolute; inset: 0; pointer-events: none; }
+.fr-pulse > * { position: absolute; left: 0; top: 0; margin: 0; }
+.fr-pulse i { left: -12px; top: -12px; width: 24px; height: 24px; border-radius: 50%; background: var(--orange); }
+.fr-pulse b { left: -20px; top: -20px; width: 40px; height: 40px; border-radius: 50%; border: 2.5px solid var(--orange); }
+.oubli-first-run .fr-pulse p { padding: 0.62em 1.05em 0.68em; border-radius: 99px; background: var(--ink); color: var(--paper); box-shadow: 0 10px 34px rgb(17 17 20 / 0.24); font: 500 clamp(15px, 1.95vh, 20px)/1 "Switzer", sans-serif; white-space: nowrap; }
 
 /* The time and what is happening, on a floating pill. */
 .fr-pill { position: absolute; left: 50%; top: clamp(14px, 2.6vh, 30px); translate: -50% 0; display: flex; align-items: baseline; gap: 0.7em; margin: 0; padding: 0.5em 1.05em 0.6em; border-radius: 99px; background: var(--chrome); color: var(--chrome-ink); box-shadow: 0 0 0 1px var(--chrome-edge), 0 14px 40px rgb(17 17 20 / 0.14); backdrop-filter: var(--chrome-blur); font: 500 clamp(17px, 1.6vw, 28px)/1.12 'Clash Display', sans-serif; letter-spacing: -0.02em; white-space: nowrap; opacity: 0; transition: opacity 0.5s var(--settle); pointer-events: none; }
