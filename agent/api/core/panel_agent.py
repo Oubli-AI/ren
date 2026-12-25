@@ -1023,7 +1023,7 @@ def create_panel_agent(
     # its first message instead.
     phone_server = {} if is_document or phone else hub_server_config()
     local_server = {} if is_document else local_server_config()
-    from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients
+    from agent.api.core.web_tools import EACH_CALL, QUICKWIT_PROMPT, hosted_web_clients, page_reading
 
     # Lifespan-owned native MCPClients (Quickwit, Semantic Scholar, Firecrawl, connected accounts, MCP Apps, workspace computer)
     # join directly in Agent(tools=[catalog, *shared_mcp_clients]) via Strands' native ToolProvider integration.
@@ -1054,6 +1054,11 @@ def create_panel_agent(
         # Document Agent conversations belong to their page (document_conversations), not the thread list;
         # the Context Agent's conversation belongs to the Context widget.
         hooks.append(ThreadProjection(user_id=user_id, session_id=session_id, destination=agent_scope, agent="chat", browser=selected_browser))
+    from agent.api.core.media_capabilities import cached_tool_result_images
+    if cached_tool_result_images(provider, model_id) is False:
+        # Oubli's image describer for every picture a tool returns that this model can't read (core/media_understanding.py).
+        from agent.api.core.media_understanding import ToolResultPictures
+        hooks.append(ToolResultPictures())
     if repair_config.enabled:
         # Order 310: starts a bounded investigation after repeated failures
         # (or one side-effecting failure). The process RepairService supplies its trigger among the
@@ -1145,7 +1150,7 @@ def create_panel_agent(
             ))
             from agent.api.core.mcp_apps import mcp_apps_directive
 
-            system_prompt += SKILLS_AND_SPECIALISTS_DIRECTIVE + mcp_apps_directive()
+            system_prompt += SKILLS_AND_SPECIALISTS_DIRECTIVE + mcp_apps_directive() + "\n\n" + EACH_CALL
             # Native MemoryManager (core/memory.py): search_memory, add_memory, remember_person, no injection,
             # the second brain and this agent's journal (core/dreaming.py).
             memory = user_memory_config(user_id, agent_scope)
@@ -1276,7 +1281,7 @@ def create_panel_agent(
         agent = create_harness(name="Ron", **harness, **kwargs)
         # SnapshotSessionManager restores the thread's saved prompt on construction (Agent.load_snapshot); the
         # Chat and Live agents share the thread, so each sets its own prompt through the SDK's system_prompt setter.
-        agent.system_prompt = kwargs["system_prompt"]
+        agent.system_prompt = kwargs["system_prompt"] + page_reading(agent.tool_names)
         agent.add_hook(pause_gate, AfterInvocationEvent, order=200)
         catalog.bind(agent)
         return agent

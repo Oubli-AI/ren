@@ -48,24 +48,34 @@ DEEPGRAM_PREFIX = "deepgram"
 #: repository: the release on PyPI (0.1.1) doesn't start with the MCP SDK it installs (checked 2026-12-23).
 DEEPGRAM_MCP_SERVER = "git+https://github.com/deepgram/mcp@561b9872301d9fb0ce67815c69c31b8c831b239d"
 
-#: Every agent of a team and the research agent are told this; Strands' own words for the tool are in its description
-#: ("instead of one tool call per model round-trip", ``DEFAULT_PROGRAMMATIC_TOOL_CALLER_DESCRIPTION``), and no setting makes
-#: a model batch its calls.
-ONE_STEP: Final = ("When you have several look-ups, reads or file checks to do, write them as one `programmatic_tool_caller` "
-                   "program instead of calling the tools one at a time: it runs them all in one step.")
-
 #: In the sandbox the program runs in (pydantic-monty 0.0.23, the release strands-harness pins), a call that fails inside
 #: ``asyncio.gather`` ends the whole program even where the code catches it, so one closed page would lose every other one.
 #: Calls started first and awaited one by one run at once too, and each failure is caught (both in ``test_background_search.py``).
-EACH_CALL: Final = ("Start all the calls first (`calls = [http_request(method=\"GET\", url=u) for u in urls]`), then await each one "
-                    "in its own `try`: they run at once, and one that fails doesn't stop the others as it does in `asyncio.gather`.")
+EACH_CALL: Final = ("In a `programmatic_tool_caller` program, start all the calls first (`calls = [http_request(method=\"GET\", "
+                    "url=u) for u in urls]`, the same with any other tool), then await each one in its own `try`: they run at once, "
+                    "and one that fails doesn't stop the others as it does in `asyncio.gather`.")
+#: Every agent of a team and the research agent are told this (the chat agent ``EACH_CALL`` alone); Strands' own words for the tool are in its
+#: description ("instead of one tool call per model round-trip", ``DEFAULT_PROGRAMMATIC_TOOL_CALLER_DESCRIPTION``), and no
+#: setting makes a model batch its calls.
+ONE_STEP: Final = ("When you have several look-ups, reads or file checks to do, write them as one `programmatic_tool_caller` "
+                   "program instead of calling the tools one at a time: it runs them all in one step. " + EACH_CALL)
+
+#: Told to the chat agents only when Crawl4AI's own tool server is connected to them: a server's tools join only once it
+#: is (``connected_mcp_clients``), and an agent is told only of tools it has.
+READ_PAGES: Final = "\n\nTo read a web page, use crawl4ai_md."
+
+
+def page_reading(tool_names: list[str]) -> str:
+    """``READ_PAGES`` for an agent that has ``crawl4ai_md``, else nothing."""
+    return READ_PAGES if f"{CRAWL4AI_PREFIX}_md" in tool_names else ""
+
 
 #: What the research agent is told, before its search effort; which of its tools it runs, and how often, is its own choice.
 SEARCH_PROMPT = (
     "You search for another agent. Answer its question from what your tools find, in plain text, "
     "with the link of the source beside each fact. To search the live web, read the pages likeliest to answer, several at "
     "once: pages you know, websites' own search pages and open databases with the question in the address, then pages they "
-    "link to. Not the result pages of search engines: they don't allow it. " + ONE_STEP + " " + EACH_CALL
+    "link to. Not the result pages of search engines: they don't allow it. " + ONE_STEP
 )
 
 #: How the research agent opens pages, by whether Crawl4AI is connected: a server's tools join only once it is

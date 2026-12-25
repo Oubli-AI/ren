@@ -176,3 +176,11 @@ def test_hosted_web_clients_are_pooled_and_released_on_shutdown(keys: pytest.Mon
     finally:
         web.close_pooled_web_clients()
     assert not provider_clients.is_lifespan_mcp_client(recovered)
+
+
+def test_the_chat_agents_are_told_of_crawl4ai_only_when_they_have_it() -> None:
+    from agent.api.endpoints.chat import _system_prompt_base
+
+    assert "crawl4ai_md" not in _system_prompt_base(live=False) + _system_prompt_base(live=True)
+    assert web.page_reading([f"{web.CRAWL4AI_PREFIX}_md", "http_request"]) == web.READ_PAGES
+    assert web.page_reading(["http_request"]) == ""
