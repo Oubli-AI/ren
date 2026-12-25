@@ -46,14 +46,13 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, override
+from typing import Any
 from urllib.parse import quote, urljoin, urlsplit
 
 import httpx
 from strands import tool
-from strands.hooks import AfterToolCallEvent, HookOrder, HookProvider, HookRegistry
 from strands.types.media import VideoContent, VideoFormat
-from strands.types.tools import AgentTool, ToolResultContent
+from strands.types.tools import AgentTool
 
 from agent.api.core import config as app_config
 
@@ -439,47 +438,6 @@ def media_tools(identity: Callable[[], Any], *, provider: str, model_id: str) ->
         logger.info("provider=<%s>, model=<%s> | accepts images but has no native tool-result image path: "
                     "media goes through %s", provider, model_id, MEDIA_MODEL)
     return [_understand_media_tool(identity)]
-
-
-#: What the media model is asked about a picture a tool returned.
-TOOL_PICTURE_QUESTION = (
-    "Describe this picture for the agent that asked for it: what it shows, all legible text verbatim, the layout "
-    "and the state of anything on screen (pages, buttons, fields, maps, video players), and anything unreadable."
-)
-
-
-class ToolResultPictures(HookProvider):
-    """The media model's description beside each picture a tool returns, for a lead model that can't read pictures in
-    tool results (``media_capabilities.cached_tool_result_images``). The picture stays in the result.
-
-    Strands' own way to change a tool's result before it enters the conversation is an ``AfterToolCallEvent`` hook
-    (``result`` is writable; https://strandsagents.com/docs/user-guide/concepts/agents/hooks/index.md, "Result
-    modification"). At ``HookOrder.DEFAULT`` it runs before the ``ContextOffloader``, which registers after it.
-    """
-
-    @override
-    def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
-        registry.add_callback(AfterToolCallEvent, self.describe, order=HookOrder.DEFAULT)
-
-    async def describe(self, event: AfterToolCallEvent) -> None:
-        content = event.result.get("content") or []
-        pictures = [block["image"] for block in content if "image" in block]
-        images = [(f"picture {number}", data, str(picture.get("format", "png")))
-                  for number, picture in enumerate(pictures, 1)
-                  if isinstance(data := picture.get("source", {}).get("bytes"), bytes)]
-        if not images:
-            return
-        name = event.tool_use["name"]
-        media = Media(source=f"the {name} tool", media_type="image", size=sum(len(data) for _, data, _ in images),
-                      images=images)
-        try:
-            text = await describe_media(media, TOOL_PICTURE_QUESTION)
-        except Exception as error:
-            logger.warning("tool=<%s> | the media model could not describe its pictures: %s", name, error)
-            text = f"It could not describe them: {error}"
-        seen = f"Your model can't see the pictures in this result, so {MEDIA_MODEL} looked at them for you. {text}"
-        note: ToolResultContent = {"text": seen}
-        event.result = {**event.result, "content": [note, *content]}
 
 
 #: How an issue or project agent takes in an issue: shared by both prompts. Each agent has exactly one of the

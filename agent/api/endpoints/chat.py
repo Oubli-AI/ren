@@ -96,7 +96,7 @@ input when a required decision or permission is genuinely missing."""
 
 ## Core tools (always available)
 - read / write / edit: read, create and edit files on the host.
-- http_request: call APIs (any method, auth, JSON).
+- http_request: call APIs (any method, auth, JSON). To read a web page, use crawl4ai_md.
 - deep_research_start / deep_research_status / deep_research_cancel: launch, inspect, or cancel asynchronous multi-stage Deep Research formations (returns `ron://research/<session_id>` immediately).
 - end_conversation: end the live voice conversation when the user asks to stop or says goodbye."""
     return task_section + f"""
@@ -104,7 +104,7 @@ input when a required decision or permission is genuinely missing."""
 ## Core tools (always available)
 - mcp_router: connect to configured MCP servers, list their tools and call them.
 - read / write / edit: read, create and edit files on the host.
-- http_request: call APIs (any method, auth, JSON).
+- http_request: call APIs (any method, auth, JSON). To read a web page, use crawl4ai_md.
 - deep_research_start / deep_research_status / deep_research_cancel: launch, inspect, or cancel asynchronous multi-stage Deep Research formations (returns `ron://research/<session_id>` immediately).
 - tool_catalog: discover and load additional tools from the project library ({PROJECT_TOOLS_DIR}).
 - ask_user: pause and ask the user a question when you genuinely need their input.
@@ -182,6 +182,8 @@ For more detail, scope a snapshot to main/nav or use targeted Run_JavaScript
 (a function receiving window, not a Playwright page); return a small JSON outline.
 {compact_note}
 
+Run browser actions one at a time on the shared foreground tab and keep browser
+control yourself, since child agents acting at once would fight over the same tab.
 If request reference context says Home but a tool reports a website, inspect
 List_tabs once and select the intended UI tab. Keep the progress you have made.
 Keep progress updates short: current URL, completed/required count, actual blocker

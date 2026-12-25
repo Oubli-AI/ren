@@ -488,31 +488,28 @@ def test_create_panel_agent_merges_application_and_runtime_hooks(offline):
     app_hook, runtime_hook = Recorder("app"), Recorder("runtime")
     build(hooks=[app_hook], runtime_options={"hooks": [runtime_hook]})
     kwargs = constructed[-1][1]
-    # Application hooks first, then ThreadProjection (Supabase threads read model), the image describer for a
-    # model that can't read tool pictures (Mistral), ToolRepairTrigger / RepairAdapter (RON_TOOL_REPAIR default on),
-    # then runtime hooks.
-    from agent.api.core.media_understanding import ToolResultPictures
+    # Application hooks first, then ThreadProjection (Supabase threads read model) and
+    # ToolRepairTrigger / RepairAdapter (RON_TOOL_REPAIR default on), then runtime hooks.
     from agent.api.core.threads import ThreadProjection
     from agent.api.core.tool_repair import RepairAdapter, ToolRepairTrigger
 
-    always = (ThreadProjection, ToolResultPictures, ToolRepairTrigger, RepairAdapter)
+    always = (ThreadProjection, ToolRepairTrigger, RepairAdapter)
     assert [h for h in kwargs["hooks"] if not isinstance(h, always)] == [app_hook, runtime_hook]
-    assert isinstance(kwargs["hooks"][1], ThreadProjection) and isinstance(kwargs["hooks"][2], ToolResultPictures)
-    assert isinstance(kwargs["hooks"][3], ToolRepairTrigger) and isinstance(kwargs["hooks"][4], RepairAdapter)
+    assert isinstance(kwargs["hooks"][1], ThreadProjection) and isinstance(kwargs["hooks"][2], ToolRepairTrigger)
+    assert isinstance(kwargs["hooks"][3], RepairAdapter)
     assert order == ["app", "runtime"]
 
 
 def test_create_panel_agent_without_hooks_is_unchanged(offline):
     build, _models, _catalogs, constructed, _storage = offline
     build()
-    from agent.api.core.media_understanding import ToolResultPictures
     from agent.api.core.threads import ThreadProjection
     from agent.api.core.tool_repair import RepairAdapter, ToolRepairTrigger
 
     hooks = constructed[-1][1]["hooks"]
-    assert len(hooks) == 4
-    assert isinstance(hooks[0], ThreadProjection) and isinstance(hooks[1], ToolResultPictures)
-    assert isinstance(hooks[2], ToolRepairTrigger) and isinstance(hooks[3], RepairAdapter)
+    assert len(hooks) == 3
+    assert isinstance(hooks[0], ThreadProjection) and isinstance(hooks[1], ToolRepairTrigger)
+    assert isinstance(hooks[2], RepairAdapter)
     assert constructed[-1][1]["trace_attributes"] == {"session.id": "session", "user.id": "user"}
 
 

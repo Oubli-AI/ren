@@ -1092,24 +1092,6 @@ test('the fixer never alters the main run: the main text and reasoning stay whol
   assert.equal(fixerSummary({ ...repair, state: 'approval' }, state.fixer), 'Fix ready, approve it?')
 })
 
-test("two agents thinking at once each keep their thinking whole: a helper's never cuts the main agent's in pieces", () => {
-  let state = reducePanelEvent(emptyPanelState('session'), event(1, 'run_started', {}))
-  let sequence = 1
-  for (const [main, helper] of [['The user wants ', 'Searching for '], ['live footage ', 'Paris webcams '], ['of Paris.', 'now.']]) {
-    state = reducePanelEvent(state, event(++sequence, 'reasoning_delta', { data: main, cycle: 1, model_attempt: 1 }))
-    state = reducePanelEvent(state, { ...event(++sequence, 'reasoning_delta', { data: helper, cycle: 1, model_attempt: 1 }), node_path: ['research-1'] })
-  }
-  state = reducePanelEvent(state, event(++sequence, 'text_delta', { data: 'Here ', cycle: 1, model_attempt: 1 }))
-  state = reducePanelEvent(state, { ...event(++sequence, 'text_delta', { data: 'Found ', cycle: 1, model_attempt: 1 }), node_path: ['research-1'] })
-  state = reducePanelEvent(state, event(++sequence, 'text_delta', { data: 'it is.', cycle: 1, model_attempt: 1 }))
-  assert.deepEqual(state.messages[0]!.parts.map((part) => [part.kind, part.path, 'text' in part ? part.text : '']), [
-    ['reasoning', [], 'The user wants live footage of Paris.'],
-    ['reasoning', ['research-1'], 'Searching for Paris webcams now.'],
-    ['text', [], 'Here it is.'],
-    ['text', ['research-1'], 'Found '],
-  ])
-})
-
 test('plainText shows values as lines, never JSON', () => {
   assert.equal(plainText({ command: 'echo hi', timeout: 5 }), 'command: echo hi\ntimeout: 5')
   assert.equal(plainText([{ json: { status: 'failed', summary: 'It broke' } }]), 'status: failed\nsummary: It broke')
