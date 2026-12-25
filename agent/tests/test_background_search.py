@@ -13,8 +13,9 @@ import json
 import time
 
 import pytest
-from strands import Agent
+from strands import Agent, tool
 from strands.models.model import Model
+from strands.multiagent import AgentSpec
 
 from agent.api.core import web_tools
 from agent.tests.test_panel_runtime import factory_for, manager_for
@@ -148,3 +149,45 @@ def test_the_search_effort_is_strands_agent_type() -> None:
     assert effort["enum"] == ["fast", "low", "medium", "high", "xhigh", "max"]
     assert "Omit to use the default ('high')" in effort["description"]
     assert "instructions" not in spec["inputSchema"]["json"]["properties"]
+
+
+def test_research_does_twenty_look_ups_in_two_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The research agent has Strands' ``programmatic_tool_caller`` and is told to use it (Tim, 2026-12-25), so a whole job
+    can be one request that writes the look-ups as a program and one that answers."""
+    from agent.api.core import panel_agent, provider_clients
+
+    read: list[str] = []
+
+    @tool
+    async def crawl4ai_md(url: str) -> str:
+        """Convert a web page into Markdown."""
+        read.append(url)
+        return f"The page at {url}"
+
+    class OneProgram(SlowSearcher):
+        requests: list[tuple[list, str]] = []
+
+        async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+            self.requests.append((copy.deepcopy(messages), system_prompt))
+            if len(self.requests) > 1:
+                async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                    yield event
+                return
+            code = ("import asyncio\n"
+                    "pages = await asyncio.gather(*[crawl4ai_md(url=f'https://example.com/{i}') for i in range(20)])\n"
+                    "print('\\n'.join(pages))")
+            yield {"messageStart": {"role": "assistant"}}
+            yield {"contentBlockStart": {"contentBlockIndex": 0,
+                                         "start": {"toolUse": {"toolUseId": "code-1", "name": "programmatic_tool_caller"}}}}
+            yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"toolUse": {"input": json.dumps({"code": code})}}}}
+            yield {"contentBlockStop": {"contentBlockIndex": 0}}
+            yield {"messageStop": {"stopReason": "tool_use"}}
+
+    model = OneProgram()
+    monkeypatch.setattr(panel_agent, "build_model", lambda *args: model)
+    monkeypatch.setattr(provider_clients, "connected_mcp_clients", lambda clients: [crawl4ai_md])
+    child = web_tools._child(AgentSpec(name="research_agent", agent_type="high", instructions="", tools=[]))
+    assert "e-bike" in str(asyncio.run(child.invoke_async("Which e-bike is best?")))
+    assert len(read) == 20 and len(model.requests) == 2
+    assert web_tools.ONE_STEP in model.requests[0][1]
+    assert "https://example.com/19" in json.dumps(model.requests[1][0])

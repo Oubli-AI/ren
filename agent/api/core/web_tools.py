@@ -47,12 +47,18 @@ DEEPGRAM_PREFIX = "deepgram"
 #: repository: the release on PyPI (0.1.1) doesn't start with the MCP SDK it installs (checked 2026-12-23).
 DEEPGRAM_MCP_SERVER = "git+https://github.com/deepgram/mcp@561b9872301d9fb0ce67815c69c31b8c831b239d"
 
+#: Every agent of a team and the research agent are told this; Strands' own words for the tool are in its description
+#: ("instead of one tool call per model round-trip", ``DEFAULT_PROGRAMMATIC_TOOL_CALLER_DESCRIPTION``), and no setting makes
+#: a model batch its calls.
+ONE_STEP: Final = ("When you have several look-ups, reads or file checks to do, write them as one `programmatic_tool_caller` "
+                   "program instead of calling the tools one at a time: it runs them all in one step.")
+
 #: What the research agent is told, before its search effort; which of its tools it runs, and how often, is its own choice.
 SEARCH_PROMPT = (
     "You search for another agent. Answer its question from what your tools find, in plain text, "
     "with the link of the source beside each fact. To search the live web, read the pages likeliest to answer, several at "
     "once: pages you know, websites' own search pages and open databases with the question in the address, then pages they "
-    "link to. Not the result pages of search engines: they don't allow it." + QUICKWIT_PROMPT
+    "link to. Not the result pages of search engines: they don't allow it. " + ONE_STEP + QUICKWIT_PROMPT
 )
 
 #: ``research_agent`` for the ElevenLabs agents, which connect to it as an MCP server
@@ -79,14 +85,17 @@ DEFAULT_EFFORT: Final = "high"
 
 def _child(spec: AgentSpec) -> Agent:
     """The research agent for one call: the subagent's documented ``builder``, for the Pacific clock
-    (``_default_builder``: "a child that needs them requires a custom builder"), its tools and its search effort."""
+    (``_default_builder``: "a child that needs them requires a custom builder"), its tools and its search effort.
+    Strands' ``programmatic_tool_caller`` lets it run every look-up in one step."""
+    from strands_harness.tools.programmatic_tool_caller import make_programmatic_tool_caller
+
     from agent.api.core.panel_agent import build_model
     from agent.api.core.provider_clients import connected_mcp_clients
 
     level = spec.agent_type or DEFAULT_EFFORT
     return Agent(model=build_model(app_config.RON_SEARCH_PROVIDER, app_config.RON_SEARCH_AGENT_MODEL),
                  system_prompt=f"{SEARCH_PROMPT}\n\nSearch effort: {level}. {SEARCH_EFFORTS[level]}",
-                 name=spec.name, tools=connected_mcp_clients(hosted_web_clients(wait=False)),
+                 name=spec.name, tools=[*connected_mcp_clients(hosted_web_clients(wait=False)), make_programmatic_tool_caller()],
                  plugins=ensure_pacific_clock(), callback_handler=None, load_tools_from_directory=False)
 
 

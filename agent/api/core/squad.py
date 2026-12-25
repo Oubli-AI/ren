@@ -65,8 +65,8 @@ from agent.api.core.render_ui_tool import render_workflow
 from agent.api.core.round_table import prepare_round_table_tool
 from agent.api.core.studio import VibeTools
 from agent.api.core.tool_repair import active_revision_file
-from agent.api.core.web_tools import (CRAWL4AI_PREFIX, QUICKWIT_PREFIX, QUICKWIT_PROMPT, RESEARCH_AGENT, SEMANTIC_SCHOLAR_PREFIX,
-                                       hosted_web_clients, web_tools)
+from agent.api.core.web_tools import (CRAWL4AI_PREFIX, ONE_STEP, QUICKWIT_PREFIX, QUICKWIT_PROMPT, RESEARCH_AGENT,
+                                       SEMANTIC_SCHOLAR_PREFIX, hosted_web_clients, web_tools)
 
 logger = logging.getLogger(__name__)
 
@@ -152,10 +152,6 @@ NOT_FOR_AGENTS: Final[frozenset[str]] = frozenset({
 #: The search servers whose every tool only reads (Quickwit's own MCP server, https://quickwit.io/docs/reference/mcp-api, and
 #: Ai2's over Semantic Scholar, https://allenai.org/asta/resources/mcp), by the prefix ``hosted_web_clients`` gives their tools.
 SEARCH_ONLY: Final = (f"{QUICKWIT_PREFIX}_", f"{SEMANTIC_SCHOLAR_PREFIX}_")
-#: Every team agent is told this; Strands' own words for the tool are in its description ("instead of one tool call
-#: per model round-trip", ``DEFAULT_PROGRAMMATIC_TOOL_CALLER_DESCRIPTION``), and no setting makes a model batch its calls.
-ONE_STEP: Final = ("When you have several look-ups, reads or file checks to do, write them as one `programmatic_tool_caller` "
-                   "program instead of calling the tools one at a time: it runs them all in one step.")
 #: The tools that never ask the user first, beside the connected ones their servers mark read-only: files, an agent's own
 #: list, handoffs, and what starts agents that are asked about themselves or makes one of the run's outputs. And code in
 #: a sandbox: ``programmatic_tool_caller``'s runs isolated, and the tools it calls are asked about themselves
