@@ -45,7 +45,6 @@ from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory
 from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, build_model
 from agent.api.core.panel_browser import is_browser_tool, live_browser_client, server_name
 from agent.api.core.provider_clients import is_lifespan_mcp_client, mcp_client_connected
-from agent.api.core.web_tools import page_reading
 
 #: Native Strands vended host tools the text agent also registers.
 LIVE_HOST_TOOLS = ("read", "write", "edit", "shell", "http_request", "python_repl")
@@ -262,7 +261,7 @@ def create_live_agent(
     system_prompt = with_pacific_clock(live_system_prompt(browser) + music_addendum + (f"\n\n{context}" if context else ""))
     agent = BidiAgent(model=model, tools=connected, messages=messages, system_prompt=system_prompt, **session_kwargs)
     # The thread's restored snapshot carries the last writer's prompt (BidiAgent.load_snapshot); Live keeps its own.
-    agent.system_prompt = with_pacific_clock(system_prompt + page_reading(agent.tool_names))
+    agent.system_prompt = with_pacific_clock(system_prompt)
     agent.live_id = live_id  # type: ignore[attr-defined]
     created["agent"] = agent
     if music is not None:
