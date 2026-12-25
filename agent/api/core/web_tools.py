@@ -20,6 +20,7 @@ import asyncio
 from functools import cache
 from typing import Any, Final, Literal
 
+import httpx
 from fastmcp import FastMCP
 from strands import Agent
 from strands.multiagent import AgentSpec, Fixed, Preset
@@ -53,13 +54,26 @@ DEEPGRAM_MCP_SERVER = "git+https://github.com/deepgram/mcp@561b9872301d9fb0ce678
 ONE_STEP: Final = ("When you have several look-ups, reads or file checks to do, write them as one `programmatic_tool_caller` "
                    "program instead of calling the tools one at a time: it runs them all in one step.")
 
+#: In the sandbox the program runs in (pydantic-monty 0.0.23, the release strands-harness pins), a call that fails inside
+#: ``asyncio.gather`` ends the whole program even where the code catches it, so one closed page would lose every other one.
+#: Calls started first and awaited one by one run at once too, and each failure is caught (both in ``test_background_search.py``).
+EACH_CALL: Final = ("Start all the calls first (`calls = [http_request(method=\"GET\", url=u) for u in urls]`), then await each one "
+                    "in its own `try`: they run at once, and one that fails doesn't stop the others as it does in `asyncio.gather`.")
+
 #: What the research agent is told, before its search effort; which of its tools it runs, and how often, is its own choice.
 SEARCH_PROMPT = (
     "You search for another agent. Answer its question from what your tools find, in plain text, "
     "with the link of the source beside each fact. To search the live web, read the pages likeliest to answer, several at "
     "once: pages you know, websites' own search pages and open databases with the question in the address, then pages they "
-    "link to. Not the result pages of search engines: they don't allow it. " + ONE_STEP + QUICKWIT_PROMPT
+    "link to. Not the result pages of search engines: they don't allow it. " + ONE_STEP + " " + EACH_CALL
 )
+
+#: How the research agent opens pages, by whether Crawl4AI is connected: a server's tools join only once it is
+#: (``connected_mcp_clients``), and an agent is told only of tools it has.
+READ_WITH_CRAWL4AI: Final = (" Read web pages with `crawl4ai_md`, and call APIs and open databases with `http_request`, which also opens "
+                             "a page when `crawl4ai_md` fails, but not one that its website refuses. Use it only to read.")
+READ_WITH_HTTP_REQUEST: Final = (" Open web pages, APIs and open databases with `http_request`, only to read. A page comes back as its raw HTML, so "
+                                 "in your program take out the text you need and print only that.")
 
 #: ``research_agent`` for the ElevenLabs agents, which connect to it as an MCP server
 #: (elevenlabs.io/docs/eleven-agents/customization/tools/mcp). Mounted at ``/search/mcp``.
@@ -86,17 +100,24 @@ DEFAULT_EFFORT: Final = "high"
 def _child(spec: AgentSpec) -> Agent:
     """The research agent for one call: the subagent's documented ``builder``, for the Pacific clock
     (``_default_builder``: "a child that needs them requires a custom builder"), its tools and its search effort.
-    Strands' ``programmatic_tool_caller`` lets it run every look-up in one step."""
+    Strands' ``http_request`` always opens web pages, whichever tool servers are connected (Tim, 2026-12-25), on an
+    ``httpx`` client that follows a website's redirects, as its docs show; its ``programmatic_tool_caller`` lets the agent
+    run every look-up in one step."""
+    from strands.vended_tools import make_http_request
     from strands_harness.tools.programmatic_tool_caller import make_programmatic_tool_caller
 
     from agent.api.core.panel_agent import build_model
     from agent.api.core.provider_clients import connected_mcp_clients
 
     level = spec.agent_type or DEFAULT_EFFORT
-    return Agent(model=build_model(app_config.RON_SEARCH_PROVIDER, app_config.RON_SEARCH_AGENT_MODEL),
-                 system_prompt=f"{SEARCH_PROMPT}\n\nSearch effort: {level}. {SEARCH_EFFORTS[level]}",
-                 name=spec.name, tools=[*connected_mcp_clients(hosted_web_clients(wait=False)), make_programmatic_tool_caller()],
-                 plugins=ensure_pacific_clock(), callback_handler=None, load_tools_from_directory=False)
+    child = Agent(model=build_model(app_config.RON_SEARCH_PROVIDER, app_config.RON_SEARCH_AGENT_MODEL), name=spec.name,
+                  tools=[*connected_mcp_clients(hosted_web_clients(wait=False)),
+                         make_http_request(client=httpx.AsyncClient(follow_redirects=True)), make_programmatic_tool_caller()],
+                  plugins=ensure_pacific_clock(), callback_handler=None, load_tools_from_directory=False)
+    reading = READ_WITH_CRAWL4AI if f"{CRAWL4AI_PREFIX}_md" in child.tool_names else READ_WITH_HTTP_REQUEST
+    ranking = QUICKWIT_PROMPT if f"{QUICKWIT_PREFIX}_search" in child.tool_names else ""
+    child.system_prompt = f"{SEARCH_PROMPT}{reading}{ranking}\n\nSearch effort: {level}. {SEARCH_EFFORTS[level]}"
+    return child
 
 
 @cache

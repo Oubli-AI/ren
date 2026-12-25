@@ -589,6 +589,7 @@ class Nano(Model):
 
     def __init__(self) -> None:
         self.requests: list[tuple[list[Any], dict[str, Any], str]] = []
+        self.choices: list[Any] = []
         self.refusal: Exception | None = None
 
     @override
@@ -606,6 +607,7 @@ class Nano(Model):
 
     @override
     async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+        self.choices.append(kwargs.get("tool_choice"))
         self.requests.append((copy.deepcopy(messages), {spec["name"]: spec for spec in tool_specs or ()}, str(system_prompt)))
         if self.refusal:
             raise self.refusal
@@ -762,9 +764,32 @@ def test_a_search_is_two_requests_to_nano_and_crawl4ai_fills_the_page(nano, quic
     result = json.dumps(answering[-1])
     assert "The bike." in result and "https://news.example/rules" in result, "whole, not set aside to be fetched by a request more"
 
+    # A new search has to search the web first; the answer, and a follow-up, are the model's own choice.
+    assert nano.choices == [{"tool": {"name": "search_sites"}}, None, None]
+
     # The follow-up is the same conversation, answered as text alone.
     assert follow["agent.delta"] == [{"text": "Yes, it does."}] and "section" not in follow
     assert len(nano.requests[2][0]) > len(answering)
+
+
+def test_a_search_reads_the_web_with_a_memory_and_no_tool_server(nano, monkeypatch, tmp_path):
+    """On a machine with no engine and no Crawl4AI server, and with a memory to look in, the search still starts
+    with the web (Tim, 2026-12-25: "The search agent isn't pulling anything in")."""
+    from strands.storage import LocalFileStorage
+    from strands.vended_memory_stores.file_memory_store import FileMemoryStore
+
+    from agent.api.core import web_tools
+
+    monkeypatch.setattr(sa.app_config, "QUICKWIT_URL", "")
+    monkeypatch.setattr(web_tools, "crawl4ai_clients", lambda *, wait: [])
+    monkeypatch.setattr(sa, "agent_memory", lambda *_: (FileMemoryStore(name="brain", storage=LocalFileStorage(str(tmp_path))),))
+    (events,) = search_on({"q": "best e-bikes", "level": "low"})
+    assert [step["name"] for step in events["agent.tool_use"]] == ["search_sites"]
+    web = [section for section in events["section"] if section["kind"] == "web"][-1]
+    assert web["status"] == "ok" and web["items"]
+    (_, tools, prompt), _ = nano.requests
+    assert {"search_sites", "search_memory", "http_request"} <= tools.keys() and "crawl4ai_md" not in tools
+    assert "## Memory" in prompt and "search with it for every question" in tools["search_sites"]["description"]
 
 
 def test_only_the_links_about_the_search_are_followed_and_closed_addresses_are_not_read(monkeypatch, websites):
@@ -852,7 +877,7 @@ def test_every_agents_research_agent_is_strands_subagent_on_nano_with_crawl4ai(n
         assert "The Verve+ is best (https://trek.com/verve)." in found
     assert any("tool_stream_event" in event for event in streamed), "its events stream out while it searches"
     assert built == [("mistral", "mistral-5-nano")] * 3
-    assert all(set(tools) == {"crawl4ai_md", "programmatic_tool_caller"} for _, tools, _ in model.requests)
+    assert all(set(tools) == {"crawl4ai_md", "http_request", "programmatic_tool_caller"} for _, tools, _ in model.requests)
     assert [next(level for level in web_tools.SEARCH_EFFORTS if f"Search effort: {level}. " in prompt)
             for _, _, prompt in model.requests] == ["high", "fast", "max"]
     # The ElevenLabs agents get the same one over MCP.
