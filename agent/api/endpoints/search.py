@@ -1,10 +1,9 @@
 """Browser search HTTP surface: the result sections, the answer and the Search and Shopping agents.
 
-One ``POST /search/stream`` runs one query and merges every source onto a single SSE response. On xAI (the default
-``RON_SEARCH_PROVIDER``) the Search agent is the search: it searches with xAI's own tools, streams its answer as
-``agent.*``, and shopping runs when it calls its ``subagent``. ``web``/``news``/``scholarly``/``entertainment`` come from
-Quickwit at once. A section with fewer than 50 results (``search_agent.TAB_RESULTS``), which ``images``/``videos``/``places``
-always are, is filled by a search of its own (``search_agent.TABS``) and arrives again. On another provider:
+One ``POST /search/stream`` runs one query and merges every source onto a single SSE response. On Mistral (the default
+``RON_SEARCH_PROVIDER``) the Search agent is the search: it names the websites Crawl4AI searches, streams its answer as
+``agent.*``, and shopping runs when it calls its ``shopping`` tool. ``web``/``news``/``scholarly``/``entertainment`` come from
+Quickwit at once, and a section Crawl4AI found more for (``web_search.search_sites``) arrives again. On another provider:
 
 - ``web``/``news``/``videos``/``images``/``places`` at per-provider maximum counts, each isolated (one
   failing source never blanks the page — same rule as Discover): Exa and Apify
@@ -59,7 +58,6 @@ from agent.api.core.search_agent import (
     SEARCH_LEVELS,
     SearchAgentError,
     SearchLevel,
-    TAB_RESULTS,
     TABS,
     agentic,
     build_agent_request,
@@ -145,7 +143,7 @@ async def search_status(request: Request):
             "search_provider": search_provider_configured(),
         },
         "provider": RON_SEARCH_PROVIDER,
-        "engine": "xai" if agentic() else "brave" if brave_tools_enabled() else "web",
+        "engine": "crawl4ai" if agentic() else "brave" if brave_tools_enabled() else "web",
         "levels": list(SEARCH_LEVELS),
         "reasoning_efforts": dict(LEVEL_REASONING_EFFORT),
         "default_level": RON_SEARCH_DEFAULT_LEVEL,
@@ -182,7 +180,7 @@ async def search_stream(body: SearchRequest, request: Request) -> StreamingRespo
     started = time.monotonic()
 
     async def one(kind: str) -> FeedSection:
-        wanted = SectionRequest(kind=kind, q=body.q, count=TAB_RESULTS if agentic() else SECTION_COUNTS[kind])
+        wanted = SectionRequest(kind=kind, q=body.q, count=web_search.TAB_RESULTS if agentic() else SECTION_COUNTS[kind])
         if agentic():
             section = await web_search.run_web_section(wanted, body.location, body.country)
         else:
@@ -190,7 +188,7 @@ async def search_stream(body: SearchRequest, request: Request) -> StreamingRespo
         await queue.put(("section", section.model_dump()))
         return section
 
-    # On xAI the engine's sections go out at once, and again with the Search agent's results when it had to add some.
+    # The engine's sections go out at once, and again with what the Search agent's websites add.
     stored = {kind: asyncio.create_task(one(kind)) for kind in web_search.QUICKWIT_SECTIONS} if agentic() and not body.follow_up else {}
 
     async def run_sections() -> None:
@@ -231,7 +229,7 @@ async def search_stream(body: SearchRequest, request: Request) -> StreamingRespo
 
     async def run_harness_session() -> None:
         # The tabs the Search agent fills; one it never returned ends as that tab's error.
-        waiting = TABS.keys() - stored.keys() if agentic() and not body.follow_up else set[str]()
+        waiting = {kind for kind in TABS if kind not in stored} if agentic() and not body.follow_up else set[str]()
         failure = {"code": "upstream", "message": "The search agent returned no results for this tab", "status": None}
         try:
             async for ev_name, payload in stream_search_session(

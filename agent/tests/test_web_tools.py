@@ -1,4 +1,4 @@
-"""``core/web_tools.py``: the Grok search agent and the hosted Quickwit, Semantic Scholar and Firecrawl MCP clients."""
+"""``core/web_tools.py``: the research agent and the Crawl4AI, Quickwit, Semantic Scholar and Firecrawl MCP clients."""
 
 from __future__ import annotations
 
@@ -6,6 +6,9 @@ import asyncio
 import time
 
 import pytest
+from fastmcp import FastMCP
+from fastmcp.server.auth import StaticTokenVerifier
+from fastmcp.utilities.tests import run_server_in_process
 from strands.types.tools import AgentTool
 
 from agent.api.core import config as app_config
@@ -19,10 +22,11 @@ from agent.api.core.panel_tools import (
 
 @pytest.fixture
 def keys(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
-    monkeypatch.setattr(app_config, "XAI_API_KEY", None)
+    monkeypatch.setattr(app_config, "MISTRAL_API_KEY", None)
     monkeypatch.setattr(app_config, "ASTA_API_KEY", None)
     monkeypatch.setattr(app_config, "ASTA_MCP_URL", "")
     monkeypatch.setattr(app_config, "QUICKWIT_URL", "")
+    monkeypatch.setattr(app_config, "CRAWL4AI_URL", "")
     monkeypatch.setattr(app_config, "FIRECRAWL_MCP", False)
     monkeypatch.setattr(app_config, "DEEPGRAM_API_KEY", "")
     return monkeypatch
@@ -32,13 +36,13 @@ def names(tools: list[AgentTool]) -> list[str]:
     return [t.tool_name for t in tools]
 
 
-def test_every_agent_tool_set_searches_where_xais_key_is_set(keys: pytest.MonkeyPatch) -> None:
+def test_every_agent_tool_set_searches_where_the_search_models_key_is_set(keys: pytest.MonkeyPatch) -> None:
     def tool_sets() -> list[list[str]]:
         return [names(web.web_tools()), names(build_core_tools(PROJECT_TOOLS_DIR)),
                 names(build_core_tools(PROJECT_TOOLS_DIR, names=DOCUMENT_TOOL_NAMES)), names(live_host_tools(PROJECT_TOOLS_DIR))]
 
     assert not any("research_agent" in tools for tools in tool_sets())
-    keys.setattr(app_config, "XAI_API_KEY", "set")
+    keys.setattr(app_config, "MISTRAL_API_KEY", "set")
     assert all(tools.count("research_agent") == 1 for tools in tool_sets())
 
 
@@ -66,6 +70,38 @@ def test_hosted_servers_are_quickwit_and_semantic_scholar(keys: pytest.MonkeyPat
     }, "Semantic Scholar needs no key"
     keys.setattr(app_config, "ASTA_API_KEY", "set")
     assert web.hosted_web_mcp_servers()[web.SEMANTIC_SCHOLAR_PREFIX]["headers"] == {"x-api-key": "set"}
+
+
+def crawl4ai_server(host: str, port: int) -> None:
+    """A server that speaks as Crawl4AI's does: MCP over SSE at ``/mcp/sse``, for the one token, with more tools than ``md``."""
+    server = FastMCP("crawl4ai stand-in", auth=StaticTokenVerifier({"token": {"client_id": "oubli", "scopes": []}}))
+
+    @server.tool
+    def md(url: str, q: str | None = None) -> str:
+        return f"{url} about {q}"
+
+    @server.tool
+    def crawl(urls: list[str]) -> str:
+        return "whole pages"
+
+    server.run(transport="sse", host=host, port=port, path="/mcp/sse", show_banner=False)
+
+
+def test_every_agent_reads_pages_with_crawl4ais_own_tool(keys: pytest.MonkeyPatch) -> None:
+    from agent.api.core.provider_clients import connected_mcp_clients
+
+    assert web.hosted_web_clients() == [], "none without its address"
+    with run_server_in_process(crawl4ai_server) as url:
+        keys.setattr(app_config, "CRAWL4AI_URL", url)
+        keys.setattr(app_config, "CRAWL4AI_API_TOKEN", "token")
+        try:
+            [client] = connected_mcp_clients(web.hosted_web_clients())
+            tools = client.list_tools_sync()
+            assert names(list(tools)) == ["crawl4ai_md"]
+            read = client.call_tool_sync("t1", "md", {"url": "https://trek.com", "q": "bikes"})
+            assert read["status"] == "success" and "https://trek.com about bikes" in str(read["content"])
+        finally:
+            web.close_pooled_web_clients()
 
 
 def test_the_catalog_leaves_out_tools_whose_services_refuse_us() -> None:

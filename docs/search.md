@@ -7,23 +7,41 @@ Shopping Subagent in `agent/api/core/search_agent.py`).
 
 ## Sources per search
 
-On xAI (the default `RON_SEARCH_PROVIDER`) the Search agent (`xai/grok-4.7`, `strands_xai.xAIModel`) is the search: it uses
-xAI's own server-side tools and streams the answer and its tool steps as `agent.*`. Quickwit fills `web`, `news`,
-`entertainment` and, with Semantic Scholar, `scholarly` at once, a result being a document with every word of the query in
-one field. A section it leaves with fewer than 50 results (`TAB_RESULTS`; owner, 2026-12-24: "we need 50 atleast") is filled
-in the same search: beside the answer, an agent on the same model and tools searches for that section alone, is told what
-the engine already has, and returns the rest as structured output (`search_agent.TABS`); the section then arrives again.
-`images`, `videos` and `places`, which the engine doesn't hold, always are. The web pages and news stories found this way are
-downloaded with the reader (`articles.extract_article`) after the section is sent, and added to Quickwit's `web` index
-(`web_search.save_pages`, `POST /api/v1/web/ingest`; a search finds them about a minute later). `shopping.*` streams when the agent calls its `subagent`. No Brave, Exa or Apify request
-is made. The table describes a search on another provider (`RON_SEARCH_PROVIDER=mistral`).
+On Mistral (the default `RON_SEARCH_PROVIDER`; owner, 2026-12-24: "We want Crawl for AI. to be the search engine with Mistral
+5 Nano") a search is two requests to Mistral 5 Nano (`mistral/mistral-5-nano`):
 
-xAI's tools run with everything they offer: image search and image understanding on `web_search`, image and video understanding
-on `x_search`, code execution, image generation and inline citations. When the profile has a home place, `web_search` gets it and
-its country as `user_location_city` / `user_location_country`. xAI returns no result per tool call, so the answer's Chain of
-Thought shows each call with what it asked for, then the sources the answer cites (`ChainOfThoughtSearchResult`) and the
-pictures it found (`ChainOfThoughtImage`: those the answer embeds and those of the Images tab) as steps of their own. A picture Grok makes with image generation does not reach
-Strands, so it is not shown.
+1. Quickwit fills `web`, `news`, `entertainment` and, with Semantic Scholar, `scholarly` at once, a result being a document with
+   every word of the query in one field. The Search agent is given what it found (`web_search.found_text`) and names websites'
+   own pages for every section, and one kind of place, in one call of `search_sites`.
+2. `search_sites` streams what it found to the page, section by section, with no request to a model, and returns it to the
+   agent, which writes the answer.
+
+`search_sites` (`core/web_search.py`) reads the pages with Crawl4AI: `arun_many` over its HTTP strategy with
+`check_robots_txt=True` (docs.crawl4ai.com/api/arun_many), then the heads of the pages they link to whose link holds a word of
+the query, with `AsyncUrlSeeder.extract_head_for_urls` (docs.crawl4ai.com/core/url-seeding). Ours: a website has 10 seconds to
+send its page (`PAGE_SECONDS`), and one page adds at most 10 links (`SITE_PAGES`). Every address must be public, and the linked
+pages' robots.txt is checked with Crawl4AI's `RobotsParser` in an httpx request hook, as the seeder doesn't check it. Oubli
+names itself `Oubli`. Crawl4AI's own server has no tool for this (0.9.7, tried 2026-12-25): its `crawl` tool returns whole raw
+pages, and with its link previews on (`link_preview_config`) the server waits for its own proxy until each times out, 5 seconds a
+page in which it answers nothing else. So this is a tool of ours, a Strands `@tool` async generator
+(strandsagents.com, tools, custom tools), on Crawl4AI's Python SDK. It doesn't list whole websites by their sitemaps: some have tens of thousands of them, which Crawl4AI asks
+for at once. `images` are the found pages' own pictures (`og:image`). `places` come from OpenStreetMap's Nominatim, one request a
+second for the whole app and its answers kept, as its policy asks (operations.osmfoundation.org/policies/nominatim).
+Search engines' result pages are not read: their robots.txt or terms forbid it (checked 2026-12-25: Google, Bing, Brave, Yahoo,
+DuckDuckGo, YouTube). The agent asks Nano again only when it calls another of its tools: `crawl4ai_md` (Crawl4AI's own page
+reader, over its MCP server), `shopping`, `web_fetch`.
+`crawl4ai_md` checks robots.txt on every page too: Crawl4AI's server-wide default, `CrawlerRunConfig.set_defaults`, turns it on
+as its server starts (ren-mobile's `deploy/vm/crawl4ai/robots.py`; docs.crawl4ai.com/core/browser-crawler-config).
+Crawl4AI's check, in both places, lets a page through when the website doesn't hand over its robots.txt within 2 seconds: Wikipedia
+refuses it to clients that don't name themselves, as Crawl4AI's request for it doesn't, so its closed pages are read (seen on
+the server, 2026-12-25). Crawl4AI has no setting for that.
+Its results stay in the conversation whole (`contextManager.strategies` leaves out the harness's own setting aside of long results), as fetching one back would
+be a request more.
+
+The web pages and news stories found this way are downloaded with the reader (`articles.extract_article`) after the section is
+sent, and added to Quickwit's `web` index (`web_search.save_pages`, `POST /api/v1/web/ingest`; a search finds them about a minute
+later). `shopping.*` streams when the agent calls its `shopping` tool. No Brave, Exa or Apify request is made. The table describes
+a search on another provider (`RON_SEARCH_PROVIDER=nim`).
 
 | Source | Detail |
 |---|---|
@@ -35,6 +53,8 @@ Strands, so it is not shown.
 | Semantic Scholar `/graph/v1/paper/search` | `limit=50`, its own relevance order; the `scholarly` section opens with it, then Quickwit's papers it does not have (no key needed; without one it shares one limit with everyone keyless, `SEMANTIC_SCHOLAR_API_KEY` gives its own; when it fails the section keeps Quickwit's and carries the `error`) |
 | Quickwit `sites` | The `web` section opens with the official site the query names in full, by any of its names on Wikidata (CC0), the best known when several share one |
 | Quickwit `web*` (`web`, `web-2`, `web-3`) | `size=50`, BM25 over Common Crawl's pages (Atlantic-CC, English); `news` is `size=50` over the news stories among them. Their date is the day Common Crawl saved them |
+| Crawl4AI | The pages of the websites Mistral 5 Nano names, live, and the ones they link to. This product includes software developed by UncleCode (https://x.com/unclecode) as part of the Crawl4AI project (https://github.com/unclecode/crawl4ai) |
+| OpenStreetMap Nominatim | `places`, up to 40 of one kind (`© OpenStreetMap contributors`, ODbL) |
 | Quickwit `scholarly` | `size=50`, BM25 over OpenAlex's works (CC0): authors, year, venue, times cited, open PDF |
 | Quickwit `entertainment` | `size=50`, BM25 over Wikipedia's films, television, music, books and games (CC BY-SA 4.0, credited under the list) |
 | Answer: Brave Answers | The first answer to a query is Brave Answers itself (`BraveAnswersClient.stream`, `POST /chat/completions`, `BRAVE_ANSWERS_API_KEY`), forwarded as `agent.delta` / `agent.citation` / `agent.sources` / `agent.done` (`model: brave/<model>`). No Ron model is involved. |
@@ -101,10 +121,10 @@ search store (`ron-search` localStorage, level only).
 
 ## Env
 
-`RON_SEARCH_PROVIDER` (default `xai`), `RON_SEARCH_AGENT_MODEL` (default `grok-4.7`),
-`RON_SEARCH_SHOPPING_MODEL` (default `grok-4.7`), `RON_SEARCH_DEFAULT_LEVEL` (default `low`),
+`RON_SEARCH_PROVIDER` (default `mistral`), `RON_SEARCH_AGENT_MODEL` (default `mistral-5-nano`),
+`RON_SEARCH_SHOPPING_MODEL` (default `mistral-5-nano`), `RON_SEARCH_DEFAULT_LEVEL` (default `low`),
 `RON_SEARCH_SHOPPING_DOMAINS` (default `[]` — unrestricted across online and brick-and-mortar stores) — see
-`agent/api/core/config.py`. `BRAVE_SEARCH_API_KEY` and `XAI_API_KEY` stay
+`agent/api/core/config.py`. `BRAVE_SEARCH_API_KEY` and `MISTRAL_API_KEY` stay
 server-side; `RON_QUICKWIT_URL` is Quickwit's REST address (ren-mobile `deploy/vm/quickwit`). `/search/*` responses never carry them.
 
 ## Tests

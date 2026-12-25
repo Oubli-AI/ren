@@ -64,14 +64,14 @@ def test_live_browser_client_keeps_every_tool():
     assert client._background_thread is None
 
 
-def test_live_searches_with_the_grok_search_agent(monkeypatch):
+def test_live_searches_with_the_research_agent(monkeypatch):
     """Live carries ``research_agent``, whose spec Gemini Live accepts, and no router without a computer to reach."""
     from strands.bidi.models.google import GoogleGeminiLiveModel
 
     from agent.api.core import config
 
     monkeypatch.setenv("RON_BRAVE_TOOLS", "1")
-    monkeypatch.setattr(config, "XAI_API_KEY", "xai-key")
+    monkeypatch.setattr(config, "MISTRAL_API_KEY", "mistral-key")
     tools = {value.tool_name: value for value in build_live_tools("live-test-user", "panel") if not isinstance(value, MCPClient)}
     assert "research_agent" in tools and "mcp_router" not in tools
     model = GoogleGeminiLiveModel(model_id="gemini-live-1", client_args={"api_key": "test"})

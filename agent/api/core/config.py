@@ -68,6 +68,10 @@ def brave_tools_enabled() -> bool:
 # Quickwit (quickwit.io), Oubli's search engine over open datasets: the Search page's Web, Scholarly and Entertainment tabs, the
 # older stories in its News, and its own MCP server on every agent, on when RON_QUICKWIT_URL is its REST address (e.g. http://quickwit:7280).
 QUICKWIT_URL = os.getenv("RON_QUICKWIT_URL", "").rstrip("/")
+# Crawl4AI's own server (docs.crawl4ai.com/core/self-hosting), whose MCP tools read web pages for every agent: its address
+# (e.g. http://crawl4ai:11235) and its CRAWL4AI_API_TOKEN, which it needs to answer other machines.
+CRAWL4AI_URL = os.getenv("RON_CRAWL4AI_URL", "").rstrip("/")
+CRAWL4AI_API_TOKEN = os.getenv("CRAWL4AI_API_TOKEN", "")
 
 # Semantic Scholar (Ai2): its Academic Graph API on the Search page's Scholarly section, and Ai2's own MCP server over the
 # same papers on every agent (allenai.org/asta/resources/mcp). Both work without a key, within the limit all keyless users
@@ -272,13 +276,13 @@ RON_TOOL_REPAIR_A2A_AGENTS = os.getenv("RON_TOOL_REPAIR_A2A_AGENTS", "")
 RON_A2A_AGENTS = os.getenv("RON_A2A_AGENTS", "")
 
 # --- Browser search (`endpoints/search.py`, `core/search_agent.py`) ---
-#: Model provider for the Strands Harness search agent and its shopping subagent. On ``xai`` (the default) the search
-#: agent runs every search with xAI's own server-side tools and fills the page's tabs.
-RON_SEARCH_PROVIDER = os.getenv("RON_SEARCH_PROVIDER", "xai").strip().lower() or "xai"
+#: Model provider for the Strands Harness search agent and its shopping subagent. On ``mistral`` (the default) the
+#: search agent runs every search with Crawl4AI and fills the page's tabs.
+RON_SEARCH_PROVIDER = os.getenv("RON_SEARCH_PROVIDER", "mistral").strip().lower() or "mistral"
 #: Search agent model id.
-RON_SEARCH_AGENT_MODEL = os.getenv("RON_SEARCH_AGENT_MODEL", "grok-4.7")
+RON_SEARCH_AGENT_MODEL = os.getenv("RON_SEARCH_AGENT_MODEL", "mistral-5-nano")
 #: Shopping agent model id.
-RON_SEARCH_SHOPPING_MODEL = os.getenv("RON_SEARCH_SHOPPING_MODEL", "grok-4.7")
+RON_SEARCH_SHOPPING_MODEL = os.getenv("RON_SEARCH_SHOPPING_MODEL", "mistral-5-nano")
 #: Default search level when the client omits one (see search_agent.SEARCH_LEVELS).
 RON_SEARCH_DEFAULT_LEVEL = os.getenv("RON_SEARCH_DEFAULT_LEVEL", "low")
 #: Optional domain allowlist; defaults to [] (unrestricted online + brick-and-mortar search).
