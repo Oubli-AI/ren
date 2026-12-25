@@ -1765,6 +1765,8 @@ async function createWindow() {
     mainWindow?.show()
   })
 
+  mainWindow.webContents.on('did-finish-load', () => contextSurface.reconnect())
+
   mainWindow.on('blur', () => {
     splitDropSurface.preview(null)
   })

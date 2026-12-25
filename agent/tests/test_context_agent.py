@@ -343,6 +343,8 @@ def test_a_pending_dream_shows_before_and_after_and_reaches_memory_only_when_app
     assert "- memory/brain/panel/travel.md: wrong. Ogden\n- memory/brain/panel/old.md: right" in notes
     assert client.post("/context/dream/latest", json=review).status_code == 422
     assert client.post(f"/context/dream/{version}", json={"topics": [{"key": "../x", "right": True}]}).status_code == 422
+    # A version an agent's memory write replaced is gone: the review says so instead of applying nothing in silence.
+    assert client.post("/context/dream/20261117T201500999999", json=review).status_code == 409
 
 
 def test_context_agent_documents_phone_logs_in_the_background_via_native_harness_sdk_journal(

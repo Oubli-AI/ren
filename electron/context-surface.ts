@@ -515,6 +515,14 @@ export class ContextSurface {
     this.detachDiscoveryView(destroy)
   }
 
+  /** A main window that loaded again holds no channel to the surfaces: each of its loads gets a new one, as Electron's
+   *  MessagePorts guide does for a window that reloads (https://www.electronjs.org/docs/latest/tutorial/message-ports). */
+  reconnect(): void {
+    for (const [surface, view] of [['widget', this.widgetView], ['discovery', this.discoveryView]] as const) {
+      if (view && !view.webContents.isDestroyed() && !view.webContents.isLoading()) this.connectPort(surface, view)
+    }
+  }
+
   reset(): void {
     this.detachViews(true)
     this.state = null
