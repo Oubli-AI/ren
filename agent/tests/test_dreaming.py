@@ -438,6 +438,53 @@ def test_a_dream_whose_writes_all_fail_keeps_the_journal(monkeypatch: pytest.Mon
     asyncio.run(run())
 
 
+def test_a_failed_dream_waits_for_the_next_note(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent.api.core import config
+
+    model = _dreams_with(monkeypatch, RuntimeError("every model is down"))
+    monkeypatch.setattr(config, "RON_MEMORY_IDLE_SECONDS", 0.0)
+
+    async def run() -> None:
+        journal = dreaming.agent_memory("u1", "panel")[1]
+        await journal.add("first")
+        await asyncio.gather(*dreaming._tasks)
+        for _ in range(3):
+            await dreaming.dream_due()
+        assert model.calls == 1 and len(await _keys("memory/journal/")) == 1
+        await journal.add("second")
+        await asyncio.gather(*dreaming._tasks)
+        await dreaming.dream_due()
+        assert model.calls == 2 and await _keys("memory/journal/") == []  # both notes went in the second dream
+
+    asyncio.run(run())
+
+
+def test_a_dream_reads_and_writes_in_one_program(monkeypatch: pytest.MonkeyPatch) -> None:
+    look_ups = "\n".join(f'print(len(str(await search_memory(query="{word}"))))' for word in WORDS)
+    model = _dreams_with(monkeypatch, [("programmatic_tool_caller", {"code": (
+        look_ups + '\nawait add_memory(entries=["# Seat\\nPrefers an aisle seat."], stores=["brain/search"])')})])
+
+    async def run() -> None:
+        await dreaming.agent_memory("u1", "search")[1].add("Prefers an aisle seat")
+        version = await dreaming.dream("u1")
+        assert version is not None
+        assert await _review(version) == ["memory/brain/search/seat.md", SCHEMA]
+
+    asyncio.run(run())
+    assert model.calls == 2
+
+
+def test_a_dream_whose_writes_all_fail_in_a_program_keeps_the_journal(monkeypatch: pytest.MonkeyPatch) -> None:
+    _dreams_with(monkeypatch, [("programmatic_tool_caller", {"code": 'await add_memory(content="# Seat\\nAisle.")'})], "Filed.")
+
+    async def run() -> None:
+        await dreaming.agent_memory("u1", "search")[1].add("Prefers an aisle seat")
+        assert await dreaming.dream("u1") is None
+        assert len(await _keys("memory/journal/")) == 1
+
+    asyncio.run(run())
+
+
 def test_a_long_journal_is_filed_in_batches(monkeypatch: pytest.MonkeyPatch) -> None:
     model = _dreams_with(monkeypatch)
     monkeypatch.setattr(dreaming, "DREAM_BATCH_CHARS", 60)
