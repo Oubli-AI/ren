@@ -852,7 +852,7 @@ def test_every_agents_research_agent_is_strands_subagent_on_nano_with_crawl4ai(n
         assert "The Verve+ is best (https://trek.com/verve)." in found
     assert any("tool_stream_event" in event for event in streamed), "its events stream out while it searches"
     assert built == [("mistral", "mistral-5-nano")] * 3
-    assert all(set(tools) == {"crawl4ai_md"} for _, tools, _ in model.requests)
+    assert all(set(tools) == {"crawl4ai_md", "programmatic_tool_caller"} for _, tools, _ in model.requests)
     assert [next(level for level in web_tools.SEARCH_EFFORTS if f"Search effort: {level}. " in prompt)
             for _, _, prompt in model.requests] == ["high", "fast", "max"]
     # The ElevenLabs agents get the same one over MCP.
