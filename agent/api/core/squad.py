@@ -46,7 +46,6 @@ from strands_harness import BuiltinToolsConfig, build_system_prompt, create_harn
 
 from agent.api.core import deep_research
 from agent.api.core.clock import ensure_pacific_clock
-from agent.api.core.config import RON_SEARCH_AGENT_MODEL
 from agent.api.core.context_agent import computer_client, register_application_tool
 from agent.api.core.deep_research import BUILD_OUTCOMES, VALID_DEPTHS, VALID_OUTCOMES, Outcome, Run
 from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
@@ -142,6 +141,7 @@ BUILTINS: Final[dict[str, str]] = {
 }
 #: The ones an agent that makes an output, or follows a skill with scripts, always has.
 FILE_TOOLS: Final[frozenset[str]] = frozenset({"shell", "read", "write", "edit"})
+GROK_MODEL: Final = "grok-4.7"
 #: Grok 4.7's own maximum: xAI publishes no output maximum, only this window ("Context window: 500,000 tokens",
 #: https://docs.x.ai/developers/models/grok-4.7). Left out, xAI stops an answer at 128,000 ("set a larger value to allow longer
 #: generations", https://docs.x.ai/developers/rest-api-reference/inference/chat-completions).
@@ -288,7 +288,7 @@ def _full(item: AgentTool) -> str:
 def _grok(effort: str | None = None) -> Model:
     """Grok with xAI's own tools (https://docs.x.ai/developers/tools/overview), its web search included: Squad's agents have no
     ``web_search`` of their own to pass on."""
-    model = build_model("xai", RON_SEARCH_AGENT_MODEL, reasoning_effort=effort, hosted_web_search=True)
+    model = build_model("xai", GROK_MODEL, reasoning_effort=effort, hosted_web_search=True)
     model.update_config(params={"max_tokens": GROK_MAX_TOKENS})
     return model
 
@@ -299,7 +299,7 @@ def grok_subagent(tools: Fixed | None = None) -> AgentTool:
     The agent chooses the reasoning effort with the tool's own ``agent_type``: the SDK's generalist, once as it is
     (xAI's default effort) and once for each effort Grok takes. Without ``tools`` it can use the agent's own."""
     efforts = {f"{effort}_effort": replace(GENERALIST, model=_grok(effort))
-               for effort in xai_reasoning_efforts(RON_SEARCH_AGENT_MODEL)}
+               for effort in xai_reasoning_efforts(GROK_MODEL)}
     return make_subagent(model=Fixed(_grok()), tools=tools, presets={"generalist": GENERALIST, **efforts})
 
 

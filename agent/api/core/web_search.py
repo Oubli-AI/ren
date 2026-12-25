@@ -25,11 +25,11 @@ import json
 import logging
 from datetime import UTC, datetime
 from collections.abc import AsyncIterator, Coroutine
-from typing import Any, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Annotated, Any, Literal, NotRequired, TypedDict
 
 import httpx
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 from strands import tool
 
 from agent.api.core import config as app_config
@@ -40,10 +40,15 @@ from agent.api.core.brave_search import (
     FeedLocation,
     FeedRequest,
     FeedSection,
+    ItemKind,
     SectionRequest,
+    RateLimiter,
     hostname,
     run_section,
 )
+
+if TYPE_CHECKING:
+    from crawl4ai import CrawlResult
 
 logger = logging.getLogger(__name__)
 
@@ -58,10 +63,16 @@ APIFY_RUN_SYNC_URL = "https://api.apify.com/v2/acts/{actor}/run-sync-get-dataset
 EXA_MAX_RESULTS = 100
 #: What each section of the Search page holds at least (Tim, 2026-12-24): one Oubli's own engine leaves below it is filled.
 TAB_RESULTS = 50
-#: Our own limits, as Crawl4AI has none: the seconds a section waits for its websites, some of which list millions of pages,
-#: and the pages one website may add.
-SITES_SECONDS = 20
+#: Our own limits: the seconds a website has to send its page, and the pages one website may add by its links.
+PAGE_SECONDS = 10
 SITE_PAGES = 10
+#: How Oubli names itself to the websites it reads, whose rules for automated readers it follows.
+USER_AGENT = "Oubli"
+NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search"
+#: OpenStreetMap's search allows one request a second for the whole app, and asks that its answers be kept
+#: (operations.osmfoundation.org/policies/nominatim).
+_nominatim = RateLimiter(1)
+_places: dict[str, list[DiscoverItem]] = {}
 #: The web pages' indexes, searched together (quickwit.io/docs/reference/es_compatible_api#search-multiple-indices).
 QUICKWIT_WEB = "web*"
 #: The sections Quickwit answers, each from its index of that name (``web`` and ``news`` from ``QUICKWIT_WEB``) and these of its fields.
@@ -367,64 +378,201 @@ async def save_pages(items: list[DiscoverItem], *, news: bool) -> None:
         _ = response.raise_for_status()
 
 
-class SiteSearch(BaseModel):
-    site: str = Field(description="The website's domain, such as rei.com")
-    words: str = Field(description="Words its pages about this have in their address, lower case, joined by *: hiking*boot")
+SectionName = Literal["web", "news", "videos", "entertainment", "scholarly"]
 
 
-@tool(name="web_search")
-async def search_sites(query: str, sites: list[SiteSearch]) -> list[dict[str, str | None]]:
-    """Find pages on websites you name and read what each says about itself: its title, description, picture and date.
-    The pages come from each website's own list of its pages, as it is at this moment. Name every website likely to have
-    good pages about this, a dozen or more, in one call.
+class SitePage(TypedDict):
+    section: Annotated[SectionName, Field(
+        description="The section of the results page it is for")]
+    address: Annotated[str, Field(description="Full https address of the website's own page about this, such as "
+                                              "https://www.rei.com/c/hiking-boots")]
 
-    Args:
-        query: What the pages are to be about.
-        sites: The websites, each with the words to look for in its pages' addresses.
-    """
+
+class NominatimPlace(TypedDict):
+    """A place in Nominatim's ``jsonv2`` (nominatim.org/release-docs/latest/api/Output)."""
+
+    osm_type: str
+    osm_id: int
+    name: str
+    display_name: str
+    lat: str
+    lon: str
+    type: str
+    extratags: dict[str, str] | None
+
+
+def _found_item(section: SectionName, url: str, title: str, meta: dict[str, str | None]) -> DiscoverItem:
+    """A page Crawl4AI read, as its own head describes it."""
+    kind: ItemKind = "article" if section == "news" else "video" if section == "videos" else section
+    published = meta.get("article:published_time")
+    return DiscoverItem(kind=kind, id=f"{kind}:{url}", title=title, url=url, source=hostname(url), thumbnail=meta.get("og:image"),
+                        description=meta.get("description") or meta.get("og:description") or "",
+                        published=published, age=published, author=meta.get("author"))
+
+
+async def _site_pages(query: str, sites: list[SitePage]) -> dict[str, list[DiscoverItem]]:
+    """The pages at ``sites``, and the ones they link to whose link holds a word of ``query``."""
     from crawl4ai import AsyncUrlSeeder, SeedingConfig
+    from crawl4ai.utils import RobotsParser
 
+    robots = RobotsParser()
     public: set[str] = set()
 
-    async def only_public(request: httpx.Request) -> None:
-        """Sites and their lists of pages name the addresses, so none may be of a private network."""
-        request.url = request.url.copy_with(scheme="https")
+    async def allowed(request: httpx.Request) -> None:
+        """Pages name these addresses, so none may be of a private network or closed to automated readers."""
         if request.url.host not in public:
             try:
                 _ = await public_address(str(request.url))
-            except NonRetryableSourceError as error:
+            except (NonRetryableSourceError, OSError) as error:
                 raise httpx.UnsupportedProtocol(str(error), request=request) from error
             public.add(request.url.host)
+        if not await robots.can_fetch(str(request.url), USER_AGENT):
+            raise httpx.UnsupportedProtocol("The website does not allow automated readers here", request=request)
 
-    pages: list[dict[str, str | None]] = []
-    # Ten workers a site are Crawl4AI's documented default (docs.crawl4ai.com/core/url-seeding); its code has 1,000.
-    async with httpx.AsyncClient(http2=True, event_hooks={"request": [only_public]}) as client:
-        searches = [asyncio.create_task(AsyncUrlSeeder(client=client).urls(site.site, SeedingConfig(
-            source="sitemap", pattern=f"*{site.words}*", extract_head=True, query=query, max_urls=SITE_PAGES,
-            concurrency=10))) for site in sites]
+    sections: dict[str, SectionName] = {site["address"]: site["section"] for site in sites}
+    words = {word for word in query.lower().split() if len(word) > 3}
+    found: dict[SectionName, dict[str, DiscoverItem]] = {}
+    linked: dict[str, SectionName] = {}
+    pages, _ = await _crawl(list(sections), pictures=False)
+    for page in pages:
+        section = sections[page.url]
+        meta: dict[str, str | None] = page.metadata or {}
+        if title := meta.get("title"):
+            found.setdefault(section, {})[title] = _found_item(section, page.url, title, meta)
+        matches: dict[str, int] = {}
+        for link in (*page.links["internal"], *page.links["external"]):
+            # A link of one or two words is a menu's.
+            if len(link["text"].split()) > 2 and (count := sum(word in f"{link['text']} {link['href']}".lower() for word in words)):
+                matches[link["href"].partition("#")[0].replace("http://", "https://", 1)] = count
+        linked |= dict.fromkeys(sorted(matches, key=lambda url: matches[url], reverse=True)[:SITE_PAGES], section)
+    async with httpx.AsyncClient(http2=True, headers={"User-Agent": USER_AGENT}, event_hooks={"request": [allowed]}) as client:
+        heads = await AsyncUrlSeeder(client=client).extract_head_for_urls(
+            [url for url in linked if url not in sections], SeedingConfig(extract_head=True, query=query, concurrency=20))
+    for head in heads:
+        if head["status"] == "valid" and (title := head["head_data"].get("title")):
+            section = linked[head["original_url"]]
+            _ = found.setdefault(section, {}).setdefault(title, _found_item(section, head["url"], title, head["head_data"]["meta"]))
+    return {section: list(items.values()) for section, items in found.items()}
+
+
+async def open_places(q: str) -> list[DiscoverItem]:
+    """OpenStreetMap's places for ``q``, such as "cafe in Salt Lake City"."""
+    if q not in _places:
+        _ = await _nominatim.acquire()
+        rows: list[NominatimPlace] = await _request("GET", NOMINATIM_SEARCH_URL, {"User-Agent": USER_AGENT}, None, {
+            "q": q, "format": "jsonv2", "extratags": "1", "limit": "40"})
+        _places[q] = [_open_place(row) for row in rows if row["name"]]
+    return _places[q]
+
+
+def _open_place(row: NominatimPlace) -> DiscoverItem:
+    tags = row["extratags"] or {}
+    maps_url = f"https://www.openstreetmap.org/{row['osm_type']}/{row['osm_id']}"
+    url = tags.get("website") or tags.get("contact:website") or maps_url
+    category = row["type"].replace("_", " ")
+    return DiscoverItem(
+        kind="place", id=f"place:{row['osm_type']}{row['osm_id']}", title=row["name"], url=url, source="OpenStreetMap",
+        description=category, place={
+            "address": row["display_name"], "latitude": float(row["lat"]), "longitude": float(row["lon"]),
+            "phone": tags.get("phone") or tags.get("contact:phone"), "categories": [category], "maps_url": maps_url})
+
+
+#: What ``search_sites`` streams to the results page before its answer to the model: a section and what it found for it.
+FoundSection = tuple[str, list[DiscoverItem]]
+
+
+@tool
+async def search_sites(query: str, sites: list[SitePage], places: str | None = None) -> AsyncIterator[FoundSection | str]:
+    """Search the live web with Crawl4AI and fill the results page. It reads the websites' own pages you name, as they are at
+    this moment, follows their links about the search, and returns what each page says about itself. Name every page likely to
+    be good, for every section of the results page, in one call: twenty or more for the web, and as many of news, video, film
+    or book, and science websites as fit the search. A website's page on the subject, such as a guide, a category or a topic
+    page, leads to more than its home page does. Not the result pages of search engines: they don't allow it.
+
+    Args:
+        query: What the pages are to be about.
+        sites: The pages, each with its section.
+        places: Only when the search is for places: one kind of place and where, as OpenStreetMap names it, such as
+            "cafe in Salt Lake City".
+    """
+    # In a thread with a loop of its own: Crawl4AI reads long lists without giving way to the server's other work.
+    listing = asyncio.create_task(asyncio.to_thread(lambda: asyncio.run(_site_pages(query, sites))))
+    found: dict[str, list[DiscoverItem]] = {}
+    if places:
         try:
-            for search in asyncio.as_completed(searches, timeout=SITES_SECONDS):
-                try:
-                    found = await search
-                except TimeoutError:
-                    break
-                except Exception as error:
-                    logger.info("error=<%s> | a site's pages could not be listed", error)
-                    continue
-                for page in found:
-                    if page["status"] == "valid":
-                        head = page["head_data"]
-                        meta = head.get("meta", {})
-                        pages.append({"url": page["url"], "title": head.get("title") or meta.get("og:title"),
-                                      "description": meta.get("description") or meta.get("og:description"),
-                                      "image": meta.get("og:image"), "published": meta.get("article:published_time")})
-                if len(pages) >= TAB_RESULTS:
-                    break
-        finally:
-            for running in searches:
-                _ = running.cancel()
-            _ = await asyncio.gather(*searches, return_exceptions=True)
-    return pages
+            found["places"] = await open_places(places)
+            yield "places", found["places"]
+        except WebSearchError as error:
+            logger.warning("error=<%s> | places could not be searched", error)
+    found |= await listing
+    # A page's own picture is a picture result: search engines' picture pages are closed to automated readers.
+    found["images"] = [DiscoverItem(kind="image", id=f"image:{item.thumbnail}", title=item.title, url=item.url, source=item.source,
+                                    thumbnail=item.thumbnail, image={"url": item.thumbnail})
+                       for section in ("web", "news", "entertainment") for item in found.get(section, []) if item.thumbnail]
+    for section, items in found.items():
+        if section != "places":
+            yield section, items
+    yield json.dumps({"results": [
+        {"section": section, "title": item.title, "url": item.url, "published": item.published, "description": item.description}
+        | ({"address": item.place["address"]} if item.place else {})
+        for section, items in found.items() if section != "images" for item in items]}, ensure_ascii=False)
+
+
+def found_text(sections: dict[str, list[DiscoverItem]]) -> str:
+    """What the engine has, for the model that writes the answer: papers by title alone, as their abstracts are long."""
+    return "\n\n".join(f"## {section}\n" + "\n".join(
+        f"- [{item.title}]({item.url})" + (f" ({item.published})" if item.published else "")
+        + (f": {item.description}" if item.description and section != "scholarly" else "") for item in items)
+        for section, items in sections.items() if items)
+
+
+async def _crawl(addresses: list[str], pictures: bool) -> tuple[list[CrawlResult], list[dict[str, str]]]:
+    """The pages at ``addresses`` that could be read, and why the others could not."""
+    from crawl4ai import AsyncWebCrawler, BrowserConfig, CrawlerRunConfig, DefaultMarkdownGenerator
+    from crawl4ai.async_crawler_strategy import AsyncHTTPCrawlerStrategy
+
+    pages: list[CrawlResult] = []
+    failed: list[dict[str, str]] = []
+    public: list[str] = []
+    for address in addresses:
+        try:
+            # Pages name addresses too, so none may be of a private network.
+            _ = await public_address(address)
+            public.append(address)
+        except (NonRetryableSourceError, OSError) as error:
+            failed.append({"url": address, "error": str(error)})
+    async with AsyncWebCrawler(crawler_strategy=AsyncHTTPCrawlerStrategy(), config=BrowserConfig(user_agent=USER_AGENT, verbose=False)) as crawler:
+        for page in await crawler.arun_many(public, config=CrawlerRunConfig(
+                verbose=False, check_robots_txt=True, page_timeout=PAGE_SECONDS * 1000,
+                markdown_generator=DefaultMarkdownGenerator(options={"ignore_images": not pictures}))):
+            if page.success:
+                pages.append(page)
+            else:
+                failed.append({"url": page.url, "error": str(page.error_message)})
+    return pages, failed
+
+
+async def _read_pages(addresses: list[str], pictures: bool) -> str:
+    pages, failed = await _crawl(addresses, pictures)
+    return json.dumps({"results": [{"url": page.url, "title": (page.metadata or {}).get("title") or hostname(page.url),
+                                    "text": page.markdown.raw_markdown if page.markdown else ""} for page in pages], "failed": failed}, ensure_ascii=False)
+
+
+@tool(name="web_search")
+def crawl_web(query: str, addresses: list[str], pictures: bool = False) -> str:
+    """Search the live web with Crawl4AI. It reads the addresses you name, all at once, and returns each page's text with
+    its links. Name the addresses likeliest to answer the query: pages you know, websites' own search pages and open databases
+    with the query in the address; then, when you need more, pages their results link to. Not the result pages of search
+    engines: they don't allow it, and an address whose site refuses automated readers comes back as failed. It reads web
+    pages and JSON, not RSS; ask a database only for the fields and the number of results you need.
+
+    Args:
+        query: What you are looking for.
+        addresses: Full https addresses that open without a key or a sign-in.
+        pictures: Also return the addresses of the pictures on the pages.
+    """
+    # A plain function, which Strands runs in a thread: Crawl4AI reads pages without giving way to the server's other work.
+    return asyncio.run(_read_pages(addresses, pictures))
 
 
 async def web_items(q: str, count: int) -> list[DiscoverItem]:

@@ -6,12 +6,10 @@ Built exclusively on the native ``strands_harness`` configuration system:
 - Every config is normalized with ``define_harness_agent_config``, converted to factory arguments
   with ``harness_agent_kwargs_from_config(config, base_dir=REPO_ROOT)``, and instantiated via
   ``create_harness()``.
-- The Search Agent runs every search on xAI's ``grok-4.7`` (``strands_xai.xAIModel``) with xAI's own server-side tools
-  (``xai_tools``: web and image search, X search, code execution, image generation) and writes the answer. Beside
-  it, each tab Oubli's own engine leaves under ``TAB_RESULTS`` results gets an agent of its own on the same model and
-  tools, which returns what is missing as Strands structured output (``TABS``,
-  https://strandsagents.com/docs/user-guide/sdk/agents/structured-output/index.md). The web tab's runs on Mistral 5 Nano (``WEB_MODEL``)
-  and finds pages on the websites it names (``web_search.search_sites``). The web pages and news they find are saved into the engine (``web_search.save_pages``).
+- The Search Agent runs every search on Mistral 5 Nano (``mistral-5-nano``) in two requests: it gets what Oubli's own
+  engine has and names websites' pages for every section (``web_search.search_sites``), then writes the answer.
+  Crawl4AI finds the pages, which the tool streams to the results page (``TABS``) without another request; the web pages
+  and news are saved into the engine (``web_search.save_pages``). ``web_search.crawl_web`` reads pages in full when it needs them.
 - On another ``RON_SEARCH_PROVIDER`` the Search Agent searches with ``web_tools()`` and answers follow-ups, and a new
   search is Exa's streamed answer (``web_search.exa_answer``), or Brave Answers (``BraveAnswersClient.stream``) while
   ``RON_BRAVE_TOOLS=1``, beside the Shopping agent.
@@ -35,12 +33,10 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, ClassVar, Literal, TypedDict, override
+from typing import Any, Literal, TypedDict, cast
 from urllib.parse import quote_plus, urlsplit
 
-from pydantic import BaseModel, Field
 from strands import Agent
 from strands.agent.agent_result import AgentResult
 from strands.memory import MemoryManager
@@ -60,7 +56,7 @@ from strands_harness import (
 
 from agent.api.core import config as app_config
 from agent.api.core.brave_answers_tool import answers_client
-from agent.api.core.brave_search import BraveSearchError, DiscoverItem, FeedSection
+from agent.api.core.brave_search import BraveSearchError, FeedSection
 from agent.api.core.clock import ensure_pacific_clock
 from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory
 from agent.api.core.panel_agent import (
@@ -68,7 +64,7 @@ from agent.api.core.panel_agent import (
     mistral_reasoning_efforts,
     provider_api_key, telnyx_reasoning_efforts, xai_reasoning_efforts,
 )
-from agent.api.core.web_search import TAB_RESULTS, save_pages, search_sites
+from agent.api.core.web_search import FoundSection, crawl_web, found_text, save_pages, search_sites
 
 REPO_ROOT = app_config.REPO_ROOT
 RON_SEARCH_PROVIDER = app_config.RON_SEARCH_PROVIDER
@@ -109,159 +105,15 @@ _RATING_RE = re.compile(r"(\d\.\d)\s*(?:/\s*5|\★|stars?)", re.IGNORECASE)
 _PHONE_RE = re.compile(r"(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}")
 
 
-#: ``strands_xai`` streams each server-side tool call as one text delta in this form (``xAIModel._format_chunk``).
-_XAI_TOOL_RE = re.compile(r"\n\[xAI Tool: ([\w.]+)\((.*)\)\]\n", re.DOTALL)
-
-
-class WebResult(BaseModel):
-    kind: ClassVar[Literal["web", "article", "video", "scholarly", "entertainment"]] = "web"
-
-    title: str
-    url: str
-    description: str = Field(description="One or two sentences on what the page says")
-
-    def item(self) -> DiscoverItem:
-        return self._item()
-
-    def _item(self, **fields: Any) -> DiscoverItem:
-        return DiscoverItem(kind=self.kind, id=f"{self.kind}:{self.url}", title=self.title, url=self.url,
-                            source=_hostname(self.url), description=self.description, **fields)
-
-
-class NewsResult(WebResult):
-    kind = "article"
-
-    published: str | None = Field(default=None, description="Publication date as the source gives it")
-
-    @override
-    def item(self) -> DiscoverItem:
-        return self._item(published=self.published, age=self.published)
-
-
-class ImageResult(BaseModel):
-    title: str
-    image_url: str
-    page_url: str
-
-    def item(self) -> DiscoverItem:
-        return DiscoverItem(kind="image", id=f"image:{self.image_url}", title=self.title, url=self.page_url,
-                            source=_hostname(self.page_url), thumbnail=self.image_url, image={"url": self.image_url})
-
-
-class VideoResult(WebResult):
-    kind = "video"
-
-    creator: str | None = None
-    duration: str | None = None
-    published: str | None = Field(default=None, description="Publication date as the source gives it")
-
-    @override
-    def item(self) -> DiscoverItem:
-        return self._item(published=self.published, age=self.published,
-                          video={"creator": self.creator, "duration": self.duration})
-
-
-class PlaceResult(BaseModel):
-    name: str
-    url: str
-    address: str | None = None
-    phone: str | None = None
-    rating: float | None = None
-    review_count: int | None = None
-    category: str | None = None
-    latitude: float | None = Field(default=None, description="Only when a source states it")
-    longitude: float | None = Field(default=None, description="Only when a source states it")
-
-    def item(self) -> DiscoverItem:
-        return DiscoverItem(kind="place", id=f"place:{self.name}:{self.address}", title=self.name, url=self.url,
-                            source=_hostname(self.url), description=self.category or "",
-                            place={**self.model_dump(exclude={"name", "url", "category"}),
-                                   "categories": [self.category] if self.category else []})
-
-
-class ScholarlyResult(WebResult):
-    kind = "scholarly"
-
-    authors: list[str] = Field(default_factory=list)
-    published: str | None = Field(default=None, description="Publication date or year as the source gives it")
-    pdf_url: str | None = Field(default=None, description="The open PDF, only when a search returned it")
-
-    @override
-    def item(self) -> DiscoverItem:
-        return self._item(published=self.published, author=", ".join(self.authors) or None,
-                          work={"pdf_url": self.pdf_url})
-
-
-class EntertainmentResult(WebResult):
-    kind = "entertainment"
-
-    type: str = Field(description="film, television, music, book or game")
-
-    @override
-    def item(self) -> DiscoverItem:
-        return self._item(work={"type": self.type})
-
-
-class WebTab(BaseModel):
-    results: list[WebResult]
-
-
-class NewsTab(BaseModel):
-    results: list[NewsResult]
-
-
-class ImagesTab(BaseModel):
-    results: list[ImageResult]
-
-
-class VideosTab(BaseModel):
-    results: list[VideoResult]
-
-
-class PlacesTab(BaseModel):
-    results: list[PlaceResult]
-
-
-class ScholarlyTab(BaseModel):
-    results: list[ScholarlyResult]
-
-
-class EntertainmentTab(BaseModel):
-    results: list[EntertainmentResult]
-
-
-Tab = WebTab | NewsTab | ImagesTab | VideosTab | PlacesTab | ScholarlyTab | EntertainmentTab
-#: The results page's tabs, each with what the search agent returns to fill it.
-TABS: dict[str, type[Tab]] = {
-    "web": WebTab, "news": NewsTab, "images": ImagesTab, "videos": VideosTab, "places": PlacesTab,
-    "scholarly": ScholarlyTab, "entertainment": EntertainmentTab,
-}
-#: The model that fills the web tab, from the websites themselves (Tim, 2026-12-24).
-WEB_MODEL = "mistral-5-nano"
-TAB_NAMES = frozenset(tab.__name__ for tab in TABS.values())
-#: Saves of what the tabs' agents found, held until they end (docs.python.org/3/library/asyncio-task.html#asyncio.create_task).
+#: The results page's sections, which Oubli's own engine and the Search Agent's ``search_sites`` fill.
+TABS = frozenset({"web", "news", "images", "videos", "places", "scholarly", "entertainment"})
+#: Saves of the pages found, held until they end (docs.python.org/3/library/asyncio-task.html#asyncio.create_task).
 _saving: set[asyncio.Task[None]] = set()
 
 
-@dataclass(frozen=True)
-class TabSearch:
-    """One search a tab's agent ran, as a chain of thought step."""
-
-    step: dict[str, Any]
-
-
-def tab_prompt(kind: str, q: str, found: Sequence[DiscoverItem]) -> str:
-    """Asks for what one tab is short of; ``found`` is what Oubli's own engine has for it."""
-    known = "".join(f"\n- {item.url}" for item in found)
-    return (f"Find at least {TAB_RESULTS - len(found)} {kind} results for the results page of this search: {q}\n\n"
-            "Search as many different ways as it takes. Return, best first, only relevant results your searches returned, "
-            "with their URLs as returned; return fewer, or none, when there are no more."
-            + (f"\n\nThe page already has these, so leave them out:{known}" if known else ""))
-
-
 def agentic(provider: str | None = None) -> bool:
-    """True when the Search Agent itself runs every search with its provider's own tools (xAI)."""
-    return (provider or app_config.RON_SEARCH_PROVIDER).strip().lower() == "xai"
+    """True when the Search Agent itself runs every search, with Crawl4AI (Mistral)."""
+    return (provider or app_config.RON_SEARCH_PROVIDER).strip().lower() == "mistral"
 
 
 class SearchAgentError(Exception):
@@ -389,8 +241,7 @@ def build_harness_from_config(
     configured_effort = effort_override or str(kwargs.pop("effort", "auto"))
     if resolved_provider in PROVIDERS:
         effort = resolve_search_effort(resolved_provider, raw_model, configured_effort, configured_effort)
-        kwargs["model"] = build_model(resolved_provider, raw_model, reasoning_effort=effort, user_location=user_location,
-                                      hosted_web_search=own_tools)
+        kwargs["model"] = build_model(resolved_provider, raw_model, reasoning_effort=effort, user_location=user_location)
         kwargs["effort"] = "auto"
     else:
         kwargs["model"] = f"{resolved_provider}/{raw_model}"
@@ -409,7 +260,7 @@ def build_harness_from_config(
 
     existing = list(kwargs.get("tools", []))
     seen = {getattr(t, "tool_name", None) for t in existing if getattr(t, "tool_name", None)}
-    searching = [] if own_tools else [*web_tools(), *connected_mcp_clients(hosted_web_clients(wait=False))]
+    searching = [crawl_web] if own_tools else [*web_tools(), *connected_mcp_clients(hosted_web_clients(wait=False))]
     added = [*searching, installed_http_request(), *ptc_tools, *extra_tools]
     kwargs["tools"] = [*existing, *(t for t in added if getattr(t, "tool_name", None) not in seen)]
     kwargs["plugins"] = ensure_pacific_clock(kwargs.get("plugins"))
@@ -422,6 +273,9 @@ def build_harness_from_config(
     from agent.api.core.use_skill import with_use_skill_from_kwargs
     kwargs["tools"] = with_use_skill_from_kwargs(create_harness, kwargs, skills)
     kwargs["background_tasks"] = search_in_background(kwargs.get("background_tasks"))
+    if own_tools and kwargs["background_tasks"]:
+        # The answer waits for its search: in the background, it would cost requests to the model that say only that.
+        kwargs["background_tasks"] = {**kwargs["background_tasks"], "never": [search_sites, crawl_web]}
     return create_harness(callback_handler=None, **kwargs)
 
 
@@ -580,7 +434,7 @@ def create_search_agent(
         provider=resolved_provider,
         model_id=resolved_model_id,
         effort_override=effort,
-        extra_tools=[shopping_tool, *deep_research_tools(user_id=user_id)],
+        extra_tools=[shopping_tool, *deep_research_tools(user_id=user_id), *([search_sites] if agentic(resolved_provider) else [])],
         session_override=session_opt,
         instructions_suffix="\n\n".join(suffix_parts) if suffix_parts else None,
         memory=memory,
@@ -647,8 +501,7 @@ def get_or_create_search_session(
             effort = resolve_search_effort(resolved_provider, resolved_model_id, level, str(cfg.get("effort") or "low"))
             if resolved_provider in PROVIDERS:
                 existing.agent.model = build_model(resolved_provider, resolved_model_id, reasoning_effort=effort,
-                                                   user_location=_user_location(location, country),
-                                                   hosted_web_search=agentic(resolved_provider))
+                                                   user_location=_user_location(location, country))
             from agent.api.core.deep_research_tools import DEEP_RESEARCH_DIRECTIVE
 
             loc_note = _location_context_note(location, country)
@@ -900,8 +753,6 @@ def normalize_strands_chunk(chunk: Mapping[str, Any]) -> list[dict[str, Any]]:
 
     # 1. Strands TextStreamEvent / ReasoningTextStreamEvent / CitationStreamEvent
     data_text = chunk.get("data")
-    if isinstance(data_text, str) and (call := _XAI_TOOL_RE.fullmatch(data_text)):
-        return [{"type": "tool_use", "id": data_text, "name": call[1], "input": call[2]}]
     if isinstance(data_text, str) and data_text:
         events.append({"type": "delta", "text": data_text})
     r_text_top = chunk.get("reasoningText")
@@ -944,7 +795,7 @@ def normalize_strands_chunk(chunk: Mapping[str, Any]) -> list[dict[str, Any]]:
     # 4. Message added event carrying the model's toolUse blocks, or their toolResult blocks
     message: Message | None = chunk.get("message")
     for block in message["content"] if message else []:
-        if "toolUse" in block and block["toolUse"]["name"] not in TAB_NAMES:
+        if "toolUse" in block:
             use = block["toolUse"]
             events.append({"type": "tool_use", "id": use["toolUseId"], "name": use["name"], "input": use["input"]})
         if "toolResult" in block:
@@ -973,7 +824,7 @@ async def stream_search_session(
     ``(sse_event_name, payload)`` pairs for ``POST /search/stream``.
 
     The Search agent runs the search on the query plus one block per attachment (``PromptAttachment``s), and a new search
-    also fills the ``TABS`` as ``section`` events, on top of what Oubli's engine has ``stored`` for them. On a provider without its own search tools, a new search
+    also adds to the ``TABS`` as ``section`` events, on top of what Oubli's engine has ``stored`` for them. On a provider without its own search tools, a new search
     without attachments is the answer (Exa's, or Brave Answers) beside the Shopping agent instead."""
     resolved_provider = (provider or app_config.RON_SEARCH_PROVIDER).strip().lower()
     resolved_model_id = model_id or app_config.RON_SEARCH_AGENT_MODEL
@@ -1013,18 +864,18 @@ async def stream_search_session(
     shopping_text_parts: list[str] = []
     shopping_streamed_any = False
     results: list[AgentResult] = []
-    tab_results: list[AgentResult] = []
-    # The tabs' searches, steps of the answer's chain of thought once it is written.
-    held: list[dict[str, Any]] = []
     calls = 0
     spoken: dict[str, int] = {}
 
     from agent.api.core.prompt_attachments import message_content
 
-    prompt = message_content(q, list(attachments))
+    # What Oubli's own engine has, which the answer draws on and a section keeps in front of what the search adds.
+    engine = {kind: (await section).items for kind, section in (stored or {}).items()}
+    known = found_text(engine)
+    prompt = message_content(f"{q}\n\nOubli's own search engine has these pages on it:\n\n{known}" if known else q, list(attachments))
     loop = asyncio.get_running_loop()
     loop_thread = threading.get_ident()
-    event_queue: asyncio.Queue[Mapping[str, Any] | FeedSection | TabSearch | BaseException | None] = asyncio.Queue()
+    event_queue: asyncio.Queue[Mapping[str, Any] | BaseException | None] = asyncio.Queue()
     has_callback = hasattr(agent, "callback_handler")
     previous_callback = getattr(agent, "callback_handler", None)
 
@@ -1049,57 +900,12 @@ async def stream_search_session(
         else:
             loop.call_soon_threadsafe(event_queue.put_nowait, cb_event)
 
-    async def _fill_tab(kind: str) -> None:
-        found = (await stored[kind]).items if stored and kind in stored else []
-        if len(found) >= TAB_RESULTS:
-            return
-        filled: BaseModel | None = None
-        try:
-            tab_agent = Agent(
-                model=build_model("mistral", WEB_MODEL) if kind == "web" else build_model(
-                    "xai", resolved_model_id, user_location=_user_location(location, country),
-                    reasoning_effort=resolve_search_effort(resolved_provider, resolved_model_id, level),
-                    hosted_web_search=True),
-                tools=[search_sites] if kind == "web" else [],
-                system_prompt=_location_context_note(location, country), plugins=ensure_pacific_clock(),
-                callback_handler=None, load_tools_from_directory=False,
-            )
-            async for event in tab_agent.stream_async(message_content(tab_prompt(kind, q, found), list(attachments)),
-                                                      structured_output_model=TABS[kind]):
-                for step in normalize_strands_chunk(event):
-                    if step["type"] == "tool_use":
-                        await event_queue.put(TabSearch(step))
-                if "result" in event:
-                    tab_results.append(event["result"])
-                    filled = event["result"].structured_output
-            if not isinstance(filled, Tab):
-                raise TypeError(f"The search agent returned no {kind} results")
-        except Exception as exc:
-            logger.warning("tab=<%s>, error=<%s> | tab search failed", kind, exc)
-            if not found:
-                await event_queue.put(FeedSection(kind=kind, q=q, status="error", items=[], error={
-                    "code": "upstream", "message": str(exc) or type(exc).__name__, "status": 502}))
-            return
-        known = {item.id for item in found}
-        new = list({item.id: item for item in (result.item() for result in filled.results) if item.id not in known}.values())
-        # The latest news before the engine's older stories; elsewhere the engine's results come first.
-        items = [*new, *found] if kind == "news" else [*found, *new]
-        await event_queue.put(FeedSection(kind=kind, q=q, status="ok", items=items))
-        if kind in ("web", "news"):
-            saving = asyncio.create_task(save_pages(new, news=kind == "news"))
-            _saving.add(saving)
-            saving.add_done_callback(_saving.discard)
-
     async def _drive_stream() -> None:
         try:
-            async with asyncio.TaskGroup() as tabs:
-                if agentic(resolved_provider) and not follow_up:
-                    for kind in TABS:
-                        _ = tabs.create_task(_fill_tab(kind))
-                async for item in agent.stream_async(prompt):
-                    await event_queue.put(item)
-        except* Exception as group:
-            await event_queue.put(group.exceptions[0])
+            async for item in agent.stream_async(prompt):
+                await event_queue.put(item)
+        except Exception as error:
+            await event_queue.put(error)
         finally:
             await event_queue.put(None)
 
@@ -1113,15 +919,6 @@ async def stream_search_session(
                 break
             if isinstance(queued, BaseException):
                 raise queued
-            if isinstance(queued, FeedSection):
-                yield "section", queued.model_dump()
-                continue
-            if isinstance(queued, TabSearch):
-                if results:
-                    yield "agent.tool_use", queued.step
-                else:
-                    held.append(queued.step)
-                continue
             raw_event = queued
 
             # Tap intermediate events from the `shopping` tool (`ToolStreamEvent`) into the `shopping.*` lane!
@@ -1138,6 +935,19 @@ async def stream_search_session(
                         if ev_type == "delta":
                             shopping_text_parts.append(sub_ev["text"])
                         yield f"shopping.{ev_type}", {k: v for k, v in sub_ev.items() if k != "type"}
+                if tool_name == search_sites.tool_name and isinstance(inner, tuple) and not follow_up:
+                    kind, pages = cast(FoundSection, inner)
+                    found = engine.get(kind, [])
+                    ids = {item.id for item in found}
+                    new = list({item.id: item for item in pages if item.id not in ids}.values())
+                    # The latest news before the engine's older stories; elsewhere the engine's results come first.
+                    items = [*sorted(new, key=lambda item: item.published or "", reverse=True), *found] if kind == "news" else [*found, *new]
+                    if new:
+                        yield "section", FeedSection(kind=kind, q=q, status="ok", items=items).model_dump()
+                    if kind in ("web", "news"):
+                        saving = asyncio.create_task(save_pages(new, news=kind == "news"))
+                        _saving.add(saving)
+                        saving.add_done_callback(_saving.discard)
                 continue
 
             if raw_event.get("start_event_loop"):
@@ -1145,8 +955,6 @@ async def stream_search_session(
             result: AgentResult | None = raw_event.get("result")
             if result is not None:
                 results.append(result)
-                for step in held:
-                    yield "agent.tool_use", step
             for ev in normalize_strands_chunk(raw_event):
                 ev_type = ev["type"]
                 if ev_type in ("delta", "reasoning"):
@@ -1165,7 +973,7 @@ async def stream_search_session(
             for src in md_agent_sources:
                 yield "agent.citation", {"url": src["url"], "title": src["title"]}
 
-        usage = [run.metrics.agent_invocations[-1].usage for run in [*results, *tab_results]]
+        usage = [run.metrics.agent_invocations[-1].usage for run in results]
         yield "agent.done", {
             "model": f"{resolved_provider}/{resolved_model_id}",
             "effort": resolve_search_effort(resolved_provider, resolved_model_id, level),

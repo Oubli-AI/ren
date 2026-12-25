@@ -3,11 +3,14 @@
 Brave fixtures mirror test_discover.py.
 """
 import asyncio
+import copy
 import json
+from typing import Any, override
 
 import httpx
 import pytest
 from fastapi import FastAPI
+from strands.models import Model
 
 from agent.api.core import brave_search as bs
 from agent.api.core import search_agent as sa
@@ -81,13 +84,13 @@ def _offline_answers(monkeypatch):
 
     monkeypatch.setenv("RON_BRAVE_TOOLS", "1")
     monkeypatch.setattr(brave_answers_tool, "_CLIENT", answers(None))
-    monkeypatch.setattr(sa.app_config, "MISTRAL_API_KEY", None)
+    monkeypatch.setattr(sa.app_config, "NVIDIA_NIM_API_KEY", None)
     monkeypatch.setattr(sa.app_config, "QUICKWIT_URL", "")
-    # Search on a provider without its own search tools; the xAI tests set RON_SEARCH_PROVIDER back.
+    # Search on another provider than Mistral, the default; the Mistral 5 Nano tests set RON_SEARCH_PROVIDER back.
     for module in (sa.app_config, sa, search_ep):
-        monkeypatch.setattr(module, "RON_SEARCH_PROVIDER", "mistral")
-        monkeypatch.setattr(module, "RON_SEARCH_AGENT_MODEL", "mistral-5-flash")
-        monkeypatch.setattr(module, "RON_SEARCH_SHOPPING_MODEL", "mistral-5-flash")
+        monkeypatch.setattr(module, "RON_SEARCH_PROVIDER", "nim")
+        monkeypatch.setattr(module, "RON_SEARCH_AGENT_MODEL", "z-ai/glm-5.3-flash")
+        monkeypatch.setattr(module, "RON_SEARCH_SHOPPING_MODEL", "z-ai/glm-5.3-flash")
     sa.clear_search_sessions()
 
 
@@ -228,7 +231,7 @@ def parse_sse(text: str) -> list[tuple[str, dict]]:
 def test_agent_request_preset_with_model_override():
     request = sa.build_agent_request("best ebikes", "medium")
     assert request["preset"] == "medium" and request["model"] == sa.RON_SEARCH_AGENT_MODEL
-    assert request["provider"] == "mistral" and request["effort"] is None
+    assert request["provider"] == "nim" and request["effort"] == "high"
     assert request["stream"] is True and request["input"] == "best ebikes"
     assert "tools" not in request
 
@@ -237,7 +240,7 @@ def test_shopping_request_unrestricted_online_and_local_by_default():
     request = sa.build_shopping_request("ebike")
     assert "preset" not in request
     assert request["model"] == sa.RON_SEARCH_SHOPPING_MODEL
-    assert request["provider"] == "mistral"
+    assert request["provider"] == "nim"
     # Unrestricted by default so both online retailers and brick-and-mortar stores are returned.
     assert request["domains"] == []
     # Explicit domain list is still carried when passed.
@@ -245,9 +248,9 @@ def test_shopping_request_unrestricted_online_and_local_by_default():
 
 
 def test_native_strands_harness_configs_and_progressive_efforts(monkeypatch, tmp_path):
-    from strands.models.openai_responses import OpenAIResponsesModel
+    from strands.models.openai import OpenAIModel
 
-    monkeypatch.setattr(sa.app_config, "MISTRAL_API_KEY", "mistral-test-key")
+    monkeypatch.setattr(sa.app_config, "NVIDIA_NIM_API_KEY", "nim-test-key")
     monkeypatch.setenv("RON_BRAVE_TOOLS", "0")
     monkeypatch.setattr(sa.app_config, "XAI_API_KEY", "set")
 
@@ -265,8 +268,8 @@ def test_native_strands_harness_configs_and_progressive_efforts(monkeypatch, tmp
             session_id=f"test-{level}",
             session_dir=tmp_path,
         )
-        assert type(agent.model) is OpenAIResponsesModel
-        assert agent.model.config["model_id"] == "mistral-5-flash"
+        assert type(agent.model) is OpenAIModel
+        assert agent.model.config["model_id"] == "z-ai/glm-5.3-flash"
         assert not any(name.startswith("x_") for name in agent.tool_names)
         assert {"subagent", "shopping", "use_skill"} <= set(agent.tool_names)
         assert "manage_background_task" in set(agent.tool_names)
@@ -281,8 +284,8 @@ def test_native_strands_harness_configs_and_progressive_efforts(monkeypatch, tmp
     assert shop_cfg["effort"] == "medium"
     assert shop_cfg["session"] is False
     shop_agent = sa.build_shopping_harness(location={"location": "Seattle, WA"}, country="US")
-    assert type(shop_agent.model) is OpenAIResponsesModel
-    assert shop_agent.model.config["model_id"] == "mistral-5-flash"
+    assert type(shop_agent.model) is OpenAIModel
+    assert shop_agent.model.config["model_id"] == "z-ai/glm-5.3-flash"
     assert "research_agent" in shop_agent.tool_names
     assert "Seattle, WA" in (shop_agent.system_prompt or "")
 
@@ -313,7 +316,7 @@ def fake_stream_agent(recorded: list[dict], fail_prefix: str | None = None):
 
 def test_stream_endpoint_fans_out_all_sources(monkeypatch, quickwit):
     recorded: list[dict] = []
-    monkeypatch.setattr(sa.app_config, "MISTRAL_API_KEY", "mistral-test")
+    monkeypatch.setattr(sa.app_config, "NVIDIA_NIM_API_KEY", "nim-test")
     monkeypatch.setattr(search_ep, "stream_agent", fake_stream_agent(recorded))
 
     async def scenario():
@@ -351,7 +354,7 @@ def test_stream_endpoint_fans_out_all_sources(monkeypatch, quickwit):
 
 def test_stream_endpoint_isolates_source_failures(monkeypatch):
     recorded: list[dict] = []
-    monkeypatch.setattr(sa.app_config, "MISTRAL_API_KEY", "mistral-test")
+    monkeypatch.setattr(sa.app_config, "NVIDIA_NIM_API_KEY", "nim-test")
     monkeypatch.setattr(search_ep, "stream_agent", fake_stream_agent(recorded, fail_prefix="agent"))
 
     async def scenario():
@@ -379,7 +382,7 @@ def test_stream_endpoint_isolates_source_failures(monkeypatch):
 def test_stream_endpoint_validates_level_and_keys(monkeypatch):
     monkeypatch.setattr(search_ep, "XAI_API_KEY", None)
     monkeypatch.setattr(sa.app_config, "XAI_API_KEY", None)
-    monkeypatch.setattr(sa.app_config, "MISTRAL_API_KEY", None)
+    monkeypatch.setattr(sa.app_config, "NVIDIA_NIM_API_KEY", None)
 
     async def scenario():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app_with(brave_client())),
@@ -400,7 +403,7 @@ def test_search_status(monkeypatch):
     from agent.api.core import brave_answers_tool
 
     monkeypatch.setattr(search_ep, "XAI_API_KEY", "xai-test")
-    monkeypatch.setattr(sa.app_config, "MISTRAL_API_KEY", "mistral-test")
+    monkeypatch.setattr(sa.app_config, "NVIDIA_NIM_API_KEY", "nim-test")
     monkeypatch.setattr(brave_answers_tool, "_CLIENT", answers())
 
     async def scenario():
@@ -414,7 +417,7 @@ def test_search_status(monkeypatch):
     assert body["configured"] == {"brave": True, "sections": True, "xai": True, "answers": True,
                                   "search_provider": True}
     assert body["engine"] == "brave"
-    assert body["provider"] == "mistral"
+    assert body["provider"] == "nim"
     assert body["levels"] == list(sa.SEARCH_LEVELS)
     assert body["reasoning_efforts"] == dict(sa.LEVEL_REASONING_EFFORT)
     assert body["models"] == {"agent": sa.RON_SEARCH_AGENT_MODEL, "shopping": sa.RON_SEARCH_SHOPPING_MODEL}
@@ -427,7 +430,7 @@ def test_new_search_is_brave_answers_plus_glm_shopping_and_follow_up_is_the_glm_
     from agent.api.core import brave_answers_tool
 
     asked: list[dict] = []
-    monkeypatch.setattr(sa.app_config, "MISTRAL_API_KEY", "mistral-test")
+    monkeypatch.setattr(sa.app_config, "NVIDIA_NIM_API_KEY", "nim-test")
     monkeypatch.setattr(brave_answers_tool, "_CLIENT", answers(recorded=asked))
 
     SHOPPING_REPORT = (
@@ -500,7 +503,7 @@ def test_new_search_is_brave_answers_plus_glm_shopping_and_follow_up_is_the_glm_
         by_initial.setdefault(name, []).append(data)
 
     assert by_initial["meta"][0]["session_id"] == "sess-42"
-    assert by_initial["meta"][0]["provider"] == "mistral"
+    assert by_initial["meta"][0]["provider"] == "nim"
     assert len(by_initial["section"]) == 7 and "source_error" not in by_initial
     # The answer is the Brave Answers stream itself: the documented body, its text and its citation.
     assert asked[0]["messages"] == [{"role": "user", "content": "breville bambino plus"}] and asked[0]["stream"] is True
@@ -509,8 +512,8 @@ def test_new_search_is_brave_answers_plus_glm_shopping_and_follow_up_is_the_glm_
     assert by_initial["agent.sources"][0]["results"][0]["snippet"] == "ThermoJet heating"
     assert by_initial["agent.done"][0]["model"] == "brave/brave"
     # Shopping is the default shopping agent, run directly.
-    assert built and built[0]["provider"] == "mistral" and built[0]["model_id"] == "mistral-5-flash"
-    assert by_initial["shopping.done"][0]["model"] == "mistral/mistral-5-flash"
+    assert built and built[0]["provider"] == "nim" and built[0]["model_id"] == "z-ai/glm-5.3-flash"
+    assert by_initial["shopping.done"][0]["model"] == "nim/z-ai/glm-5.3-flash"
     shopping_sources = [item for batch in by_initial.get("shopping.sources", []) for item in batch["results"]]
     kinds = {item["url"]: item.get("kind") for item in shopping_sources}
     assert kinds.get("https://www.seattlecoffeegear.com/breville-bambino-plus") == "online"
@@ -529,9 +532,9 @@ def test_new_search_is_brave_answers_plus_glm_shopping_and_follow_up_is_the_glm_
     ]
     assert fake_agent.prompts == ["Does it have a 3-way solenoid valve?"]
     assert "Follow-up answer for: Does it have a 3-way solenoid valve?" in by_follow["agent.delta"][0]["text"]
-    assert by_follow["agent.done"][0]["model"] == "mistral/mistral-5-flash" and by_follow["agent.done"][0]["effort"] is None
+    assert by_follow["agent.done"][0]["model"] == "nim/z-ai/glm-5.3-flash" and by_follow["agent.done"][0]["effort"] == "high"
     # Its shopping subagent still streams into the shopping lane.
-    assert by_follow["shopping.delta"] and by_follow["shopping.done"][0]["model"] == "mistral/mistral-5-flash"
+    assert by_follow["shopping.delta"] and by_follow["shopping.done"][0]["model"] == "nim/z-ai/glm-5.3-flash"
 
 
 def test_a_failing_answer_lane_does_not_stop_shopping(monkeypatch):
@@ -540,7 +543,7 @@ def test_a_failing_answer_lane_does_not_stop_shopping(monkeypatch):
     def refuse(request: httpx.Request) -> httpx.Response:
         return httpx.Response(429, json={"error": {"code": "RATE_LIMITED", "detail": "slow down"}})
 
-    monkeypatch.setattr(sa.app_config, "MISTRAL_API_KEY", "mistral-test")
+    monkeypatch.setattr(sa.app_config, "NVIDIA_NIM_API_KEY", "nim-test")
     monkeypatch.setattr(brave_answers_tool, "_CLIENT", bs.BraveAnswersClient(
         "answers-key", transport=httpx.MockTransport(refuse), limiter=bs.RateLimiter(1000)))
 
@@ -562,43 +565,120 @@ def test_a_failing_answer_lane_does_not_stop_shopping(monkeypatch):
     assert by_name["shopping.delta"] and by_name["shopping.done"] and by_name["done"]
 
 
-# --- Search on xAI: grok-4.7 with its own tools ---------------------------------
+# --- Search on Mistral 5 Nano with Crawl4AI ---------------------------------------
 
 
-PAGE = {
-    "news": [{"title": "E-bike rules change", "url": "https://news.example/ebikes", "description": "New rules.",
-              "published": "2026-12-20"}],
-    "images": [{"title": "Verve+ in blue", "image_url": "https://trek.com/verve.jpg", "page_url": "https://trek.com/verve"}],
-    "videos": [{"title": "Verve+ review", "url": "https://youtube.com/watch?v=1", "description": "A review.", "duration": "8:01"}],
-    "places": [{"name": "Trek Salt Lake City", "url": "https://trek.com/slc", "address": "1 Main St", "rating": 4.8}],
-    "web": [{"title": "Verve+", "url": "https://trek.com/verve", "description": "The bike."},
-            {"title": "The guide again", "url": "https://bikes.example/guide", "description": "The engine has it."}],
-    "scholarly": [{"title": "Riding uphill", "url": "https://doi.org/10.1/y", "description": "Hills.", "authors": ["C. Hill"]}],
-    "entertainment": [{"title": "Premium Rush", "url": "https://en.wikipedia.org/wiki/Premium_Rush", "description": "A chase.",
-                       "type": "film"}],
+SITES = [{"section": "web", "address": "https://trek.com/verve"}, {"section": "news", "address": "https://news.example/e-bikes"}]
+#: Crawl4AI takes a page with almost no text for a refusal.
+TEXT = "<p>" + "Every bike here has been ridden to work and back in all weathers. " * 5 + "</p>"
+PAGES = {
+    "https://trek.com/verve": """<html><head><title>Verve+</title><meta name="description" content="The bike.">
+        <meta property="og:image" content="https://trek.com/verve.jpg"></head><body>""" + TEXT + """<a href="/cart">Your cart</a>
+        <a href="https://bikes.example/guide#top">Read the e-bikes guide</a></body></html>""",
+    "https://bikes.example/guide": "<html><head><title>The guide again</title></head></html>",
+    "https://news.example/e-bikes": """<html><head><title>E-bikes, the latest</title></head><body>""" + TEXT + """
+        <a href="http://news.example/rules">New rules for e-bikes</a><a href="/weather">Rain in the valley today</a></body></html>""",
+    "https://news.example/rules": """<html><head><title>E-bike rules change</title><meta name="description" content="New rules.">
+        <meta property="article:published_time" content="2026-12-20"></head></html>""",
 }
 
 
+class Nano(Model):
+    """Mistral 5 Nano's part, scripted: it names the websites, then writes the answer. Keeps each request it got."""
+
+    def __init__(self) -> None:
+        self.requests: list[tuple[list[Any], dict[str, Any], str]] = []
+        self.refusal: Exception | None = None
+
+    @override
+    def update_config(self, **model_config: Any) -> None:
+        del model_config
+
+    @override
+    def get_config(self) -> dict[str, Any]:
+        return {"model_id": "mistral-5-nano"}
+
+    @override
+    async def structured_output(self, *args: Any, **kwargs: Any):
+        raise NotImplementedError
+        yield {}
+
+    @override
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+        self.requests.append((copy.deepcopy(messages), {spec["name"]: spec for spec in tool_specs or ()}, str(system_prompt)))
+        if self.refusal:
+            raise self.refusal
+        last = json.dumps(messages[-1])
+        yield {"messageStart": {"role": "assistant"}}
+        if "toolResult" in last or "Does it fold?" in last:
+            yield {"contentBlockDelta": {"delta": {"text": "Yes, it does." if "Does it fold?" in last
+                                                   else "The Verve+ is best, says [Trek](https://trek.com/verve)."}}}
+        else:
+            yield {"contentBlockStart": {"start": {"toolUse": {"toolUseId": "s1", "name": "search_sites"}}}}
+            yield {"contentBlockDelta": {"delta": {"toolUse": {"input": json.dumps(
+                {"query": "best e-bikes", "sites": SITES, "places": "bicycle shop in Salt Lake City"})}}}}
+        yield {"contentBlockStop": {}}
+        yield {"messageStop": {"stopReason": "end_turn" if "toolResult" in last or "Does it fold?" in last else "tool_use"}}
+        yield {"metadata": {"usage": {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15}, "metrics": {"latencyMs": 1}}}
+
+
 @pytest.fixture
-def grok(monkeypatch, tmp_path):
-    """xAI's chat service on localhost, so ``xai_sdk`` and ``strands_xai`` run as they are; yields the requests it got."""
-    import functools
-    from contextlib import asynccontextmanager
+def websites(monkeypatch, tmp_path):
+    """Crawl4AI reads PAGES in place of the web. Returns the addresses it asked for."""
+    from crawl4ai import AsyncUrlSeeder
+    from crawl4ai.async_crawler_strategy import AsyncHTTPCrawlerStrategy
+    from crawl4ai.models import AsyncCrawlResponse
+    from crawl4ai.utils import RobotsParser
 
-    import grpc
-    import strands_xai.xai
-    from xai_sdk import AsyncClient
-    from xai_sdk.proto import chat_pb2, chat_pb2_grpc, usage_pb2
+    from agent.api.core import web_search
 
-    # The web tab's model, Mistral 5 Nano, is answered by the same service, under its own name.
-    build = sa.build_model
-    monkeypatch.setattr(sa, "build_model", lambda provider, model, *args, **kwargs: build(
-        "xai", model, *args, **({**kwargs, "hosted_tools": False} if provider == "mistral" else kwargs)))
+    asked: list[str] = []
+
+    def page(url: str) -> tuple[int, str]:
+        asked.append(url)
+        return (200, PAGES[url]) if url in PAGES else (404, "Not here")
+
+    async def crawl(self, url, config=None, **kwargs):
+        status, html = page(url)
+        return AsyncCrawlResponse(html=html, response_headers={"content-type": "text/html"}, status_code=status)
+
+    async def send(self, request):
+        status, html = page(str(request.url))
+        return httpx.Response(status, html=html, request=request)
+
+    async def public(url):
+        if "127.0.0.1" in url or not url.startswith("https://"):
+            raise web_search.NonRetryableSourceError("Source must resolve exclusively to public addresses")
+        return "", ""
+
+    async def can_fetch(self, url, user_agent="*"):
+        assert user_agent == "Oubli"
+        return "closed.example" not in url
+
+    monkeypatch.setenv("CRAWL4_AI_BASE_DIRECTORY", str(tmp_path))
+    async def uncached(self, kind, url):
+        return None
+
+    monkeypatch.setattr(AsyncUrlSeeder, "_cache_get", uncached)
+    monkeypatch.setattr(AsyncHTTPCrawlerStrategy, "crawl", crawl)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    monkeypatch.setattr(web_search, "public_address", public)
+    monkeypatch.setattr(RobotsParser, "can_fetch", can_fetch)
+    return asked
+
+
+@pytest.fixture
+def nano(monkeypatch, tmp_path, websites):
+    """The search on Mistral 5 Nano, with the websites and OpenStreetMap answered here."""
+    from agent.api.core import web_search
+
+    model = Nano()
+    monkeypatch.setattr(sa, "build_model", lambda *args, **kwargs: model)
     for module in (sa.app_config, sa, search_ep):
-        monkeypatch.setattr(module, "RON_SEARCH_PROVIDER", "xai")
-        monkeypatch.setattr(module, "RON_SEARCH_AGENT_MODEL", "grok-4.7")
-        monkeypatch.setattr(module, "RON_SEARCH_SHOPPING_MODEL", "grok-4.7")
-    monkeypatch.setattr(sa.app_config, "XAI_API_KEY", "xai-test")
+        monkeypatch.setattr(module, "RON_SEARCH_PROVIDER", "mistral")
+        monkeypatch.setattr(module, "RON_SEARCH_AGENT_MODEL", "mistral-5-nano")
+        monkeypatch.setattr(module, "RON_SEARCH_SHOPPING_MODEL", "mistral-5-nano")
+    monkeypatch.setattr(sa.app_config, "MISTRAL_API_KEY", "mistral-test")
     monkeypatch.setattr(sa.app_config, "SEARCH_SESSIONS_DIR", tmp_path)
     monkeypatch.setattr(sa, "agent_memory", lambda *_: ())
     saved: list[tuple[str, bool]] = []
@@ -606,72 +686,549 @@ def grok(monkeypatch, tmp_path):
     async def save(items, *, news):
         saved.extend((item.url, news) for item in items)
 
+    async def request(method, url, headers, body, params):
+        asked.append((method, url, headers, params["query"], params["limit"]))
+        return {"total": 2, "offset": 0, "data": [paper, same]}
+
+    async def section():
+        return await web_search.run_feed_section(brave_client(), bs.SectionRequest(kind="scholarly", q="graphene", count=50), None, "US")
+
+    monkeypatch.setattr(web_search, "_request", request)
+    monkeypatch.setattr(sa.app_config, "SEMANTIC_SCHOLAR_API_KEY", "key")
+    asyncio.run(section())
+    monkeypatch.setattr(sa.app_config, "SEMANTIC_SCHOLAR_API_KEY", None)
+    found = asyncio.run(section())
+    url = "https://api.semanticscholar.org/graph/v1/paper/search"
+    assert asked == [("GET", url, {"x-api-key": "key"}, "graphene", "50"), ("GET", url, {}, "graphene", "50")], "it needs no key"
+    assert [(item.title, item.work["database"]) for item in found.items] == [
+        ("Graphene in a field", "Semantic Scholar"), ("The same paper", "Semantic Scholar")], "one row for a paper both have"
+    assert (found.items[0].published, found.items[0].author, found.items[0].work["pdf_url"], found.error) == ("2021", "A. Rider", None, None)
+
+    async def limited(*_args):
+        raise web_search.WebSearchError("rate_limited", "Too Many Requests", status=429)
+
+    monkeypatch.setattr(web_search, "_request", limited)
+    left = asyncio.run(section())
+    assert left.status == "ok" and [item.work["database"] for item in left.items] == ["OpenAlex"]
+    assert left.error and left.error["code"] == "rate_limited"
+
+
+def test_the_agents_tool_calls_and_quickwit_results_reach_the_page():
+    use = {"toolUseId": "t1", "name": "quickwit_search", "input": {"index": "scholarly", "body": {"query": {"match": {"title": "ebike"}}}}}
+    assert sa.normalize_strands_chunk({"message": {"role": "assistant", "content": [{"text": "Looking."}, {"toolUse": use}]}}) == [
+        {"type": "tool_use", "id": "t1", "name": "quickwit_search", "input": use["input"]}]
+    text = {"text": json.dumps({"hits": {"hits": [{"_source": SCHOLARLY_HIT}]}})}
+    result = {"toolUseId": "t1", "status": "success", "content": [text, {"image": {"format": "png", "source": {"bytes": b"x"}}}]}
+    step, sources = sa.normalize_strands_chunk({"message": {"role": "user", "content": [{"toolResult": result}]}})
+    assert step == {"type": "tool_result", "id": "t1", "status": "success", "output": [text]}
+    assert sources["type"] == "sources" and sources["results"][0]["url"] == SCHOLARLY_HIT["url"]
+    assert sources["results"][0]["snippet"] == "Energy recovered while braking."
+
+
+def parse_sse(text: str) -> list[tuple[str, dict]]:
+    events = []
+    for chunk in text.split("\n\n"):
+        lines = [line for line in chunk.splitlines() if line.strip()]
+        if not lines:
+            continue
+        event = next((line.removeprefix("event: ") for line in lines if line.startswith("event: ")), None)
+        data = next((line.removeprefix("data: ") for line in lines if line.startswith("data: ")), None)
+        if event and data:
+            events.append((event, json.loads(data)))
+    return events
+
+
+# --- request builders -------------------------------------------------------
+
+
+def test_agent_request_preset_with_model_override():
+    request = sa.build_agent_request("best ebikes", "medium")
+    assert request["preset"] == "medium" and request["model"] == sa.RON_SEARCH_AGENT_MODEL
+    assert request["provider"] == "nim" and request["effort"] == "high"
+    assert request["stream"] is True and request["input"] == "best ebikes"
+    assert "tools" not in request
+
+
+def test_shopping_request_unrestricted_online_and_local_by_default():
+    request = sa.build_shopping_request("ebike")
+    assert "preset" not in request
+    assert request["model"] == sa.RON_SEARCH_SHOPPING_MODEL
+    assert request["provider"] == "nim"
+    # Unrestricted by default so both online retailers and brick-and-mortar stores are returned.
+    assert request["domains"] == []
+    # Explicit domain list is still carried when passed.
+    assert sa.build_shopping_request("ebike", domains=["amazon.com", "rei.com"])["domains"] == ["amazon.com", "rei.com"]
+
+
+def test_native_strands_harness_configs_and_progressive_efforts(monkeypatch, tmp_path):
+    from strands.models.openai import OpenAIModel
+
+    monkeypatch.setattr(sa.app_config, "NVIDIA_NIM_API_KEY", "nim-test-key")
+    monkeypatch.setenv("RON_BRAVE_TOOLS", "0")
+    monkeypatch.setattr(sa.app_config, "XAI_API_KEY", "set")
+
+    expected_efforts = {"fast": "low", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh"}
+    for level, config_effort in expected_efforts.items():
+        cfg = sa.load_search_harness_config(level)
+        assert cfg["model"] == "mistral/mistral-5-flash"
+        assert cfg["effort"] == config_effort
+        assert cfg["instructions"] and len(cfg["instructions"]) > 80
+        assert "xAI" not in cfg["instructions"] and "x_search" not in cfg["instructions"]
+        assert cfg["agentConfig"] == {}
+
+        agent = sa.create_search_agent(
+            level,  # type: ignore[arg-type]
+            session_id=f"test-{level}",
+            session_dir=tmp_path,
+        )
+        assert type(agent.model) is OpenAIModel
+        assert agent.model.config["model_id"] == "z-ai/glm-5.3-flash"
+        assert not any(name.startswith("x_") for name in agent.tool_names)
+        assert {"subagent", "shopping", "use_skill"} <= set(agent.tool_names)
+        assert "manage_background_task" in set(agent.tool_names)
+        assert {"research_agent", "http_request", "web_fetch"} <= set(agent.tool_names)
+        assert not any(name.startswith("brave_") for name in agent.tool_names)
+        assert "brave_" not in cfg["instructions"]
+        assert agent._session_manager is not None
+
+    shop_cfg = sa.load_search_harness_config("shopping")
+    assert shop_cfg["model"] == "mistral/mistral-5-flash"
+    assert "xAI" not in shop_cfg["instructions"]
+    assert shop_cfg["effort"] == "medium"
+    assert shop_cfg["session"] is False
+    shop_agent = sa.build_shopping_harness(location={"location": "Seattle, WA"}, country="US")
+    assert type(shop_agent.model) is OpenAIModel
+    assert shop_agent.model.config["model_id"] == "z-ai/glm-5.3-flash"
+    assert "research_agent" in shop_agent.tool_names
+    assert "Seattle, WA" in (shop_agent.system_prompt or "")
+
+
+# --- SSE parsing ------------------------------------------------------------
+
+
+# --- HTTP surface ------------------------------------------------------------
+
+
+def app_with(brave) -> FastAPI:
+    app = FastAPI()
+    app.include_router(search_ep.router)
+    app.state.brave_client = brave
+    return app
+
+
+def fake_stream_agent(recorded: list[dict], fail_prefix: str | None = None):
+    async def fake(request, **kwargs):
+        recorded.append(request)
+        if fail_prefix and (("preset" in request) == (fail_prefix == "agent")):
+            raise sa.SearchAgentError("upstream", "agent blew up", status=502)
+        yield {"type": "delta", "text": "answer chunk"}
+        yield {"type": "sources", "results": [{"title": "S", "url": "https://s.co"}]}
+        yield {"type": "done", "usage": {"total_tokens": 7}, "model": request["model"], "incomplete": False}
+    return fake
+
+
+def test_stream_endpoint_fans_out_all_sources(monkeypatch, quickwit):
+    recorded: list[dict] = []
+    monkeypatch.setattr(sa.app_config, "NVIDIA_NIM_API_KEY", "nim-test")
+    monkeypatch.setattr(search_ep, "stream_agent", fake_stream_agent(recorded))
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app_with(brave_client())),
+                                     base_url="http://test") as http:
+            response = await http.post("/search/stream", json={"q": "electric bikes", "level": "medium"})
+            assert response.status_code == 200
+            return parse_sse(response.text)
+
+    events = asyncio.run(scenario())
+    by_name: dict[str, list[dict]] = {}
+    for name, data in events:
+        by_name.setdefault(name, []).append(data)
+
+    assert by_name["meta"][0]["level"] == "medium"
+    assert by_name["meta"][0]["model"] == sa.RON_SEARCH_AGENT_MODEL
+    sections = {s["kind"]: s for s in by_name["section"]}
+    assert set(sections) == {"web", "news", "videos", "images", "places", "scholarly", "entertainment"}
+    assert all(s["status"] == "ok" for s in sections.values())
+    assert sections["web"]["items"][0]["kind"] == "web" and sections["places"]["items"][0]["kind"] == "place"
+    assert by_name["agent.delta"][0]["text"] == "answer chunk"
+    assert by_name["agent.sources"][0]["results"][0]["url"] == "https://s.co"
+    assert by_name["shopping.delta"] and by_name["agent.done"] and by_name["shopping.done"]
+    assert by_name["done"][0]["duration_ms"] >= 0
+    # The keys never leave the process.
+    assert "mistral-test" not in json.dumps(events) and "test-key" not in json.dumps(events)
+
+    # Both agent calls went through the real builders.
+    assert len(recorded) == 2
+    agent_request = next(r for r in recorded if "preset" in r)
+    shopping_request = next(r for r in recorded if "preset" not in r)
+    assert agent_request["preset"] == "medium" and agent_request["model"] == sa.RON_SEARCH_AGENT_MODEL
+    assert shopping_request["model"] == sa.RON_SEARCH_SHOPPING_MODEL
+
+
+def test_stream_endpoint_isolates_source_failures(monkeypatch):
+    recorded: list[dict] = []
+    monkeypatch.setattr(sa.app_config, "NVIDIA_NIM_API_KEY", "nim-test")
+    monkeypatch.setattr(search_ep, "stream_agent", fake_stream_agent(recorded, fail_prefix="agent"))
+
+    async def scenario():
+        brave = bs.BraveClient("test-key", limiter=bs.RateLimiter(1000), transport=httpx.MockTransport(
+            lambda request: httpx.Response(429, json={"error": {"detail": "slow down"}})))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app_with(brave)),
+                                     base_url="http://test") as http:
+            response = await http.post("/search/stream", json={"q": "ebikes"})
+            assert response.status_code == 200
+            return parse_sse(response.text)
+
+    events = asyncio.run(scenario())
+    by_name: dict[str, list[dict]] = {}
+    for name, data in events:
+        by_name.setdefault(name, []).append(data)
+    # Brave and Semantic Scholar rate-limited, Quickwit not set up, main agent blew up — shopping still streamed.
+    assert {s["kind"]: s["error"]["code"] for s in by_name["section"]} == {
+        **dict.fromkeys(("web", "news", "videos", "images", "places", "scholarly"), "rate_limited"),
+        "entertainment": "not_configured"}
+    agent_errors = [e for e in by_name["source_error"] if e["source"] == "agent"]
+    assert agent_errors and agent_errors[0]["code"] == "upstream"
+    assert by_name["shopping.delta"] and by_name["done"]
+
+
+def test_stream_endpoint_validates_level_and_keys(monkeypatch):
+    monkeypatch.setattr(search_ep, "XAI_API_KEY", None)
+    monkeypatch.setattr(sa.app_config, "XAI_API_KEY", None)
+    monkeypatch.setattr(sa.app_config, "NVIDIA_NIM_API_KEY", None)
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app_with(brave_client())),
+                                     base_url="http://test") as http:
+            bad = await http.post("/search/stream", json={"q": "x", "level": "ludicrous"})
+            assert bad.status_code == 422 and bad.json()["detail"]["code"] == "invalid_level"
+        # Neither key configured -> 503 before any event.
+        no_keys = bs.BraveClient(None, limiter=bs.RateLimiter(1000))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app_with(no_keys)),
+                                     base_url="http://test") as http:
+            response = await http.post("/search/stream", json={"q": "x"})
+            assert response.status_code == 503 and response.json()["detail"]["code"] == "not_configured"
+
+    asyncio.run(scenario())
+
+
+def test_search_status(monkeypatch):
+    from agent.api.core import brave_answers_tool
+
+    monkeypatch.setattr(search_ep, "XAI_API_KEY", "xai-test")
+    monkeypatch.setattr(sa.app_config, "NVIDIA_NIM_API_KEY", "nim-test")
+    monkeypatch.setattr(brave_answers_tool, "_CLIENT", answers())
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app_with(brave_client())),
+                                     base_url="http://test") as http:
+            response = await http.get("/search/status")
+            assert response.status_code == 200
+            return response.json()
+
+    body = asyncio.run(scenario())
+    assert body["configured"] == {"brave": True, "sections": True, "xai": True, "answers": True,
+                                  "search_provider": True}
+    assert body["engine"] == "brave"
+    assert body["provider"] == "nim"
+    assert body["levels"] == list(sa.SEARCH_LEVELS)
+    assert body["reasoning_efforts"] == dict(sa.LEVEL_REASONING_EFFORT)
+    assert body["models"] == {"agent": sa.RON_SEARCH_AGENT_MODEL, "shopping": sa.RON_SEARCH_SHOPPING_MODEL}
+    assert body["shopping_domains"] == []
+
+
+def test_new_search_is_brave_answers_plus_glm_shopping_and_follow_up_is_the_glm_agent(monkeypatch):
+    from strands.types._events import ToolStreamEvent
+
+    from agent.api.core import brave_answers_tool
+
+    asked: list[dict] = []
+    monkeypatch.setattr(sa.app_config, "NVIDIA_NIM_API_KEY", "nim-test")
+    monkeypatch.setattr(brave_answers_tool, "_CLIENT", answers(recorded=asked))
+
+    SHOPPING_REPORT = (
+        "### Online Retailers\n"
+        "- [Seattle Coffee Gear — Breville Bambino Plus ($499.95)](https://www.seattlecoffeegear.com/breville-bambino-plus)\n\n"
+        "### Brick-and-Mortar & Local Stores\n"
+        "- [Sur La Table Downtown](https://www.surlatable.com/stores/seattle) — 90 Pike St, Seattle, WA 98101 · 4.7/5 stars · (206) 622-0722\n"
+    )
+
+    class FakeShoppingAgent:
+        async def stream_async(self, prompt: str):
+            yield {"data": SHOPPING_REPORT}
+
+    built: list[dict] = []
+
+    def fake_shopping_harness(spec=None, **kwargs):
+        built.append(kwargs)
+        return FakeShoppingAgent()
+
+    monkeypatch.setattr(sa, "build_shopping_harness", fake_shopping_harness)
+
+    class FakeSearchAgent:
+        def __init__(self):
+            self.prompts: list[str] = []
+            self.messages: list[dict] = []
+
+        async def stream_async(self, prompt: str):
+            self.prompts.append(prompt)
+            yield {"data": f"Follow-up answer for: {prompt}"}
+            tool_use = {"name": "shopping", "toolUseId": "sub-1", "input": {"agent_type": "shopping"}}
+            yield ToolStreamEvent(tool_use, {"data": SHOPPING_REPORT})  # type: ignore[arg-type]
+
+    fake_agent = FakeSearchAgent()
+    fake_entry = sa._SearchSessionEntry(fake_agent, "high")  # type: ignore[arg-type]
+    created: list[str] = []
+
+    def fake_session(session_id, level, **kwargs):
+        created.append(session_id)
+        return fake_agent, fake_entry
+
+    monkeypatch.setattr(sa, "get_or_create_search_session", fake_session)
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app_with(brave_client())),
+                                     base_url="http://test") as http:
+            initial = await http.post(
+                "/search/stream",
+                json={"q": "breville bambino plus", "level": "high", "session_id": "sess-42"},
+            )
+            assert initial.status_code == 200
+            initial_events = parse_sse(initial.text)
+            assert created == []  # the model agent is not built for a new search
+
+            follow = await http.post(
+                "/search/stream",
+                json={
+                    "q": "Does it have a 3-way solenoid valve?",
+                    "level": "high",
+                    "session_id": "sess-42",
+                    "follow_up": True,
+                },
+            )
+            assert follow.status_code == 200
+            follow_events = parse_sse(follow.text)
+            return initial_events, follow_events
+
+    initial_events, follow_events = asyncio.run(scenario())
+    by_initial: dict[str, list[dict]] = {}
+    for name, data in initial_events:
+        by_initial.setdefault(name, []).append(data)
+
+    assert by_initial["meta"][0]["session_id"] == "sess-42"
+    assert by_initial["meta"][0]["provider"] == "nim"
+    assert len(by_initial["section"]) == 7 and "source_error" not in by_initial
+    # The answer is the Brave Answers stream itself: the documented body, its text and its citation.
+    assert asked[0]["messages"] == [{"role": "user", "content": "breville bambino plus"}] and asked[0]["stream"] is True
+    assert "".join(e["text"] for e in by_initial["agent.delta"]) == "The Bambino Plus heats in 3 seconds."
+    assert by_initial["agent.citation"] == [{"url": "https://www.breville.com/bes500", "title": "breville.com"}]
+    assert by_initial["agent.sources"][0]["results"][0]["snippet"] == "ThermoJet heating"
+    assert by_initial["agent.done"][0]["model"] == "brave/brave"
+    # Shopping is the default shopping agent, run directly.
+    assert built and built[0]["provider"] == "nim" and built[0]["model_id"] == "z-ai/glm-5.3-flash"
+    assert by_initial["shopping.done"][0]["model"] == "nim/z-ai/glm-5.3-flash"
+    shopping_sources = [item for batch in by_initial.get("shopping.sources", []) for item in batch["results"]]
+    kinds = {item["url"]: item.get("kind") for item in shopping_sources}
+    assert kinds.get("https://www.seattlecoffeegear.com/breville-bambino-plus") == "online"
+    assert kinds.get("https://www.surlatable.com/stores/seattle") == "local"
+
+    by_follow: dict[str, list[dict]] = {}
+    for name, data in follow_events:
+        by_follow.setdefault(name, []).append(data)
+
+    # A follow-up skips the Brave sections and runs the GLM agent, which starts from the answered turn.
+    assert "section" not in by_follow and created == ["sess-42"]
+    assert by_follow["meta"][0]["session_id"] == "sess-42" and by_follow["meta"][0]["follow_up"] is True
+    assert fake_agent.messages == [
+        {"role": "user", "content": [{"text": "breville bambino plus"}]},
+        {"role": "assistant", "content": [{"text": "The Bambino Plus heats in 3 seconds."}]},
+    ]
+    assert fake_agent.prompts == ["Does it have a 3-way solenoid valve?"]
+    assert "Follow-up answer for: Does it have a 3-way solenoid valve?" in by_follow["agent.delta"][0]["text"]
+    assert by_follow["agent.done"][0]["model"] == "nim/z-ai/glm-5.3-flash" and by_follow["agent.done"][0]["effort"] == "high"
+    # Its shopping subagent still streams into the shopping lane.
+    assert by_follow["shopping.delta"] and by_follow["shopping.done"][0]["model"] == "nim/z-ai/glm-5.3-flash"
+
+
+def test_a_failing_answer_lane_does_not_stop_shopping(monkeypatch):
+    from agent.api.core import brave_answers_tool
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, json={"error": {"code": "RATE_LIMITED", "detail": "slow down"}})
+
+    monkeypatch.setattr(sa.app_config, "NVIDIA_NIM_API_KEY", "nim-test")
+    monkeypatch.setattr(brave_answers_tool, "_CLIENT", bs.BraveAnswersClient(
+        "answers-key", transport=httpx.MockTransport(refuse), limiter=bs.RateLimiter(1000)))
+
+    class FakeShoppingAgent:
+        async def stream_async(self, prompt: str):
+            yield {"data": "- [REI](https://www.rei.com/p)"}
+
+    monkeypatch.setattr(sa, "build_shopping_harness", lambda spec=None, **kwargs: FakeShoppingAgent())
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app_with(brave_client())),
+                                     base_url="http://test") as http:
+            return parse_sse((await http.post("/search/stream", json={"q": "tents"})).text)
+
+    by_name: dict[str, list[dict]] = {}
+    for name, data in asyncio.run(scenario()):
+        by_name.setdefault(name, []).append(data)
+    assert [(e["source"], e["code"]) for e in by_name["source_error"]] == [("agent", "rate_limited")]
+    assert by_name["shopping.delta"] and by_name["shopping.done"] and by_name["done"]
+
+
+# --- Search on Mistral 5 Nano with Crawl4AI ---------------------------------------
+
+
+SITES = [{"section": "web", "address": "https://trek.com/verve"}, {"section": "news", "address": "https://news.example/e-bikes"}]
+#: Crawl4AI takes a page with almost no text for a refusal.
+TEXT = "<p>" + "Every bike here has been ridden to work and back in all weathers. " * 5 + "</p>"
+PAGES = {
+    "https://trek.com/verve": """<html><head><title>Verve+</title><meta name="description" content="The bike.">
+        <meta property="og:image" content="https://trek.com/verve.jpg"></head><body>""" + TEXT + """<a href="/cart">Your cart</a>
+        <a href="https://bikes.example/guide#top">Read the e-bikes guide</a></body></html>""",
+    "https://bikes.example/guide": "<html><head><title>The guide again</title></head></html>",
+    "https://news.example/e-bikes": """<html><head><title>E-bikes, the latest</title></head><body>""" + TEXT + """
+        <a href="http://news.example/rules">New rules for e-bikes</a><a href="/weather">Rain in the valley today</a></body></html>""",
+    "https://news.example/rules": """<html><head><title>E-bike rules change</title><meta name="description" content="New rules.">
+        <meta property="article:published_time" content="2026-12-20"></head></html>""",
+}
+
+
+class Nano(Model):
+    """Mistral 5 Nano's part, scripted: it names the websites, then writes the answer. Keeps each request it got."""
+
+    def __init__(self) -> None:
+        self.requests: list[tuple[list[Any], dict[str, Any], str]] = []
+        self.refusal: Exception | None = None
+
+    @override
+    def update_config(self, **model_config: Any) -> None:
+        del model_config
+
+    @override
+    def get_config(self) -> dict[str, Any]:
+        return {"model_id": "mistral-5-nano"}
+
+    @override
+    async def structured_output(self, *args: Any, **kwargs: Any):
+        raise NotImplementedError
+        yield {}
+
+    @override
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+        self.requests.append((copy.deepcopy(messages), {spec["name"]: spec for spec in tool_specs or ()}, str(system_prompt)))
+        if self.refusal:
+            raise self.refusal
+        last = json.dumps(messages[-1])
+        yield {"messageStart": {"role": "assistant"}}
+        if "toolResult" in last or "Does it fold?" in last:
+            yield {"contentBlockDelta": {"delta": {"text": "Yes, it does." if "Does it fold?" in last
+                                                   else "The Verve+ is best, says [Trek](https://trek.com/verve)."}}}
+        else:
+            yield {"contentBlockStart": {"start": {"toolUse": {"toolUseId": "s1", "name": "search_sites"}}}}
+            yield {"contentBlockDelta": {"delta": {"toolUse": {"input": json.dumps(
+                {"query": "best e-bikes", "sites": SITES, "places": "bicycle shop in Salt Lake City"})}}}}
+        yield {"contentBlockStop": {}}
+        yield {"messageStop": {"stopReason": "end_turn" if "toolResult" in last or "Does it fold?" in last else "tool_use"}}
+        yield {"metadata": {"usage": {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15}, "metrics": {"latencyMs": 1}}}
+
+
+@pytest.fixture
+def websites(monkeypatch, tmp_path):
+    """Crawl4AI reads PAGES in place of the web. Returns the addresses it asked for."""
+    from crawl4ai import AsyncUrlSeeder
+    from crawl4ai.async_crawler_strategy import AsyncHTTPCrawlerStrategy
+    from crawl4ai.models import AsyncCrawlResponse
+    from crawl4ai.utils import RobotsParser
+
+    from agent.api.core import web_search
+
+    asked: list[str] = []
+
+    def page(url: str) -> tuple[int, str]:
+        asked.append(url)
+        return (200, PAGES[url]) if url in PAGES else (404, "Not here")
+
+    async def crawl(self, url, config=None, **kwargs):
+        status, html = page(url)
+        return AsyncCrawlResponse(html=html, response_headers={"content-type": "text/html"}, status_code=status)
+
+    async def send(self, request):
+        status, html = page(str(request.url))
+        return httpx.Response(status, html=html, request=request)
+
+    async def public(url):
+        if "127.0.0.1" in url or not url.startswith("https://"):
+            raise web_search.NonRetryableSourceError("Source must resolve exclusively to public addresses")
+        return "", ""
+
+    async def can_fetch(self, url, user_agent="*"):
+        assert user_agent == "Oubli"
+        return "closed.example" not in url
+
+    monkeypatch.setenv("CRAWL4_AI_BASE_DIRECTORY", str(tmp_path))
+    async def uncached(self, kind, url):
+        return None
+
+    monkeypatch.setattr(AsyncUrlSeeder, "_cache_get", uncached)
+    monkeypatch.setattr(AsyncHTTPCrawlerStrategy, "crawl", crawl)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    monkeypatch.setattr(web_search, "public_address", public)
+    monkeypatch.setattr(RobotsParser, "can_fetch", can_fetch)
+    return asked
+
+
+@pytest.fixture
+def nano(monkeypatch, tmp_path, websites):
+    """The search on Mistral 5 Nano, with the websites and OpenStreetMap answered here."""
+    from agent.api.core import web_search
+
+    model = Nano()
+    monkeypatch.setattr(sa, "build_model", lambda *args, **kwargs: model)
+    for module in (sa.app_config, sa, search_ep):
+        monkeypatch.setattr(module, "RON_SEARCH_PROVIDER", "mistral")
+        monkeypatch.setattr(module, "RON_SEARCH_AGENT_MODEL", "mistral-5-nano")
+        monkeypatch.setattr(module, "RON_SEARCH_SHOPPING_MODEL", "mistral-5-nano")
+    monkeypatch.setattr(sa.app_config, "MISTRAL_API_KEY", "mistral-test")
+    monkeypatch.setattr(sa.app_config, "SEARCH_SESSIONS_DIR", tmp_path)
+    monkeypatch.setattr(sa, "agent_memory", lambda *_: ())
+    saved: list[tuple[str, bool]] = []
+
+    async def save(items, *, news):
+        saved.extend((item.url, news) for item in items)
+
+    async def urls(self, site, config):
+        return {
+            "trek.com": [head("https://trek.com/verve", "Verve+", description="The bike.", **{"og:image": "https://trek.com/verve.jpg"}),
+                         head("https://bikes.example/guide", "The guide again")],
+            "news.example": [head("https://news.example/ebikes", "E-bike rules change", description="New rules.",
+                                  **{"article:published_time": "2026-12-20"})],
+        }[site]
+
+    async def request(method, url, headers, body, params):
+        if url == web_search.SEMANTIC_SCHOLAR_SEARCH_URL:
+            raise web_search.WebSearchError("rate_limited", "Too Many Requests", status=429)
+        assert (url, headers) == (web_search.NOMINATIM_SEARCH_URL, {"User-Agent": "Oubli"})
+        assert params["q"] == "bicycle shop in Salt Lake City"
+        return [{"osm_type": "node", "osm_id": 7, "name": "Trek Salt Lake City", "display_name": "1 Main St", "lat": "40.7", "lon": "-111.9",
+                 "type": "bicycle", "extratags": {"website": "https://trek.com/slc", "phone": "+1 801 555 0100"}}]
+
     monkeypatch.setattr(sa, "save_pages", save)
+    monkeypatch.setattr(web_search, "_request", request)
+    monkeypatch.setattr(web_search, "_places", {})
+    monkeypatch.setenv("HOME", str(tmp_path))
     sa.clear_search_sessions()
-    requests: list = []
-    tabs = {tab.__name__: kind for kind, tab in sa.TABS.items()}
-
-    def call(id_: str, name: str, arguments: dict, kind) -> dict:
-        return {"tool_calls": [{"id": id_, "type": kind, "function": {"name": name, "arguments": json.dumps(arguments)}}]}
-
-    class Grok(chat_pb2_grpc.ChatServicer):
-        refuse = False
-
-        async def GetCompletionChunk(self, request, context):
-            requests.append(request)
-            if self.refuse:
-                await context.abort(grpc.StatusCode.PERMISSION_DENIED, "Your team has no credits")
-            tab = next((t.function.name for t in request.tools if t.function.name in tabs), None)
-            follow_up = "Does it fold?" in str(request.messages[-1])
-            deltas = [
-                {"content": "Filling the tab."},
-                call("s3", "web_search", {"query": "e-bikes web", "sites": []}, chat_pb2.TOOL_CALL_TYPE_CLIENT_SIDE_TOOL),
-            ] if tab == "WebTab" and all(m.role != chat_pb2.ROLE_TOOL for m in request.messages) else [
-                call("s3", "web_search", {"query": f"e-bikes {tabs[tab]}"}, chat_pb2.TOOL_CALL_TYPE_WEB_SEARCH_TOOL),
-                call("c1", tab, {"results": PAGE[tabs[tab]]}, chat_pb2.TOOL_CALL_TYPE_CLIENT_SIDE_TOOL),
-            ] if tab else [{"content": "Yes, it does."}] if follow_up else [
-                {"reasoning_content": "Look it up."},
-                call("s1", "web_search", {"query": "best e-bikes"}, chat_pb2.TOOL_CALL_TYPE_WEB_SEARCH_TOOL),
-                call("s2", "x_keyword_search", {"query": "e-bikes"}, chat_pb2.TOOL_CALL_TYPE_X_SEARCH_TOOL),
-                {"content": "The Verve+ is best.[[1]](https://trek.com/verve)",
-                 "citations": [{"id": "1", "web_citation": {"url": "https://trek.com/verve"}}]},
-            ]
-            for delta in deltas:
-                yield chat_pb2.GetChatCompletionChunk(
-                    id="r", model="grok-4.7",
-                    outputs=[{"index": 0, "delta": {"role": chat_pb2.ROLE_ASSISTANT, **delta}}],
-                    usage=usage_pb2.SamplingUsage(prompt_tokens=10, completion_tokens=5, total_tokens=15))
-
-    servicer = Grok()
-
-    @asynccontextmanager
-    async def serve():
-        server = grpc.aio.server()
-        chat_pb2_grpc.add_ChatServicer_to_server(servicer, server)
-        port = server.add_insecure_port("localhost:0")
-        await server.start()
-        monkeypatch.setattr(strands_xai.xai, "AsyncClient",
-                            functools.partial(AsyncClient, api_host=f"localhost:{port}", use_insecure_channel=True))
-        try:
-            yield
-        finally:
-            await server.stop(None)
-
-    serve.requests, serve.servicer, serve.saved = requests, servicer, saved  # type: ignore[attr-defined]
-    yield serve
+    model.saved = saved  # type: ignore[attr-defined]
+    yield model
     sa.clear_search_sessions()
 
 
-def tabs_of(request) -> set[str]:
-    """The tab schemas a request to Grok carries."""
-    return {t.function.name for t in request.tools} & sa.TAB_NAMES
-
-
-def search_on(serve, *bodies: dict) -> list[dict[str, list[dict]]]:
+def search_on(*bodies: dict) -> list[dict[str, list[dict]]]:
     async def scenario():
         found = []
-        async with serve(), httpx.AsyncClient(transport=httpx.ASGITransport(app=app_with(brave_client())),
-                                              base_url="http://test") as http:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app_with(brave_client())), base_url="http://test") as http:
             for body in bodies:
                 by_name: dict[str, list[dict]] = {}
                 for name, data in parse_sse((await http.post("/search/stream", json=body)).text):
@@ -682,108 +1239,65 @@ def search_on(serve, *bodies: dict) -> list[dict[str, list[dict]]]:
     return asyncio.run(scenario())
 
 
-def test_grok_runs_the_search_with_its_own_tools_and_fills_the_tabs(grok, quickwit):
+def test_a_search_is_two_requests_to_nano_and_crawl4ai_fills_the_page(nano, quickwit):
     first, follow = search_on(
-        grok,
         {"q": "best e-bikes", "level": "medium", "session_id": "s", "location": {"location": "Salt Lake City"}},
         {"q": "Does it fold?", "level": "medium", "session_id": "s", "follow_up": True},
     )
     assert "source_error" not in first and "source_error" not in follow
-    assert first["agent.done"][0]["model"] == "xai/grok-4.7"
-    # The answer is Grok's text; its tool calls are steps in the chain of thought, never text.
-    assert "".join(e["text"] for e in first["agent.delta"]) == "The Verve+ is best.[[1]](https://trek.com/verve)"
-    steps = [(s["name"], (s["input"] if isinstance(s["input"], dict) else json.loads(s["input"]))["query"])
-             for s in first["agent.tool_use"]]
-    assert steps[:2] == [("web_search", "best e-bikes"), ("x_keyword_search", "e-bikes")]
-    assert sorted(set(steps[2:])) == sorted(("web_search", f"e-bikes {kind}") for kind in sa.TABS), "a search for every thin tab"
-    assert first["agent.done"][0]["usage"] == {"input_tokens": 90, "output_tokens": 45, "total_tokens": 135}
-    assert first["agent.citation"] == [{"url": "https://trek.com/verve", "title": "trek.com"}]
-    # Quickwit fills its tabs at once; each comes again with what Grok found for it. Brave is never asked.
+    assert len(nano.requests) == 3, "two for the search, one for the follow-up"
+    assert first["agent.done"][0]["model"] == "mistral/mistral-5-nano"
+    assert first["agent.done"][0]["usage"] == {"input_tokens": 20, "output_tokens": 10, "total_tokens": 30}
+    assert "".join(e["text"] for e in first["agent.delta"]) == "The Verve+ is best, says [Trek](https://trek.com/verve)."
+    assert [step["name"] for step in first["agent.tool_use"]] == ["search_sites"]
+    # The engine's sections come at once, and again with what Crawl4AI found. Brave is never asked.
     sections: dict[str, list[list[str]]] = {}
     for section in first["section"]:
-        sections.setdefault(section["kind"], []).append([item["title"] for item in section["items"]])
+        if section["status"] == "ok":
+            sections.setdefault(section["kind"], []).append([item["title"] for item in section["items"]])
     assert sections == {
         "web": [["Trek", "E-bike guide"], ["Trek", "E-bike guide", "Verve+"]],
-        "news": [["E-bikes on the Beltline"], ["E-bike rules change", "E-bikes on the Beltline"]],
-        "scholarly": [[SCHOLARLY_HIT["title"]], [SCHOLARLY_HIT["title"], "Riding uphill"]],
-        "entertainment": [[ENTERTAINMENT_HIT["title"]], [ENTERTAINMENT_HIT["title"], "Premium Rush"]],
-        "images": [["Verve+ in blue"]], "videos": [["Verve+ review"]], "places": [["Trek Salt Lake City"]],
+        "news": [["E-bikes on the Beltline"], ["E-bike rules change", "E-bikes, the latest", "E-bikes on the Beltline"]],
+        "scholarly": [[SCHOLARLY_HIT["title"]]], "entertainment": [[ENTERTAINMENT_HIT["title"]]],
+        "images": [["Verve+"]], "places": [["Trek Salt Lake City"]],
     }
-    last = {section["kind"]: section["items"] for section in first["section"]}
-    assert last["images"][0]["image"] == {"url": "https://trek.com/verve.jpg"}
-    assert last["places"][0]["place"]["address"] == "1 Main St"
-    assert (last["scholarly"][1]["author"], last["entertainment"][1]["work"]) == ("C. Hill", {"type": "film"})
-    assert first["shopping.done"]
-    asked = {tab: str(r.messages) for r in grok.requests for tab in tabs_of(r)}
-    assert "at least 48 web results" in asked["WebTab"] and "https://bikes.example/guide" in asked["WebTab"]
-    assert "at least 50 images results" in asked["ImagesTab"]
-    assert sorted(grok.saved) == [("https://news.example/ebikes", True), ("https://trek.com/verve", False)], "only pages and stories"
+    last = {section["kind"]: section for section in first["section"]}
+    assert last["videos"]["status"] == "error", "no video website was named"
+    assert last["images"]["items"][0]["image"] == {"url": "https://trek.com/verve.jpg"}
+    place = last["places"]["items"][0]
+    assert (place["url"], place["place"]["address"], place["place"]["latitude"]) == ("https://trek.com/slc", "1 Main St", 40.7)
+    assert sorted(nano.saved) == [
+        ("https://news.example/e-bikes", True), ("https://news.example/rules", True), ("https://trek.com/verve", False)], "only pages and stories"
 
-    request, later = [r for r in grok.requests if not tabs_of(r)]
-    assert {r.model for r in grok.requests if "WebTab" in tabs_of(r)} == {"mistral-5-nano"}, "the web tab is Mistral 5 Nano's"
-    assert {r.model for r in grok.requests if "WebTab" not in tabs_of(r)} == {"grok-4.7"}
-    hosted = {t.WhichOneof("tool") for t in request.tools} - {"function"}
-    web = next(t.web_search for t in request.tools if t.HasField("web_search"))
-    assert web.enable_image_search and web.enable_image_understanding and not web.allowed_domains and not web.excluded_domains
-    assert (web.user_location.country, web.user_location.city) == ("US", "Salt Lake City")
-    assert hosted == {"web_search", "x_search", "code_execution", "image_generation"}
-    names = {t.function.name for t in request.tools if t.HasField("function")}
-    assert {"subagent", "shopping"} <= names
-    assert "web_search" not in names and not any(n.startswith(("brave", "quickwit")) for n in names)
-    assert "Salt Lake City" in request.messages[0].content[0].text
+    (messages, tools, prompt), (answering, _, _), _ = nano.requests
+    assert "https://bikes.example/guide" in json.dumps(messages), "it is told what the engine has"
+    assert {"search_sites", "web_search", "shopping", "subagent"} <= tools.keys()
+    assert not any(name.startswith(("brave", "quickwit")) for name in tools) and "Salt Lake City" in prompt
+    result = json.dumps(answering[-1])
+    assert "The bike." in result and "https://news.example/rules" in result, "whole, not set aside to be fetched by a request more"
 
     # The follow-up is the same conversation, answered as text alone.
     assert follow["agent.delta"] == [{"text": "Yes, it does."}] and "section" not in follow
-    assert len(later.messages) > len(request.messages)
+    assert len(nano.requests[2][0]) > len(answering)
 
 
-def test_a_full_tab_is_not_searched_again(grok, quickwit, monkeypatch):
-    monkeypatch.setattr(sa, "TAB_RESULTS", 1)
-    (events,) = search_on(grok, {"q": "best e-bikes"})
-    assert {tab for r in grok.requests for tab in tabs_of(r)} == {"ImagesTab", "PlacesTab", "VideosTab"}
-    assert sorted(s["kind"] for s in events["section"]) == sorted(sa.TABS)
-
-
-def test_a_tab_reads_the_sites_own_lists_of_pages_until_it_has_enough(monkeypatch):
-    from crawl4ai import AsyncUrlSeeder
-
+def test_only_the_links_about_the_search_are_followed_and_closed_addresses_are_not_read(monkeypatch, websites):
     from agent.api.core import web_search
 
-    asked: list[tuple[str, str, str]] = []
-
-    async def urls(self, site, config):
-        asked.append((site, config.source, config.pattern))
-        if site == "broken.example":
-            raise RuntimeError("Invalid input ConnectionInputs.SEND_SETTINGS in state ConnectionState.CLOSED")
-        if site == "endless.example":
-            await asyncio.Event().wait()
-        return [{"url": f"https://{site}/wide-boots", "status": "valid", "head_data": {
-                    "title": "Wide boots", "meta": {"description": "For wide feet.", "og:image": "https://trek.com/b.jpg"}}},
-                {"url": f"https://{site}/gone", "status": "not_valid", "head_data": {}}]
-
-    monkeypatch.setattr(AsyncUrlSeeder, "urls", urls)
-    monkeypatch.setattr(web_search, "TAB_RESULTS", 1)
-    sites = [web_search.SiteSearch(site=site, words="wide*boot") for site in ("broken.example", "trek.com", "endless.example")]
-    assert asyncio.run(web_search.search_sites(query="wide boots", sites=sites)) == [
-        {"url": "https://trek.com/wide-boots", "title": "Wide boots", "description": "For wide feet.",
-         "image": "https://trek.com/b.jpg", "published": None}]
-    assert asked == [(site.site, "sitemap", "*wide*boot*") for site in sites]
+    links = ["https://trek.com/boot-a", "https://trek.com/boot-gone", "https://closed.example/boot-a", "https://127.0.0.1/boot-a"]
+    monkeypatch.setitem(PAGES, "https://trek.com/boots", "<html><head><title>Wide boots</title></head><body>" + "".join(
+        f'<a href="{link}">All the wide boots</a>' for link in links) + '<a href="/boots/cart">Cart</a></body></html>')
+    monkeypatch.setitem(PAGES, "https://trek.com/boot-a", "<html><head><title>Boot A</title></head></html>")
+    sites = [web_search.SitePage(section="web", address=address)
+             for address in ("https://trek.com/boots", "https://closed.example/boots", "https://127.0.0.1/boots", "https://trek.com/missing")]
+    found = asyncio.run(web_search._site_pages("wide boots", sites))
+    assert {section: [(item.title, item.url) for item in items] for section, items in found.items()} == {
+        "web": [("Wide boots", "https://trek.com/boots"), ("Boot A", "https://trek.com/boot-a")]}
+    assert set(websites) == {"https://trek.com/boots", "https://trek.com/missing",
+                             "https://trek.com/boot-a", "https://trek.com/boot-gone"}
 
 
-def test_a_site_on_a_private_network_is_not_read(tmp_path, monkeypatch):
-    from agent.api.core import web_search
-
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("CRAWL4_AI_BASE_DIRECTORY", str(tmp_path))
-    sent: list[httpx.Request] = []
-    client = httpx.AsyncClient
-    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: client(
-        **kwargs | {"transport": httpx.MockTransport(lambda request: sent.append(request) or httpx.Response(200))}))
-    assert asyncio.run(web_search.search_sites(query="x", sites=[web_search.SiteSearch(site="127.0.0.1", words="x")])) == []
-    assert sent == []
-
-
-def test_the_pages_grok_finds_are_saved_for_the_next_search(monkeypatch, quickwit):
+def test_the_pages_a_search_finds_are_saved_for_the_next_one(monkeypatch, quickwit):
     from agent.api.core import provider_clients, web_search
 
     async def extract(url):
@@ -795,7 +1309,7 @@ def test_the_pages_grok_finds_are_saved_for_the_next_search(monkeypatch, quickwi
     engine = httpx.AsyncClient(transport=httpx.MockTransport(lambda request: sent.append(request) or httpx.Response(200, json={})))
     monkeypatch.setattr(web_search, "extract_article", extract)
     monkeypatch.setattr(provider_clients, "shared_http_client", lambda: engine)
-    found = [sa.WebResult(title="Verve+", url=url, description="The bike.").item()
+    found = [bs.DiscoverItem(kind="web", id=url, title="Verve+", url=url, description="The bike.")
              for url in ("https://www.trek.com/verve", "https://paywalled.example/", PAGE_HIT["url"])]
     asyncio.run(web_search.save_pages(found, news=False))
     assert quickwit == [("http://quickwit:7280/api/v1/_elastic/web*/_search",
@@ -807,10 +1321,26 @@ def test_the_pages_grok_finds_are_saved_for_the_next_search(monkeypatch, quickwi
                                             "summary": "The bike.", "text": "The whole page.", "news": False}
 
 
-def test_every_agents_research_agent_is_strands_subagent_on_grok_with_xais_own_tools(grok):
-    from agent.api.core import web_tools
+class Researcher(Nano):
+    """Answers at once, as the research agent's model."""
 
-    web_tools._presets.cache_clear()
+    @override
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+        self.requests.append((copy.deepcopy(messages), {spec["name"]: spec for spec in tool_specs or ()}, str(system_prompt)))
+        yield {"messageStart": {"role": "assistant"}}
+        yield {"contentBlockDelta": {"delta": {"text": "The Verve+ is best (https://trek.com/verve)."}}}
+        yield {"contentBlockStop": {}}
+        yield {"messageStop": {"stopReason": "end_turn"}}
+
+
+def test_every_agents_research_agent_is_strands_subagent_on_nano_with_crawl4ai(nano, monkeypatch):
+    from fastmcp import Client
+
+    from agent.api.core import panel_agent, web_tools
+
+    model, built = Researcher(), list[tuple[str, str]]()
+    monkeypatch.setattr(panel_agent, "build_model", lambda provider, name, **kwargs: built.append((provider, name)) or model)
+    monkeypatch.setattr(web_tools, "hosted_web_clients", lambda *, wait: [])
     web_tools.research_agent.cache_clear()
     research = web_tools.research_agent()
     streamed: list[object] = []
@@ -822,57 +1352,31 @@ def test_every_agents_research_agent_is_strands_subagent_on_grok_with_xais_own_t
         streamed.extend(values[:-1])
         return values[-1]
 
-    async def two_at_once():
-        async with grok():
-            return await asyncio.gather(answer("best e-bikes?", "fast"), answer("e-bike rules in Utah?", "max"),
-                                        web_tools.research_for_mcp("e-bikes for the ElevenLabs agents?", "medium"))
-
-    try:
-        *results, by_mcp = asyncio.run(two_at_once())
-    finally:
-        web_tools._presets.cache_clear()
-        web_tools.research_agent.cache_clear()
-    for found in [*(json.dumps(result["tool_result"]) for result in results), by_mcp]:
-        assert "The Verve+ is best.[[1]](https://trek.com/verve)" in found
-    # The research agent's own events stream out while it searches.
-    assert any("tool_stream_event" in event for event in streamed)
-    assert len(grok.requests) == 3
-    for request in grok.requests:
-        assert request.model == "grok-4.7"
-        assert {t.WhichOneof("tool") for t in request.tools} == {"web_search", "x_search", "code_execution", "image_generation"}
-        assert not any(t.HasField("function") for t in request.tools), "Grok's own tools only"
-    from xai_sdk.proto import chat_pb2
-
-    assert sorted(chat_pb2.ReasoningEffort.Name(request.reasoning_effort) for request in grok.requests) == [
-        "EFFORT_LOW", "EFFORT_MEDIUM", "EFFORT_XHIGH"], "fast, medium and max"
-
-
-def test_the_elevenlabs_agents_get_the_same_research_agent_over_mcp(grok):
-    from fastmcp import Client
-
-    from agent.api.core import web_tools
-
-    web_tools._presets.cache_clear()
-
     async def run():
-        async with grok(), Client(web_tools.search_mcp) as client:
-            return await client.list_tools(), await client.call_tool("research_agent", {"task": "best e-bikes?", "agent_type": "high"})
+        async with Client(web_tools.search_mcp) as client:
+            (listed,) = await client.list_tools()
+            by_mcp = await client.call_tool("research_agent", {"task": "best e-bikes?", "agent_type": "high"})
+        return listed, by_mcp.data, await asyncio.gather(answer("best e-bikes?", "fast"), answer("e-bike rules in Utah?", "max"))
 
-    try:
-        (listed,), answer = asyncio.run(run())
-    finally:
-        web_tools._presets.cache_clear()
+    listed, by_mcp, results = asyncio.run(run())
+    for found in [*(json.dumps(result["tool_result"]) for result in results), by_mcp]:
+        assert "The Verve+ is best (https://trek.com/verve)." in found
+    assert any("tool_stream_event" in event for event in streamed), "its events stream out while it searches"
+    assert built == [("mistral", "mistral-5-nano")] * 3
+    assert all(set(tools) == {"web_search"} for _, tools, _ in model.requests)
+    assert [next(level for level in web_tools.SEARCH_EFFORTS if f"Search effort: {level}. " in prompt)
+            for _, _, prompt in model.requests] == ["high", "fast", "max"]
+    # The ElevenLabs agents get the same one over MCP.
     assert listed.name == "research_agent" and listed.inputSchema["required"] == ["task"]
     assert listed.inputSchema["properties"]["agent_type"]["enum"] == list(web_tools.SEARCH_EFFORTS)
-    assert "The Verve+ is best.[[1]](https://trek.com/verve)" in answer.data
 
 
-def test_a_refused_grok_search_says_why_on_every_tab_it_fills(grok, quickwit):
-    grok.servicer.refuse = True
-    (events,) = search_on(grok, {"q": "best e-bikes"})
+def test_a_refused_search_says_why_on_every_section_it_fills(nano, quickwit):
+    nano.refusal = RuntimeError("Your team has no credits")
+    (events,) = search_on({"q": "best e-bikes"})
     assert "no credits" in events["source_error"][0]["message"]
     sections = {s["kind"]: s for s in events["section"]}
-    engine = {"web", "news", "scholarly", "entertainment"}
-    assert {k for k, s in sections.items() if s["status"] == "error"} == PAGE.keys() - engine
-    assert all("no credits" in sections[kind]["error"]["message"] for kind in PAGE.keys() - engine)
+    empty = {"images", "videos", "places"}
+    assert {k for k, s in sections.items() if s["status"] == "error"} == empty
+    assert all("no credits" in sections[kind]["error"]["message"] for kind in empty)
     assert [item["title"] for item in sections["news"]["items"]] == ["E-bikes on the Beltline"], "the engine's stay"

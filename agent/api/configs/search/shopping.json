@@ -11,7 +11,12 @@
   ],
   "builtinPlugins": [],
   "caching": false,
-  "contextManager": "auto",
+  "contextManager": {
+    "strategies": [
+      "overflow_protection",
+      "proactive_summarization"
+    ]
+  },
   "session": false,
   "skills": false,
   "memory": false,

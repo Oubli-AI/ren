@@ -272,13 +272,13 @@ RON_TOOL_REPAIR_A2A_AGENTS = os.getenv("RON_TOOL_REPAIR_A2A_AGENTS", "")
 RON_A2A_AGENTS = os.getenv("RON_A2A_AGENTS", "")
 
 # --- Browser search (`endpoints/search.py`, `core/search_agent.py`) ---
-#: Model provider for the Strands Harness search agent and its shopping subagent. On ``xai`` (the default) the search
-#: agent runs every search with xAI's own server-side tools and fills the page's tabs.
-RON_SEARCH_PROVIDER = os.getenv("RON_SEARCH_PROVIDER", "xai").strip().lower() or "xai"
+#: Model provider for the Strands Harness search agent and its shopping subagent. On ``mistral`` (the default) the
+#: search agent runs every search with Crawl4AI and fills the page's tabs.
+RON_SEARCH_PROVIDER = os.getenv("RON_SEARCH_PROVIDER", "mistral").strip().lower() or "mistral"
 #: Search agent model id.
-RON_SEARCH_AGENT_MODEL = os.getenv("RON_SEARCH_AGENT_MODEL", "grok-4.7")
+RON_SEARCH_AGENT_MODEL = os.getenv("RON_SEARCH_AGENT_MODEL", "mistral-5-nano")
 #: Shopping agent model id.
-RON_SEARCH_SHOPPING_MODEL = os.getenv("RON_SEARCH_SHOPPING_MODEL", "grok-4.7")
+RON_SEARCH_SHOPPING_MODEL = os.getenv("RON_SEARCH_SHOPPING_MODEL", "mistral-5-nano")
 #: Default search level when the client omits one (see search_agent.SEARCH_LEVELS).
 RON_SEARCH_DEFAULT_LEVEL = os.getenv("RON_SEARCH_DEFAULT_LEVEL", "low")
 #: Optional domain allowlist; defaults to [] (unrestricted online + brick-and-mortar search).

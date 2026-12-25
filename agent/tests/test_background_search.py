@@ -1,8 +1,8 @@
-"""The ``research_agent`` (Strands' ``subagent`` on Grok) runs in the background on every agent: the agent keeps working,
+"""The ``research_agent`` (Strands' ``subagent``) runs in the background on every agent: the agent keeps working,
 the research agent's progress reaches the screen while it runs, and its answer reaches the agent at the agent's next model
-call once it is done. Its ``agent_type`` is the search effort, fast to max, on xAI's documented reasoning effort.
+call once it is done. Its ``agent_type`` is the search effort, fast to max.
 
-Offline: a slow stand-in for the Grok agent, no paid model call.
+Offline: a slow stand-in for the research agent, no paid model call.
 """
 
 from __future__ import annotations
@@ -13,8 +13,8 @@ import json
 import time
 
 import pytest
+from strands import Agent
 from strands.models.model import Model
-from strands.multiagent import Preset
 
 from agent.api.core import web_tools
 from agent.tests.test_panel_runtime import factory_for, manager_for
@@ -22,13 +22,13 @@ from agent.tests.test_panel_runtime import factory_for, manager_for
 SEARCH_SECONDS = 1.5
 
 
-class SlowGrok(Model):
-    """Stands in for the Grok search agent: streams its answer in pieces over ``SEARCH_SECONDS``."""
+class SlowSearcher(Model):
+    """Stands in for the research agent's model: streams its answer in pieces over ``SEARCH_SECONDS``."""
 
     finished_at: float | None = None
 
     def get_config(self):
-        return {"model_id": "slow-grok"}
+        return {"model_id": "slow-searcher"}
 
     def update_config(self, **kwargs):
         pass
@@ -44,7 +44,7 @@ class SlowGrok(Model):
             yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": piece}}}
         yield {"contentBlockStop": {"contentBlockIndex": 0}}
         yield {"messageStop": {"stopReason": "end_turn"}}
-        SlowGrok.finished_at = time.monotonic()
+        SlowSearcher.finished_at = time.monotonic()
 
 
 class Asker(Model):
@@ -81,11 +81,11 @@ class Asker(Model):
 
 
 @pytest.fixture
-def slow_grok(monkeypatch: pytest.MonkeyPatch):
-    SlowGrok.finished_at = None
+def slow_searcher(monkeypatch: pytest.MonkeyPatch):
+    SlowSearcher.finished_at = None
     used: list[str] = []
 
-    class Effort(SlowGrok):
+    class Effort(SlowSearcher):
         def __init__(self, level: str) -> None:
             self.level = level
 
@@ -95,13 +95,12 @@ def slow_grok(monkeypatch: pytest.MonkeyPatch):
                 yield event
 
     web_tools.research_agent.cache_clear()
-    monkeypatch.setattr(web_tools, "_presets", lambda: {level: Preset(model=Effort(level), description=level)
-                                                         for level in web_tools.SEARCH_EFFORTS})
+    monkeypatch.setattr(web_tools, "_child", lambda spec: Agent(model=Effort(spec.agent_type), callback_handler=None))
     yield used
     web_tools.research_agent.cache_clear()
 
 
-def test_the_agent_keeps_working_while_the_research_agent_searches_and_gets_its_answer(slow_grok: list[str]) -> None:
+def test_the_agent_keeps_working_while_the_research_agent_searches_and_gets_its_answer(slow_searcher: list[str]) -> None:
     async def scenario():
         model = Asker()
         policy = web_tools.search_in_background({"agentic": ["*"], "wait_for_completion": True})
@@ -116,19 +115,19 @@ def test_the_agent_keeps_working_while_the_research_agent_searches_and_gets_its_
         return model, seen
 
     model, seen = asyncio.run(scenario())
-    assert SlowGrok.finished_at is not None
-    assert slow_grok == ["max"], "the effort the agent asked for"
-    # The agent went on to its next model call while Grok was still searching.
-    assert model.calls[1][0] < SlowGrok.finished_at
+    assert SlowSearcher.finished_at is not None
+    assert slow_searcher == ["max"], "the effort the agent asked for"
+    # The agent went on to its next model call while it was still searching.
+    assert model.calls[1][0] < SlowSearcher.finished_at
     receipt = json.dumps(model.calls[1][1][-1])
     assert "Background task dispatched." in receipt
-    # Grok's progress reached the screen while it searched.
+    # Its progress reached the screen while it searched.
     progress = [at for at, event in seen if event["type"] == "background_event" and "tool_stream_event" in event["event"]]
-    assert progress and min(progress) < SlowGrok.finished_at
+    assert progress and min(progress) < SlowSearcher.finished_at
     assert "is the best" in json.dumps([event for _, event in seen if event["type"] == "background_event"])
     # The answer reached the agent at its next model call after the search was done.
     last_at, last_messages = model.calls[-1]
-    assert last_at >= SlowGrok.finished_at
+    assert last_at >= SlowSearcher.finished_at
     assert "The Verve+ is the best e-bike." in json.dumps(last_messages)
     assert seen[-1][1]["type"] == "run_finished"
 
@@ -141,29 +140,11 @@ def test_every_agents_policy_keeps_its_own_entries_and_adds_the_research_agent()
         "always": ["journal", "research_agent"], "agentic": ["*"]}
 
 
-def test_the_search_effort_is_strands_agent_type_on_xais_reasoning_effort(monkeypatch: pytest.MonkeyPatch) -> None:
-    from agent.api.core import panel_agent
-
-    built: list[dict] = []
-    monkeypatch.setattr(panel_agent, "build_model", lambda provider, model_id, **kwargs: built.append(
-        {"provider": provider, "model": model_id, **kwargs}) or f"grok-{kwargs['reasoning_effort']}")
-    web_tools._presets.cache_clear()
+def test_the_search_effort_is_strands_agent_type() -> None:
     web_tools.research_agent.cache_clear()
-    try:
-        tool = web_tools.research_agent()
-        spec = tool.tool_spec
-        assert spec["name"] == "research_agent"
-        effort = spec["inputSchema"]["json"]["properties"]["agent_type"]
-        assert effort["enum"] == ["fast", "low", "medium", "high", "xhigh", "max"]
-        assert "Omit to use the default ('high')" in effort["description"]
-        assert "instructions" not in spec["inputSchema"]["json"]["properties"]
-        assert {row["reasoning_effort"] for row in built} == {"low", "medium", "high", "xhigh"}
-        assert all(row["provider"] == "xai" and row["hosted_web_search"] for row in built)
-        for level, expected in (("fast", "low"), ("low", "low"), ("medium", "medium"), ("high", "high"),
-                                ("xhigh", "xhigh"), ("max", "xhigh")):
-            resolved = tool._resolve({"task": "x", "agent_type": level})
-            assert resolved.model == f"grok-{expected}" and resolved.instructions == web_tools.SEARCH_PROMPT
-            assert resolved.tools == []
-    finally:
-        web_tools._presets.cache_clear()
-        web_tools.research_agent.cache_clear()
+    spec = web_tools.research_agent().tool_spec
+    assert spec["name"] == "research_agent"
+    effort = spec["inputSchema"]["json"]["properties"]["agent_type"]
+    assert effort["enum"] == ["fast", "low", "medium", "high", "xhigh", "max"]
+    assert "Omit to use the default ('high')" in effort["description"]
+    assert "instructions" not in spec["inputSchema"]["json"]["properties"]

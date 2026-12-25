@@ -1,9 +1,9 @@
 """Web search and reading tools for every Oubli agent.
 
 ``research_agent`` is Strands' own ``subagent`` tool (``make_subagent``, its ``name`` and ``description`` set as the
-SDK's parameters allow) on Grok (``RON_SEARCH_AGENT_MODEL``) with xAI's own tools: web search with images, X search, code
-execution and image generation (docs.x.ai/developers/tools). Its ``agent_type`` is the search effort, from fast to max,
-and joins where ``XAI_API_KEY`` is set.
+SDK's parameters allow) on Mistral 5 Nano (``RON_SEARCH_AGENT_MODEL``) with Crawl4AI (``web_search.crawl_web``) and the
+hosted MCP servers below. Its ``agent_type`` is the search effort, from fast to max, and it joins where the model's
+provider has its key.
 
 The hosted MCP servers are Strands ``MCPClient``s. Quickwit's own MCP server (quickwit.io/docs/reference/mcp-api), at
 ``RON_QUICKWIT_URL``, searches Oubli's indexes: the web, official sites, scholarly works, entertainment and places. Ai2's MCP server over
@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import asyncio
 from functools import cache
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from fastmcp import FastMCP
 from strands import Agent
@@ -45,10 +45,10 @@ DEEPGRAM_PREFIX = "deepgram"
 #: repository: the release on PyPI (0.1.1) doesn't start with the MCP SDK it installs (checked 2026-12-23).
 DEEPGRAM_MCP_SERVER = "git+https://github.com/deepgram/mcp@561b9872301d9fb0ce67815c69c31b8c831b239d"
 
-#: What the research agent is told; which of xAI's tools it runs, and how often, is its own choice.
+#: What the research agent is told, before its search effort; which of its tools it runs, and how often, is its own choice.
 SEARCH_PROMPT = (
     "You search for another agent. Answer its question from what your tools find, in plain text, "
-    "with the link of the source beside each fact."
+    "with the link of the source beside each fact. Name every address you need in one call." + QUICKWIT_PROMPT
 )
 
 #: ``research_agent`` for the ElevenLabs agents, which connect to it as an MCP server
@@ -58,50 +58,46 @@ search_mcp = FastMCP("oubli-search")
 RESEARCH_AGENT = "research_agent"
 
 #: What both ``research_agent`` tools tell the model.
-RESEARCH_DESCRIPTION = """A research agent that searches the web and X (Twitter), reads the pages and answers with its
+RESEARCH_DESCRIPTION = """A research agent that searches the web, reads the pages and answers with its
 sources' links. Its agent_type is the search effort, from fast to max: how much you need from it."""
 
-#: The search effort, fast to max, on the one setting xAI documents for how much Grok works on a request:
-#: ``reasoning.effort``, which grok-4.7 takes as low, medium, high (its default) or xhigh, each described in xAI's own
-#: words (https://docs.grok.com/docs/guides/reasoning). Fast and low both run low; xhigh and max both run xhigh.
+#: The search effort, fast to max. Mistral 5 Nano has no setting for it, so the agent is told.
 SEARCH_EFFORTS: dict[str, str] = {
-    "fast": "low", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "xhigh"}
-_XAI_EFFORT_WORDS = {
-    "low": "Uses some reasoning tokens, but still fast.",
-    "medium": "More thinking for less-latency sensitive applications.",
-    "high": "Uses more reasoning tokens for deeper thinking.",
-    "xhigh": "Maximum reasoning depth, with correspondingly higher latency.",
+    "fast": "One quick look for a simple fact.",
+    "low": "A few sources.",
+    "medium": "Several sources, compared.",
+    "high": "Many sources, compared and checked.",
+    "xhigh": "Every side of the question, its pages read in full.",
+    "max": "Everything that can be found.",
 }
+DEFAULT_EFFORT: Final = "high"
 
 
 def _child(spec: AgentSpec) -> Agent:
     """The research agent for one call: the subagent's documented ``builder``, for the Pacific clock
-    (``_default_builder``: "a child that needs them requires a custom builder")."""
-    return Agent(model=spec.model, system_prompt=spec.instructions or "", name=spec.name,
+    (``_default_builder``: "a child that needs them requires a custom builder"), its tools and its search effort."""
+    from agent.api.core.panel_agent import build_model
+    from agent.api.core.provider_clients import connected_mcp_clients
+    from agent.api.core.web_search import crawl_web
+
+    level = spec.agent_type or DEFAULT_EFFORT
+    return Agent(model=build_model(app_config.RON_SEARCH_PROVIDER, app_config.RON_SEARCH_AGENT_MODEL),
+                 system_prompt=f"{SEARCH_PROMPT}\n\nSearch effort: {level}. {SEARCH_EFFORTS[level]}",
+                 name=spec.name, tools=[crawl_web, *connected_mcp_clients(hosted_web_clients(wait=False))],
                  plugins=ensure_pacific_clock(), callback_handler=None, load_tools_from_directory=False)
-
-
-@cache
-def _presets() -> dict[str, Preset]:
-    from agent.api.core.panel_agent import build_model, xai_reasoning_efforts
-
-    taken = xai_reasoning_efforts(app_config.RON_SEARCH_AGENT_MODEL)
-    return {level: Preset(
-        model=build_model("xai", app_config.RON_SEARCH_AGENT_MODEL, hosted_web_search=True,
-                          reasoning_effort=effort if effort in taken else None),
-        description=_XAI_EFFORT_WORDS[effort]) for level, effort in SEARCH_EFFORTS.items()}
 
 
 @cache
 def research_agent() -> AgentTool:
     """Strands' ``subagent``, named ``research_agent``: each call streams the child's events, so its progress reaches
     the screen, and every agent runs it in the background (Strands' ``always`` policy, ``search_in_background``)."""
-    return make_subagent(builder=_child, presets=_presets(), default_preset="high", instructions=Fixed(SEARCH_PROMPT),
+    return make_subagent(builder=_child, presets={level: Preset(description=words) for level, words in SEARCH_EFFORTS.items()},
+                         default_preset=DEFAULT_EFFORT, instructions=Fixed(SEARCH_PROMPT),
                          tools=Fixed([]), name=RESEARCH_AGENT, description=RESEARCH_DESCRIPTION)
 
 
 @search_mcp.tool(name=RESEARCH_AGENT, description=RESEARCH_DESCRIPTION)
-async def research_for_mcp(task: str, agent_type: Literal["fast", "low", "medium", "high", "xhigh", "max"] = "high") -> str:
+async def research_for_mcp(task: str, agent_type: Literal["fast", "low", "medium", "high", "xhigh", "max"] = DEFAULT_EFFORT) -> str:
     """``research_agent`` for the ElevenLabs agents' MCP connection, which takes the answer whole: the same child, built
     the same way.
 
@@ -109,9 +105,7 @@ async def research_for_mcp(task: str, agent_type: Literal["fast", "low", "medium
         task: What to find out, in full: the question, and any place, date or site it depends on.
         agent_type: The search effort, from fast to max: how much you need from it.
     """
-    preset = _presets()[agent_type]
-    child = _child(AgentSpec(name=RESEARCH_AGENT, agent_type=agent_type, instructions=SEARCH_PROMPT, tools=[],
-                             model=preset.model))
+    child = _child(AgentSpec(name=RESEARCH_AGENT, agent_type=agent_type, instructions=SEARCH_PROMPT, tools=[]))
     return str(await child.invoke_async(task))
 
 
@@ -157,10 +151,10 @@ def firecrawl_sign_in() -> None:
 
 
 def web_tools() -> list[AgentTool]:
-    """``research_agent``, where ``XAI_API_KEY`` is set."""
+    """``research_agent``, where its model's provider has its key."""
     from agent.api.core.panel_agent import provider_api_key
 
-    return [research_agent()] if provider_api_key("xai") else []
+    return [research_agent()] if provider_api_key(app_config.RON_SEARCH_PROVIDER) else []
 
 
 def close_pooled_web_clients() -> None:

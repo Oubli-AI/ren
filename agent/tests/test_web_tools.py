@@ -19,7 +19,7 @@ from agent.api.core.panel_tools import (
 
 @pytest.fixture
 def keys(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
-    monkeypatch.setattr(app_config, "XAI_API_KEY", None)
+    monkeypatch.setattr(app_config, "MISTRAL_API_KEY", None)
     monkeypatch.setattr(app_config, "ASTA_API_KEY", None)
     monkeypatch.setattr(app_config, "ASTA_MCP_URL", "")
     monkeypatch.setattr(app_config, "QUICKWIT_URL", "")
@@ -32,13 +32,13 @@ def names(tools: list[AgentTool]) -> list[str]:
     return [t.tool_name for t in tools]
 
 
-def test_every_agent_tool_set_searches_where_xais_key_is_set(keys: pytest.MonkeyPatch) -> None:
+def test_every_agent_tool_set_searches_where_the_search_models_key_is_set(keys: pytest.MonkeyPatch) -> None:
     def tool_sets() -> list[list[str]]:
         return [names(web.web_tools()), names(build_core_tools(PROJECT_TOOLS_DIR)),
                 names(build_core_tools(PROJECT_TOOLS_DIR, names=DOCUMENT_TOOL_NAMES)), names(live_host_tools(PROJECT_TOOLS_DIR))]
 
     assert not any("research_agent" in tools for tools in tool_sets())
-    keys.setattr(app_config, "XAI_API_KEY", "set")
+    keys.setattr(app_config, "MISTRAL_API_KEY", "set")
     assert all(tools.count("research_agent") == 1 for tools in tool_sets())
 
 
