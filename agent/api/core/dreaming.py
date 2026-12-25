@@ -49,6 +49,8 @@ from itertools import groupby
 from typing import Final, Literal, NotRequired, TypedDict
 
 from strands import Agent, tool
+from strands.agent.conversation_manager import SummarizingConversationManager
+from strands.hooks import AfterToolCallEvent
 from strands.memory import MemoryManager
 from strands.memory.extraction.model_extractor import _render_message
 from strands.memory.extraction.triggers import InvocationTrigger
@@ -70,6 +72,7 @@ from strands.vended_memory_stores.file_memory_store.store import _slugify
 from agent.api.core import config
 from agent.api.core.clock import pacific_clock
 from agent.api.core.panel_storage import get_panel_storage, get_user_session_storage
+from agent.api.core.web_tools import ONE_STEP
 
 logger = logging.getLogger(__name__)
 
@@ -661,9 +664,14 @@ async def _file(user_id: str, head: str, body: str, stores: list[Proposal], prom
     whole brain, the transcripts and the user's saved context, and following the rule page and what the user's
     reviews taught it (``brain/dreaming``).
 
+    It makes its reads and writes in one program (Strands' ``programmatic_tool_caller``), and Strands summarizes the
+    conversation before the model's window is full, with the first message (rules and journal) kept whole.
+
     Raises:
         RuntimeError: When it tried to write and no write succeeded, so the journal is kept.
     """
+    from strands_harness.tools.programmatic_tool_caller import make_programmatic_tool_caller
+
     brain = _brain(user_id)
     listed: list[str] = []
     for store in stores:
@@ -684,15 +692,23 @@ async def _file(user_id: str, head: str, body: str, stores: list[Proposal], prom
                         storage=storage, writable=False),
         FileMemoryStore(name="context", description="What the user saved: pages, files and notes.",
                         storage=storage, writable=False)]
-    dreamer = Agent(model=dream_model(), system_prompt=prompt, callback_handler=None,
-                    plugins=[pacific_clock()],
+    dreamer = Agent(model=dream_model(), system_prompt=f"{prompt}\n\n{ONE_STEP}", callback_handler=None,
+                    tools=[make_programmatic_tool_caller()], plugins=[pacific_clock()],
+                    conversation_manager=SummarizingConversationManager(pin_first=1, proactive_compression=True),
                     memory_manager=MemoryManager(stores=[*stores, *readable], add_tool_config=True, injection=False))
+    writes: list[bool] = []
+
+    def wrote(event: AfterToolCallEvent) -> None:
+        """Each write's outcome, a program's own calls included: the agent's metrics leave those out."""
+        if event.tool_use["name"] == "add_memory":
+            writes.append(event.result["status"] == "success")
+
+    dreamer.add_hook(wrote)
     rules = (schema.decode("utf-8", "replace") if schema is not None else SCHEMA_SEED) + "\n\n"
     taught = ("How this user wants their memory kept, from their reviews of earlier dreams:\n"
               + "\n\n".join(lessons) + "\n\n") if lessons else ""
-    result = await dreamer.invoke_async(rules + taught + head + "\n".join(listed) + f"\n\n{body}")
-    writes = result.metrics.tool_metrics.get("add_memory")
-    if writes and not writes.success_count:
+    await dreamer.invoke_async(rules + taught + head + "\n".join(listed) + f"\n\n{body}")
+    if writes and not any(writes):
         raise RuntimeError("none of the dream's writes succeeded")
 
 
@@ -727,9 +743,9 @@ async def dream(user_id: str) -> str | None:
     earlier dream still waits for review.
 
     A journal is filed in batches of :data:`DREAM_BATCH_CHARS`, and a batch's entries move to the transcripts once
-    it is filed. An agent whose filing fails keeps the rest of its journal for the next dream; the others are still
-    filed. The first version that changes anything also carries the rule page. Once the user approves a version,
-    :func:`checkup` checks the whole wiki in a version of its own.
+    it is filed. An agent whose filing fails keeps the rest of its journal for the next dream, which waits for the
+    next new note; the others are still filed. The first version that changes anything also carries the rule page. Once
+    the user approves a version, :func:`checkup` checks the whole wiki in a version of its own.
     """
     async with _locks[user_id]:
         storage = get_user_session_storage(user_id)
@@ -766,7 +782,7 @@ async def dream(user_id: str) -> str | None:
                     logger.warning("dream paused on rate limit (429) for agent %s: %s", agent, error)
                     raise
                 logger.warning("dream failed for agent %s: %s", agent, error)
-        if not any(key.endswith(".md") for key in await storage.list("memory/journal/")):
+        if not any(key.endswith(".md") and key not in pending for key in await storage.list("memory/journal/")):
             await get_panel_storage().delete(_pending_key(user_id))
         if changes and f"memory/brain/{SCHEMA}" not in changes and await storage.read(f"memory/brain/{SCHEMA}") is None:
             changes[f"memory/brain/{SCHEMA}"] = SCHEMA_SEED
