@@ -151,7 +151,6 @@ class McpAppRegistry:
                 server_id=GLOBE_SERVER_ID,
                 url=app_config.GLOBE_MCP_URL,
                 prefix=GLOBE_PREFIX,
-                token=app_config.GLOBE_MCP_TOKEN,
             )
         if app_config.STRANDS_TOOLS_MCP_URL:
             servers[STRANDS_TOOLS_SERVER_ID] = McpAppServerConfig(

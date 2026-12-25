@@ -182,8 +182,6 @@ For more detail, scope a snapshot to main/nav or use targeted Run_JavaScript
 (a function receiving window, not a Playwright page); return a small JSON outline.
 {compact_note}
 
-Run browser actions one at a time on the shared foreground tab and keep browser
-control yourself, since child agents acting at once would fight over the same tab.
 If request reference context says Home but a tool reports a website, inspect
 List_tabs once and select the intended UI tab. Keep the progress you have made.
 Keep progress updates short: current URL, completed/required count, actual blocker
