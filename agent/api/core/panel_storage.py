@@ -21,13 +21,16 @@ from collections import OrderedDict
 from collections.abc import Callable
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from strands.storage import InMemoryStorage, LocalFileStorage, Storage
 from strands.storage.search import KeywordSearchStrategy, SearchStrategy
 from strands.storage.search.bm25 import Bm25SearchStrategy
 from strands.storage.storage import StorageSearchResult
 from strands.types.exceptions import StorageError
+
+if TYPE_CHECKING:
+    from huggingface_hub import BucketFile
 
 logger = logging.getLogger(__name__)
 
@@ -113,8 +116,10 @@ class HuggingFaceBucketStorage:
         # key -> (xet_hash, data); insertion order is the LRU order.
         self._cache: OrderedDict[str, tuple[str, bytes]] = OrderedDict()
         self._cached_bytes = 0
-        # key -> xet_hash from the most recent listing (None when never listed).
-        self._hashes: dict[str, str] | None = None
+        # key -> its entry in the most recent listing (None when never listed).
+        self._listed: dict[str, BucketFile] | None = None
+        # key -> its download under way, which every reader of the key shares.
+        self._reads: dict[str, asyncio.Task[bytes | None]] = {}
         self._cache_lock = threading.Lock()
 
     # --- cache -------------------------------------------------------------------
@@ -137,17 +142,18 @@ class HuggingFaceBucketStorage:
             previous = self._cache.pop(key, None)
             if previous is not None:
                 self._cached_bytes -= len(previous[1])
-            if self._hashes is not None:
-                self._hashes.pop(key, None)
+            if self._listed is not None:
+                self._listed.pop(key, None)
+            self._reads.pop(key, None)
 
     def _cached(self, key: str) -> bytes | None:
         """The cached bytes when the latest listing still reports the same content hash."""
         with self._cache_lock:
-            if self._hashes is None or key not in self._cache:
+            if self._listed is None or key not in self._cache:
                 return None
-            digest = self._hashes.get(key)
+            entry = self._listed.get(key)
             cached_digest, data = self._cache[key]
-            if digest is None or digest != cached_digest:
+            if entry is None or entry.xet_hash != cached_digest:
                 self._cache.pop(key)
                 self._cached_bytes -= len(data)
                 return None
@@ -156,14 +162,9 @@ class HuggingFaceBucketStorage:
 
     def _record_listing(self, files: builtins.list[Any], prefix: str) -> None:
         with self._cache_lock:
-            hashes = dict(self._hashes or {})
-            for key in [key for key in hashes if key.startswith(prefix)]:
-                hashes.pop(key)
-            for entry in files:
-                digest = getattr(entry, "xet_hash", None)
-                if digest:
-                    hashes[entry.path] = str(digest)
-            self._hashes = hashes
+            listed = {key: entry for key, entry in (self._listed or {}).items() if not key.startswith(prefix)}
+            listed.update({entry.path: entry for entry in files if entry.xet_hash})
+            self._listed = listed
 
     def ensure_bucket(self) -> None:
         """Create the bucket (private) when it does not exist yet; blocking, call once at startup.
@@ -191,36 +192,44 @@ class HuggingFaceBucketStorage:
         await self._search_strategy.index(self, key, payload)
 
     async def read(self, key: str) -> bytes | None:
-        from huggingface_hub.errors import EntryNotFoundError
-
         key = _path(key)
         cached = self._cached(key)
         if cached is not None:
             return cached
+        reading = self._reads.get(key)
+        if reading is None or reading.get_loop() is not asyncio.get_running_loop():
+            reading = self._reads[key] = asyncio.create_task(self._download(key))
+        return await asyncio.shield(reading)
 
-        def download() -> tuple[bytes, str | None]:
+    async def _download(self, key: str) -> bytes | None:
+        from huggingface_hub.errors import EntryNotFoundError
+
+        # A listed file is downloaded by its entry, which spares the hub's metadata request (``download_bucket_files``).
+        entry = (self._listed or {}).get(key)
+
+        def download() -> bytes:
             # The API downloads to disk. Keep creation/read/cleanup off-loop too,
             # use a fresh path, and never turn a missing local download into None.
             with TemporaryDirectory(prefix="panel-bucket-") as directory:
                 target = Path(directory) / "object"
                 self._client.download_bucket_files(
-                    self.bucket_id, [(key, target)],
+                    self.bucket_id, [(entry or key, target)],
                     raise_on_missing_files=True, token=self._token,
                 )
-                data = target.read_bytes()
-            with self._cache_lock:
-                digest = self._hashes.get(key) if self._hashes is not None else None
-            return data, digest
+                return target.read_bytes()
 
         try:
-            data, digest = await _run_sync(download)
+            data = await _run_sync(download)
         except EntryNotFoundError:
             self._forget(key)
             return None
         except Exception as error:
             raise StorageError(f"HF Bucket read failed for {key!r}") from error
-        if digest:
-            self._remember(key, digest, data)
+        finally:
+            if self._reads.get(key) is asyncio.current_task():
+                del self._reads[key]
+        if entry is not None and (self._listed or {}).get(key) is entry:
+            self._remember(key, entry.xet_hash, data)
         return data
 
     async def delete(self, key: str) -> None:
