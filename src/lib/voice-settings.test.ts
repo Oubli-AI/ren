@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   DEFAULT_GEMINI_VOICE, DEFAULT_REASONING_EFFORT, GEMINI_VOICES, REASONING_EFFORTS,
-  isGeminiVoice, isMicUnavailableError, isReasoningEffort, micConstraints, personaCaption, personaState,
+  isGeminiVoice, isMicUnavailableError, isReasoningEffort, micConstraints, personaState,
 } from './voice-settings.ts'
 
 test('micConstraints threads only the chosen device into getUserMedia', () => {
@@ -28,14 +28,6 @@ test('personaState sleeps when disconnected and thinks while connecting', () => 
   assert.equal(personaState('connecting', 'idle'), 'thinking')
   assert.equal(personaState('ready', 'speaking'), 'speaking')
   assert.equal(personaState('ready', 'listening'), 'listening')
-})
-
-test('personaCaption describes the live session', () => {
-  assert.equal(personaCaption('idle', 'idle', false, null), 'Not connected')
-  assert.equal(personaCaption('connecting', 'idle', false, null), 'Connecting…')
-  assert.equal(personaCaption('ready', 'listening', true, 'screen'), 'Listening · Sharing screen · Mic on')
-  assert.equal(personaCaption('ready', 'speaking', false, 'camera'), 'Speaking · Sharing camera · Mic muted')
-  assert.equal(personaCaption('ready', 'idle', false, null), 'Ready · Mic muted')
 })
 
 test('catalogues are complete and guarded', () => {

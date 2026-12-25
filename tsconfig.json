@@ -41,6 +41,6 @@
     }
   },
   "include": ["src", "electron"],
-  "exclude": ["src/elevenlabs", "src/components/agents-ui", "src/hooks/agents-ui"],
+  "exclude": ["src/components/agents-ui", "src/hooks/agents-ui"],
   "references": [{ "path": "./tsconfig.node.json" }, { "path": "./tsconfig.elevenlabs.json" }]
 }

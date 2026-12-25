@@ -77,28 +77,3 @@ def test_a_failed_start_closes_with_its_reason_in_the_close_frame(monkeypatch) -
             assert closed.code == 1011
             assert closed.reason.startswith("Failed to load tool <MCPClient>: ")
             assert len(closed.reason.encode()) == 123
-
-
-def test_every_live_session_can_choose_what_the_matrix_shows(monkeypatch) -> None:
-    built: list[dict[str, Any]] = []
-
-    def create(*args: Any, **kwargs: Any) -> tuple[FakeLive, str]:
-        built.append(kwargs)
-        return FakeLive(None, fails=False), "browser"
-
-    async def nothing(*args: Any) -> str:
-        return ""
-
-    monkeypatch.setattr(bidi, "create_live_agent", create)
-    monkeypatch.setattr(bidi, "local_origin", lambda websocket: True)
-    monkeypatch.setattr(bidi, "index_block", nothing)
-    monkeypatch.setattr(bidi, "close_live_music", nothing)
-    monkeypatch.setattr(bidi, "live_id_of", lambda agent: "live-1")
-    monkeypatch.setattr(bidi, "live_model", lambda model, voice: None)
-    app = FastAPI()
-    app.include_router(bidi.router)
-    with TestClient(app).websocket_connect("/bidi") as socket:
-        socket.send_json({"type": "context", "context": {}})
-        assert socket.receive_json()["type"] == "ready"
-    assert bidi.matrix_show in built[0]["extra_tools"]
-    assert bidi.matrix_show.tool_spec["inputSchema"]["json"]["required"] == ["preset"]

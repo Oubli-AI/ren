@@ -1,5 +1,5 @@
 {
-  /* ElevenLabs UI's and LiveKit's Agents UI components (src/elevenlabs, agents-ui, unmodified), written for shadcn's strict defaults, so checked with
+  /* LiveKit's Agents UI components (agents-ui, unmodified), written for shadcn's strict defaults, so checked with
      those here. The app's own code is checked harder in tsconfig.json and sees them through their types. */
   "compilerOptions": {
     "composite": true,
@@ -22,5 +22,5 @@
     "forceConsistentCasingInFileNames": true,
     "paths": { "@/*": ["./src/*"] }
   },
-  "include": ["src/elevenlabs", "src/components/agents-ui", "src/hooks/agents-ui", "src/lib/utils.ts"]
+  "include": ["src/components/agents-ui", "src/hooks/agents-ui", "src/lib/utils.ts"]
 }
