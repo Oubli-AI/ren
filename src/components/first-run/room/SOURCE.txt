@@ -1,0 +1,4 @@
+The website's own room, byte for byte: vendor/three.js, js/{stage,light,paper,notes,choreo,story,people}.js and img/*.webp
+from /mnt/project-files/website-intro/v4/site-as-updated.tgz (film 4, artifact 8BvuVY12GYgBct9T4ZX4tx at version
+1798160764-e648). cast.html is that site's index.html, lines 63 to 69, between its cast comments: the family as the film
+draws them. Never edit these files (SHA256SUMS); the *.d.ts beside them are ours.
