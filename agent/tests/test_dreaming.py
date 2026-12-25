@@ -84,7 +84,7 @@ async def _read(key: str, user: str = "u1") -> str | None:
     return None if data is None else data.decode()
 
 
-async def _review(version: str, wrong: dict[str, str] | None = None) -> list[str]:
+async def _review(version: str, wrong: dict[str, str] | None = None) -> list[str] | None:
     record = json.loads(await _read(f"memory/dreams/{version}.json") or "{}")
     return await dreaming.apply_dream("u1", version, [(key, key not in (wrong or {}), (wrong or {}).get(key, ""))
                                                       for key in record["topics"]])
@@ -343,7 +343,7 @@ def test_an_agents_own_memory_writes_wait_in_the_review_before_and_after(monkeyp
         version, record = await dreaming.pending_dream("u1") or ("", {})
         # Each write gives the waiting version a new name, so a review only applies what it showed.
         assert version != first and await _keys("memory/dreams/") == [f"memory/dreams/{version}.json"]
-        assert await dreaming.apply_dream("u1", first, [(seat, True, "")]) == []
+        assert await dreaming.apply_dream("u1", first, [(seat, True, "")]) is None
         assert record["topics"] == {
             seat: {"before": "# Seat\nAisle.", "after": "# Seat\nWindow.", "agent": "panel", "op": "edit"},
             "memory/brain/panel/food.md": {"before": None, "after": "# Food\nTacos.", "agent": "panel", "op": "create"}}

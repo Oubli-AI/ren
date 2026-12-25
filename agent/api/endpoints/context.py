@@ -327,10 +327,14 @@ async def newest_dream(user_id: Identifier = "default") -> dict[str, Any]:
 @router.post("/dream/{version}")
 async def review_dream(version: Annotated[str, Path(pattern=r"^\d{8}T\d{12}$")], body: DreamReview) -> dict[str, Any]:
     """Approve the topics marked right, which reach memory now; the others stay as they are and go to the dreaming
-    agent with their comments (``dreaming.apply_dream``). An empty review dismisses the dream."""
+    agent with their comments (``dreaming.apply_dream``). An empty review dismisses the dream. 409 when an agent's
+    memory write replaced the version since it was shown: nothing is applied, and the Context widget's next look shows
+    the new one."""
     from agent.api.core.dreaming import apply_dream
 
     applied = await apply_dream(body.user_id, version, [(topic.key, topic.right, topic.comment) for topic in body.topics])
+    if applied is None:
+        raise HTTPException(status_code=409, detail="This review changed while you read it: the new one shows next.")
     return {"reviewed": version, "applied": applied}
 
 

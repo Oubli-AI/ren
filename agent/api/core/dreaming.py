@@ -835,17 +835,17 @@ async def _set(user_id: str, key: str, text: str | None) -> None:
     await write_page(_brain(user_id), key.removeprefix("memory/brain/"), None if text is None else text.encode("utf-8"))
 
 
-async def apply_dream(user_id: str, version: str, review: list[tuple[str, bool, str]]) -> list[str]:
+async def apply_dream(user_id: str, version: str, review: list[tuple[str, bool, str]]) -> list[str] | None:
     """The user's review of a pending dream, as ``(topic key, right, comment)``: every topic marked right reaches the
     brain if it still reads as it did when the dream ran (Managed Agents' ``content_sha256`` precondition); the
     others stay as they are and go to the dreaming agent with their comments. An empty review dismisses the dream.
-    Returns the topics applied."""
+    Returns the topics applied, or ``None`` when no version has that name: an agent's write replaced it (:func:`_wait`)."""
     async with _locks[user_id]:
         storage = get_user_session_storage(user_id)
         path = f"memory/dreams/{version}.json"
         data = await storage.read(path)
         if data is None:
-            return []
+            return None
         record: DreamRecord = json.loads(data)
         if record["status"] != "pending":
             return []
