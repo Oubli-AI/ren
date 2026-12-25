@@ -66,7 +66,8 @@ from agent.api.core.render_ui_tool import render_workflow
 from agent.api.core.round_table import prepare_round_table_tool
 from agent.api.core.studio import VibeTools
 from agent.api.core.tool_repair import active_revision_file
-from agent.api.core.web_tools import QUICKWIT_PROMPT, RESEARCH_AGENT, hosted_web_clients, web_tools
+from agent.api.core.web_tools import (QUICKWIT_PREFIX, QUICKWIT_PROMPT, RESEARCH_AGENT, SEMANTIC_SCHOLAR_PREFIX,
+                                       hosted_web_clients, web_tools)
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +149,9 @@ GROK_MAX_TOKENS: Final = 500_000
 #: such a tool by path, or (`handoff_to_user`) wait for a terminal the server doesn't have. The lead asks the user for them.
 NOT_FOR_AGENTS: Final[frozenset[str]] = frozenset({
     "graph", "swarm", "agent_graph", "workflow", "use_agent", "load_tool", "handoff_to_user"})
+#: The search servers whose every tool only reads (Quickwit's own MCP server, https://quickwit.io/docs/reference/mcp-api, and
+#: Ai2's over Semantic Scholar, https://allenai.org/asta/resources/mcp), by the prefix ``hosted_web_clients`` gives their tools.
+SEARCH_ONLY: Final = (f"{QUICKWIT_PREFIX}_", f"{SEMANTIC_SCHOLAR_PREFIX}_")
 #: Every team agent is told this; Strands' own words for the tool are in its description ("instead of one tool call
 #: per model round-trip", ``DEFAULT_PROGRAMMATIC_TOOL_CALLER_DESCRIPTION``), and no setting makes a model batch its calls.
 ONE_STEP: Final = ("When you have several look-ups, reads or file checks to do, write them as one `programmatic_tool_caller` "
@@ -438,10 +442,12 @@ class SquadCrew:
         return held
 
     def _asks(self) -> HumanInTheLoop:
-        """Strands' question to the user before a risky call, shown on the run's page."""
+        """Strands' question to the user before a risky call, shown on the run's page. Web look-ups aren't asked about
+        (Tim, 2026-12-25): a tool its server marks read-only, and every tool of Quickwit and Semantic Scholar, which only
+        search."""
         return HumanInTheLoop(ask=partial(deep_research.ask, self._run), classifier=True, allowed_tools=[*NEVER_ASK, *(
-            name for name, item in self.tools.items() if isinstance(item, MCPAgentTool)
-            and item.mcp_tool.annotations is not None and item.mcp_tool.annotations.readOnlyHint)])
+            name for name, item in self.tools.items() if isinstance(item, MCPAgentTool) and (
+                name.startswith(SEARCH_ONLY) or item.mcp_tool.annotations is not None and item.mcp_tool.annotations.readOnlyHint))])
 
     def lead_helpers(self) -> list[AgentTool]:
         """The lead's own ``subagent``, ``research_agent`` and ``use_skill``. Grok takes none of the lead's tools, which run teams and ask the
