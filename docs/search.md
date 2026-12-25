@@ -32,6 +32,9 @@ DuckDuckGo, YouTube). The agent asks Nano again only when it calls another of it
 reader, over its MCP server), `shopping`, `web_fetch`.
 `crawl4ai_md` checks robots.txt on every page too: Crawl4AI's server-wide default, `CrawlerRunConfig.set_defaults`, turns it on
 as its server starts (ren-mobile's `deploy/vm/crawl4ai/robots.py`; docs.crawl4ai.com/core/browser-crawler-config).
+Crawl4AI's check, in both places, lets a page through when the website doesn't hand over its robots.txt within 2 seconds: Wikipedia
+refuses it to clients that don't name themselves, as Crawl4AI's request for it doesn't, so its closed pages are read (seen on
+the server, 2026-12-25). Crawl4AI has no setting for that.
 Its results stay in the conversation whole (`contextManager.strategies` leaves out the harness's own setting aside of long results), as fetching one back would
 be a request more.
 
