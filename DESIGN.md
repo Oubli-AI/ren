@@ -75,13 +75,15 @@ All `.woff2` files are self-hosted in `src/assets/fonts/`.
 
 ## Signature pieces
 
-- **The opening, "The Forgetting"** (`src/components/brand/OpeningSequence.tsx`): a ledger of nine everyday tasks rises
+- **The first-run show** (`src/components/first-run/`): choose a look, then the slogan, the storm, the name and the logo;
+  see `docs/brand.md`. It is the one place that uses a canvas.
+- **The earlier opening, "The Forgetting"** (`src/components/brand/OpeningSequence.tsx`, `#forgetting` only): a ledger of nine everyday tasks rises
   in; the meridian passes down it and each task dissolves, leaving one orange word for what Oubli did; the line folds
   into the I of the wordmark; the tagline and one input line arrive. Type a first ask or press Enter. Plain DOM and CSS.
 - **The mark** (`OubliMark`): the first and last letters, a bone Panchang O and an orange I bar, on a flat obsidian tile.
 - **The meridian** (`.oubli-meridian`): `data-state="working"` travels, `"still"` rests. On every composer.
 - **Lift-off** (`PanelComposer`): the words you send lift off the box as it empties.
-- **The sign-in poster** (`AuthPageLayout`): the tagline under the meridian with the dictionary entry for *oubli*.
+- **The sign-in poster** (`AuthPageLayout`): the logo and the slogan under the meridian with the dictionary entry for *oubli*.
 
 ## Internal vs. Visible Boundaries
 
