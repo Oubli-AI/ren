@@ -463,7 +463,7 @@ def _phone(monkeypatch: pytest.MonkeyPatch, tmp_path: Any, hub: _Hub, *, enabled
 
 
 QUIET = {"user_id": "u1", "since": 0, "until": 5000, "notifications": [], "notifications_removed": [], "actions": [],
-         "locations": [], "apps": [], "device": [], "calls": [], "sms": [], "photos": [], "videos": [],
+         "screens": [], "locations": [], "apps": [], "device": [], "calls": [], "sms": [], "mms": [], "photos": [], "videos": [],
          "location": {"latitude": 40.7}, "steps": {"steps_since_restart": 12}, "not_allowed": []}
 
 
@@ -500,7 +500,7 @@ def test_news_on_the_phone_wakes_that_users_context_agent(monkeypatch: pytest.Mo
     assert ctx.phone_check_state()["since"] == 5000
 
 
-@pytest.mark.parametrize("kind", ["notifications_removed", "locations", "device", "videos"])
+@pytest.mark.parametrize("kind", ["notifications_removed", "screens", "locations", "device", "mms", "videos"])
 def test_every_logged_event_wakes_the_context_agent(monkeypatch: pytest.MonkeyPatch, tmp_path: Any, kind: str) -> None:
     hub, runtime = _Hub({**QUIET, kind: [{"at": "2026-12-26T03:00:00Z"}]}), _Runtime()
     _phone(monkeypatch, tmp_path, hub)

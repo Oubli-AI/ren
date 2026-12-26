@@ -765,8 +765,8 @@ PHONE_CHECK_EVERY: Final = 60 * 60
 PHONE_ACTIVITY_TOOL: Final = "activity_since"
 #: The lists of an ``activity_since`` answer that are events the phone logged (owner, 2026-12-26: every one goes to the
 #: Context Agent); ``location`` (where the phone is now) and ``steps`` (a running count) are state, not events.
-PHONE_ACTIVITY_KINDS: Final = ("notifications", "notifications_removed", "actions", "locations", "apps", "device", "calls",
-                               "sms", "photos", "videos")
+PHONE_ACTIVITY_KINDS: Final = ("notifications", "notifications_removed", "actions", "screens", "locations", "apps",
+                               "device", "calls", "sms", "mms", "photos", "videos")
 
 
 def phone_check_state() -> dict[str, int]:
@@ -796,8 +796,8 @@ def phone_activity_message(since: int) -> str:
         f"[phone] The server looked at the user's phone and it has new activity since {when}. The user did not send "
         "this and is not watching. Load `phone` (`tool_catalog(action=\"load\", name=\"phone\")`) and read it with "
         f"`phone_{PHONE_ACTIVITY_TOOL}(since={since})`: the notifications that arrived and went away, what the user "
-        "tapped, typed and opened in their apps, every place the phone was, the apps they used and for how long, when the "
-        "phone was on, unlocked or off, their calls and texts, new photos and videos, where the phone is and their steps. "
+        "tapped and typed and everything their screen showed, every place the phone was, the apps they used and for how long, when the "
+        "phone was on, unlocked or off, their calls, texts and picture messages, new photos and videos, where the phone is and their steps. "
         "Handle it like a \"[phone]\" report and each notification like a \"[notification]\"."
     )
 
