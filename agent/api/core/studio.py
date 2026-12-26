@@ -1,21 +1,19 @@
-"""Vibe's studio: pictures, clips, songs, sounds, speech and voices made with Gemini and ElevenLabs, kept in the user's library.
+"""Vibe's studio: pictures, clips, songs, sounds, speech and voices, kept in the user's library. The user picks the model
+that makes each one from its provider's own list (`studio_models.py`), and the studio asks that provider for it directly.
 
 Gemini, on the Gemini API key (`GEMINI_API_KEY`) with google-genai as its docs show it:
 - Lyria RealTime is Oubli's own `LiveMusicSession` (`live_music.py`), which the phone's Vibe page drives over `/vibe/music`
   (`endpoints/vibe.py`); a take is kept from its recorder.
 - Lyria songs are the Interactions API call below; the lyrics come back with the song.
 - Voice design is `voices.create` with a description (https://ai.google.dev/gemini-api/docs/voice-design), and speech
-  is `interactions.create` on `gemini-3.8-flash-tts` with a built-in or designed voice
-  (https://ai.google.dev/gemini-api/docs/speech-generation).
+  is `interactions.create` with a built-in or designed voice (https://ai.google.dev/gemini-api/docs/speech-generation).
 
-Pictures, clips and songs from Google are one direct `interactions.create` call each, as Google's docs and skills write
-it: Nano Banana 3 (`gemini-nano-banana-3`) for pictures, Gemini Omni Flash (`gemini-omni-1.2-flash`, Google's
-gemini-omni-flash-api skill) for clips, Lyria (`lyria-4`, `lyria-3.5`, `lyria-3-clip-preview`) for songs. A change to
-something made is the same call with `previous_interaction_id`, so the model keeps working on its own result. Every
-picture, clip or sound the model returns is kept (a layered picture comes back as several pictures); `delivery: "uri"`
-results come down with `files.download`, as Google's skill does. Genie 4 worlds (`models/genie-4`, Google's
-genie-4-live-world skill) are made here and played in the browser: `world()` makes the interaction and its short-lived
-token, and the page connects to it itself.
+Pictures (Nano Banana), clips (Gemini Omni, Google's gemini-omni-flash-api skill) and songs (Lyria) from Google are one
+direct `interactions.create` call each, as Google's docs and skills write it. A change to something made is the same call
+with `previous_interaction_id`, so the model keeps working on its own result. Every picture, clip or sound the model
+returns is kept (a layered picture comes back as several pictures); `delivery: "uri"` results come down with
+`files.download`, as Google's skill does. Genie worlds (Google's genie-4-live-world skill) are made here and played in
+the browser: `world()` makes the interaction and its short-lived token, and the page connects to it itself.
 
 ElevenLabs, on `ELEVENLABS_TOOLS_API_KEY` (its tools only; the ElevenLabs agents aren't involved): voice design
 (`text_to_voice.design`, then `text_to_voice.create` from its first preview), speech (`text_to_speech`), music
@@ -24,6 +22,12 @@ ElevenLabs, on `ELEVENLABS_TOOLS_API_KEY` (its tools only; the ElevenLabs agents
 (`text_to_dialogue`), a recording re-spoken in another voice (`speech_to_speech`), a voice cleaned of its background
 (`audio_isolation`), a song split into stems (`music.separate_stems`) and music scored to a clip (`music.video_to_music`).
 
+Grok, on `XAI_API_KEY`: pictures and clips with xAI's SDK (`image.sample`, `video.generate`, which waits for the clip
+itself; https://docs.grok.com/developers/model-capabilities/imagine).
+
+NVIDIA, on `NVIDIA_NIM_API_KEY`: pictures from the models it hosts, one request each
+(https://docs.api.nvidia.com/nim/reference/visual-models-apis).
+
 What is made is kept under `<SESSION_STORAGE_DIR>/vibe/<user>/`: the audio and a JSON record beside it. The agents get the same
 studio as tools (`VibeTools`), so what they make shows in Vibe too.
 """
@@ -31,62 +35,36 @@ studio as tools (`VibeTools`), so what they make shows in Vibe too.
 import base64
 import json
 import mimetypes
-import os
 import re
 import shutil
-import typing
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from datetime import datetime, timezone
-from functools import cache
 from pathlib import Path
 from typing import Any, Literal
 
-import httpx
-from elevenlabs import AsyncElevenLabs, DialogueInput
+from elevenlabs import DialogueInput
 from elevenlabs.types.image_generation_request import ImageGenerationRequest
 from elevenlabs.types.video_generation_request import VideoGenerationRequest
-from google import genai
 from google.genai.interactions import Interaction
 from pydantic import BaseModel, TypeAdapter
 from strands import tool
 from strands.types.tools import AgentTool
 
 from agent.api.core import config
+from agent.api.core.provider_clients import shared_http_client
+from agent.api.core.studio_models import DEFAULTS, NVIDIA_IMAGES, Provider, Speaker, elevenlabs, gemini
+
 Kind = Literal["music", "song", "sound", "speech", "voice", "image", "video", "dialogue", "stems", "isolated"]
-Provider = Literal["gemini", "elevenlabs"]
 #: What the library keeps: what the studio makes, and the podcasts and round tables the Vibe agent makes, which a Squad run
 #: plays and holds the live room for; Deepgram speaks a podcast and LiveKit holds a round table.
 Kept = Kind | Literal["podcast", "round_table"]
 Maker = Provider | Literal["deepgram", "livekit"]
 
 LIBRARY = config.SESSION_STORAGE_DIR / "vibe"
-TTS_MODEL = "gemini-3.8-flash-tts"
-ELEVENLABS_TTS_MODEL = "eleven_v3"
-ELEVENLABS_VOICE_MODEL = "eleven_ttv_v3"
 #: What ElevenLabs returns, as Oubli's batch music keeps it.
 ELEVENLABS_FORMAT = "mp3_44100_128"
 USER = re.compile(r"[A-Za-z0-9_-]{1,64}")
-#: Google's models for what Vibe makes, first the one Vibe starts on.
-GOOGLE_MODELS: dict[str, tuple[str, ...]] = {
-    "image": ("gemini-nano-banana-3",),
-    "video": ("gemini-omni-1.2-flash",),
-    "song": ("lyria-3.5", "lyria-4", "lyria-3-clip-preview"),
-}
-GENIE = "models/genie-4"
-
-
-def _model_ids(request: Any) -> list[str]:
-    """The model ids an ElevenLabs Flows request union names, as the SDK lists them."""
-    union = typing.get_args(request)[0]
-    return [typing.get_args(variant.model_fields["model_id"].annotation)[0] for variant in typing.get_args(union)]
-
-
-#: ElevenLabs' Flows models, as its SDK lists them.
-ELEVENLABS_MODELS: dict[str, list[str]] = {
-    "image": _model_ids(ImageGenerationRequest),
-    "video": _model_ids(VideoGenerationRequest),
-}
 
 
 class Item(BaseModel):
@@ -117,27 +95,13 @@ class Voice(BaseModel):
 
     id: str
     name: str
-    provider: Provider
+    provider: Speaker
     description: str = ""
     gender: str = ""
     accent: str = ""
     #: True for a voice the user designed; Gemini Live speaks only Google's built-in voices.
     designed: bool = False
     preview_url: str | None = None
-
-
-@cache
-def gemini() -> genai.Client:
-    """One client for the service: a client closes its connections when it is collected, mid-request for a temporary one."""
-    return genai.Client(api_key=config.GEMINI_API_KEY, http_options={"api_version": "v1beta"})
-
-
-@cache
-def elevenlabs() -> AsyncElevenLabs:
-    key = os.environ.get("ELEVENLABS_TOOLS_API_KEY")
-    if not key:
-        raise RuntimeError("ElevenLabs isn't set up on the server: ELEVENLABS_TOOLS_API_KEY is missing.")
-    return AsyncElevenLabs(api_key=key)
 
 
 def folder(user: str) -> Path:
@@ -191,13 +155,14 @@ async def joined(chunks: AsyncIterator[bytes]) -> bytes:
     return b"".join([chunk async for chunk in chunks])
 
 
-async def speech(provider: Provider, text: str, voice: str, style: str = "") -> tuple[bytes, str]:
+async def speech(provider: Speaker, text: str, voice: str, style: str = "", model: str = "") -> tuple[bytes, str]:
     """[text] spoken in [voice]: a WAV from Gemini, an MP3 from ElevenLabs."""
+    model = model or DEFAULTS[provider]["speech"]
     if provider == "elevenlabs":
-        spoken = elevenlabs().text_to_speech.convert(voice_id=voice, text=text, model_id=ELEVENLABS_TTS_MODEL, output_format=ELEVENLABS_FORMAT)
+        spoken = elevenlabs().text_to_speech.convert(voice_id=voice, text=text, model_id=model, output_format=ELEVENLABS_FORMAT)
         return await joined(spoken), "audio/mpeg"
     interaction = await gemini().aio.interactions.create(
-        model=TTS_MODEL,
+        model=model,
         input=[{"type": "user_input", "content": [{"type": "text", "text": text, "annotations": [{"type": "speech_metadata", "style": style}] if style else []}]}],
         response_format={"type": "audio"},
         generation_config={"speech_config": [{"voice": voice}]},
@@ -219,13 +184,17 @@ def upload(user: str, name: str, data: bytes, mime: str) -> Item:
     return keep(user, kind_of(mime), "gemini", "", name, data, mime)
 
 
-def _part(user: str, item: str) -> dict[str, str]:
-    """A library item as an Interactions API content block, its bytes inline."""
+def _part(user: str, item: str, *takes: str) -> dict[str, str]:
+    """A library item as an Interactions API content block, its bytes inline, for a model that [takes] its type."""
     path, record = audio(user, item)
     kind = record.mime.split("/")[0]
-    if kind not in ("image", "video", "audio"):
-        raise ValueError(f"{record.title} can't be given to the model.")
+    if kind not in takes:
+        raise ValueError(f"{record.title} can't be given to this model.")
     return {"type": kind, "data": base64.b64encode(path.read_bytes()).decode(), "mime_type": record.mime}
+
+
+async def _download(url: str) -> bytes:
+    return (await shared_http_client().get(url)).raise_for_status().content
 
 
 async def _google(user: str, kind: Kind, model: str, prompt: str, title: str, references: Sequence[str], source: str,
@@ -239,7 +208,7 @@ async def _google(user: str, kind: Kind, model: str, prompt: str, title: str, re
             previous = made.interaction
         else:
             inputs.insert(0, source)
-    content: list[dict[str, str]] = [_part(user, item) for item in inputs]
+    content: list[dict[str, str]] = [_part(user, item, "image", "video", "audio") for item in inputs]
     content.append({"type": "text", "text": prompt})
     asked: dict[str, Any] = {"model": model, "input": content, "stream": False}
     if previous:
@@ -268,19 +237,25 @@ async def _google(user: str, kind: Kind, model: str, prompt: str, title: str, re
     return kept
 
 
-def _reference(user: str, item: str) -> dict[str, str]:
-    """A library item as an ElevenLabs Flows reference, its bytes inline."""
-    path, record = audio(user, item)
-    return {"type": "inline_base64", "content_base64": base64.b64encode(path.read_bytes()).decode(), "mime_type": record.mime}
-
-
-async def _flows(user: str, kind: Literal["image", "video"], model: str, prompt: str, title: str, references: Sequence[str],
-                 source: str, options: dict[str, Any]) -> list[Item]:
+async def _flows(user: str, kind: Kind, model: str, prompt: str, title: str, references: Sequence[str], source: str,
+                 options: dict[str, Any]) -> list[Item]:
     """An ElevenLabs Flows picture or clip; the SDK's `create_and_wait` waits as the server asks."""
-    pictures = [_reference(user, item) for item in ([source] if source else []) + list(references)]
-    request: dict[str, Any] = {"model_id": model, "prompt": prompt, **options}
-    if pictures:
-        request["images"] = pictures
+    aurora, veo = model.startswith("creatify-aurora"), model.startswith("veo-")
+    takes = ("image", "audio") if aurora else ("image",) if kind == "image" or veo else ("image", "video", "audio")
+    given: dict[str, list[dict[str, Any]]] = {family: [] for family in takes}
+    for item in ([source] if source else []) + list(references):
+        part = _part(user, item, *takes)
+        given[part["type"]].append({"type": "inline_base64", "content_base64": part["data"], "mime_type": part["mime_type"]})
+    request: dict[str, Any] = {"model_id": model, **options}
+    if aurora:
+        # It takes no words: the person in the picture says the recording.
+        if not given["image"] or not given["audio"]:
+            raise ValueError("This model makes a picture talk. In the Library, use a picture and a recording as references first.")
+        request |= {"image": given["image"][0], "audio": given["audio"][0]}
+    else:
+        if veo:
+            given["image"] = [{"image": picture, "role": "subject"} for picture in given["image"]]
+        request |= {"prompt": prompt, **{f"{family}s": items for family, items in given.items() if items}}
     client = elevenlabs()
     if kind == "image":
         done = await client.flows.image.create_and_wait(request=TypeAdapter(ImageGenerationRequest).validate_python(request))
@@ -288,42 +263,104 @@ async def _flows(user: str, kind: Literal["image", "video"], model: str, prompt:
         done = await client.flows.video.create_and_wait(request=TypeAdapter(VideoGenerationRequest).validate_python(request))
     if done.status != "completed":
         raise RuntimeError(f"ElevenLabs couldn't make it: {done.error_message}")
-    async with httpx.AsyncClient() as http:
-        fetched = await http.get(done.content_url)
-        fetched.raise_for_status()
-    return [keep(user, kind, "elevenlabs", prompt, title, fetched.content, done.content_mime_type, model=model, source=source or None)]
+    return [keep(user, kind, "elevenlabs", prompt, title, await _download(done.content_url), done.content_mime_type, model=model, source=source or None)]
+
+
+async def _grok(user: str, kind: Kind, model: str, prompt: str, title: str, references: Sequence[str], source: str,
+                options: dict[str, Any]) -> list[Item]:
+    """A Grok picture or clip. One picture is the one to change, or the clip's first frame; several are references, and a clip
+    is the one to change."""
+    # config.py turns the SDK's tracing off, which the SDK reads as it is imported.
+    from xai_sdk import AsyncClient
+
+    takes = ("image",) if kind == "image" else ("image", "video")
+    given: dict[str, list[str]] = {family: [] for family in takes}
+    for item in ([source] if source else []) + list(references):
+        part = _part(user, item, *takes)
+        given[part["type"]].append(f"data:{part['mime_type']};base64,{part['data']}")
+    if len(given["image"]) == 1:
+        options["image_url"] = given["image"][0]
+    elif given["image"]:
+        options["image_urls" if kind == "image" else "reference_image_urls"] = given["image"]
+    if clips := given.get("video"):
+        options["video_url"] = clips[0]
+    async with AsyncClient(api_key=config.XAI_API_KEY) as client:
+        if kind == "image":
+            picture = await client.image.sample(prompt, model, image_format="base64", **options)
+            mime, _, data = picture.base64.removeprefix("data:").partition(";base64,")
+            made = base64.b64decode(data)
+        else:
+            clip = await client.video.generate(prompt, model, **options)
+            made, mime = await _download(clip.url), "video/mp4"
+    return [keep(user, kind, "xai", prompt, title, made, mime, model=model, source=source or None)]
+
+
+class _Picture(BaseModel):
+    base64: str
+    finishReason: str
+
+
+class _Pictures(BaseModel):
+    artifacts: list[_Picture]
+
+
+async def _nvidia(user: str, kind: Kind, model: str, prompt: str, title: str, references: Sequence[str], source: str,
+                  options: dict[str, Any]) -> list[Item]:
+    """A picture from a model NVIDIA hosts, which there takes only words."""
+    if source or references:
+        raise ValueError("NVIDIA's models take only words. Take the picture out, or pick another model.")
+    headers = {"Authorization": f"Bearer {config.NVIDIA_NIM_API_KEY}", "Accept": "application/json"}
+    answer = await shared_http_client().post(NVIDIA_IMAGES + model, headers=headers, json={"prompt": prompt, **options})
+    if answer.is_error:
+        raise RuntimeError(f"NVIDIA answered {answer.status_code}: {answer.text}")
+    made = _Pictures.model_validate_json(answer.content).artifacts[0]
+    if made.finishReason != "SUCCESS":
+        raise RuntimeError(f"{model} made nothing: {made.finishReason}")
+    return [keep(user, kind, "nim", prompt, title, base64.b64decode(made.base64), "image/jpeg", model=model)]
+
+
+#: Who makes a picture, a clip or a song from a prompt and library items, by provider and kind.
+MAKERS = {
+    ("gemini", "image"): _google, ("gemini", "video"): _google, ("gemini", "song"): _google,
+    ("elevenlabs", "image"): _flows, ("elevenlabs", "video"): _flows,
+    ("nim", "image"): _nvidia,
+    ("xai", "image"): _grok, ("xai", "video"): _grok,
+}
 
 
 async def make(user: str, kind: Kind, provider: Provider, prompt: str, title: str = "", voice: str = "", style: str = "",
                seconds: float | None = None, *, model: str = "", references: Sequence[str] = (), source: str = "",
                options: dict[str, Any] | None = None) -> list[Item]:
-    """Makes [kind] from [prompt] with [provider] and keeps all of it, newest first.
+    """Makes [kind] from [prompt] with [provider]'s [model] and keeps all of it, newest first.
 
-    [source] is a library item to change: Google continues its own interaction (or takes the item as input), ElevenLabs
-    re-speaks it in [voice] (speech), cleans it (isolated), splits it (stems) or scores it (a song from a clip).
-    [references] are library items the model works from; [options] go to the model as its own fields (Google's
-    `response_format`, an ElevenLabs Flows model's request), and for a dialogue carry its `lines` of voice and text."""
+    [source] is a library item to change: Google continues its own interaction (or takes the item as input), Grok and an
+    ElevenLabs picture or clip model work from it, ElevenLabs re-speaks it in [voice] (speech), cleans it (isolated),
+    splits it (stems) or scores it (a song from a clip). [references] are library items the model works from; [options] go
+    to the model as its own fields (Google's `response_format`, the others' request), and for a dialogue carry its `lines`
+    of voice and text."""
+    if provider == "gemini" and (kind in ("sound", "dialogue", "stems", "isolated") or (kind == "speech" and source)):
+        provider = "elevenlabs"  # Only ElevenLabs makes these.
+    model = model or DEFAULTS[provider].get(kind, "")
     options = dict(options or {})
-    if kind in ("image", "video") and provider == "gemini":
-        return await _google(user, kind, model or GOOGLE_MODELS[kind][0], prompt, title, references, source, options)
-    if kind in ("image", "video"):
+    maker = MAKERS.get((provider, kind))
+    if maker:
         if not model:
-            raise ValueError("Pick an ElevenLabs model.")
-        return await _flows(user, kind, model, prompt, title, references, source, options)
-    if kind == "song" and provider == "gemini":
-        return await _google(user, kind, model or GOOGLE_MODELS["song"][0], prompt, title, references, source, options)
-    client = elevenlabs()
+            raise ValueError("Pick a model.")
+        return await maker(user, kind, model, prompt, title, references, source, options)
+    if provider == "nim" or provider == "xai":
+        raise ValueError("This provider doesn't make that.")
     if kind == "dialogue":
         lines = [DialogueInput(voice_id=line["voice"], text=line["text"]) for line in options.get("lines", [])]
         if not lines:
             raise ValueError("Write the lines and pick a voice for each.")
-        spoken = client.text_to_dialogue.convert(inputs=lines, output_format=ELEVENLABS_FORMAT)
-        return [keep(user, kind, "elevenlabs", prompt or "\n".join(line.text for line in lines), title, await joined(spoken), "audio/mpeg")]
+        spoken = elevenlabs().text_to_dialogue.convert(inputs=lines, model_id=model, output_format=ELEVENLABS_FORMAT)
+        return [keep(user, kind, "elevenlabs", prompt or "\n".join(line.text for line in lines), title, await joined(spoken), "audio/mpeg", model=model)]
     if kind in ("stems", "isolated") or (kind in ("speech", "song") and source):
         if not source:
             raise ValueError("Pick what to work on.")
         path, record = audio(user, source)
         file = (record.title, path.read_bytes(), record.mime)
+        client = elevenlabs()
         if kind == "stems":
             made, mime = client.music.separate_stems(file=file, output_format=ELEVENLABS_FORMAT), "application/zip"
         elif kind == "isolated":
@@ -333,53 +370,52 @@ async def make(user: str, kind: Kind, provider: Provider, prompt: str, title: st
                 raise ValueError("Pick a voice to speak in.")
             made, mime = client.speech_to_speech.convert(voice_id=voice, audio=file, output_format=ELEVENLABS_FORMAT), "audio/mpeg"
         else:
-            made, mime = client.music.video_to_music(videos=[file], description=prompt or None, output_format=ELEVENLABS_FORMAT), "audio/mpeg"
-        return [keep(user, kind, "elevenlabs", prompt, title or record.title, await joined(made), mime, voice or None, source=source)]
-    return [await create(user, kind, provider, prompt, title, voice, style, seconds)]
+            made, mime = client.music.video_to_music(videos=[file], description=prompt or None, model_id=model, output_format=ELEVENLABS_FORMAT), "audio/mpeg"
+        return [keep(user, kind, "elevenlabs", prompt, title or record.title, await joined(made), mime, voice or None, source=source,
+                     model=model if kind == "song" else None)]
+    return [await create(user, kind, provider, model, prompt, title, voice, style, seconds)]
 
 
-async def create(user: str, kind: Kind, provider: Provider, prompt: str, title: str = "", voice: str = "", style: str = "", seconds: float | None = None) -> Item:
-    """Makes [kind] from [prompt] with [provider] and keeps it. Speech speaks [prompt] in [voice]."""
+async def create(user: str, kind: Kind, provider: Speaker, model: str, prompt: str, title: str, voice: str, style: str, seconds: float | None) -> Item:
+    """Makes [kind] from [prompt] alone and keeps it. Speech speaks [prompt] in [voice]."""
     if not prompt.strip():
         raise ValueError("Describe what to make.")
     if kind == "speech":
         if not voice:
             raise ValueError("Pick a voice to speak in.")
-        spoken, mime = await speech(provider, prompt, voice, style)
-        return keep(user, kind, provider, prompt, title, spoken, mime, voice)
+        spoken, mime = await speech(provider, prompt, voice, style, model)
+        return keep(user, kind, provider, prompt, title, spoken, mime, voice, model=model)
     if kind == "voice" and provider == "gemini":
         made = await gemini().aio.voices.create(
             store=True,
-            voice={"type": "prompted", "model": TTS_MODEL, "display_name": title.strip() or prompt.strip()[:40], "prompted": {"input": prompt}},
+            voice={"type": "prompted", "model": model, "display_name": title.strip() or prompt.strip()[:40], "prompted": {"input": prompt}},
         )
         if not made.id or made.sample_audio is None:
             raise RuntimeError("Gemini designed no voice.")
-        return keep(user, kind, provider, prompt, made.display_name or title, base64.b64decode(made.sample_audio.data), made.sample_audio.mime_type, made.id)
+        return keep(user, kind, provider, prompt, made.display_name or title, base64.b64decode(made.sample_audio.data), made.sample_audio.mime_type, made.id, model=model)
     if kind == "voice":
         client = elevenlabs()
-        design = await client.text_to_voice.design(voice_description=prompt, model_id=ELEVENLABS_VOICE_MODEL, auto_generate_text=True)
+        design = await client.text_to_voice.design(voice_description=prompt, model_id=model, auto_generate_text=True)
         preview = design.previews[0]
         name = title.strip() or prompt.strip()[:40]
         saved = await client.text_to_voice.create(voice_name=name, voice_description=prompt, generated_voice_id=preview.generated_voice_id)
-        return keep(user, kind, provider, prompt, name, base64.b64decode(preview.audio_base_64), preview.media_type, saved.voice_id)
-    if kind == "song" and provider == "gemini":
-        return (await _google(user, kind, GOOGLE_MODELS["song"][0], prompt, title, (), "", {}))[0]
+        return keep(user, kind, provider, prompt, name, base64.b64decode(preview.audio_base_64), preview.media_type, saved.voice_id, model=model)
     if kind == "song":
         length = None if seconds is None else int(seconds * 1000)
-        composed = elevenlabs().music.compose(prompt=prompt, music_length_ms=length, output_format=ELEVENLABS_FORMAT)
-        return keep(user, kind, provider, prompt, title, await joined(composed), "audio/mpeg")
+        composed = elevenlabs().music.compose(prompt=prompt, music_length_ms=length, model_id=model, output_format=ELEVENLABS_FORMAT)
+        return keep(user, kind, provider, prompt, title, await joined(composed), "audio/mpeg", model=model)
     if kind == "sound":
-        sound = elevenlabs().text_to_sound_effects.convert(text=prompt, duration_seconds=seconds, output_format=ELEVENLABS_FORMAT)
-        return keep(user, kind, "elevenlabs", prompt, title, await joined(sound), "audio/mpeg")
+        sound = elevenlabs().text_to_sound_effects.convert(text=prompt, duration_seconds=seconds, model_id=model, output_format=ELEVENLABS_FORMAT)
+        return keep(user, kind, provider, prompt, title, await joined(sound), "audio/mpeg", model=model)
     raise ValueError("Live music is made on the music stream, not here.")
 
 
-async def world(user: str, prompt: str, picture: str = "") -> dict[str, str]:
-    """A Genie 4 world for the page to play: the interaction and its short-lived token (Google's genie-4-live-world
+async def world(user: str, prompt: str, picture: str = "", model: str = "") -> dict[str, str]:
+    """A Genie world for the page to play: the interaction and its short-lived token (Google's genie-4-live-world
     skill: the key never reaches the browser). The page sends `world_setup` with [prompt] and [picture] itself."""
     folder(user)
     client = gemini()
-    interaction = await client.aio.interactions.create(model=GENIE)
+    interaction = await client.aio.interactions.create(model=model or DEFAULTS["gemini"]["world"])
     try:
         token = await client.aio.interactions.auth_tokens.create(interaction.id)
     except Exception:
@@ -388,7 +424,7 @@ async def world(user: str, prompt: str, picture: str = "") -> dict[str, str]:
     return {"interactionId": interaction.id, "authToken": token.auth_token or "", "prompt": prompt, "picture": picture}
 
 
-async def voices(provider: Provider, user: str) -> list[Voice]:
+async def voices(provider: Speaker, user: str) -> list[Voice]:
     """The voices [provider] speaks in, the user's designed ones first."""
     designed = {item.voice: item for item in library(user) if item.kind == "voice" and item.provider == provider and item.voice}
     if provider == "elevenlabs":

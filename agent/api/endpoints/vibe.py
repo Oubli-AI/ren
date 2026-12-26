@@ -10,7 +10,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, 
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from agent.api.core import studio
+from agent.api.core import studio, studio_models
 from agent.api.core.live_music import LiveMusicSession, validate_config, validate_prompts
 
 router = APIRouter(prefix="/vibe")
@@ -19,7 +19,7 @@ router = APIRouter(prefix="/vibe")
 class SpeakRequest(BaseModel):
     """Read a finished text reply aloud in the Vibe voice the user chose."""
 
-    voice_provider: studio.Provider = "gemini"
+    voice_provider: studio.Speaker = "gemini"
     voice: str
     text: str
 
@@ -34,7 +34,7 @@ async def vibe_speak(body: SpeakRequest) -> Response:
 
 
 class Make(BaseModel):
-    """What Vibe asks the studio to make (`studio.create`)."""
+    """What Vibe asks the studio to make from a prompt."""
 
     user_id: str
     kind: studio.Kind
@@ -76,21 +76,25 @@ async def vibe_upload(user_id: Annotated[str, Form()], file: Annotated[UploadFil
 
 
 @router.get("/models")
-async def vibe_models() -> dict[str, dict[str, Any]]:
-    """The models each provider makes pictures, clips and songs with."""
-    return {"gemini": dict(studio.GOOGLE_MODELS), "elevenlabs": dict(studio.ELEVENLABS_MODELS)}
+async def vibe_models() -> dict[str, studio_models.Models | dict[str, list[str]]]:
+    """The models that make each kind, as every provider lists them. `gemini` and `elevenlabs` hold the ids of theirs as the
+    apps installed before the prompt box asked what to make read them."""
+    every = await studio_models.models()
+    return {**every, **{provider: {kind: [model.id for model in every[kind].models if model.provider == provider] for kind in ("image", "video", "song")}
+                        for provider in ("gemini", "elevenlabs")}}
 
 
 class World(BaseModel):
     user_id: str
     prompt: str
     picture: str = ""
+    model: str = ""
 
 
 @router.post("/world")
 async def vibe_world(world: World) -> dict[str, str]:
     try:
-        return await studio.world(world.user_id, world.prompt, world.picture)
+        return await studio.world(world.user_id, world.prompt, world.picture, world.model)
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
     except Exception as error:
@@ -105,7 +109,7 @@ async def vibe_library(user_id: str) -> list[studio.Item]:
 @router.post("/library")
 async def vibe_make(make: Make) -> studio.Item:
     try:
-        return await studio.create(make.user_id, make.kind, make.provider, make.prompt, make.title, make.voice, make.style, make.seconds)
+        return (await studio.make(make.user_id, make.kind, make.provider, make.prompt, make.title, make.voice, make.style, make.seconds))[0]
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
     except Exception as error:
@@ -131,7 +135,7 @@ async def vibe_forget(user_id: str, item: str) -> None:
 
 
 @router.get("/voices")
-async def vibe_voices(user_id: str, provider: studio.Provider) -> list[studio.Voice]:
+async def vibe_voices(user_id: str, provider: studio.Speaker) -> list[studio.Voice]:
     try:
         return await studio.voices(provider, user_id)
     except Exception as error:
