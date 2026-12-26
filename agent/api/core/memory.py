@@ -42,6 +42,9 @@ PEOPLE_DESCRIPTION: Final = (
     "and the interests, projects and plans they connect to."
 )
 
+PLACES_STORE: Final = "places"
+PLACES_DESCRIPTION: Final = "Places the user goes often, one entry per place with its name or street address as the heading."
+
 #: Stores ``add_memory`` never writes: the user fills ``context`` from the Context widget and ``people`` via ``remember_person``.
 NOT_ADDED: Final[frozenset[str]] = frozenset({"context", PEOPLE_STORE})
 
@@ -167,6 +170,8 @@ def user_stores(user_id: str, scope: MemoryScope | None = None) -> list[FileMemo
 
     # Items the user collected in the Context widget (context_agent.py); written only through /context.
     stores.append(_store(storage, CONTEXT_STORE, CONTEXT_STORE_DESCRIPTION))
+    # Discover shows each one's weather and traffic (Oubli desktop's HomePage, owner 2026-12-26).
+    stores.append(_store(storage, PLACES_STORE, PLACES_DESCRIPTION))
     stores.append(_store(storage, "tasks", DESCRIPTIONS["tasks"]))
     return stores
 
