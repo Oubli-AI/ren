@@ -1,0 +1,3 @@
+The voice screen as the design has it, byte for byte: css/, js/*.js and img/ from voice-screen-states.tgz, the design
+https://claude.ai/artifact/FMiaGi39HTBaEJu9JMQU15 at version 1798171774-c170. Never edit these files; js/*.d.ts are ours.
+public/vendor/rive/ is the player persona.js loads, from the same archive (identical to @rive-app/webgl2 2.61.0).

@@ -85,7 +85,7 @@ def test_live_outside_an_issue_has_no_issue_tools(monkeypatch: pytest.MonkeyPatc
     with TestClient(app).websocket_connect("/bidi") as socket:
         socket.send_json({"type": "context", "context": {}})
         assert socket.receive_json()["type"] == "ready"
-    assert list(live[0]["extra_tools"]) == [bidi.matrix_show]
+    assert list(live[0]["extra_tools"]) == []
 
 
 def socket_from(origin: str) -> WebSocket:
