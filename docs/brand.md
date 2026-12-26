@@ -10,6 +10,7 @@ coordinates, and builds in the background so you can forget everything except th
 
 - Product: **Oubli**. Agent: **Oubli** ("Ask Oubli", "Teach Oubli", "Oubli is working").
 - Wordmark: thin architectural uppercase **O U B L I** set in exact Panchang outlines (`default` 300 tracked +240, `hairline` 200 tracked +360) with an Electric Orange final *I* (`OubliWordmark`).
+- Slogan: *In a world of to-do's, you need an AI Agent Browser that does...* (first-run show, sign-in page).
 - Tagline: *Forget the busywork.* Build agent hook: *Let Oubli cook.*
 - Internal identifiers keep the `ron` spelling: the `ron://` scheme, `ron-*` storage keys, `RON_*`
   env vars, Python modules and API routes. They are persisted or wired into
@@ -74,16 +75,18 @@ Orange, stored as vector outlines in `src/components/brand/logotype.ts` so it re
 
 ## Opening
 
-A first-time user's first screen is **The Forgetting** (`src/components/brand/OpeningSequence.tsx`). It acts out the
-name in type, with no canvas:
+A first-time user's first screen is **the first-run show** (`src/components/first-run/`, three.js). It plays once on a
+fresh install (`ron-intro-seen-v1`), before the sign-in page, and again with `#intro`:
 
-1. A ledger of nine everyday tasks rises in ("Compare flights to Lisbon", "Reply to Dana", ...), under the caption
-   "On your mind" and a count.
-2. The meridian, one orange hairline, passes down the ledger. As it crosses a task the words lift off and blur away
-   and one orange word says what Oubli did ("researched", "drafted", "moved"). The count runs down to "Clear".
-   Pointing at a task hands it over early.
-3. The line folds into the `I` of the wordmark; "Forget the busywork." arrives over one input line. Typing a first ask
-   opens it; Enter, Skip or Esc goes straight in. Reduced motion shows the final frame at once.
+1. You choose how Oubli looks: Paper, Obsidian or Glass. The choice is the app's theme and the show runs in it.
+2. The orange caret writes "In a world of to-do's," as a storm of to-dos swirls in; it settles into rings while the caret
+   writes "you need an AI Agent Browser that does...".
+3. Everything falls into the caret and bursts out as OUBLI. Under it, on one line, "The browser that" and one orange word
+   at a time: builds, remembers, plans, executes and so on.
+4. The name lifts away, the logo fades in, then the sign-in page. Skip and Esc go straight there. Reduced motion, or a
+   machine without WebGL, leaves out the storm.
+
+The earlier opening, **The Forgetting** (`src/components/brand/OpeningSequence.tsx`), plays only with `#forgetting`.
 
 ## Themes
 
