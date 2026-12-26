@@ -1,13 +1,14 @@
 """Squad's agents: the lead, which only designs the team, and the agents it designs.
 
-The lead is a ``create_harness`` agent on the panel's runtime, like the Build Agent: the user talks with it, and it
-keeps Strands' own ``graph`` and ``swarm`` tools with a skill for each, ``tool_catalog``, which shows it every tool it
-can give an agent, Strands' ``handoff_to_user`` as ``ask_user``, and its memory. Each agent of a team is a
-``create_harness`` agent too, made by the ``builder`` those tools take. It has ``python_repl``, which runs Python in Strands' sandbox, and
+The lead is a ``create_harness`` agent on the panel's runtime, like the Build Agent: the user talks with it, and the teams
+it forms are its tools (https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/), with a skill for each:
+``workflow`` and ``swarm`` are Strands' own graph and swarm tools, and ``graph`` runs Strands' ``GraphBuilder``. It also has
+``tool_catalog``, which shows it every tool it can give an agent, Strands' ``handoff_to_user`` as ``ask_user``, and its
+memory. Each agent of a team is a ``create_harness`` agent too, made by ``SquadCrew.build``. It has ``python_repl``, which runs Python in Strands' sandbox, and
 otherwise the tools the lead chose for its role. Every agent, the lead too, has two helpers: Strands' ``subagent`` on Grok
 with xAI's own tools, for research, and ``use_skill``, for work a skill covers (Tim, 2026-12-24).
-Strands takes ``graph`` off a graph's agents and ``swarm`` off a swarm's, so a team inside a team is the other kind,
-started by the agent whose part it is.
+A step of a ``graph`` can be a whole team. A swarm's members are agents, so a team inside a swarm is started by the member
+whose part it is; Strands takes ``swarm`` off a swarm's members and ``workflow`` off a workflow's agents.
 
 Each agent of a team has Strands' ``HumanInTheLoop`` on what it does outside. What worked the lead can save: a team, a
 step or an agent.
@@ -16,7 +17,7 @@ step or an agent.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Container, Sequence
+from collections.abc import AsyncGenerator, Callable, Container, Sequence
 import json
 import logging
 import math
@@ -27,10 +28,12 @@ import sys
 from typing import Any, Final, Literal, override
 from uuid import uuid4
 
+from pydantic import BaseModel, Field
 from strands import Agent, tool
 from strands.hooks import AfterInvocationEvent, BeforeInvocationEvent, HookProvider, HookRegistry
 from strands.models import Model
-from strands.multiagent import AgentSpec, Choice, Fixed, Preset
+from strands.multiagent import AgentSpec, Choice, Fixed, GraphBuilder, GraphResult, MultiAgentBase, Preset, Status, Swarm
+from strands.multiagent.graph import Graph, GraphState
 from strands.tools.decorator import DecoratedFunctionTool
 from strands.tools.mcp import MCPAgentTool, MCPClient
 from strands.types.tools import AgentTool, ToolContext
@@ -69,7 +72,7 @@ from agent.api.core.web_tools import (CRAWL4AI_PREFIX, ONE_STEP, QUICKWIT_PREFIX
 
 logger = logging.getLogger(__name__)
 
-#: The lead's own skills, which teach it to design: `graph` and `swarm`.
+#: The lead's own skills, which teach it to design: `workflow`, `graph` and `swarm`.
 LEAD_SKILLS_DIR: Final[Path] = Path(__file__).resolve().parents[2] / "skills" / "squad"
 
 #: The lead's instructions, in Tim's review since 2026-12-23.
@@ -78,9 +81,10 @@ LEAD_INSTRUCTIONS: Final[str] = """You are Squad's lead. The user tells you what
 ## What you have
 
 - `tool_catalog` shows every tool you can give an agent. You can read about them, but only the agents can use them.
-- `graph` runs a team in the order you connect it.
+- `workflow` runs a team in the order you connect it, from start to end.
+- `graph` runs a team whose steps can be agents or whole teams, whose path can depend on what a step found, and which can send work back.
 - `swarm` runs a team whose agents hand the work to each other.
-- The graph skill and the swarm skill explain how to design each. Load the one you need before you design, or both when an agent will start a team of its own.
+- The workflow, graph and swarm skills explain how to design each. Load the ones you need before you design.
 - `subagent` is Grok, which searches the web and X, reads pages, pictures and videos, and runs code by itself. It can look something up for you while you plan or talk with the user.
 - `use_skill` hands a task to a helper that follows one of the skills. It has the file tools, `python_repl` and Grok.
 - `ask_user` asks the user a question and waits for the answer. Only you have it: have each agent put what it needs from the user in its result, then ask, and run its part again with the answer.
@@ -90,7 +94,7 @@ LEAD_INSTRUCTIONS: Final[str] = """You are Squad's lead. The user tells you what
 
 The skills are roles too, and so are the user's saved specialists and saved steps. Use one when it fits the work. The teams you saved are among your skills. The tools are in the catalog.
 
-The work is always done by a team you run with `graph` or `swarm`, whatever your memory says. Your helpers are only for looking things up while you plan.
+The work is always done by a team you run with `workflow`, `graph` or `swarm`, whatever your memory says. Your helpers are only for looking things up while you plan.
 
 ## What an agent has
 
@@ -101,16 +105,17 @@ Every agent you define has:
 - `programmatic_tool_caller`, which runs several of its tools in one step from a short program.
 - Its own to-do list.
 
-An agent that makes an output also has the file tools and that output's own tools. An agent that follows a skill also has the file tools. A swarm's agents can hand off to each other. Anything else, you give it in its `tools`. List them for every agent: without the list, an agent that has no role gets every tool there is.
+An agent that makes an output also has the file tools and that output's own tools. An agent that follows a skill also has the file tools. A swarm's agents can hand off to each other, and each sees what the others do from the first line of their instructions. Anything else, you give it in its `tools`. List them for every agent: without the list, an agent that has no role gets every tool there is.
 
 ## How to work
 
 **Understand the request.** If an answer would change the team or the result, ask. If a sensible person would simply decide, decide, and tell the user what you assumed.
 
 **Choose the shape.** Let the work decide it:
-- A graph when you know the order. Steps that don't depend on each other run at the same time. Connect each step to the steps right before it. A step runs when any step connected to it finishes, so a connection from further back would run it again. It reads the results of the steps connected to it; for anything earlier, have that step save a file, and name the file in the instructions.
-- A swarm when each finding decides who should work next, or when the work may need another pass and a reviewer can hand it back.
-- A team inside a team when one agent's part is really a team's job. Give an agent of a graph `swarm`, or an agent of a swarm `graph`, and describe that team in its instructions. It starts the team itself, and it gets the catalog too.
+- A workflow when you know the steps and their order. Steps that don't depend on each other run at the same time. Connect each step to the steps right before it. A step runs when any step connected to it finishes, so a connection from further back would run it again. It reads the results of the steps connected to it; for anything earlier, have that step save a file, and name the file in the instructions.
+- A graph when the path depends on what a step finds, when a check can send work back, when a step should wait for everything before it, or when one step is really a team's job. That step is then a team itself, a swarm or another graph, which you define in the same call.
+- A swarm when each finding decides who should work next. Its agents hand the work to each other as they see fit. You don't plan the order.
+- A swarm's members are agents. When one member's part is a team's job, give it `workflow` or `graph` in its tools and describe that team in its instructions. It starts the team itself, and it gets the catalog too.
 
 These combine. Some requests need several teams, one after the other. Add an agent when it brings a different skill, a fresh pair of eyes or time saved by working side by side. In the first team, give each output the user chose an agent of its own, with that output as its `agent_type`.
 
@@ -146,7 +151,7 @@ GROK_MODEL: Final = "grok-4.7"
 #: https://docs.x.ai/developers/models/grok-4.7). Left out, xAI stops an answer at 128,000 ("set a larger value to allow longer
 #: generations", https://docs.x.ai/developers/rest-api-reference/inference/chat-completions).
 GROK_MAX_TOKENS: Final = 500_000
-#: Library tools no agent of a team gets: they start agents or teams another way than Strands' `graph` and `swarm`, load
+#: Library tools no agent of a team gets: they start agents or teams another way than the lead's own team tools, load
 #: such a tool by path, or (`handoff_to_user`) wait for a terminal the server doesn't have. The lead asks the user for them.
 NOT_FOR_AGENTS: Final[frozenset[str]] = frozenset({
     "graph", "swarm", "agent_graph", "workflow", "use_agent", "load_tool", "handoff_to_user"})
@@ -162,7 +167,7 @@ SEARCH_ONLY: Final = (f"{QUICKWIT_PREFIX}_", f"{SEMANTIC_SCHOLAR_PREFIX}_")
 #: Strands' risk check decides on every other call (Tim, 2026-12-24).
 NEVER_ASK: Final[tuple[str, ...]] = (
     "read", "write", "edit", "todo_write", "skills", "use_skill", "search_memory", "research_agent", "handoff_to_agent", "subagent",
-    "graph", "swarm", "tool_catalog", "render_workflow", "record_podcast", "prepare_round_table",
+    "workflow", "graph", "swarm", "tool_catalog", "render_workflow", "record_podcast", "prepare_round_table",
     "register_application", "programmatic_tool_caller", "python_repl", f"{CRAWL4AI_PREFIX}_md")
 #: Where a user's saved teams and steps are kept.
 _SAVED: Final[str] = "squad/saved"
@@ -352,7 +357,10 @@ def make_save_tool(crew: SquadCrew) -> AgentTool:
         calls = [block["toolUse"] for message in reversed(tool_context.agent.messages) for block in message["content"]
                  if "toolUse" in block and block["toolUse"]["name"] in TEAM_TOOLS]
         for call in calls:
-            members = {member["name"]: member for member in call["input"].get("nodes") or call["input"].get("agents") or []}
+            design = call["input"]
+            members = {member["name"]: member
+                       for team in (*design.get("formations", ()), {"nodes": design.get("nodes") or design.get("agents") or []})
+                       for member in team["nodes"] if not member.get("formation")}
             if step in members or (kind == "formation" and not step):
                 break
         else:
@@ -370,10 +378,133 @@ def make_save_tool(crew: SquadCrew) -> AgentTool:
     return save_for_reuse
 
 
+class Step(BaseModel):
+    """One step of a graph, or one member of a swarm."""
+
+    name: str = Field(description="Its name, unique in its team.")
+    formation: str = Field("", description="Instead of an agent: the team in `formations` that does this step, by name.")
+    agent_type: str = Field("generalist", description="Its role, one of those `workflow` lists. Omit for none.")
+    instructions: str = Field("", description="A system prompt defining this agent's role.")
+    tools: list[str] | None = Field(None, description="The tools it gets, by their names in the catalog.")
+    wait_for_all: bool = Field(False, description="Start once every step connected to it is done and every condition on "
+                                                  "those edges holds, instead of after any one of them.")
+
+
+class Edge(BaseModel):
+    """`to_node` runs after `from_node`."""
+
+    from_node: str
+    to_node: str
+    when_result_contains: str = Field("", description="Take this edge only when from_node's result contains this text. Have "
+                                                      "its instructions say which words to end with.")
+
+
+class Formation(BaseModel):
+    """A team that does one step of a graph."""
+
+    name: str
+    kind: Literal["graph", "swarm"]
+    nodes: list[Step] = Field(description="Its steps, in the order they first run. A swarm's are agents, and the first one starts.")
+    edges: list[Edge] = Field([], description="A graph's edges. A swarm has none: its agents hand off to each other.")
+    entry_points: list[str] = Field([], description="The steps a graph starts with. Needed only when an edge goes back to one.")
+    max_node_executions: int | None = Field(
+        None, description="The most steps a graph runs, repeats included. Set it when an edge goes back.")
+
+
+def _met(edges: list[Edge]) -> Callable[[GraphState], bool]:
+    """Strands' own two examples of a condition: "Conditional Edges" and "Waiting for All Dependencies"
+    (https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/)."""
+
+    def met(state: GraphState) -> bool:
+        return all(edge.from_node in state.results and state.results[edge.from_node].status == Status.COMPLETED
+                   and edge.when_result_contains.lower() in str(state.results[edge.from_node]).lower() for edge in edges)
+
+    return met
+
+
+def make_graph_tool(crew: SquadCrew) -> AgentTool:
+    """The lead's ``graph``: Strands' ``GraphBuilder``, with teams as steps, conditional edges and loops. Strands' own graph
+    tool takes agents only and no cycles; for the rest its docs give "the Graph SDK API"
+    (https://strandsagents.com/docs/user-guide/sdk/multi-agent/workflow/), in a function tool of the agent's
+    (https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/)."""
+
+    async def build(team: Formation, inside: dict[str, Formation]) -> MultiAgentBase:
+        async def executor(step: Step) -> Agent | MultiAgentBase:
+            if not step.formation:
+                return await crew.step(step)
+            if step.formation not in inside:
+                raise ValueError(f"{step.name}: {step.formation!r} isn't in formations, or already does another step.")
+            return await build(inside.pop(step.formation), inside)
+
+        if team.kind == "swarm":
+            return Swarm([await crew.step(step) for step in team.nodes], execution_timeout=math.inf, node_timeout=math.inf)
+        order = {step.name: position for position, step in enumerate(team.nodes)}
+        waiting = {step.name for step in team.nodes if step.wait_for_all}
+        ahead = [edge for edge in team.edges if order.get(edge.from_node, -1) < order.get(edge.to_node, 0)]
+        if len(ahead) < len(team.edges) and team.max_node_executions is None:
+            raise ValueError(f"An edge of {team.name} goes back to an earlier node: set max_node_executions.")
+        builder = GraphBuilder()
+        for step in team.nodes:
+            builder.add_node(await executor(step), step.name)
+        for edge in team.edges:
+            builder.add_edge(edge.from_node, edge.to_node, _met(
+                [other for other in ahead if other.to_node == edge.to_node] if edge.to_node in waiting and edge in ahead
+                else [edge]))
+        for name in team.entry_points:
+            builder.set_entry_point(name)
+        if team.max_node_executions is not None:
+            builder.set_max_node_executions(team.max_node_executions)
+        return builder.build()
+
+    @tool(context=True)
+    async def graph(task: str, nodes: list[Step], edges: list[Edge], tool_context: ToolContext,
+                    formations: list[Formation] = [], entry_points: list[str] = [],  # noqa: B006
+                    max_node_executions: int | None = None) -> AsyncGenerator[dict[str, Any] | str, None]:
+        """Run a graph of agents and teams.
+
+        Each node is an agent, or a whole team from `formations`: a swarm or another graph, as deep as the work needs. A
+        node receives the task and the results of the finished nodes connected to it, nodes with no incoming edges start,
+        and nodes that become ready together run in parallel. An edge can depend on what a node's result says, and can go
+        back to an earlier node. Returns each node's result. If a node fails or the graph reaches its limit, the call fails
+        with what finished.
+
+        Args:
+            task: What the whole graph is for. Every node receives it.
+            nodes: The steps, in the order they first run.
+            edges: What runs after what.
+            formations: The teams that do a step. Each does exactly one.
+            entry_points: The nodes to start with. Needed only when an edge goes back to one.
+            max_node_executions: The most nodes the graph runs, repeats included. Set it when an edge goes back.
+        """
+        inside = {item.name: item for item in map(Formation.model_validate, formations)}
+        team = await build(Formation(name="graph", kind="graph", nodes=nodes, edges=edges, entry_points=entry_points,
+                                     max_node_executions=max_node_executions), inside)
+        assert isinstance(team, Graph)
+        if inside:
+            raise ValueError(f"No step uses these formations: {', '.join(inside)}.")
+        # A node that stops its own loop doesn't stop the lead's.
+        state = {key: value for key, value in tool_context.invocation_state.items() if key != "request_state"}
+        reason = "it reached its limit"
+        try:
+            async for event in team.stream_async(task, state, invocation_context=tool_context.invocation_context):
+                if "result" not in event:
+                    yield event
+        except Exception as error:
+            reason = str(error)
+        result = GraphResult(results=team.state.results)
+        if team.state.status != Status.COMPLETED:
+            raise RuntimeError(f"The graph stopped: {reason}. What it has:\n{result}")
+        yield str(result)
+
+    return graph
+
+
 class SquadCrew:
-    """What the agents of the lead's teams are made from. ``graph`` and ``swarm`` are Strands' own tools, with a role
+    """What the agents of the lead's teams are made from. ``workflow`` and ``swarm`` are Strands' own tools, with a role
     (``Preset``) for each output and skill, a choice of tools, and ``build``, the ``builder`` they take
-    (https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/graph/)."""
+    (https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/graph/). ``workflow`` is its graph tool: "Use the
+    vended graph tool when the agent should decide how to divide a request into sub-tasks"
+    (https://strandsagents.com/docs/user-guide/sdk/multi-agent/workflow/, "Let an agent construct the workflow")."""
 
     _subagent: AgentTool
     _approval: HumanInTheLoop
@@ -409,10 +540,13 @@ class SquadCrew:
         }
         given = sorted({*BUILTINS, *self.tools, *self.library})
         # No time limit (Strands' defaults are 15 and 5 minutes); a swarm's are its own unless they are set.
-        self.graph: AgentTool = make_graph(builder=self.build, presets=self._roles, tools=Choice([*given, "swarm"], multiple=True),
-                                           execution_timeout=None, node_timeout=None)
-        self.swarm: AgentTool = make_swarm(builder=self.build, presets=self._roles, tools=Choice([*given, "graph"], multiple=True),
-                                           execution_timeout=math.inf, node_timeout=math.inf)
+        self.workflow: AgentTool = make_graph(
+            name="workflow", builder=self.build, presets=self._roles, tools=Choice([*given, "graph", "swarm"], multiple=True),
+            execution_timeout=None, node_timeout=None)
+        self.graph: AgentTool = make_graph_tool(self)
+        self.swarm: AgentTool = make_swarm(
+            builder=self.build, presets=self._roles, tools=Choice([*given, "workflow", "graph"], multiple=True),
+            execution_timeout=math.inf, node_timeout=math.inf)
 
     def _hold(self) -> list[MCPClient]:
         self._subagent = grok_subagent()
@@ -474,7 +608,7 @@ class SquadCrew:
 
     def _given(self, spec: AgentSpec) -> list[AgentTool]:
         """The tools the lead chose for an agent, but for the harness's built-in ones."""
-        teams = {"graph": self.graph, "swarm": self.swarm}
+        teams = {"workflow": self.workflow, "graph": self.graph, "swarm": self.swarm}
         given: list[AgentTool] = []
         for name in dict.fromkeys([python_repl.tool_name, *(spec.tools or [])]):
             if name in teams:
@@ -506,6 +640,15 @@ class SquadCrew:
     def _goal(self, spec: AgentSpec) -> str:
         """What an agent is for: its instructions, or its role's when the lead wrote none."""
         return spec.instructions or self._roles[spec.agent_type or "generalist"].description
+
+    async def step(self, step: Step) -> Agent:
+        """A step of a graph's own agent. What the lead leaves out comes from its role."""
+        role = self._roles.get(step.agent_type)
+        if role is None:
+            raise ValueError(f"Unknown agent_type {step.agent_type!r}; valid values: {sorted(self._roles)}.")
+        return await self.build(AgentSpec(
+            name=step.name, agent_type=step.agent_type, instructions=step.instructions or role.instructions,
+            tools=[*(role.tools or [])] if step.tools is None else step.tools))
 
     async def build(self, spec: AgentSpec) -> Agent:
         async with self._holding:
@@ -569,15 +712,17 @@ class SquadCrew:
             "interventions": [*self._interventions, self._approval],
             # Strands' agentic policy: the model chooses foreground or background per call, and the research agent always
             # runs in the background. A backgrounded call's stream reaches the callback handler
-            # (``ToolExecutor._execute_background``); the page draws the graphs and swarms from theirs, so neither is
-            # offered the background.
-            "background_tasks": {"agentic": ["*"], "always": [RESEARCH_AGENT], "never": [self.graph, self.swarm]},
+            # (``ToolExecutor._execute_background``); the page draws the teams from theirs, so none is offered the
+            # background. Nor is a handoff, which ends the agent's part.
+            "background_tasks": {"agentic": ["*"], "always": [RESEARCH_AGENT],
+                                 "never": [self.workflow, self.graph, self.swarm, "handoff_to_agent"]},
             "load_tools_from_directory": False, "sort_tools": True, "callback_handler": None,
         }
         harness["tools"] = with_use_skill(self._create, harness, skills)
         references = knowledge_base(skill) if skill is not None else None
         return self._create(
-            **harness, name=spec.name, instructions=instructions, session=False,
+            # A swarm's agents choose who to hand to by each other's descriptions.
+            **harness, name=spec.name, description=_summary(self._goal(spec)), instructions=instructions, session=False,
             memory={"stores": [references]} if references is not None else False,
             **_context_kwargs("auto", lambda _role: self._model, self._model),
         )
@@ -645,7 +790,7 @@ def create_squad_lead(run: Run, *, model: Model, saved: Saved, hooks: Sequence[H
     helpers = [crew.catalog, make_save_tool(crew), *crew.lead_helpers()]
     agent = create_harness(
         name="squad", description="Squad's lead: designs the team that does the work", model=model,
-        instructions=instructions, tools=[crew.graph, crew.swarm, make_handoff_to_user(name="ask_user"), *helpers],
+        instructions=instructions, tools=[crew.workflow, crew.graph, crew.swarm, make_handoff_to_user(name="ask_user"), *helpers],
         # Teams and questions to the user stay plain calls: the run's page draws a team from its call's stream, and a
         # question pauses for the answer, which code can't (programmatic-tool-calling page, "Interventions still apply").
         builtin_tools={"*": False, "programmatic_tool_caller": {
@@ -654,7 +799,7 @@ def create_squad_lead(run: Run, *, model: Model, saved: Saved, hooks: Sequence[H
         memory=brain_memory(user_id, "deep-research"), interventions=[*interventions], session=False,
         mcp_servers=None, caching=False, load_tools_from_directory=False, sort_tools=True, retry_strategy=AnyModelFailure(),
         # The panel runtime's stream knows the SDK's own manage-tool name (``panel_agent``), which the harness renames.
-        background_tasks={"agentic": ["*"], "always": [RESEARCH_AGENT], "never": [crew.graph, crew.swarm, "ask_user"],
+        background_tasks={"agentic": ["*"], "always": [RESEARCH_AGENT], "never": [crew.workflow, crew.graph, crew.swarm, "ask_user"],
                           "manage_tool_name": "strands_manage_background_task"},
         **_context_kwargs("auto", lambda _role: model, model), **agent_kwargs,
     )

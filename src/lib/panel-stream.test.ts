@@ -1108,8 +1108,8 @@ test("a Squad team's card lists its outer steps, in the design's order, with who
   }
   // Saved while Squad had team tools of its own.
   assert.ok(isTeamCall(tool, false) && isTeamCall({ name: 'form_team', input: {} }, false))
-  // Strands' own tools are a team in a Squad run; another agent's call shows as any tool.
-  for (const call of [{ name: 'graph', input: { task: 't', nodes: [], edges: [] } }, { name: 'swarm', input: { task: 't', agents: [] } }]) {
+  // The lead's tools are a team in a Squad run; another agent's call shows as any tool.
+  for (const call of [{ name: 'workflow', input: { task: 't', nodes: [], edges: [] } }, { name: 'graph', input: { task: 't', nodes: [], edges: [] } }, { name: 'swarm', input: { task: 't', agents: [] } }]) {
     assert.ok(isTeamCall(call, true) && !isTeamCall(call, false))
   }
   const parts = [node('debate', 'start'), node('expert', 'start', ['debate'])]
