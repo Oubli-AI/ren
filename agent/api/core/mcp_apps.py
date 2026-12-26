@@ -181,28 +181,46 @@ class McpAppRegistry:
 
         return reject
 
-    def clients(self, *, wait: bool = True) -> list[MCPClient]:
-        """Lifespan-owned native Strands ``MCPClient`` instances for every configured MCP App server."""
+    def _client(self, cfg: McpAppServerConfig, *, wait: bool) -> MCPClient:
         from agent.api.core.provider_clients import get_mcp_client
 
-        result: list[MCPClient] = []
-        for cfg in self._server_configs().values():
-            key = ("mcp_app", id(self), cfg.server_id, cfg.url, cfg.prefix, cfg.token)
-            result.append(
-                get_mcp_client(
-                    key,
-                    lambda cfg=cfg: MCPClient(
-                        url=cfg.url,
-                        headers=cfg.headers(),
-                        prefix=cfg.prefix,
-                        continue_on_error=True,
-                        auto_reconnect=True,
-                        tool_filters=cast(ToolFilters, {"rejected": [self.filter_tool(cfg.server_id)]}),
-                    ),
-                    wait=wait,
-                )
-            )
-        return result
+        return get_mcp_client(
+            ("mcp_app", id(self), cfg.server_id, cfg.url, cfg.prefix, cfg.token),
+            lambda: MCPClient(
+                url=cfg.url,
+                headers=cfg.headers(),
+                prefix=cfg.prefix,
+                continue_on_error=True,
+                auto_reconnect=True,
+                tool_filters=cast(ToolFilters, {"rejected": [self.filter_tool(cfg.server_id)]}),
+            ),
+            wait=wait,
+        )
+
+    def clients(self, *, wait: bool = True) -> list[MCPClient]:
+        """Lifespan-owned native Strands ``MCPClient`` instances for every configured MCP App server."""
+        return [self._client(cfg, wait=wait) for cfg in self._server_configs().values()]
+
+    def globe_directive(self) -> str:
+        """God's Eye View's section of every agent's prompt (owner, 2026-12-26), ending with its own server's
+        instructions from the MCP handshake, which Strands keeps on ``MCPClient.server_instructions`` for the host and
+        MCP's ``InitializeResult.instructions`` says "MAY be added to the system prompt"."""
+        cfg = self.get_server(GLOBE_SERVER_ID)
+        if cfg is None:
+            return ""
+        notes = self._client(cfg, wait=False).server_instructions
+        url = app_config.GLOBE_APP_URL
+        app = f" The whole app, with every layer and control, is at {url}, and your browser tools can open it." if url else ""
+        own = f'\nIts own notes: "{notes}"' if notes else ""
+        return (
+            "\n\n## God's Eye View\n"
+            "God's Eye View is a 3D globe of live public data that runs on Oubli's server. It shows flights, satellites, "
+            "earthquakes, weather, public road and city cameras, news and more over 3D maps of the world. Its tools "
+            f"(`{GLOBE_PREFIX}_*`) look up that data for an area, and `{GLOBE_PREFIX}_show_in_gods_eye_view` shows a "
+            "view to the person in a panel in the chat, where they can move around in it.\n"
+            "It fits questions about a place or about what is happening somewhere, and answers that are easier to "
+            f"follow on a map.{app}{own}"
+        )
 
     def describe_tool_app(
         self,
@@ -332,7 +350,10 @@ class McpAppRegistry:
             raise McpAppError(f"Failed to call MCP App tool {name}: {exc}", status_code=502) from exc
 
     def directive(self) -> str:
-        """System-prompt instructions for connected MCP App servers (OubliTelnyxMCP)."""
+        """System-prompt instructions for connected MCP App servers (OubliTelnyxMCP, God's Eye View)."""
+        return self.telnyx_directive() + self.globe_directive()
+
+    def telnyx_directive(self) -> str:
         if self.get_server(TELNYX_SERVER_ID) is None:
             return ""
         number = app_config.TELNYX_FROM_NUMBER
@@ -367,6 +388,10 @@ def mcp_app_clients(*, wait: bool = True) -> list[MCPClient]:
 
 def mcp_apps_directive() -> str:
     return _registry.directive()
+
+
+def globe_directive() -> str:
+    return _registry.globe_directive()
 
 
 def describe_tool_app(tool_name: str | None, structured_content: Any = None) -> dict[str, str] | None:

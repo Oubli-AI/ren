@@ -247,6 +247,7 @@ def live_system_prompt(browser: str) -> str:
     The skills/specialists and journal directives that ``create_panel_agent`` appends for the text
     agent are appended here too, so both agents are composed from the same sources.
     """
+    from agent.api.core.mcp_apps import globe_directive
     from agent.api.core.memory import MEMORY_DIRECTIVE
     from agent.api.core.panel_agent import SKILLS_AND_SPECIALISTS_DIRECTIVE
     from agent.api.core.web_tools import QUICKWIT_PROMPT
@@ -255,6 +256,7 @@ def live_system_prompt(browser: str) -> str:
         _compose(browser, staged=False, live=True)
         + QUICKWIT_PROMPT
         + SKILLS_AND_SPECIALISTS_DIRECTIVE
+        + globe_directive()
         + MEMORY_DIRECTIVE
         + LIVE_ADDENDUM.format(server=server_name(browser))
     )

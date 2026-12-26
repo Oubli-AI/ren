@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { globeViewFromToolPart } from './globe.ts'
+import { globeAppLink, globeViewFromToolPart } from './globe.ts'
 import type { ToolPart } from './panel-stream.ts'
 
 const url = 'http://localhost:4173/#v=2&lat=37.7140&lon=-122.3078'
@@ -38,4 +38,13 @@ test('other tools, unfinished calls and answers without a view have none', () =>
   assert.equal(globeViewFromToolPart(part({ name: 'brave_web_search', structuredContent: shown })), null)
   assert.equal(globeViewFromToolPart(part({ finished: false, structuredContent: shown })), null)
   assert.equal(globeViewFromToolPart(part({ output: 'invalid_arguments', structuredContent: { error: 'invalid_arguments' } })), null)
+})
+
+test('globeAppLink: its loopback links open its whole app at the server, other links stay', () => {
+  const base = 'https://216-225-199-26.sslip.io'
+  assert.equal(globeAppLink('http://localhost:4173/?v=1&ll=48.85,2.35#x', base),
+    'https://globe.216-225-199-26.sslip.io/?v=1&ll=48.85,2.35#x')
+  assert.equal(globeAppLink('http://127.0.0.1:4173/view', base), 'https://globe.216-225-199-26.sslip.io/view')
+  assert.equal(globeAppLink('https://example.com/', base), null)
+  assert.equal(globeAppLink('not a link', base), null)
 })

@@ -1081,6 +1081,23 @@ async def test_steps_run_in_the_order_they_are_connected(
 
 
 @pytest.mark.asyncio
+async def test_the_lead_runs_a_swarm(runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Swarms(ScriptedModel):
+        @override
+        def lead(self, messages: Any, called: bool) -> Iterator[StreamEvent]:
+            if "team-1" in json.dumps(messages):
+                return _text("The run is done.")
+            return _tool_use("team-1", "swarm", {"task": "Write it.", "agents": [_node("writer", agent_type="report"), _node("checker")]})
+
+    model = Swarms()
+    _use(monkeypatch, model)
+    meta = await deep_research.start_run(user_id="u1", query="Grid storage")
+    run = await _wait_until_done("u1", meta["session_id"])
+    assert run["status"] == "completed", run["error"]
+    assert model.nodes == ["writer"] and "handoff_to_agent" in model.tools["writer"]
+
+
+@pytest.mark.asyncio
 async def test_an_agent_starts_a_team_of_its_own(
     runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1504,7 +1521,7 @@ async def test_a_saved_specialist_is_a_step_when_the_lead_picks_it(
 
 @pytest.mark.asyncio
 async def test_the_leads_own_helpers_cannot_run_teams_and_a_skills_helper_works_on_files(
-    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
+    runtime: PanelRuntimeManager, quick: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     class Helped(ScriptedModel):
         """The lead asks both helpers, then runs its team."""
@@ -1526,6 +1543,8 @@ async def test_the_leads_own_helpers_cannot_run_teams_and_a_skills_helper_works_
         ) -> AsyncIterator[StreamEvent]:
             if any(task in json.dumps(messages[0]) for task in ("Look it up.", "Draw it.")):
                 self.helpers.append({spec["name"] for spec in tool_specs or ()})
+            if "Draw it." in json.dumps(messages[0]) and len(self.helpers) == 2:
+                raise RuntimeError("Connection error.")
             async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
                 yield event
 
@@ -1535,7 +1554,9 @@ async def test_the_leads_own_helpers_cannot_run_teams_and_a_skills_helper_works_
     meta = await deep_research.start_run(user_id="u1", query="Grid storage")
     run = await _wait_until_done("u1", meta["session_id"])
     assert run["status"] == "completed", run["error"]
-    grok, skill = model.helpers
+    # The skill's helper lost its first connection and tried again, as a team's agent does.
+    grok, skill, again = model.helpers
+    assert again == skill and "Connection error." not in model.lead_messages
     # Strands' own context tool is all Grok gets beside xAI's tools, which come with the model.
     assert grok == {"retrieve_context"}
     assert {"shell", "read", "write", "edit", "python_repl", "subagent", "skills"} <= skill

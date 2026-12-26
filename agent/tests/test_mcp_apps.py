@@ -144,3 +144,24 @@ def test_globe_server_joins_when_its_url_is_set(monkeypatch: pytest.MonkeyPatch)
     cfg = McpAppRegistry().get_server("globe")
     assert cfg == McpAppServerConfig(server_id="globe", url="http://localhost:4173/mcp", prefix="globe")
     assert cfg.headers() is None
+
+
+def test_globe_directive_names_the_app_and_carries_its_server_instructions(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(app_config, "TELNYX_MCP_AUTHORIZATION", "")
+    monkeypatch.setattr(app_config, "STRANDS_TOOLS_MCP_URL", "")
+    monkeypatch.setattr(app_config, "GLOBE_MCP_URL", "")
+    reg = McpAppRegistry()
+    assert reg.globe_directive() == ""
+
+    monkeypatch.setattr(app_config, "GLOBE_MCP_URL", "http://localhost:4173/mcp")
+    monkeypatch.setattr(app_config, "GLOBE_APP_URL", "https://globe.example.org")
+    notes = "Tools answer questions from God's Eye View's live public data."
+    monkeypatch.setattr(McpAppRegistry, "_client", lambda self, cfg, *, wait: SimpleNamespace(server_instructions=notes))
+    text = reg.directive()
+    assert text.startswith("\n\n## God's Eye View\n")
+    assert "`globe_show_in_gods_eye_view`" in text
+    assert "is at https://globe.example.org, and your browser tools can open it." in text
+    assert text.endswith(f'Its own notes: "{notes}"')
+
+    monkeypatch.setattr(McpAppRegistry, "_client", lambda self, cfg, *, wait: SimpleNamespace(server_instructions=None))
+    assert "Its own notes" not in reg.globe_directive()

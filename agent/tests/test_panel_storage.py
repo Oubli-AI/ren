@@ -52,7 +52,12 @@ class FakeHF:
     def download_bucket_files(self, bucket_id, files, *, raise_on_missing_files=False, token=None):
         self.check("read", token)
         assert raise_on_missing_files is True
-        for key, path in files:
+        for file, path in files:
+            if isinstance(file, BucketFile):  # by its entry, without the metadata request
+                key = file.path
+            else:
+                self.check("read-metadata", token)
+                key = file
             if key not in self.data:
                 raise EntryNotFoundError(key)
             if not self.skip_download:
@@ -333,6 +338,46 @@ def test_hf_xet_hash_read_cache_hits_and_invalidates(hf):
     asyncio.run(no_cache())
     with pytest.raises(ValueError):
         panel.HuggingFaceBucketStorage("test/bucket", client=client, cache_bytes=-1)
+
+
+def test_searches_at_once_download_each_listed_file_once(hf):
+    storage, client = hf
+    client.data = {f"memory/{number}.md": b"green tea" for number in range(40)}
+
+    async def run():
+        found = await asyncio.gather(*(storage.search("tea") for _ in range(8)))
+        assert [len(results) for results in found] == [40] * 8
+
+    asyncio.run(run())
+    asked = [operation for operation, _, _ in client.calls]
+    assert asked.count("read") == 40
+    assert "read-metadata" not in asked
+
+
+def test_a_write_during_a_download_is_read_anew(hf):
+    storage, client = hf
+    client.data = {"page.md": b"old"}
+    started, go = threading.Event(), threading.Event()
+    download = client.download_bucket_files
+
+    def slow(*args, **kwargs):
+        download(*args, **kwargs)
+        started.set()
+        go.wait(5)
+
+    async def run():
+        await storage.list()
+        client.download_bucket_files = slow
+        reading = asyncio.create_task(storage.read("page.md"))
+        await asyncio.to_thread(started.wait, 5)
+        client.download_bucket_files = download
+        await storage.write("page.md", b"new")
+        assert await storage.read("page.md") == b"new"
+        go.set()
+        assert await reading == b"old"
+        assert await storage.read("page.md") == b"new"
+
+    asyncio.run(run())
 
 
 def test_hf_cache_is_bounded_lru(hf):
