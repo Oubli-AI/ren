@@ -110,11 +110,11 @@ function AuthPageLayoutInner({ children }: AuthPageLayoutProps) {
           transition={{ duration: 0.6, delay: 0.12, ease: EASE }}
         >
           {/* Brand header when the split poster is hidden (narrow windows) */}
-          <motion.div className="mb-9 space-y-3 lg:hidden" {...rise(0)}>
+          <motion.div className="mb-9 space-y-6 lg:hidden" {...rise(0)}>
             <h1>
-              <OubliWordmark className="text-[26px] text-ink dark:text-ink-inverse" />
+              <OubliWordmark variant="hairline" className="text-[clamp(3rem,15vw,4.5rem)] text-ink dark:text-ink-inverse" />
             </h1>
-            <p className="font-display text-lg font-normal tracking-tight text-ink-secondary dark:text-ink-inverse-secondary">
+            <p className="font-display text-2xl font-normal leading-[1.1] tracking-tight text-ink-secondary dark:text-ink-inverse-secondary">
               {BRAND.slogan}
             </p>
           </motion.div>

@@ -12,7 +12,7 @@
  *
  * Nothing here calls a model or a server. Skip and Escape are always there; Paper, Obsidian and Glass carry into the app.
  */
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import {
   BoxGeometry, CanvasTexture, Color, InstancedBufferAttribute, InstancedBufferGeometry, LinearMipmapLinearFilter, Mesh,
   MeshBasicMaterial, PerspectiveCamera, Plane, PlaneGeometry, Raycaster, Scene, ShaderMaterial, Texture, Vector2, Vector3,
@@ -33,7 +33,7 @@ const INK = { light: new Color('#111114'), dark: new Color('#f5f3ef') } as const
 const LOOKS = [
   { finish: 'paper', name: 'Paper', line: 'Ink on warm paper.' },
   { finish: 'obsidian', name: 'Obsidian', line: 'Light on dark.' },
-  { finish: 'glass', name: 'Glass', line: 'Frosted, over your desktop.' },
+  { finish: 'glass', name: 'Glass', line: 'Frosted and see-through.' },
 ] as const
 
 // ---- What a life holds -----------------------------------------------------------------------------------------------
@@ -66,11 +66,11 @@ const A = { need: 8.4, out: 13.4, pull: 13.6, burst: 15.0, that: 16.6, does: 17.
 const ASH = A.does + DOES.length * A.word + 0.9
 const LOGO = ASH + 1.4
 const END = LOGO + 3.6
-/** The lines the caret writes: when it writes them, how fast, and when they go. */
-interface Line { id: string; text: string; from: number; rate: number; out: number }
+/** The lines the caret writes: when it writes them, how fast, when they go, and the letter a tall screen folds them at. */
+interface Line { id: string; text: string; from: number; rate: number; out: number; fold?: number }
 const LINES: readonly Line[] = [
-  { id: 'world', text: 'In a world of to-do’s,', from: 1.0, rate: 15, out: 6.0 },
-  { id: 'need', text: 'you need an AI Agent Browser', from: A.need, rate: 17, out: A.out },
+  { id: 'world', text: 'In a world of to-do’s,', from: 1.0, rate: 15, out: 6.0, fold: 11 },
+  { id: 'need', text: 'you need an AI Agent Browser', from: A.need, rate: 17, out: A.out, fold: 12 },
   { id: 'does', text: 'that does...', from: A.need + 2.0, rate: 13, out: A.out },
 ]
 const typed = (l: Line, t: number) => clamp(Math.floor((t - l.from) * l.rate), 0, l.text.length)
@@ -146,7 +146,7 @@ attribute vec4 aSeed;      // four randoms
 attribute vec4 aRing;      // radius, angle, turn speed, 1 if it sits on a ring (else it drifts far behind)
 attribute vec4 aLetter;    // where it lands in OUBL, and 1 if it does
 attribute vec2 aKind;      // unused, and 1 if it is orange
-uniform float uTime, uStorm, uOrder, uDim, uPull, uBurst, uAsh, uFar, uLift;
+uniform float uTime, uStorm, uOrder, uDim, uPull, uBurst, uAsh, uFar, uLift, uFit;
 uniform vec3 uCaret;
 varying vec2 vUv;
 varying float vAlpha, vHot;
@@ -184,9 +184,9 @@ void main() {
   size *= 1.0 - 0.85 * fall;
   // ... and bursts out as the name, or is gone.
   float burst = stagger(uBurst, aSeed.y, 0.7);
-  p = mix(p, aLetter.xyz + vec3(0.0, uLift, 0.0), burst * aLetter.w);
+  p = mix(p, aLetter.xyz * uFit + vec3(0.0, uLift, 0.0), burst * aLetter.w);
   roll = mix(roll, (aSeed.z - 0.5) * 0.2, burst);
-  size = mix(size, 0.3 + aSeed.x * 0.12, burst * aLetter.w);
+  size = mix(size, (0.3 + aSeed.x * 0.12) * pow(uFit, 0.75), burst * aLetter.w);
   alpha *= mix(1.0, aLetter.w, step(0.001, uPull) * smoothstep(0.85, 1.0, fall));
   alpha = mix(alpha, 1.0, burst * aLetter.w);
   // The name lifts away like paper on a draught.
@@ -217,7 +217,8 @@ void main() {
 // ---- The show ----------------------------------------------------------------------------------------------------------
 
 function Typed({ id }: { id: string }) {
-  return <>{[...(LINES.find((l) => l.id === id)?.text ?? '')].map((c, i) => <b key={i}>{c}</b>)}</>
+  const line = LINES.find((l) => l.id === id)
+  return <>{[...(line?.text ?? '')].map((c, i) => <Fragment key={i}>{i === line?.fold && <br />}<b>{c}</b></Fragment>)}</>
 }
 
 export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; onFinish: (finish: Finish) => void; onDone: () => void }) {
@@ -307,7 +308,7 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
     const u = {
       uMap: { value: wordsMap }, uInk: { value: INK.light.clone() }, uOrange: { value: ORANGE },
       uTime: { value: 0 }, uStorm: { value: 0 }, uOrder: { value: 0 }, uDim: { value: 0 }, uPull: { value: 0 }, uBurst: { value: 0 }, uAsh: { value: 0 },
-      uFar: { value: DIST }, uLift: { value: 0 }, uCaret: { value: new Vector3() },
+      uFar: { value: DIST }, uLift: { value: 0 }, uFit: { value: 1 }, uCaret: { value: new Vector3() },
     }
     const words = new Mesh(geo, new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: u, transparent: true, depthWrite: false }))
     words.frustumCulled = false
@@ -333,6 +334,8 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
       renderer.setSize(W, H, false)
       camera.aspect = W / H
       camera.updateProjectionMatrix()
+      // The name spans 25.9 units and its margins; on a tall screen it is drawn smaller, so it always fits.
+      u.uFit.value = Math.min(1, (2 * Math.tan((FOV * Math.PI) / 360) * DIST * camera.aspect) / 29)
     }
     size()
     addEventListener('resize', size)
@@ -396,7 +399,7 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
         b.style.transform = `translateY(${((1 - out3(ramp(s, 0, 0.22))) * 0.35).toFixed(3)}em)`
         b.style.filter = e < 1 ? `blur(${((1 - Math.max(0, e)) * 8).toFixed(1)}px)` : ''
       })
-      if (logo) { const e = smooth(ramp(t, LOGO, LOGO + 1.1)); logo.style.opacity = String(e); logo.style.transform = `translate(-50%, -50%) scale(${(0.96 + 0.04 * e).toFixed(4)})` }
+      if (logo) { const e = smooth(ramp(t, LOGO, LOGO + 1.1)); logo.style.opacity = String(e * (1 - ramp(t, END - 1.1, END - 0.6))); logo.style.transform = `translate(-50%, -50%) scale(${(0.96 + 0.04 * e).toFixed(4)})` }
       el.style.opacity = String(1 - smooth(ramp(t, END - 1.1, END)))
 
       // The words.
@@ -424,7 +427,7 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
           snap = t >= writer.from ? 22 : 6
         }
       } else if (t >= A.burst) {
-        goal = { x: name.right + name.cap * 0.32, y: 1.4, h: name.cap }
+        goal = { x: (name.right + name.cap * 0.32) * u.uFit.value, y: 1.4, h: name.cap * u.uFit.value }
         snap = 7
       } else if (t >= A.pull && t < A.burst) {
         goal = { x: 0, y: 0, h: mix(1.6, 3.4, smooth(ramp(t, A.pull, A.burst))) }
