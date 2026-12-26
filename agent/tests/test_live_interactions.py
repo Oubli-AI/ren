@@ -182,6 +182,24 @@ async def test_send_uses_googles_client_events() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_tools_image_goes_back_as_content_parts() -> None:
+    built, interactions = model()
+    await built.start()
+    built._tool_names["c1"] = "radar"
+    await built.send(BidiMessage(content=[ToolResultBlock(tool_use_id="c1", status="success", content=[
+        {"text": "radar"}, {"json": {"map": "radar"}}, {"image": {"format": "png", "source": {"bytes": b"png"}}},
+    ])]))
+    assert interactions.sessions[0].sent == [{
+        "event_type": "function_result", "call_id": "c1", "name": "radar", "is_error": False, "result": [
+            {"type": "text", "text": "radar"},
+            {"type": "text", "text": '{"map": "radar"}'},
+            {"type": "image", "mime_type": "image/png", "data": base64.b64encode(b"png").decode()},
+        ],
+    }]
+    await built.stop()
+
+
+@pytest.mark.asyncio
 async def test_duplex_streams_frames_refuses_text_and_keeps_the_stream_alive() -> None:
     built, interactions = model("gemini-live-duplex-1")
     await built.start()

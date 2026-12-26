@@ -1,4 +1,4 @@
-import { app, BaseWindow, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, NativeImage, nativeImage, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, WebContentsView } from 'electron'
+import { app, BaseWindow, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, NativeImage, nativeImage, nativeTheme, net, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, WebContentsView } from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -687,6 +687,7 @@ class TabsManager {
       void record.view!.webContents.loadURL('about:blank')
     }
     this.setAgentTarget(record.id)
+    if (url !== 'about:blank') inviteToLook(record)
     return record
   }
 
@@ -1326,6 +1327,24 @@ class TabsManager {
 }
 
 const tabsManager = new TabsManager()
+
+/** An agent opened a tab behind the person's: a notification asks them to look, and Look shows it beside their tab. */
+function inviteToLook(record: TabRecord): void {
+  if (!Notification.isSupported()) return
+  const notification = new Notification({
+    title: 'Oubli opened a tab',
+    body: record.url,
+    silent: true,
+    ...(process.platform === 'darwin' ? { actions: [{ type: 'button' as const, text: 'Look' }] } : {}),
+  })
+  const look = () => {
+    if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); mainWindow.focus() }
+    tabsManager.watch(record.id)
+  }
+  notification.on('click', look)
+  notification.on('action', look)
+  notification.show()
+}
 
 // Native repair surface (electron/repair-surface.ts): drawn above the tab views, fed by the shell
 // renderer (`repair-surface:update`), its decisions relayed back to the shell (`repair-surface:action`).
