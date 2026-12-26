@@ -8,6 +8,8 @@
  *    name: "The browser that..." and what it does, one word at a time.
  * 4. The name lifts away, Oubli's logo fades in, and then the sign-in screen.
  *
+ * Before it starts, you choose how Oubli looks: Paper, Obsidian or Glass (Glass is the app's own, over the desktop).
+ *
  * Nothing here calls a model or a server. Skip and Escape are always there; Paper, Obsidian and Glass carry into the app.
  */
 import { useEffect, useRef, useState } from 'react'
@@ -26,7 +28,13 @@ const DIST = 40
 const BLINK = 1.06
 const CARET_RATIO = 0.08646
 const ORANGE = new Color('#f05206')
-const INK: Record<Finish, Color> = { paper: new Color('#111114'), obsidian: new Color('#f5f3ef'), glass: new Color('#111114') }
+const INK = { light: new Color('#111114'), dark: new Color('#f5f3ef') } as const
+/** The looks to choose from, as the app names them. */
+const LOOKS = [
+  { finish: 'paper', name: 'Paper', line: 'Ink on warm paper.' },
+  { finish: 'obsidian', name: 'Obsidian', line: 'Light on dark.' },
+  { finish: 'glass', name: 'Glass', line: 'Frosted, over your desktop.' },
+] as const
 
 // ---- What a life holds -----------------------------------------------------------------------------------------------
 
@@ -220,6 +228,8 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
   done.current = onDone
   const look = useRef(finish)
   look.current = finish
+  const [started, setStarted] = useState(false)
+  const go = useRef(false)
 
   useEffect(() => {
     const el = root.current, cv = canvas.current
@@ -241,8 +251,11 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
     }))
     const burstRing = el.querySelector<HTMLElement>('.fr-burst')
     const that = el.querySelector<HTMLElement>('.fr-that')
-    const verbs = [...el.querySelectorAll<HTMLElement>('.fr-does b')]
+    const slot = el.querySelector<HTMLElement>('.fr-slot')
+    const verbs = [...el.querySelectorAll<HTMLElement>('.fr-slot b')]
+    let widths: number[] = []
     const logo = el.querySelector<HTMLElement>('.fr-logo')
+    const app = document.getElementById('root')
 
     // The caret: the show's one solid thing.
     const caret = new Mesh(new BoxGeometry(CARET_RATIO, 1, 0.12), new MeshBasicMaterial({ color: ORANGE }))
@@ -284,7 +297,7 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
     fill(atlas.rects)
     const wordsMap: Texture = atlas.texture
     const u = {
-      uMap: { value: wordsMap }, uInk: { value: INK[look.current].clone() }, uOrange: { value: ORANGE },
+      uMap: { value: wordsMap }, uInk: { value: INK.light.clone() }, uOrange: { value: ORANGE },
       uTime: { value: 0 }, uStorm: { value: 0 }, uOrder: { value: 0 }, uDim: { value: 0 }, uPull: { value: 0 }, uBurst: { value: 0 }, uAsh: { value: 0 },
       uFar: { value: DIST }, uLift: { value: 0 }, uCaret: { value: new Vector3() },
     }
@@ -331,6 +344,13 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
       if (!live) return
       const dt = Math.min(0.1, (now - last) / 1000)
       last = now
+      // Light or dark ink: Obsidian, or Glass when the system is dark.
+      const dark = look.current === 'obsidian' || (look.current === 'glass' && document.documentElement.classList.contains('dark'))
+      el.dataset['dark'] = String(dark)
+      u.uInk.value.copy(dark ? INK.dark : INK.light)
+      // Glass has nothing of ours behind it, so the app waits out of sight until the show fades into it.
+      if (app) app.style.visibility = look.current === 'glass' && t < END - 1.1 ? 'hidden' : ''
+      if (!go.current) { caret.visible = false; renderer.render(scene, camera); frame = requestAnimationFrame(tick); return }
       t += dt
 
       // The camera: a slow push in, a breath of drift, never more than a few degrees off square.
@@ -351,12 +371,17 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
         s.node.style.filter = fade < 1 ? `blur(${((1 - fade) * 14).toFixed(1)}px)` : ''
         if (t >= l.from - 0.6 && t < l.out) writer = l
       }
-      // Under the name: "The browser that..." and then what it does, one word at a time.
+      // Under the name, on one line: "The browser that..." and then what it does, one word at a time, in orange.
       const under = 1 - ramp(t, ASH, ASH + 0.8)
       if (that) { const e = out3(ramp(t, A.that, A.that + 0.9)) * under; that.style.opacity = String(e); that.style.filter = e < 1 ? `blur(${((1 - e) * 10).toFixed(1)}px)` : '' }
+      if (widths.length !== verbs.length) widths = verbs.map((b) => b.offsetWidth)
+      const shown = clamp(Math.floor((t - A.does) / A.word) + 1, 0, verbs.length - 1), was = Math.max(0, shown - 1)
+      const swap = out3(ramp(t - A.does - (shown - 1) * A.word, 0, 0.22))
+      if (slot) slot.style.width = `${mix(widths[was] ?? 0, widths[shown] ?? 0, shown === 0 ? 1 : swap).toFixed(1)}px`
       verbs.forEach((b, i) => {
-        const s = t - A.does - i * A.word, last = i === verbs.length - 1
-        const e = out3(ramp(s, 0, 0.22)) * (last ? under : 1 - ramp(s, A.word - 0.1, A.word + 0.08))
+        // The first is the "..." that waits for the words.
+        const s = i === 0 ? t - A.that : t - A.does - (i - 1) * A.word, last = i === verbs.length - 1, span = i === 0 ? A.does - A.that : A.word
+        const e = out3(ramp(s, 0, 0.22)) * (last ? under : 1 - ramp(s, span - 0.1, span + 0.08))
         b.style.opacity = String(Math.max(0, e))
         b.style.transform = `translateY(${((1 - out3(ramp(s, 0, 0.22))) * 0.35).toFixed(3)}em)`
         b.style.filter = e < 1 ? `blur(${((1 - Math.max(0, e)) * 8).toFixed(1)}px)` : ''
@@ -418,7 +443,6 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
 
       if (t >= END && !finished) { finished = true; done.current() }
 
-      u.uInk.value.copy(INK[look.current])
       renderer.render(scene, camera)
       frame = requestAnimationFrame(tick)
     }
@@ -442,6 +466,7 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
     addEventListener('keydown', onKey)
     return () => {
       live = false
+      if (app) app.style.visibility = ''
       cancelAnimationFrame(frame)
       removeEventListener('resize', size)
       removeEventListener('keydown', onKey)
@@ -452,24 +477,30 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
   }, [])
 
   return (
-    <div ref={root} className="oubli-first-run" data-finish={finish} data-ready={ready} role="dialog" aria-label="Oubli">
+    <div ref={root} className="oubli-first-run" data-finish={finish} data-ready={ready} data-started={started} role="dialog" aria-label="Oubli">
       <canvas ref={canvas} className="fr-stage" aria-hidden="true" />
       <div className="fr-wait" aria-hidden="true" />
       <h1 className="fr-line fr-world" data-line="world"><Typed id="world" /></h1>
       <h1 className="fr-line fr-need" data-line="need"><Typed id="need" /></h1>
       <h1 className="fr-line fr-that-does" data-line="does"><Typed id="does" /></h1>
       <i className="fr-burst" aria-hidden="true" />
-      <div className="fr-under">
-        <p className="fr-that">The browser that...</p>
-        <p className="fr-does">{DOES.map((w) => <b key={w}>{w}</b>)}</p>
-      </div>
+      <p className="fr-under"><span className="fr-that">The browser that</span><span className="fr-slot"><b>...</b>{DOES.map((w) => <b key={w}>{w}</b>)}</span></p>
       <div className="fr-logo"><OubliWordmark variant="hairline" /></div>
       <button type="button" className="fr-skip" onClick={onDone}>Skip to account setup <span aria-hidden="true">→</span></button>
-      <div className="fr-finish" role="radiogroup" aria-label="Finish">
-        {(['paper', 'obsidian', 'glass'] as const).map((f, i) => (
-          <span key={f}>{i > 0 && <i aria-hidden="true">·</i>}<button type="button" role="radio" aria-checked={finish === f} onClick={() => onFinish(f)}>{f[0]?.toUpperCase()}{f.slice(1)}</button></span>
-        ))}
-      </div>
+      {!started && (
+        <div className="fr-choose">
+          <h2>Choose how Oubli looks.</h2>
+          <div role="group" aria-label="Look">
+            {LOOKS.map((l) => (
+              <button key={l.finish} type="button" data-finish={l.finish} aria-pressed={finish === l.finish} onClick={() => { onFinish(l.finish); go.current = true; setStarted(true) }}>
+                <i aria-hidden="true"><s /></i>
+                <strong>{l.name}</strong>
+                <span>{l.line}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

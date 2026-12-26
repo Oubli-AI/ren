@@ -15,9 +15,11 @@
   --chrome: #17181f; --chrome-ink: var(--bone); --chrome-quiet: #b6b4af; --chrome-edge: rgb(245 243 239 / 0.12);
 }
 .oubli-first-run[data-finish='glass'] {
-  --ground: radial-gradient(60% 70% at 18% 20%, #dfe7f4 0%, transparent 70%), radial-gradient(55% 60% at 85% 80%, #f6e2d6 0%, transparent 70%), #eff0f2;
-  --chrome: rgb(250 249 247 / 0.5); --chrome-edge: rgb(255 255 255 / 0.7); --chrome-blur: blur(22px) saturate(1.5);
+  /* The app's own Glass: nothing of ours behind the show, so the desktop's frosting (or the app's smoked backdrop) shows. */
+  --ground: transparent;
+  --chrome: var(--ron-glass-control, rgb(250 249 247 / 0.56)); --chrome-edge: var(--ron-glass-hairline, rgb(17 17 20 / 0.09)); --chrome-blur: blur(var(--ron-glass-blur, 24px)) saturate(1.5);
 }
+.oubli-first-run[data-finish='glass'][data-dark='true'] { --text: var(--bone); --text-quiet: #a9a7a2; --chrome-ink: var(--bone); --chrome-quiet: #b6b4af; }
 /* A little grain over everything, as on paper or film. */
 .oubli-first-run::after {
   content: ''; position: absolute; inset: 0; pointer-events: none; opacity: 0.06; mix-blend-mode: multiply;
@@ -44,21 +46,32 @@
 /* The ring the name bursts out with. */
 .fr-burst { position: absolute; left: 0; top: 0; width: 70vmax; height: 70vmax; border-radius: 50%; border: 0.6vmax solid var(--orange); box-shadow: 0 0 6vmax rgb(240 82 6 / 0.35), inset 0 0 6vmax rgb(240 82 6 / 0.25); opacity: 0; pointer-events: none; }
 
-/* Under the name: "The browser that..." and what it does, one word at a time. */
-.fr-under { position: absolute; left: 0; right: 0; top: calc(50% + 7.5vh); display: grid; justify-items: center; gap: 1.2vh; pointer-events: none; }
-.oubli-first-run .fr-that { margin: 0; opacity: 0; color: var(--text-quiet); font: 500 min(2.6vw, 5vh)/1.1 'Clash Display', sans-serif; letter-spacing: -0.02em; }
-.oubli-first-run .fr-does { display: grid; margin: 0; color: var(--text); font: 500 min(6.4vw, 12.5vh)/1.05 'Clash Display', sans-serif; letter-spacing: -0.045em; }
-.fr-does b { grid-area: 1 / 1; justify-self: center; font-weight: 500; white-space: nowrap; opacity: 0; will-change: opacity, transform, filter; }
+/* Under the name, on one line: "The browser that" and what it does, one word at a time, in orange. */
+.oubli-first-run .fr-under { position: absolute; left: 0; right: 0; top: calc(50% + 8vh); display: flex; justify-content: center; align-items: baseline; gap: 0.28em; margin: 0; color: var(--text); font: 500 min(4.6vw, 9vh)/1.1 'Clash Display', sans-serif; letter-spacing: -0.04em; white-space: nowrap; pointer-events: none; }
+.fr-that { opacity: 0; }
+.fr-slot { display: inline-grid; justify-items: start; }
+.fr-slot b { grid-area: 1 / 1; font-weight: 500; white-space: nowrap; color: var(--orange); opacity: 0; will-change: opacity, transform, filter; }
+.fr-slot b:first-child { color: var(--text); }
+
+/* Before the show: choose how Oubli looks. */
+.fr-choose { position: absolute; inset: 0; z-index: 1; display: grid; place-content: center; justify-items: center; gap: 5vh; animation: fr-rise 0.9s var(--settle) both; }
+.oubli-first-run .fr-choose h2 { margin: 0; color: var(--text); font: 500 min(4.4vw, 8.5vh)/1 'Clash Display', sans-serif; letter-spacing: -0.04em; }
+.fr-choose > div { display: flex; gap: clamp(14px, 1.6vw, 28px); }
+.oubli-first-run .fr-choose button { display: grid; gap: 4px; width: clamp(200px, 17vw, 280px); padding: 12px 12px 18px; border-radius: 22px; text-align: left; background: var(--chrome); color: var(--chrome-ink); box-shadow: 0 0 0 1px var(--chrome-edge), 0 24px 60px rgb(17 17 20 / 0.12); backdrop-filter: var(--chrome-blur); transition: transform 0.4s var(--settle), box-shadow 0.4s var(--settle); }
+.oubli-first-run .fr-choose button:hover { transform: translateY(-4px); box-shadow: 0 0 0 1.5px var(--orange), 0 30px 70px rgb(17 17 20 / 0.16); }
+.fr-choose button i { position: relative; display: block; height: clamp(110px, 9vw, 150px); margin-bottom: 10px; border-radius: 14px; overflow: hidden; box-shadow: inset 0 0 0 1px rgb(17 17 20 / 0.08); }
+.fr-choose button i s { position: absolute; left: 50%; top: 50%; width: 5px; height: 42%; translate: -50% -50%; background: var(--orange); }
+.fr-choose button[data-finish='paper'] i { background: radial-gradient(120% 90% at 50% 45%, #fdfcfa 0%, #f0ede7 80%); }
+.fr-choose button[data-finish='obsidian'] i { background: radial-gradient(120% 90% at 50% 45%, #1f2028 0%, #0c0d11 75%); }
+.fr-choose button[data-finish='glass'] i { background: radial-gradient(80% 90% at 10% 0%, rgb(255 107 26 / 0.28), transparent 60%), linear-gradient(155deg, rgb(243 240 234 / 0.7), rgb(200 196 190 / 0.5)); backdrop-filter: blur(18px); }
+.fr-choose strong { padding: 0 6px; font: 500 20px/1.2 'Clash Display', sans-serif; letter-spacing: -0.02em; }
+.fr-choose span { padding: 0 6px; font-size: 13.5px; line-height: 1.35; color: var(--chrome-quiet); }
+@keyframes fr-rise { from { opacity: 0; transform: translateY(14px); } }
 
 /* Oubli's logo, last. */
 .oubli-first-run .fr-logo { position: absolute; left: 50%; top: 50%; color: var(--text); font-size: min(14vw, 24vh); line-height: 0; opacity: 0; transform: translate(-50%, -50%); pointer-events: none; }
 
 .fr-skip { position: absolute; z-index: 1; right: clamp(14px, 2.4vw, 36px); top: clamp(14px, 2.6vh, 30px); height: 40px; padding: 0 16px; border-radius: 99px; background: var(--chrome) !important; box-shadow: 0 0 0 1px var(--chrome-edge); backdrop-filter: var(--chrome-blur); color: var(--chrome-quiet) !important; font: 500 14px/1 'Switzer', sans-serif !important; transition: color 0.3s; }
 .fr-skip:hover { color: var(--chrome-ink) !important; }
-
-.fr-finish { position: absolute; z-index: 1; left: clamp(14px, 2.4vw, 36px); bottom: clamp(12px, 2.4vh, 28px); display: flex; align-items: center; height: 36px; padding: 0 6px; border-radius: 99px; background: var(--chrome); box-shadow: 0 0 0 1px var(--chrome-edge); backdrop-filter: var(--chrome-blur); }
-.fr-finish button { height: 28px; padding: 0 11px !important; border-radius: 99px; font: 500 13px/1 'Switzer', sans-serif !important; color: var(--chrome-quiet) !important; transition: color 0.3s, background 0.3s; }
-.fr-finish button[aria-checked='true'] { color: var(--chrome-ink) !important; background: color-mix(in srgb, var(--chrome-ink) 8%, transparent) !important; }
-.fr-finish i { font-style: normal; color: var(--chrome-quiet); opacity: 0.6; }
 
 @media (prefers-reduced-motion: reduce) { .fr-wait { animation: none; } .oubli-first-run * { transition: none !important; } }
