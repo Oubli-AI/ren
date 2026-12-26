@@ -1,7 +1,7 @@
 ---
 name: swarm
 description: Strands' own guidance on swarms, teams whose agents hand off to each other, and on its `swarm` tool. Load it before you call `swarm` or give it to an agent.
-allowed-tools: graph swarm
+allowed-tools: workflow graph swarm
 metadata:
   source: https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/swarm/
 ---

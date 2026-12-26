@@ -580,6 +580,37 @@ test("Strands' own graph is drawn from its call, a swarm an agent starts stands 
   assert.equal(state.nodes['lead'], undefined)
 })
 
+test('a workflow stands as one, and a step of a graph that is a team holds it, however deep', () => {
+  const call = (id: string, name: string, data: Record<string, unknown>, input?: Record<string, unknown>) => ({
+    tool_stream_event: { tool_use: { toolUseId: id, name, ...(input ? { input } : {}) }, data },
+  })
+  const start = (node: string, node_type = 'agent') => ({ type: 'multiagent_node_start', node_id: node, node_type })
+  const inNode = (node: string, event: Record<string, unknown>) => ({ type: 'multiagent_node_stream', node_id: node, event })
+  const state = run([
+    call('w-1', 'workflow', start('plan'), { task: 'Plan it', nodes: [{ name: 'plan', instructions: 'Plan.' }, { name: 'book', instructions: 'Book.' }], edges: [{ from_node: 'plan', to_node: 'book' }] }),
+    call('g-1', 'graph', start('research', 'graph'), {
+      task: 'Write it',
+      nodes: [{ name: 'research', formation: 'desk' }, { name: 'review', instructions: 'Review.' }],
+      edges: [{ from_node: 'research', to_node: 'review' }, { from_node: 'review', to_node: 'research', when_result_contains: 'revision needed' }],
+      entry_points: ['research'], max_node_executions: 6,
+      formations: [
+        { name: 'desk', kind: 'graph', nodes: [{ name: 'find', instructions: 'Find.' }, { name: 'debate', formation: 'panel' }], edges: [{ from_node: 'find', to_node: 'debate' }] },
+        { name: 'panel', kind: 'swarm', nodes: [{ name: 'for', instructions: 'For.' }, { name: 'against', instructions: 'Against.' }] },
+      ],
+    }),
+    call('g-1', 'graph', inNode('research', inNode('debate', start('for')))),
+    call('g-1', 'graph', inNode('research', inNode('debate', { type: 'multiagent_handoff', from_node_ids: ['for'], to_node_ids: ['against'], message: 'Your turn.' }))),
+  ])
+  assert.deepEqual(state.formation.nodes.map((node) => [node.id, node.kind, node.label]), [['w-1', 'workflow', 'Workflow'], ['g-1', 'graph', 'Graph']])
+  assert.deepEqual(state.formation.nodes[0]?.children?.map((node) => node.id), ['plan', 'book'])
+  const graph = state.formation.nodes[1]
+  assert.deepEqual(graph?.children?.map((node) => [node.id, node.kind]), [['research', 'graph'], ['review', 'agent']])
+  assert.deepEqual(graph?.edges, [{ from: 'research', to: 'review' }, { from: 'review', to: 'research', when: 'revision needed' }])
+  const debate = graph?.children?.[0]?.children?.[1]
+  assert.deepEqual([debate?.kind, debate?.children?.map((node) => node.id), debate?.edges], ['swarm', ['for', 'against'], [{ from: 'for', to: 'against' }]])
+  assert.equal(state.nodes['g-1/research/debate/for']?.status, 'executing')
+})
+
 test('a risky call an agent waits on is open until it is answered', () => {
   const asked = run([
     { type: 'approval_asked', id: 'a-1', prompt: 'Approve "send_email"?' },

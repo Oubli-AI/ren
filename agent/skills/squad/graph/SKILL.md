@@ -1,9 +1,9 @@
 ---
 name: graph
-description: Strands' own guidance on graphs, teams that run in the order you connect them, and on its `graph` tool. Load it before you call `graph`.
-allowed-tools: graph swarm
+description: Strands' own guidance on graphs, whose steps can be agents or whole teams, with conditional edges and feedback loops. Load it before you call `graph` or give it to an agent.
+allowed-tools: workflow graph swarm
 metadata:
-  source: https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/graph/
+  source: https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/
 ---
 
 # Graph
@@ -43,15 +43,25 @@ From [Graph](https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/):
 
 > **Dependency resolution**: Python uses OR semantics, where a node fires when any single incoming edge from the completed batch is satisfied.
 
-## The `graph` tool
-
-From [Graph tool](https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/graph/):
-
-> The model supplies a task, a list of nodes (each with a unique name and its own instructions), and edges that order them. Nodes with no upstream nodes start in parallel, and each node receives its upstream outputs.
+## Conditional edges
 
 From [Graph](https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/):
 
-> That tool runs an acyclic graph supplied in the agent's tool call.
+> You can add conditional logic to edges to create dynamic workflows
+
+> ```python
+> # Check if research result contains success indicator
+> result_text = str(research_node.result)
+> return "successful" in result_text.lower()
+> ```
+
+## Waiting for all dependencies
+
+From [Graph](https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/):
+
+> In Python, the default behavior is OR semantics: a target node fires when **any** incoming edge's source completes. Use conditional edges to explicitly wait for all dependencies.
+
+> Z will only execute when A AND B AND C have all completed
 
 ## Shapes
 
@@ -65,11 +75,33 @@ From [Graph](https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/), 
 
 > The coordinator node (coordinator) has edges to three worker nodes (worker1, worker2, worker3), which run in parallel. Each worker has an edge to the aggregator node (aggregator), which combines their results.
 
+**Branching Logic**
+
+> The classifier node (classifier) has two conditional edges. If its output mentions 'technical', the graph runs the technical specialist (tech_specialist) and then the technical report (tech_report). If it mentions 'business', it runs the business specialist (business_specialist) and then the business report (business_report).
+
+**Feedback Loop**
+
+> The draft writer node (draft_writer) has an edge to the reviewer node (reviewer). The reviewer has two conditional edges: if the draft needs revision, it loops back to the draft writer; if it is approved, it goes on to the publisher node (publisher). The draft writer is the entry point, set explicitly because the loop gives every node an incoming edge. Execution limits stop the loop if the draft is never approved.
+
+> Nodes can be revisited in cyclic patterns with proper exit conditions
+
+From [the graph lesson](https://strandsagents.com/docs/learning/multi-agent-patterns-graph-workflows/):
+
+> If you build a cycle, set `set_max_node_executions` so it can't loop forever.
+
 ## Teams inside teams
 
-From [Graph tool](https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/graph/):
+From [Graph](https://strandsagents.com/docs/user-guide/sdk/multi-agent/graph/), "Nested Multi-Agent Patterns":
 
-> Nodes inherit the caller's model and tools, including MCP tools, except graph tools.
+> You can use a Graph or Swarm as a node within another Graph
+
+> ```python
+> # Create a graph with the swarm as a node
+> builder = GraphBuilder()
+> builder.add_node(research_swarm, "research_team")
+> builder.add_node(analyst, "analysis")
+> builder.add_edge("research_team", "analysis")
+> ```
 
 From [the swarm lesson](https://strandsagents.com/docs/learning/multi-agent-patterns-agent-swarms/):
 

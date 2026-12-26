@@ -1,7 +1,6 @@
 """What a Squad run keeps of the teams its lead forms.
 
-The teams are Strands' own ``graph`` and ``swarm`` tools (``strands.vended_tools``), set up in ``core/squad.py``. Their
-events are the SDK's (https://strandsagents.com/docs/user-guide/sdk/streaming/); this module keeps the fields the page draws.
+The teams are Strands' graphs and swarms, which the lead's tools run (``core/squad.py``). Their events are the SDK's (https://strandsagents.com/docs/user-guide/sdk/streaming/); this module keeps the fields the page draws.
 """
 
 from __future__ import annotations
@@ -20,8 +19,8 @@ from strands.types.session import encode_bytes_values
 
 JsonDict = dict[str, object]
 
-#: The names Strands gives its team tools.
-TEAM_TOOLS: Final[frozenset[str]] = frozenset({"graph", "swarm"})
+#: The lead's team tools.
+TEAM_TOOLS: Final[frozenset[str]] = frozenset({"workflow", "graph", "swarm"})
 
 
 def now() -> str:
@@ -111,7 +110,7 @@ def is_step_event(event: Mapping[str, object]) -> bool:
 
 
 def keep_teams(agent: Agent, record: Callable[[JsonDict], None]) -> None:
-    """``record`` what the agent's ``graph`` and ``swarm`` calls stream, for the page that draws them.
+    """``record`` what the agent's team calls stream, for the page that draws them.
 
     Strands' tool middleware (https://strandsagents.com/docs/user-guide/sdk/agents/middleware/). A call's input, which
     is the team's design, is kept once, with its first event. The agent's own stream goes on with only the steps; what

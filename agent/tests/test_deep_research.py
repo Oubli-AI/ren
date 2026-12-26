@@ -1,7 +1,7 @@
 """Offline tests for Squad's runs: the lead on the panel's runtime, its teams, the kept events and the files.
 
 The lead and its team run on ``ScriptedModel``, a Strands ``Model`` that calls ``graph`` where a real lead would, so
-nothing leaves the machine. The teams are Strands' own ``graph`` and ``swarm``.
+nothing leaves the machine. The teams run on Strands' own ``Graph`` and ``Swarm``.
 """
 
 from __future__ import annotations
@@ -257,7 +257,7 @@ async def test_the_lead_can_only_design_and_its_agents_are_harness_agents(
     run = await _wait_until_done("u1", meta["session_id"])
     assert run["status"] == "completed", run["error"]
     # Run a team, see the tools there are, its skills, ask the user, and its memory.
-    assert {"graph", "swarm", "tool_catalog", "skills", "ask_user"} <= scripted.tools["lead"]
+    assert {"workflow", "graph", "swarm", "tool_catalog", "skills", "ask_user"} <= scripted.tools["lead"]
     # It has both helpers, like every agent, and nothing that does a team's work itself.
     assert {"subagent", "use_skill"} <= scripted.tools["lead"]
     # Strands' code tool, over the lead's own tools but its teams and its questions to the user.
@@ -267,23 +267,24 @@ async def test_the_lead_can_only_design_and_its_agents_are_harness_agents(
     assert not {"shell", "read", "write", "edit", "http_request", "python_repl",
                 "todo_write"} & scripted.tools["lead"]
     prompt = scripted.lead_prompts[0]
-    assert "<name>graph</name>" in prompt and "<name>swarm</name>" in prompt
+    assert all(f"<name>{name}</name>" in prompt for name in ("workflow", "graph", "swarm"))
     assert squad.LEAD_INSTRUCTIONS in prompt and "Research depth: high" in prompt and "The user chose: report." in prompt
     # It knows every output there is a role for, and which can't be made now and why.
     assert squad.OUTCOMES.keys() == set(deep_research.VALID_OUTCOMES)
     assert all(f"- {outcome}: {reason}" in prompt for outcome, reason in deep_research.unavailable_outcomes().items())
-    for name, team in (("graph", graph), ("swarm", swarm)):
+    for name, team in (("workflow", graph), ("swarm", swarm)):
         # Strands' own tool: its description, and every field it takes and no other.
         assert scripted.specs[name]["description"] == team.tool_spec["description"]
         schema, own = scripted.specs[name]["inputSchema"]["json"], team.tool_spec["inputSchema"]["json"]
         assert schema["properties"].keys() == own["properties"].keys()
-        fields = schema["properties"]["nodes" if name == "graph" else "agents"]["items"]["properties"]
+        fields = schema["properties"]["nodes" if name == "workflow" else "agents"]["items"]["properties"]
         assert fields.keys() == {"name", "agent_type", "instructions", "tools"}
         roles, given = fields["agent_type"]["description"], fields["tools"]["items"]["enum"]
         assert all(f"- {outcome}: {squad.OUTCOMES[outcome]}" in roles for outcome in deep_research.available_outcomes())
         assert "- slidev: " in roles
-        # A team inside a team is the other kind: Strands takes a graph's own tool off its agents, and a swarm's.
-        assert {"http_request", "current_time"} <= {*given} and "use_skill" not in given and {"graph", "swarm"} - {*given} == {name}
+        # Strands takes a team tool off the agents of the team it runs, so an agent is offered the others.
+        assert {"http_request", "current_time"} <= {*given} and "use_skill" not in given
+        assert {"workflow", "graph", "swarm"} - {*given} == {name}
     # Every agent has both helpers and the skills, the tools it was given and no others.
     assert scripted.tools["researcher"] == {
         "subagent", "use_skill", "skills", "python_repl", "todo_write", "http_request", "manage_background_task",
@@ -407,7 +408,9 @@ async def test_a_design_that_cannot_be_built_goes_back_to_the_lead(
         """Each design is refused with the reason, until the last."""
 
         designs = [design(tools=["rss"]), design(agent_type="podcast"),
-                   {**design(), "edges": [_edge("one", "two"), _edge("two", "one")]}, _DESIGN]
+                   {**design(), "edges": [_edge("one", "two"), _edge("two", "one")]},
+                   {**design(formation="desk")}, {**design(), "formations": [{"name": "desk", "kind": "swarm", "nodes": [_node("a")]}]},
+                   _DESIGN]
 
         @override
         def lead(self, messages: Any, called: bool) -> Iterator[StreamEvent]:
@@ -421,7 +424,9 @@ async def test_a_design_that_cannot_be_built_goes_back_to_the_lead(
     meta = await deep_research.start_run(user_id="u1", query="Grid storage")
     run = await _wait_until_done("u1", meta["session_id"])
     assert run["status"] == "completed" and model.nodes == ["researcher", "writer"]
-    for reason in ("one has rss, which can't run now: ", "Unknown agent_type 'podcast'", "Edges form a cycle: "):
+    for reason in ("one has rss, which can't run now: ", "Unknown agent_type 'podcast'",
+                   "goes back to an earlier node: set max_node_executions", "one: 'desk' isn't in formations",
+                   "No step uses these formations: desk."):
         assert reason in model.lead_messages
 
 
@@ -1097,6 +1102,157 @@ async def test_the_lead_runs_a_swarm(runtime: PanelRuntimeManager, monkeypatch: 
     assert model.nodes == ["writer"] and "handoff_to_agent" in model.tools["writer"]
 
 
+class Formed(ScriptedModel):
+    """The lead calls ``tool`` once with ``design``; an agent says its next line of ``says``, or makes the call in it."""
+
+    def __init__(self, tool_name: str, design: dict[str, Any], says: dict[str, list[str | tuple[str, dict[str, Any]]]]) -> None:
+        super().__init__(design=design)
+        self.tool_name, self.says = tool_name, says
+        self.asked: dict[str, list[str]] = {}
+
+    @override
+    def lead(self, messages: Any, called: bool) -> Iterator[StreamEvent]:
+        return (_text("The run is done.") if "team-1" in json.dumps(messages)
+                else _tool_use("team-1", self.tool_name, self.design))
+
+    @override
+    async def stream(
+        self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None, **kwargs: Any
+    ) -> AsyncIterator[StreamEvent]:
+        found = _NODE_RE.search(system_prompt or "")
+        name = found.group(1) if found else ""
+        if not self.says.get(name) or (system_prompt or "").startswith("You are a risk evaluator"):
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                yield event
+            return
+        self.tools[name] = {spec["name"] for spec in tool_specs or ()}
+        self.asked.setdefault(name, []).append(json.dumps(messages))
+        said = self.says[name].pop(0)
+        if isinstance(said, str):
+            self.nodes.append(name)
+        for event in _text(said) if isinstance(said, str) else _tool_use(f"{name}-{len(self.asked[name])}", *said):
+            yield event
+
+
+async def _run_formed(monkeypatch: pytest.MonkeyPatch, model: Formed) -> list[dict[str, Any]]:
+    _use(monkeypatch, model)
+    meta = await deep_research.start_run(user_id="u1", query="Grid storage")
+    run = await _wait_until_done("u1", meta["session_id"])
+    # A team without a writer leaves the report to make, so the run waits for the user.
+    assert run["status"] in ("completed", "waiting"), run["error"]
+    events = run["events"]
+    assert isinstance(events, list)
+    return [event["tool_stream_event"]["data"] for event in events]
+
+
+@pytest.mark.asyncio
+async def test_the_lead_runs_a_workflow(runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch) -> None:
+    model = Formed("workflow", _DESIGN, {})
+    events = await _run_formed(monkeypatch, model)
+    assert model.nodes == ["researcher", "writer"]
+    assert [event["node_id"] for event in events if event["type"] == "multiagent_node_start"] == ["researcher", "writer"]
+
+
+@pytest.mark.asyncio
+async def test_a_graph_takes_the_path_a_result_names_and_sends_work_back(
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = Formed("graph", {
+        "task": "Write it.", "nodes": [_node("drafter"), _node("reviewer"), _node("publisher"), _node("archivist")],
+        "edges": [_edge("drafter", "reviewer"),
+                  {**_edge("reviewer", "drafter"), "when_result_contains": "revision needed"},
+                  {**_edge("reviewer", "publisher"), "when_result_contains": "approved"},
+                  {**_edge("reviewer", "archivist"), "when_result_contains": "rejected"}],
+        "entry_points": ["drafter"], "max_node_executions": 10,
+    }, {"drafter": ["First draft.", "Second draft."], "reviewer": ["Revision needed: cite it.", "Approved."]})
+    await _run_formed(monkeypatch, model)
+    assert model.nodes == ["drafter", "reviewer", "drafter", "reviewer", "publisher"]
+    # The second time, the drafter has what it wrote and what the reviewer said.
+    assert "First draft." in model.asked["drafter"][1] and "Revision needed: cite it." in model.asked["drafter"][1]
+
+
+@pytest.mark.asyncio
+async def test_a_graph_at_its_limit_tells_the_lead_what_it_has(
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = Formed("graph", {
+        "task": "Write it.", "nodes": [_node("drafter"), _node("reviewer")],
+        "edges": [_edge("drafter", "reviewer"), _edge("reviewer", "drafter")],
+        "entry_points": ["drafter"], "max_node_executions": 3,
+    }, {})
+    await _run_formed(monkeypatch, model)
+    assert model.nodes == ["drafter", "reviewer", "drafter"]
+    assert "The graph stopped: it reached its limit" in model.lead_messages and "reviewer done." in model.lead_messages
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("waits", [True, False])
+async def test_a_step_can_wait_for_every_step_before_it(
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch, waits: bool
+) -> None:
+    model = Formed("graph", {
+        "task": "t", "nodes": [_node("short"), _node("long"), _node("more"), _node("joiner", wait_for_all=waits)],
+        "edges": [_edge("short", "joiner"), _edge("long", "more"), _edge("more", "joiner")]}, {})
+    await _run_formed(monkeypatch, model)
+    # Without it, Python's graph runs the step after the first result and again after the next.
+    assert model.nodes.count("joiner") == (1 if waits else 2) and model.nodes[-1] == "joiner"
+
+
+@pytest.mark.asyncio
+async def test_a_swarms_agents_hand_off_knowing_what_each_other_does(
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = Formed("swarm", {"task": "Find it.", "agents": [_node("finder"), _node("checker"), _node("editor")]}, {
+        "finder": [("handoff_to_agent", {"agent_name": "editor", "message": "Spain it is."})],
+        "editor": [("handoff_to_agent", {"agent_name": "checker", "message": "Check Spain."})]})
+    events = await _run_formed(monkeypatch, model)
+    assert [(event["from_node_ids"], event["to_node_ids"], event["message"]) for event in events
+            if event["type"] == "multiagent_handoff"] == [
+        (["finder"], ["editor"], "Spain it is."), (["editor"], ["checker"], "Check Spain.")]
+    # An agent that handed off ends its turn, and the last one ends the swarm.
+    assert model.nodes == ["finder", "editor", "checker"]
+    assert "Agent name: checker. Agent description: You are checker. Do checker's part." in model.asked["finder"][0]
+
+
+@pytest.mark.asyncio
+async def test_a_step_of_a_graph_is_a_team_and_a_step_of_that_one_too(
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = Formed("graph", {
+        "task": "Write it.",
+        "nodes": [{"name": "research", "formation": "desk"}, _node("writer", agent_type="report")],
+        "edges": [_edge("research", "writer")],
+        "formations": [
+            {"name": "desk", "kind": "graph", "nodes": [_node("planner"), {"name": "debate", "formation": "panel"}],
+             "edges": [_edge("planner", "debate")]},
+            {"name": "panel", "kind": "swarm", "nodes": [_node("finder"), _node("checker")]}],
+    }, {"finder": [("handoff_to_agent", {"agent_name": "checker", "message": "Spain it is."})], "checker": ["Spain, checked."]})
+    events = await _run_formed(monkeypatch, model)
+    assert model.nodes == ["planner", "finder", "checker", "writer"]
+
+    def deepest(event: dict[str, Any], path: tuple[str, ...] = ()) -> tuple[tuple[str, ...], dict[str, Any]]:
+        return (deepest(event["event"], (*path, event["node_id"])) if event.get("type") == "multiagent_node_stream"
+                else (path, event))
+
+    steps = [deepest(event) for event in events]
+    assert [(path, event["node_id"]) for path, event in steps if event.get("type") == "multiagent_node_start"] == [
+        ((), "research"), (("research",), "planner"), (("research",), "debate"),
+        (("research", "debate"), "finder"), (("research", "debate"), "checker"), ((), "writer")]
+    assert [event["message"] for path, event in steps if event.get("type") == "multiagent_handoff"
+            and path == ("research", "debate")] == ["Spain it is."]
+
+
+@pytest.mark.asyncio
+async def test_a_swarms_agent_runs_a_graph(runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch) -> None:
+    model = Formed("swarm", {"task": "Find it.", "agents": [_node("finder", tools=["graph"]), _node("checker")]}, {
+        "finder": [("graph", {"task": "Look.", "nodes": [_node("east"), _node("west"), _node("joiner", wait_for_all=True)],
+                              "edges": [_edge("east", "joiner"), _edge("west", "joiner")]}),
+                   ("handoff_to_agent", {"agent_name": "checker", "message": "Spain it is."})]})
+    await _run_formed(monkeypatch, model)
+    assert {*model.nodes[:2]} == {"east", "west"} and model.nodes[2:] == ["joiner", "finder", "checker"]
+    assert "joiner: joiner done." in model.asked["finder"][1]
+
+
 @pytest.mark.asyncio
 async def test_an_agent_starts_a_team_of_its_own(
     runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
@@ -1495,7 +1651,7 @@ async def test_the_lead_saves_a_team_a_step_and_an_agent_and_uses_them_again(
     run = await _wait_until_done("u1", meta["session_id"])
     assert run["status"] == "completed", run["error"]
     assert "grid-team" in again.lead_prompts[0] + again.lead_messages + json.dumps(again.specs["skills"])
-    assert "grid-research" in json.dumps(again.specs["graph"])
+    assert "grid-research" in json.dumps(again.specs["workflow"])
     assert again.nodes == ["researcher", "writer"] and {"http_request", "current_time"} <= again.tools["researcher"]
 
 
