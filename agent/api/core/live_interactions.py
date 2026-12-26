@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import uuid
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
@@ -42,7 +43,7 @@ from strands.bidi.types.events import (
 from strands.bidi.types.media import AudioDelta
 from strands.types.content import Messages, TextBlock
 from strands.types.exceptions import ModelThrottledException
-from strands.types.tools import ToolResultBlock, ToolSpec, ToolUse
+from strands.types.tools import ToolResultBlock, ToolResultContent, ToolSpec, ToolUse
 from typing_extensions import Unpack, override
 
 API_VERSION = "v1beta"
@@ -296,15 +297,22 @@ class GeminiLiveInteractionsModel(BidiModel, AudioCapable):
 
     def _function_result(self, block: ToolResultBlock) -> dict[str, Any]:
         content = block.content
-        for item in content:
-            if "text" not in item and "json" not in item:
-                raise ValueError(f"tool_use_id=<{block.tool_use_id}>, content_types=<{list(item)}> | not supported")
+        result: dict[str, Any] | list[dict[str, str]]
+        if any("image" in item for item in content):
+            # A function result carries a tool's images as content parts beside its text
+            # (https://aistudio.google.com/docs/function-calling#multimodal).
+            result = [_result_part(block.tool_use_id, item) for item in content]
+        else:
+            for item in content:
+                if "text" not in item and "json" not in item:
+                    raise ValueError(f"tool_use_id=<{block.tool_use_id}>, content_types=<{list(item)}> | not supported")
+            result = dict(content[0]) if len(content) == 1 else {"result": list(content)}
         return {
             "event_type": "function_result",
             "call_id": block.tool_use_id,
             "name": self._tool_names.pop(block.tool_use_id),
             "is_error": block.status == "error",
-            "result": dict(content[0]) if len(content) == 1 else {"result": list(content)},
+            "result": result,
         }
 
     async def _close(self, end: bool) -> None:
@@ -344,3 +352,17 @@ class GeminiLiveInteractionsModel(BidiModel, AudioCapable):
             await self.start(system_prompt, tools, messages, **restart_kwargs)
         else:
             await self._connect(interaction_id)
+
+
+def _result_part(tool_use_id: str, item: ToolResultContent) -> dict[str, str]:
+    """One part of a tool's result in the Interactions API's content format."""
+    if "text" in item:
+        return {"type": "text", "text": item["text"]}
+    if "json" in item:
+        return {"type": "text", "text": json.dumps(item["json"])}
+    if "image" in item:
+        image = item["image"]["source"].get("bytes")
+        if image is None:
+            raise ValueError(f"tool_use_id=<{tool_use_id}> | image source must contain bytes for Gemini Live")
+        return {"type": "image", "mime_type": f"image/{item['image']['format']}", "data": base64.b64encode(image).decode("ascii")}
+    raise ValueError(f"tool_use_id=<{tool_use_id}>, content_types=<{list(item)}> | not supported")
