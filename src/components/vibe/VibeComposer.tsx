@@ -25,13 +25,16 @@ export function vibeComposer(maker: VibeMaker, addPicture: () => void): Composer
   const changed = maker.changing(kind)
   const given = maker.given(kind)
   const pictures = kind === 'image' || kind === 'video' || kind === 'world'
+  // The studio shows why something failed; until it opens, the prompt box does.
+  const unseen = maker.error && !maker.show
   return {
     ...shared,
     picker: { ...maker.picker(kind), choices, className: pill },
     ask: changed ? 'Describe the change…' : shared.ask,
     make: (prompt) => maker.send(kind, prompt),
     bare: kind === 'play',
-    before: (changed || given.length > 0) && <div className="flex flex-wrap items-center gap-1.5 pb-2 text-[11.5px]">
+    before: (changed || given.length > 0 || unseen) && <div className="flex flex-wrap items-center gap-1.5 pb-2 text-[11.5px]">
+      {unseen && <p role="alert" className="w-full text-ink-secondary dark:text-ink-inverse-secondary">{maker.error}</p>}
       {changed && <span className={chip}>Changing {changed.title}<button type="button" aria-label="Stop changing it" onClick={() => maker.setSource(null)}><X className="h-3 w-3" /></button></span>}
       {given.map((item) => <span key={item.id} className={chip}>
         {item.mime.startsWith('image/') && <img src={maker.client.fileUrl(item.id)} alt="" className="-ml-1 h-6 w-6 rounded-full object-cover" />}{item.title}

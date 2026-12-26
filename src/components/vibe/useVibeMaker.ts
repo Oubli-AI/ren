@@ -78,10 +78,11 @@ export function useVibeMaker(userId: string, chat: WorkspaceChat | null) {
     return items.find((item) => item.id === source && (google(kind) ? item.kind === kind && (shows || kind === 'song')
       : shows ? item.mime.startsWith('image/') || item.mime.startsWith(`${kind}/`) : kind === 'speech' && item.mime.startsWith('audio/')))
   }
-  /** The marked library items that go along to the model making [kind]; a world starts from a picture. */
+  /** The marked library items that go along to the model making [kind]: pictures to a picture or a world, recordings to one of
+   * Google's songs, all of them to a clip. */
   const given = (kind: VibeModelKind): VibeItem[] => {
-    const takes = kind === 'image' || kind === 'video' || kind === 'world' || (kind === 'song' && google(kind))
-    return takes ? references.flatMap((id) => items.filter((item) => item.id === id && (kind !== 'world' || item.kind === 'image'))) : []
+    const takes = kind === 'image' || kind === 'world' ? 'image/' : kind === 'video' ? '' : kind === 'song' && google(kind) ? 'audio/' : null
+    return takes === null ? [] : references.flatMap((id) => items.filter((item) => item.id === id && item.mime.startsWith(takes)))
   }
 
   /** One request; what it makes lands in the library. False, with why in `error`, when it couldn't. */
@@ -106,23 +107,33 @@ export function useVibeMaker(userId: string, chat: WorkspaceChat | null) {
     const change = changing(kind)
     try {
       const lines = kind === 'dialogue' ? { lines: dialogueLines(prompt, await client.voices(model.provider)) } : {}
-      return await run({ kind, provider: model.provider, model: model.id, prompt, voice, references: given(kind).map((item) => item.id),
-        options: { ...options, ...lines }, ...(change ? { source: change.id } : {}) })
+      return await run({ kind, provider: model.provider, model: model.id, prompt, references: given(kind).map((item) => item.id),
+        options: { ...options, ...lines }, ...(kind === 'speech' ? { voice } : {}), ...(change ? { source: change.id } : {}) })
     } catch (reason) {
       setError(why(reason))
       return false
     }
   }
-  /** What the prompt box sends once a kind the picked model makes itself is picked. */
+  /** What the prompt box sends once a kind the picked model makes itself is picked. What went along goes with it, as an
+   * attachment does, and comes back when it couldn't be made. */
   const send = async (kind: VibeModelKind, prompt: string): Promise<boolean> => {
-    if (kind === 'play') { startDuplex('play'); return true }
+    if (kind === 'play') {
+      setShow({ tab: 'preview' })
+      startDuplex('play')
+      return true
+    }
+    setSource(null)
+    setReferences([])
     if (kind === 'world') {
       world.current = { prompt, model: modelFor(kind)?.id ?? '', picture: given(kind)[0]?.id ?? '' }
       setShow({ tab: 'world' })
       return true
     }
     setShow({ tab: vibeTab({ kind, mime: '' }) })
-    return make(kind, prompt)
+    if (await make(kind, prompt)) return true
+    setSource((now) => now ?? source)
+    setReferences((now) => now.length ? now : references)
+    return false
   }
   const reset = () => { setPicked(null); setShow(null); setSource(null); setReferences([]); setError('') }
 

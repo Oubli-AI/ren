@@ -67,6 +67,7 @@ const SPECIAL_WORDS: Record<string, string> = {
   deepseek: 'DeepSeek',
   gpt: 'GPT',
   glm: 'GLM',
+  ttv: 'TTV',
 }
 
 function readableModelName(id: string): string {

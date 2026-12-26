@@ -212,7 +212,7 @@ def test_every_kind_offers_the_models_its_providers_list(monkeypatch: pytest.Mon
     google = {kind: [model for provider, model in models if provider == "gemini"] for kind, models in ids.items()}
     # Google's default first, then its own order; no model that can't make the kind.
     assert google == {"world": ["genie-4"], "image": ["gemini-nano-banana-3", "gemini-3.1-flash-image"], "video": ["gemini-omni-1.2-flash"],
-                      "song": ["lyria-3.5", "lyria-4"], "sound": [], "speech": ["gemini-3.8-flash-tts", "gemini-3.1-flash-tts-preview"],
+                      "song": ["lyria-4", "lyria-3.5"], "sound": [], "speech": ["gemini-3.8-flash-tts", "gemini-3.1-flash-tts-preview"],
                       "voice": ["gemini-3.8-flash-tts"], "dialogue": [], "play": ["gemini-live-duplex-1"]}
     assert found["image"]["models"][0] == {"provider": "gemini", "id": "gemini-nano-banana-3", "name": "Nano Banana 3"}
     assert {provider for provider, _ in ids["world"] + ids["play"]} == {"gemini"}

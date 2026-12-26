@@ -42,7 +42,8 @@ ModelKind = Literal["world", "image", "video", "song", "sound", "speech", "voice
 
 #: The model that makes a kind when none is picked. Vibe's lists start on Google's.
 DEFAULTS: dict[Provider, dict[str, str]] = {
-    "gemini": {"world": "genie-4", "image": "gemini-nano-banana-3", "video": "gemini-omni-1.2-flash", "song": "lyria-3.5",
+    # Lyria 4 is the one that can change a song it made (https://aistudio.google.com/docs/music-generation#limitations).
+    "gemini": {"world": "genie-4", "image": "gemini-nano-banana-3", "video": "gemini-omni-1.2-flash", "song": "lyria-4",
                "speech": "gemini-3.8-flash-tts", "voice": "gemini-3.8-flash-tts"},
     # ElevenLabs switches its own defaults for songs and sounds off on January 31 and March 1, 2027, and asks callers to name
     # these (https://elevenlabs.io/docs/overview/models#deprecated-models).
