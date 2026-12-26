@@ -33,6 +33,7 @@ from agent.api.core.dreaming import (
 from agent.api.core.memory import (
     CATEGORIES,
     DESCRIPTIONS,
+    PLACES_STORE,
     scope_store_name,
     user_stores,
 )
@@ -63,7 +64,7 @@ FOLDED = {old: f"brain/{new}" for old, new in FOLDS.items()}
 
 
 def _store_name(store: str) -> str:
-    if store in CATEGORIES:
+    if store in CATEGORIES or store == PLACES_STORE:
         return store
     store = FOLDED.get(store, store)
     try:
@@ -75,7 +76,7 @@ def _store_name(store: str) -> str:
                 return scope_store_name(kind, store[len(prefix):])
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
-    raise HTTPException(422, f"store must be one of {CATEGORIES}, project-<id>, issue-<id> or brain/<agent>")
+    raise HTTPException(422, f"store must be one of {CATEGORIES}, {PLACES_STORE}, project-<id>, issue-<id> or brain/<agent>")
 
 
 def _view(user_id: str, store: str) -> Storage:
