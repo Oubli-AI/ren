@@ -37,12 +37,6 @@
       "skillPath": "skills/peer-review/SKILL.md",
       "computedHash": "b626fbbbb2de1eabc016c9426481a7abfb87d76753fd41fd5b143a26d8059ca1"
     },
-    "research": {
-      "source": "mattpocock/skills",
-      "sourceType": "github",
-      "skillPath": "skills/engineering/research/SKILL.md",
-      "computedHash": "7662666af51f8b1672ed7d88360d4b82656da21bb7b11c49e956eeb3036b85d5"
-    },
     "scientific-critical-thinking": {
       "source": "K-Dense-AI/scientific-agent-skills",
       "sourceType": "github",

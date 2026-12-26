@@ -39,4 +39,5 @@ def test_the_skill_is_the_prompt_and_its_references_are_the_knowledge_base(tmp_p
 
 def test_no_skill_means_no_tool_and_the_library_loads() -> None:
     assert build_use_skill(lambda **config: config, {"builtin_tools": {}}, []) is None
-    assert {"research", "pdf"} <= {skill.name for skill in library_skills()}
+    assert {"pdf"} <= {skill.name for skill in library_skills()}
+    assert "research" not in {skill.name for skill in library_skills()}
