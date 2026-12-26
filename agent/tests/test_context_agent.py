@@ -462,8 +462,9 @@ def _phone(monkeypatch: pytest.MonkeyPatch, tmp_path: Any, hub: _Hub, *, enabled
     monkeypatch.setattr(panel_agent, "default_selection", lambda: ("mistral", "mistral-5-flash"))
 
 
-QUIET = {"user_id": "u1", "since": 0, "until": 5000, "notifications": [], "actions": [], "apps": [], "calls": [],
-         "sms": [], "photos": [], "location": {"latitude": 40.7}, "steps": {"steps_since_restart": 12}, "not_allowed": []}
+QUIET = {"user_id": "u1", "since": 0, "until": 5000, "notifications": [], "notifications_removed": [], "actions": [],
+         "locations": [], "apps": [], "device": [], "calls": [], "sms": [], "photos": [], "videos": [],
+         "location": {"latitude": 40.7}, "steps": {"steps_since_restart": 12}, "not_allowed": []}
 
 
 def test_the_phone_check_is_off_until_switched_on(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
@@ -497,6 +498,13 @@ def test_news_on_the_phone_wakes_that_users_context_agent(monkeypatch: pytest.Mo
     assert kwargs["selection"] == {"destination": "context", "provider": "mistral", "model_id": "mistral-5-flash",
                                    "reasoning_effort": None, "browser": "cloud"}
     assert ctx.phone_check_state()["since"] == 5000
+
+
+@pytest.mark.parametrize("kind", ["notifications_removed", "locations", "device", "videos"])
+def test_every_logged_event_wakes_the_context_agent(monkeypatch: pytest.MonkeyPatch, tmp_path: Any, kind: str) -> None:
+    hub, runtime = _Hub({**QUIET, kind: [{"at": "2026-12-26T03:00:00Z"}]}), _Runtime()
+    _phone(monkeypatch, tmp_path, hub)
+    assert asyncio.run(ctx.check_phone(_Scheduler(runtime))) == 1
 
 
 def test_an_existing_conversation_keeps_its_selection(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:

@@ -763,8 +763,10 @@ def interest_graph_from_result(content: list[dict[str, Any]]) -> list[dict[str, 
 PHONE_CHECK_EVERY: Final = 60 * 60
 #: The phone tool that answers everything that happened on the phone since a time (ren-mobile ``activity_since``).
 PHONE_ACTIVITY_TOOL: Final = "activity_since"
-#: The lists of an ``activity_since`` answer that are activity; location and steps alone are not.
-PHONE_ACTIVITY_KINDS: Final = ("notifications", "actions", "apps", "calls", "sms", "photos")
+#: The lists of an ``activity_since`` answer that are events the phone logged (owner, 2026-12-26: every one goes to the
+#: Context Agent); ``location`` (where the phone is now) and ``steps`` (a running count) are state, not events.
+PHONE_ACTIVITY_KINDS: Final = ("notifications", "notifications_removed", "actions", "locations", "apps", "device", "calls",
+                               "sms", "photos", "videos")
 
 
 def phone_check_state() -> dict[str, int]:
@@ -793,9 +795,10 @@ def phone_activity_message(since: int) -> str:
     return (
         f"[phone] The server looked at the user's phone and it has new activity since {when}. The user did not send "
         "this and is not watching. Load `phone` (`tool_catalog(action=\"load\", name=\"phone\")`) and read it with "
-        f"`phone_{PHONE_ACTIVITY_TOOL}(since={since})`: the notifications that arrived, what the user tapped and typed in "
-        "their apps, the apps they used and for how long, their calls and texts, new photos, where the phone is and their "
-        "steps. Handle it like a \"[phone]\" report and each notification like a \"[notification]\"."
+        f"`phone_{PHONE_ACTIVITY_TOOL}(since={since})`: the notifications that arrived and went away, what the user "
+        "tapped, typed and opened in their apps, every place the phone was, the apps they used and for how long, when the "
+        "phone was on, unlocked or off, their calls and texts, new photos and videos, where the phone is and their steps. "
+        "Handle it like a \"[phone]\" report and each notification like a \"[notification]\"."
     )
 
 
