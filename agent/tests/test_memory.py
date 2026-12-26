@@ -78,23 +78,23 @@ def _first_user_text(messages: list[dict[str, Any]]) -> str:
     return "".join(block.get("text", "") for block in messages[0]["content"])
 
 
-def test_stores_are_native_file_stores_the_brain_first_then_people_and_tasks() -> None:
+def test_stores_are_native_file_stores_the_brain_first_then_people_places_and_tasks() -> None:
     config = mem.memory_manager_config("u1")
     names = [store.name for store in config["stores"]]
-    assert names == ["brain", "journal/panel", "brain/people", "context", "tasks"]
+    assert names == ["brain", "journal/panel", "brain/people", "context", "places", "tasks"]
     assert all(isinstance(store, FileMemoryStore) for store in config["stores"])
     assert isinstance(config["stores"][2], mem.People)
     # Nothing is distilled during a conversation: only the journal takes each turn, for the dream.
     assert [store.name for store in config["stores"] if store.extraction] == ["journal/panel"]
-    # The Context widget fills `context` and `remember_person` fills `people`; add_memory writes only tasks.
-    assert config["add_tool_config"] == {"stores": ["tasks"]}
+    # The Context widget fills `context` and `remember_person` fills `people`; add_memory writes places and tasks.
+    assert config["add_tool_config"] == {"stores": ["places", "tasks"]}
     # No memory search before the model call: the message goes straight to the model (Tim, 2026-12-23).
     assert config["injection"] is False
 
 
 def test_project_and_issue_stores_attach_only_when_scoped() -> None:
     names = [s.name for s in mem.user_stores("u1", mem.MemoryScope(project_id="p_1", issue_id="i-2"))]
-    assert names == ["brain/people", "project-p_1", "issue-i-2", "context", "tasks"]
+    assert names == ["brain/people", "project-p_1", "issue-i-2", "context", "places", "tasks"]
     with pytest.raises(ValueError):
         mem.user_stores("u1", mem.MemoryScope(project_id="../x"))
 
