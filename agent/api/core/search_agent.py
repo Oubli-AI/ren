@@ -278,8 +278,8 @@ def build_harness_from_config(
     if memory:
         kwargs["memory"] = MemoryManager(stores=list(memory), injection=False)
     # 5. ``skills`` are offered through the use_skill agent tool (core/use_skill.py), a copy of the harness subagent.
-    from agent.api.core.use_skill import with_use_skill_from_kwargs
-    kwargs["tools"] = with_use_skill_from_kwargs(create_harness, kwargs, skills)
+    from agent.api.core.use_skill import with_helpers_from_kwargs
+    kwargs["tools"], kwargs["builtin_tools"] = with_helpers_from_kwargs(create_harness, kwargs, skills)
     kwargs["background_tasks"] = search_in_background(kwargs.get("background_tasks"))
     if own_tools and kwargs["background_tasks"]:
         # The answer waits for its search: in the background, it would cost requests to the model that say only that.

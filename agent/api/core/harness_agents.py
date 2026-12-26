@@ -87,7 +87,8 @@ def build_research_specialist(
 ) -> Any:
     """Native ``create_harness`` read-only SDK & Codebase Research Specialist."""
     from strands.vended_plugins.todos import Todos
-    from agent.api.core.panel_agent import build_model, default_selection
+    from agent.api.core.panel_agent import build_model, context_manager, default_selection
+    from agent.api.core.use_skill import with_helpers_from_kwargs
     from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, search_in_background, web_tools
     from agent.api.core.provider_clients import connected_mcp_clients
 
@@ -111,6 +112,7 @@ def build_research_specialist(
             "read": True,
             "shell": True,
             "web_fetch": True,
+            "programmatic_tool_caller": True,
             "subagent": True,
             "write": False,
             "edit": False,
@@ -119,12 +121,14 @@ def build_research_specialist(
         "memory": brain_memory(user_id, "research-specialist") if user_id else False,
         "session": False,
         "caching": False,
+        "context_manager": context_manager(model),
         "callback_handler": None,
         "load_tools_from_directory": False,
         "sort_tools": True,
         **agent_kwargs,
     }
     merged["background_tasks"] = search_in_background(merged.get("background_tasks"))
+    merged["tools"], merged["builtin_tools"] = with_helpers_from_kwargs(harness_factory, merged, ())
     return harness_factory(**merged)
 
 logger = logging.getLogger(__name__)
@@ -177,7 +181,7 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     from agent.api.core.panel_tools import installed_http_request
     from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, search_in_background, web_tools
     from agent.api.core.provider_clients import connected_mcp_clients
-    from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, PROVIDERS, build_model
+    from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, PROVIDERS, build_model, context_manager
     from agent.api.core.panel_browser import BROWSERS, browser_client_factory, server_name
 
     browsers = {server_name(browser): browser for browser in BROWSERS}
@@ -228,10 +232,13 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
         agent_kwargs = {**agent_kwargs, "interventions": [*own, *agent_kwargs["interventions"]]}
     merged = {"callback_handler": None, **kwargs, **agent_kwargs}
     merged["background_tasks"] = search_in_background(merged.get("background_tasks"))
-    # use_skill (core/use_skill.py): the harness subagent's copy, rebuilt from the specialist's own arguments.
+    if merged["context_manager"] == harness_defaults.DEFAULT_CONTEXT_MANAGER:
+        merged["context_manager"] = context_manager(merged["model"])
+    # Its helpers (core/use_skill.py), rebuilt from the specialist's own arguments.
     from agent.api.core.teaching import agent_skills
-    from agent.api.core.use_skill import with_use_skill_from_kwargs
-    merged["tools"] = with_use_skill_from_kwargs(harness_factory, merged, agent_skills(owner_id, str(config["name"])))
+    from agent.api.core.use_skill import with_helpers_from_kwargs
+    merged["tools"], merged["builtin_tools"] = with_helpers_from_kwargs(
+        harness_factory, merged, agent_skills(owner_id, str(config["name"])))
     agent = harness_factory(**merged)
     # SnapshotSessionManager restores the thread's saved prompt on construction (Agent.load_snapshot); this agent keeps its own.
     agent.system_prompt = merged.get("system_prompt") or build_system_prompt(merged.get("instructions"))

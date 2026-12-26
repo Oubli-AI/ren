@@ -102,7 +102,7 @@ def build_live_tools(
     """Host, learned-skill and memory tools and the hosted servers' clients; the browser ``MCPClient`` is added by
     ``create_live_agent``."""
     from agent.api.core.deep_research_tools import deep_research_tools, is_deep_research_tool
-    from agent.api.core.panel_agent import user_memory_tools
+    from agent.api.core.panel_agent import context_manager, user_memory_tools
     from agent.api.core.teaching import create_learned_skill_tools
 
     host = live_host_tools(PROJECT_TOOLS_DIR)
@@ -146,9 +146,11 @@ def build_live_tools(
             child_tools = list(pool.values())
         else:
             child_tools = [pool[name] for name in spec.tools if name in pool]
+        model = spec.model or child_model(spec.name)
         return Agent(
             name=spec.name,
-            model=spec.model or child_model(spec.name),
+            model=model,
+            context_manager=context_manager(model),
             system_prompt=(spec.instructions or "") + QUICKWIT_PROMPT + MEMORY_PROTOCOL,
             tools=child_tools,
             plugins=ensure_pacific_clock(),

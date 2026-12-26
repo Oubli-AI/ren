@@ -200,8 +200,60 @@ def test_research_does_twenty_look_ups_in_two_requests(monkeypatch: pytest.Monke
     printed = research(monkeypatch, model, [crawl4ai_md])
     assert printed.splitlines() == [f"The page at https://example.com/{i}" for i in range(20)]
     _, tools, prompt = model.requests[0]
-    assert tools == {"crawl4ai_md", "http_request", "programmatic_tool_caller"}
+    assert tools == {"crawl4ai_md", "http_request", "programmatic_tool_caller", "retrieve_context"}
     assert web_tools.ONE_STEP in prompt and web_tools.READ_WITH_CRAWL4AI in prompt
+
+
+class ManyPages(OneProgram):
+    """Reads ``pages`` pages one after another, then answers. It takes 1,000,000 tokens, as Mistral 5 Nano does."""
+
+    def __init__(self, pages: int) -> None:
+        super().__init__("")
+        self.pages = pages
+        self.sent: list[int] = []
+        self.summaries = 0
+
+    def get_config(self):
+        return {"model_id": "many-pages", "context_window_limit": 1_000_000}
+
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+        self.sent.append(await self.count_tokens(messages))
+        usage = {"inputTokens": self.sent[-1], "outputTokens": 0, "totalTokens": self.sent[-1]}
+        yield {"metadata": {"usage": usage, "metrics": {"latencyMs": 0}}}
+        if "summarize" in messages[-1]["content"][-1].get("text", ""):
+            self.summaries += 1
+        elif self.pages:
+            self.pages -= 1
+            yield {"messageStart": {"role": "assistant"}}
+            yield {"contentBlockStart": {"contentBlockIndex": 0, "start": {"toolUse": {
+                "toolUseId": f"page-{self.pages}", "name": "crawl4ai_md"}}}}
+            yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"toolUse": {"input": json.dumps({"url": str(self.pages)})}}}}
+            yield {"contentBlockStop": {"contentBlockIndex": 0}}
+            yield {"messageStop": {"stopReason": "tool_use"}}
+            return
+        async for event in super(OneProgram, self).stream(messages, tool_specs, system_prompt, **kwargs):
+            yield event
+
+
+@pytest.mark.parametrize(("pages", "tokens", "summarized"), [(2, 50_000, False), (12, 50_000, True), (1, 200_000, False)])
+def test_long_research_never_outgrows_its_model(monkeypatch: pytest.MonkeyPatch, pages: int, tokens: int, summarized: bool) -> None:
+    """Strands' context management (https://strandsagents.com/docs/user-guide/sdk/context-management/): pages are read
+    whole, the conversation is summarized at 128,000 tokens, and one page longer than that leaves a preview."""
+    from agent.api.core import panel_agent, provider_clients
+
+    @tool
+    async def crawl4ai_md(url: str) -> str:
+        """Convert a web page into Markdown."""
+        return f"Page {url} " + "word" * tokens
+
+    monkeypatch.setattr(f"{__name__}.SEARCH_SECONDS", 0)
+    model = ManyPages(pages)
+    monkeypatch.setattr(panel_agent, "build_model", lambda *args: model)
+    monkeypatch.setattr(provider_clients, "connected_mcp_clients", lambda clients: [crawl4ai_md])
+    child = web_tools._child(AgentSpec(name="research_agent", agent_type="max", instructions="", tools=[]))
+    assert "e-bike" in str(asyncio.run(child.invoke_async("Which e-bike is best?")))
+    assert bool(model.summaries) is summarized and max(model.sent) < 128_000
+    assert (max(model.sent) > tokens) is (tokens < 128_000), "a page is read whole unless it alone fills the conversation"
 
 
 def test_research_tries_a_failed_connection_again(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -260,6 +312,6 @@ for u, call in zip(urls, calls):
     printed = research(monkeypatch, model, [])
     assert printed.splitlines() == [f"failed {website}/closed", *["200 <p>The Verve+</p>"] * 2]
     _, tools, prompt = model.requests[0]
-    assert tools == {"http_request", "programmatic_tool_caller"}
+    assert tools == {"http_request", "programmatic_tool_caller", "retrieve_context"}
     assert web_tools.READ_WITH_HTTP_REQUEST in prompt and web_tools.EACH_CALL in prompt
     assert "crawl4ai" not in prompt and "quickwit" not in prompt

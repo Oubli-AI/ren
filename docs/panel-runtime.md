@@ -146,7 +146,10 @@ answer was already saved is committed without another model call.
 
 **Context threshold.** `SummarizingConversationManager` compresses before a model call once the
 projected input reaches `PANEL_CONTEXT_COMPRESSION_THRESHOLD` (default `0.87`) of the model's
-real window (the SDK's `proactive_compression={"compression_threshold": …}`).
+real window (the SDK's `proactive_compression={"compression_threshold": …}`), at most
+`PANEL_CONTEXT_BUDGET_TOKENS` (128,000) input tokens. Agents with no saved thread (helpers, specialists, task agents,
+Squad's agents, the research agent) are kept to the same threshold by Strands' `ContextManager`
+(`panel_agent.context_manager`), which also sets large tool results aside for `retrieve_context`.
 
 Model context windows are real: `build_model` sets `context_window_limit` from the provider's
 own metadata (`core/context_windows.py`: xAI `GET /v1/models` `context_length`, Mistral
@@ -229,7 +232,7 @@ issue workspace.
 | `tool_execution` | Native `concurrent` (default) or `sequential` executor. |
 | `checkpointing` | Root native checkpoints; default false. Resume through the runtime. |
 | `background` | Native Strands `background_tasks` (`wait_for_completion=True`, `agentic=["*"]`); default `true`. Delegated subagents, skills and formations (`subagent`, `think`, `run_skill`, `use_skill`, `research_review`, `reasoning_swarm`, `nested_research_review`) run asynchronously in `always`, and every agent receives native `strands_manage_background_task(mode="list"\|"get"\|"cancel")` to poll or cancel in-flight tool calls and persist when tools fail or stall. Registry-mutating/interactive/handle tools (`tool_catalog`, `mcp_client`, `editor`, `ask_user`, `programmatic_tool_caller`, `deep_research_*`) stay in `never`. |
-| `goal` | Nonempty text enables native GoalLoop with a fresh judge model, no attempt/time cutoff and preserved history. User cancellation remains available. |
+| `goal` | Nonempty text enables native GoalLoop with a fresh judge model, no attempt/time cutoff and preserved history. User cancellation remains available. The goal is the agent's own; its helpers aren't given it. |
 
 `ask_user(question)` uses native `ToolContext.interrupt`; there is no custom
 handoff package. GoalLoop 1.56 may validate a paused invocation and incur a judge

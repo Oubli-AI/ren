@@ -55,6 +55,7 @@ from typing import Any, Literal
 
 from strands import ModelRetryStrategy
 from strands.agent.agent import Agent
+from strands.context_manager import ContextManager, ContextStrategy, Offload
 from strands_harness import create_harness
 from strands.session import SnapshotSessionManager
 from strands.hooks import HookProvider
@@ -937,6 +938,16 @@ def compression_threshold(model: Any) -> float:
     return min(PANEL_CONTEXT_COMPRESSION_THRESHOLD, PANEL_CONTEXT_BUDGET_TOKENS / window)
 
 
+def context_manager(model: Any, results: ContextStrategy | str = "large_tool_offloading") -> ContextManager:
+    """Strands' own context management for an agent on ``model`` that has no saved thread: a large tool result leaves a
+    preview, which ``retrieve_context`` reads back, and the conversation is summarized at ``compression_threshold``, as a
+    thread's is (https://strandsagents.com/docs/user-guide/sdk/context-management/presets/, "Mixing presets and custom
+    strategies"). ``results`` is the strategy for tool results. A strategy keeps per-agent state, so each agent gets its
+    own."""
+    return ContextManager(strategies=[results, Offload.summarize("*").when(
+        context_utilization=compression_threshold(model), preserve_recent=4)])
+
+
 def create_panel_agent(
     *,
     provider: ProviderName,
@@ -1084,9 +1095,11 @@ def create_panel_agent(
                 child_tools = list(pool.values())
             else:
                 child_tools = [pool[name] for name in spec.tools if name in pool]
+            model = spec.model or model_factory(spec.name)
             return Agent(
                 name=spec.name,
-                model=spec.model or model_factory(spec.name),
+                model=model,
+                context_manager=context_manager(model),
                 system_prompt=(spec.instructions or "") + QUICKWIT_PROMPT + MEMORY_PROTOCOL,
                 tools=child_tools,
                 plugins=ensure_pacific_clock(),
@@ -1264,14 +1277,12 @@ def create_panel_agent(
             "skills": False,
             "caching": False,
         }
-        # use_skill (core/use_skill.py): the harness subagent's copy, rebuilt from these same create_harness
-        # arguments; it joins the consumer tools, so the subagent's children carry it too.
-        from agent.api.core.use_skill import with_use_skill
-        kwargs["tools"] = with_use_skill(create_harness, {
-            **harness, "model": kwargs["model"], "context_manager": kwargs["context_manager"],
+        # Its helpers (core/use_skill.py), rebuilt from these same create_harness arguments.
+        from agent.api.core.use_skill import with_helpers
+        kwargs["tools"], harness["builtin_tools"] = with_helpers(create_harness, {
+            **harness, "model": kwargs["model"],
             "background_tasks": kwargs["background_tasks"], "interventions": kwargs["interventions"],
             "plugins": kwargs["plugins"], "hooks": kwargs["hooks"], "tools": kwargs["tools"],
-            "memory": False, "session": False,
         }, skills.get_available_skills())
         agent = create_harness(name="Ron", **harness, **kwargs)
         # SnapshotSessionManager restores the thread's saved prompt on construction (Agent.load_snapshot); the

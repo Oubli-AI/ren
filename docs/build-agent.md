@@ -44,7 +44,7 @@ for a multi-tenant host:
 | Option | Value | Why |
 |---|---|---|
 | `tools` | `http_request`, `web_search` (the Grok search agent) | docs lookups |
-| `builtin_tools` | `shell`, `read`, `write`, `edit`, `programmatic_tool_caller`, `subagent` | Strands' own sandbox-routed file system (absolute paths); the workbench reads these names (`src/lib/build-insights.ts`) |
+| `builtin_tools` | `shell`, `read`, `write`, `edit`, `programmatic_tool_caller`, `subagent` | Strands' own sandbox-routed file system (absolute paths); the workbench reads these names (`src/lib/build-insights.ts`). `subagent` and `use_skill` come from `use_skill.with_helpers` |
 | `builtin_plugins` | `["todos"]` | `todo_write`, the Plan pane; no `environment` (it reads the API cwd's `AGENTS.md`) |
 | `plugins` | the runtime's `ContextInjector`, a `ContextOffloader` on the user's session storage (not with `agentic`), and a `GoalLoop(preserve_context=True)` when a goal is set | |
 | context (`context` option) | the panel composition's modes: `auto` = `context_manager=False` + `SummarizingConversationManager(preserve_recent_messages=4, proactive_compression=PANEL_CONTEXT_COMPRESSION_THRESHOLD)` whose summarizer is a separate `Agent` on the chosen model (`build_side_model`); `sliding` = `SlidingWindowConversationManager`; `agentic` = the native agentic `ContextManager` | a thread's snapshot stores its conversation manager's state under the class name and the SDK refuses another class ("Invalid conversation manager state."), so these keep every Build thread saved before `build_agent.py` restorable |

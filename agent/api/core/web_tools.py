@@ -115,15 +115,19 @@ def _child(spec: AgentSpec) -> Agent:
     (``_default_builder``: "a child that needs them requires a custom builder"), its tools and its search effort.
     Strands' ``http_request`` always opens web pages, whichever tool servers are connected (Tim, 2026-12-25), on an
     ``httpx`` client that follows a website's redirects, as its docs show; its ``programmatic_tool_caller`` lets the agent
-    run every look-up in one step."""
+    run every look-up in one step. What it finds stays whole, as reading it back would be a request more, unless it alone
+    is more than the conversation may hold (``panel_agent.context_manager``)."""
+    from strands.context_manager import Offload
     from strands.vended_tools import make_http_request
     from strands_harness.tools.programmatic_tool_caller import make_programmatic_tool_caller
 
-    from agent.api.core.panel_agent import build_model
+    from agent.api.core.panel_agent import build_model, compression_threshold, context_manager
     from agent.api.core.provider_clients import connected_mcp_clients
 
     level = spec.agent_type or DEFAULT_EFFORT
-    child = Agent(model=build_model(app_config.RON_SEARCH_PROVIDER, app_config.RON_SEARCH_AGENT_MODEL), name=spec.name,
+    model = build_model(app_config.RON_SEARCH_PROVIDER, app_config.RON_SEARCH_AGENT_MODEL)
+    results = Offload.truncate("tool_results").when(block_threshold=f"{compression_threshold(model):%}")
+    child = Agent(model=model, name=spec.name, context_manager=context_manager(model, results),
                   tools=[*connected_mcp_clients(hosted_web_clients(wait=False)),
                          make_http_request(client=httpx.AsyncClient(follow_redirects=True)), make_programmatic_tool_caller()],
                   plugins=ensure_pacific_clock(), retry_strategy=AnyModelFailure(), callback_handler=None, load_tools_from_directory=False)
