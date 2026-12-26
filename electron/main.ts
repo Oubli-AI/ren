@@ -2093,11 +2093,13 @@ async function renToken(repo: string): Promise<string | null> {
 }
 
 /** Oubli's pass for the server's Oubli, as the phone app gives its pages: the browser itself sends it on the pages'
- *  calls (`credentials: 'include'`), WebSockets and frames (https://www.electronjs.org/docs/latest/api/cookies). */
+ *  calls (`credentials: 'include'`), WebSockets and frames (https://www.electronjs.org/docs/latest/api/cookies). Its
+ *  domain covers the server's own addresses too, such as God's Eye View's whole app at `globe.<host>`. */
 async function setServerPass(): Promise<void> {
   if (!renServerToken) return
   await session.defaultSession.cookies.set({
-    url: REN_SERVER, name: 'ren_token', value: renServerToken, secure: true, httpOnly: true, sameSite: 'no_restriction',
+    url: REN_SERVER, domain: new URL(REN_SERVER).hostname, name: 'ren_token', value: renServerToken, secure: true,
+    httpOnly: true, sameSite: 'no_restriction',
   })
 }
 

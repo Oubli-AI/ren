@@ -121,6 +121,8 @@ STRANDS_TOOLS_MCP_TOKEN = os.getenv("RON_STRANDS_TOOLS_MCP_TOKEN", "").strip()
 # App, off until RON_GLOBE_MCP_URL is set. It answers only requests from its own machine, so the server runs it in this
 # backend's network (http://localhost:4173/mcp).
 GLOBE_MCP_URL = os.getenv("RON_GLOBE_MCP_URL", "").strip()
+#: God's Eye View's whole app, where the server serves it (Caddy's ``globe.<host>``), for the agents' prompts.
+GLOBE_APP_URL = os.getenv("RON_GLOBE_APP_URL", "").strip()
 
 # Oubli Telnyx FastMCP server (SMS, MMS, incoming/outgoing voice calls + FastMCP Apps / Prefab UI).
 TELNYX_MCP_URL = os.getenv("RON_TELNYX_MCP_URL", "https://oubli-catolabs.fastmcp.app/mcp").strip()
