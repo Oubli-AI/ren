@@ -73,7 +73,7 @@ const HOLD = ASK + 1.6
 /** After Approve, our clock runs on from HOLD. */
 const A = {
   ripple: HOLD, out: HOLD + 0.6, pull: HOLD + 1.2, burst: HOLD + 2.6, ash: HOLD + 6.4,
-  welcome: HOLD + 7.3, sweep: HOLD + 11.4, end: HOLD + 13.2,
+  welcome: HOLD + 8.0, sweep: HOLD + 12.1, end: HOLD + 13.9,
 }
 /** The lines the caret writes: when it writes them, how fast, and when they go. */
 interface Line { id: string; text: string; from: number; rate: number; out: number }
@@ -455,12 +455,12 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
       u.uBurst.value = out3(ramp(t, A.burst, A.burst + 1.6))
       u.uAsh.value = ramp(t, A.ash, A.ash + 2.2)
 
-      // The pages: in from the depths, square on while they are read, out past you.
+      // The pages: in from the depths, square on while they are read, then back into them.
       panes.forEach(({ pane, shade }, i) => {
         const s = t - BEAT0 - i * BEAT, inE = out3(ramp(s, 0.3, 1.5)), outE = inOut(ramp(s, 3.5, 4.4))
-        const x = 6.2 + (1 - inE) * 5 - outE * 3, y = -0.2 + (1 - inE) * -1.5, z = -36 * (1 - inE) + outE * 30
+        const x = 6.2 + (1 - inE) * 5 + outE * 3, y = -0.2 + (1 - inE) * -1.5 + outE * 0.8, z = -36 * (1 - inE) - outE * 14
         pane.position.set(x, y, z)
-        pane.rotation.set((1 - inE) * 6 * RAD, -(1 - inE) * 8 * RAD + outE * 6 * RAD, 0)
+        pane.rotation.set((1 - inE) * 6 * RAD, -(1 - inE) * 8 * RAD - outE * 7 * RAD, 0)
         shade.position.set(x + 0.2, y - 0.6, z - 0.4)
         shade.rotation.copy(pane.rotation)
         const o = s < 0 || s > 4.4 ? 0 : inE * (1 - ramp(s, 3.9, 4.4))
@@ -510,7 +510,7 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
       caret.scale.set(h * (1 + flash * 0.6), h * (1 + flash * 0.25), h)
       u.uCaret.value.set(x, y, 0)
       const writing = writer !== undefined && t >= writer.from && typed(writer, t) < writer.text.length
-      const moving = Math.abs(goal.x - at.x) + Math.abs(goal.h - at.h) > 0.05 * Math.max(1, at.h) || sweep > 0 || (t >= A.pull && t < A.ash)
+      const moving = Math.abs(goal.x - at.x) + Math.abs(goal.h - at.h) > 0.05 * Math.max(1, at.h) || sweep > 0 || (t >= A.pull && t < A.welcome)
       caret.visible = writing || moving || (t % BLINK) < BLINK / 2
 
       // The name bursts out of the caret with a ring of orange.
