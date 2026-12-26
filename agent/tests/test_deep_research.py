@@ -17,6 +17,7 @@ import re
 import threading
 from typing import Any, override
 
+import deepgram
 from fastapi import FastAPI
 import httpx
 from mcp.types import Tool as MCPTool
@@ -1240,6 +1241,44 @@ async def test_a_step_of_a_graph_is_a_team_and_a_step_of_that_one_too(
         (("research", "debate"), "finder"), (("research", "debate"), "checker"), ((), "writer")]
     assert [event["message"] for path, event in steps if event.get("type") == "multiagent_handoff"
             and path == ("research", "debate")] == ["Spain it is."]
+
+
+@pytest.mark.asyncio
+async def test_a_graph_with_a_team_inside_it_makes_the_podcast(
+    runtime: PanelRuntimeManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Audio:
+        async def generate(self, *, model: str, text: str) -> AsyncIterator[bytes]:
+            yield f"{model}:{text}|".encode()
+
+    class Client:
+        """What ``record_podcast`` calls of Deepgram's client."""
+
+        def __init__(self, *, api_key: str) -> None:
+            self.speak = self.v2 = self
+            self.audio = Audio()
+
+    monkeypatch.setattr(deepgram, "AsyncDeepgramClient", Client)
+    monkeypatch.setattr(app_config, "DEEPGRAM_API_KEY", "key")
+    hosts = [{"name": "Ana", "voice": "flux-jess-en", "about": "Asks.", "character": "maya"},
+             {"name": "Ben", "voice": "flux-cole-en", "about": "Knows.", "character": "omar"}]
+    model = Formed("graph", {
+        "task": "Make it.",
+        "nodes": [{"name": "research", "formation": "desk"}, _node("host", agent_type="podcast")],
+        "edges": [_edge("research", "host")],
+        "formations": [{"name": "desk", "kind": "graph", "nodes": [_node("finder"), _node("checker")],
+                        "edges": [_edge("finder", "checker")]}],
+    }, {"host": [("record_podcast", {"title": "Grids", "hosts": hosts, "evidence": [],
+                                     "lines": [{"host": "Ana", "text": "Why?"}, {"host": "Ben", "text": "Wind."}]})]})
+    _use(monkeypatch, model)
+    meta = await deep_research.start_run(user_id="u1", query="Grid storage", outcomes=["podcast"])
+    run = await _wait_until_done("u1", meta["session_id"])
+    assert run["status"] == "completed", run["error"]
+    assert model.nodes == ["finder", "checker", "host"] and "record_podcast" in model.tools["host"]
+    # The checker's words reach the host, and the episode is its lines in a row.
+    assert "checker done." in model.asked["host"][0]
+    audio = deep_research.artifacts_dir(meta["session_id"]) / "podcast" / "episode.mp3"
+    assert audio.read_bytes() == b"flux-jess-en:Why?|flux-cole-en:Wind.|"
 
 
 @pytest.mark.asyncio

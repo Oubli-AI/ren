@@ -703,15 +703,15 @@ def test_use_skill_is_an_agent_tool_with_one_preset_per_skill(offline):
     presets = use_skill.tool_spec["inputSchema"]["json"]["properties"]["agent_type"]
     names = [option.get("const", option.get("enum", [None])[0]) for option in presets.get("oneOf", [])] \
         or presets.get("enum", [])
-    assert "research" in names
-    child = use_skill._builder(AgentSpec(agent_type="research"))
+    assert "peer-review" in names
+    child = use_skill._builder(AgentSpec(agent_type="peer-review"))
     try:
         assert {"use_skill", "subagent", "skills", "read", "shell"} <= set(child.tool_registry.registry)
         from strands.vended_plugins.skills import Skill
         from agent.api.core.use_skill import LIBRARY_DIRS
-        research = Skill.from_file(LIBRARY_DIRS[0] / "research")
+        review = Skill.from_file(LIBRARY_DIRS[0] / "peer-review")
         # SKILL.md is the system prompt (the skills plugin adds the skill list with each location).
-        assert child.system_prompt.startswith(research.instructions)
+        assert child.system_prompt.startswith(review.instructions)
         assert asyncio.run(child.invoke_async("hello")).stop_reason == "end_turn"
     finally:
         child.cleanup()
