@@ -35,37 +35,23 @@
 @keyframes fr-blink { 50% { opacity: 0; } }
 
 /* The lines the caret writes. */
-.oubli-first-run .fr-line { position: absolute; margin: 0; padding-right: 0.2em; color: var(--text); font: 500 min(6.6vw, 13vh)/1 'Clash Display', sans-serif; letter-spacing: -0.045em; word-spacing: 0.05em; white-space: pre; pointer-events: none; opacity: 0; will-change: opacity, filter; }
+.oubli-first-run .fr-line { position: absolute; left: 50%; top: 50%; translate: calc(-50% + 0.1em) -50%; margin: 0; padding-right: 0.2em; color: var(--text); font: 500 min(6.6vw, 13vh)/1 'Clash Display', sans-serif; letter-spacing: -0.045em; word-spacing: 0.05em; white-space: pre; pointer-events: none; opacity: 0; will-change: opacity, filter; }
 .fr-line b { font-weight: 500; opacity: 0; display: inline-block; white-space: pre; }
-.fr-carry, .fr-welcome { left: 50%; top: 50%; translate: calc(-50% + 0.1em) -50%; }
-.oubli-first-run .fr-welcome { font-size: min(7.4vw, 15vh); }
-
-.oubli-first-run .fr-hold { position: absolute; left: 50%; bottom: 13vh; margin: 0; opacity: 0; color: var(--text); font: 500 min(3.4vw, 6.4vh)/1 'Clash Display', sans-serif; letter-spacing: -0.03em; white-space: nowrap; pointer-events: none; transform: translate(-50%, 0); }
+.oubli-first-run .fr-need, .oubli-first-run .fr-that-does { font-size: min(5.2vw, 10.5vh); }
+.oubli-first-run .fr-need { top: 43%; }
+.oubli-first-run .fr-that-does { top: 57%; }
 
 /* The ring the name bursts out with. */
 .fr-burst { position: absolute; left: 0; top: 0; width: 70vmax; height: 70vmax; border-radius: 50%; border: 0.6vmax solid var(--orange); box-shadow: 0 0 6vmax rgb(240 82 6 / 0.35), inset 0 0 6vmax rgb(240 82 6 / 0.25); opacity: 0; pointer-events: none; }
 
-/* A beat: the word on the left, a page of Oubli's on the right. */
-.fr-beat { position: absolute; left: 6.5vw; top: 50%; translate: 0 -50%; width: 36vw; opacity: 0; pointer-events: none; }
-.fr-beat .fr-line { position: relative; font-size: min(5.6vw, 12vh); opacity: 1; }
-.oubli-first-run .fr-beat p { margin: 0.9em 0 0; max-width: 24em; color: var(--text-quiet); font: 400 clamp(15px, 1.35vw, 22px)/1.4 'Switzer', sans-serif; }
+/* Under the name: "The browser that..." and what it does, one word at a time. */
+.fr-under { position: absolute; left: 0; right: 0; top: calc(50% + 7.5vh); display: grid; justify-items: center; gap: 1.2vh; pointer-events: none; }
+.oubli-first-run .fr-that { margin: 0; opacity: 0; color: var(--text-quiet); font: 500 min(2.6vw, 5vh)/1.1 'Clash Display', sans-serif; letter-spacing: -0.02em; }
+.oubli-first-run .fr-does { display: grid; margin: 0; color: var(--text); font: 500 min(6.4vw, 12.5vh)/1.05 'Clash Display', sans-serif; letter-spacing: -0.045em; }
+.fr-does b { grid-area: 1 / 1; justify-self: center; font-weight: 500; white-space: nowrap; opacity: 0; will-change: opacity, transform, filter; }
 
-/* Asking first. */
-.fr-ask { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 5vh; opacity: 0; pointer-events: none; }
-.fr-ask .fr-line { position: relative; font-size: min(4.4vw, 9vh); opacity: 1; }
-.fr-card { width: min(480px, 34vw); padding: 22px 24px 20px; border-radius: 22px; background: var(--chrome); color: var(--chrome-ink); box-shadow: 0 0 0 1px var(--chrome-edge), 0 30px 80px rgb(17 17 20 / 0.18); backdrop-filter: var(--chrome-blur); opacity: 0; }
-.oubli-first-run[data-finish='obsidian'] .fr-card { box-shadow: 0 0 0 1px var(--chrome-edge), 0 30px 90px rgb(0 0 0 / 0.5), 0 0 60px rgb(240 82 6 / 0.08); }
-.fr-card small { display: flex; gap: 0.6em; font: 400 11px/1.4 'Fragment Mono', ui-monospace, monospace; letter-spacing: 0.16em; text-transform: uppercase; color: var(--chrome-quiet); }
-.fr-card small i { font-style: normal; color: var(--orange); }
-.fr-card strong { display: block; margin-top: 10px; font: 500 clamp(22px, 1.9vw, 30px)/1.15 'Clash Display', sans-serif; letter-spacing: -0.02em; }
-.fr-card span { display: block; margin-top: 6px; font-size: clamp(14px, 1.05vw, 17px); line-height: 1.45; color: var(--chrome-quiet); }
-.oubli-first-run .fr-approve { position: relative; display: block; width: 100%; height: 48px; margin-top: 18px; border-radius: 99px; background: var(--chrome-ink); color: var(--chrome); font: 500 16px/1 'Switzer', sans-serif; overflow: hidden; transition: transform 0.2s var(--settle), background 0.4s; }
-.fr-approve:hover { transform: scale(1.015); }
-.fr-approve em { position: absolute; inset: 0; display: grid; place-items: center; font-style: normal; transition: transform 0.5s var(--settle), opacity 0.4s; }
-.fr-approve em + em { transform: translateY(100%); opacity: 0; }
-.oubli-first-run .fr-card[data-approved='true'] .fr-approve { background: var(--orange); color: #fff; }
-.fr-card[data-approved='true'] .fr-approve em:first-child { transform: translateY(-100%); opacity: 0; }
-.fr-card[data-approved='true'] .fr-approve em + em { transform: none; opacity: 1; }
+/* Oubli's logo, last. */
+.oubli-first-run .fr-logo { position: absolute; left: 50%; top: 50%; color: var(--text); font-size: min(14vw, 24vh); line-height: 0; opacity: 0; transform: translate(-50%, -50%); pointer-events: none; }
 
 .fr-skip { position: absolute; z-index: 1; right: clamp(14px, 2.4vw, 36px); top: clamp(14px, 2.6vh, 30px); height: 40px; padding: 0 16px; border-radius: 99px; background: var(--chrome) !important; box-shadow: 0 0 0 1px var(--chrome-edge); backdrop-filter: var(--chrome-blur); color: var(--chrome-quiet) !important; font: 500 14px/1 'Switzer', sans-serif !important; transition: color 0.3s; }
 .fr-skip:hover { color: var(--chrome-ink) !important; }

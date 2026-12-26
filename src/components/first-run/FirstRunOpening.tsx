@@ -1,34 +1,26 @@
 /**
- * Oubli's first run, before the Create account form: a show, not a film of the product (Tim, 2026-12-25: "make really
- * beautiful visuals that still have some communicative properties of the product but mainly we want to give the new user
- * a show and excite them to use Oubli. And it should end with Welcome to Oubli.").
+ * Oubli's first run, before the sign-in screen: a show, not an ad for the app's screens (Tim, 2026-12-25: "Keep the
+ * visuals they're dope. And use the actual slogan ... And at the end under Oubli it should say 'The browser that...'").
  *
- * 1. The orange caret writes "You carry everything." and a storm of the things a life holds swirls in around it.
- * 2. "Let Oubli hold it.": the storm settles into slow rings round the caret, like the face of a clock.
- * 3. Four beats, each a word the caret writes and one of Oubli's real pages: it calls, it plans, it makes, it remembers.
- *    Each page draws its share of the rings into itself.
- * 4. "Nothing moves without you.": one card asks first, and waits for your tap (or a short wait). Approve sends a ripple
- *    through everything.
- * 5. It all falls into the caret, bursts out as OUBLI with the caret for its I, lifts away, and the caret writes
- *    "Welcome to Oubli." Then it sweeps across and leaves the Create account form behind it.
+ * 1. The orange caret writes "In a world of to-do's," and a storm of the things a day holds swirls in around it.
+ * 2. The storm settles into slow rings round the caret while it writes "you need an AI Agent Browser" and "that does...".
+ * 3. It all falls into the caret and bursts out as OUBLI, made of those words, with the caret for its I. Under the
+ *    name: "The browser that..." and what it does, one word at a time.
+ * 4. The name lifts away, Oubli's logo fades in, and then the sign-in screen.
  *
  * Nothing here calls a model or a server. Skip and Escape are always there; Paper, Obsidian and Glass carry into the app.
  */
 import { useEffect, useRef, useState } from 'react'
 import {
   BoxGeometry, CanvasTexture, Color, InstancedBufferAttribute, InstancedBufferGeometry, LinearMipmapLinearFilter, Mesh,
-  MeshBasicMaterial, PerspectiveCamera, Plane, PlaneGeometry, Raycaster, Scene, ShaderMaterial, SRGBColorSpace, Texture,
-  TextureLoader, Vector2, Vector3, WebGLRenderer,
+  MeshBasicMaterial, PerspectiveCamera, Plane, PlaneGeometry, Raycaster, Scene, ShaderMaterial, Texture, Vector2, Vector3,
+  WebGLRenderer,
 } from 'three'
-import callsUrl from './img/maya2.webp?url'
-import plansUrl from './img/moved.webp?url'
-import makesUrl from './img/build2.webp?url'
-import remembersUrl from './img/library.webp?url'
+import { OubliWordmark } from '@/components/brand/OubliWordmark'
 import './first-run.css'
 
 export type Finish = 'paper' | 'obsidian' | 'glass'
 
-const RAD = Math.PI / 180
 const FOV = 28
 const DIST = 40
 const BLINK = 1.06
@@ -38,7 +30,7 @@ const INK: Record<Finish, Color> = { paper: new Color('#111114'), obsidian: new 
 
 // ---- What a life holds -----------------------------------------------------------------------------------------------
 
-/** The storm's words, each with the beat that takes it: 0 calls, 1 plans, 2 makes, 3 remembers, -1 none. Mono ones are set in Fragment Mono. */
+/** The storm's words (the number sorts them, and is not used by the show). Mono ones are set in Fragment Mono. */
 const WORDS: readonly (readonly [string, number, boolean?])[] = [
   ['Call Mom back', 0], ['Reply to Maya', 0], ['Nine missed calls', 0], ['Text the babysitter', 0], ['Call the plumber', 0],
   ['Voicemail 0:42', 0, true], ['RSVP Saturday', 0], ['Where’s the remote?', 0], ['Ask Dad to stand up', 0], ['Book the dentist', 0],
@@ -60,31 +52,20 @@ const COUNT = 1500
 
 // ---- The script --------------------------------------------------------------------------------------------------------
 
-const BEATS = [
-  { word: 'It calls.', line: 'Say it once. Oubli makes the call and tells you what they said.', url: callsUrl },
-  { word: 'It plans.', line: 'Your calendar moves when your day does.', url: plansUrl },
-  { word: 'It makes.', line: 'Games, songs, decks and apps, from one sentence.', url: makesUrl },
-  { word: 'It remembers.', line: 'Everything you’d hate to lose, kept for you.', url: remembersUrl },
-] as const
-const BEAT0 = 11.8
-const BEAT = 4.2
-const ASK = BEAT0 + BEATS.length * BEAT + 0.2
-const HOLD = ASK + 1.6
-/** After Approve, our clock runs on from HOLD. */
-const A = {
-  ripple: HOLD, out: HOLD + 0.6, pull: HOLD + 1.2, burst: HOLD + 2.6, ash: HOLD + 6.4,
-  welcome: HOLD + 8.0, sweep: HOLD + 12.1, end: HOLD + 13.9,
-}
+/** What the browser does, one word at a time under its name: Tim's list, then a few more of Oubli's. */
+const DOES = ['builds', 'remembers', 'plans', 'executes', 'codes', 'calls', 'texts', 'emails', 'faxes', 'researches', 'searches', 'writes', 'designs', 'makes music'] as const
+const A = { need: 8.4, out: 13.4, pull: 13.6, burst: 15.0, that: 16.6, does: 17.9, word: 0.56 } as const
+const ASH = A.does + DOES.length * A.word + 0.9
+const LOGO = ASH + 1.4
+const END = LOGO + 3.6
 /** The lines the caret writes: when it writes them, how fast, and when they go. */
 interface Line { id: string; text: string; from: number; rate: number; out: number }
 const LINES: readonly Line[] = [
-  { id: 'carry', text: 'You carry everything.', from: 1.0, rate: 15, out: 5.6 },
-  ...BEATS.map((b, i) => ({ id: `beat${i}`, text: b.word, from: BEAT0 + i * BEAT + 0.35, rate: 13, out: BEAT0 + i * BEAT + 3.55 })),
-  { id: 'ask', text: 'Nothing moves without you.', from: ASK + 0.1, rate: 22, out: A.out },
-  { id: 'welcome', text: 'Welcome to Oubli.', from: A.welcome, rate: 12, out: A.end + 60 },
+  { id: 'world', text: 'In a world of to-do’s,', from: 1.0, rate: 15, out: 6.0 },
+  { id: 'need', text: 'you need an AI Agent Browser', from: A.need, rate: 17, out: A.out },
+  { id: 'does', text: 'that does...', from: A.need + 2.0, rate: 13, out: A.out },
 ]
 const typed = (l: Line, t: number) => clamp(Math.floor((t - l.from) * l.rate), 0, l.text.length)
-const WELCOME = LINES[LINES.length - 1] ?? { id: 'welcome', text: '', from: A.welcome, rate: 12, out: A.end + 60 }
 
 // ---- Small maths -------------------------------------------------------------------------------------------------------
 
@@ -156,10 +137,8 @@ attribute vec2 aSize;      // its width and height
 attribute vec4 aSeed;      // four randoms
 attribute vec4 aRing;      // radius, angle, turn speed, 1 if it sits on a ring (else it drifts far behind)
 attribute vec4 aLetter;    // where it lands in OUBL, and 1 if it does
-attribute vec2 aKind;      // the beat that takes it (or -1), and 1 if it is orange
-uniform float uTime, uStorm, uOrder, uDim, uPull, uBurst, uAsh, uRipple, uFar;
-uniform float uTake[4];
-uniform vec3 uPane[4];
+attribute vec2 aKind;      // unused, and 1 if it is orange
+uniform float uTime, uStorm, uOrder, uDim, uPull, uBurst, uAsh, uFar, uLift;
 uniform vec3 uCaret;
 varying vec2 vUv;
 varying float vAlpha, vHot;
@@ -190,23 +169,6 @@ void main() {
   size = mix(size, aRing.w > 0.5 ? 0.62 : 0.8, o);
   float alpha = come * mix(1.0, aRing.w > 0.5 ? mix(1.0, 0.42, uDim) : 0.35, o);
 
-  // A beat's page draws its words into itself.
-  for (int i = 0; i < 4; i++) {
-    if (abs(aKind.x - float(i)) < 0.5 && aRing.w > 0.5) {
-      float k = stagger(uTake[i], fract(aSeed.x * 13.7), 2.2);
-      vec3 into = uPane[i] + vec3((aSeed.z - 0.5) * 3.0, (aSeed.y - 0.5) * 2.0, 0.0);
-      p = mix(p, into, smoothstep(0.0, 1.0, k));
-      size *= 1.0 - 0.6 * k;
-      alpha *= 1.0 - smoothstep(0.6, 1.0, k);
-    }
-  }
-
-  // Approve: a ripple runs out from the card.
-  float d = length(p.xy);
-  float wave = exp(-pow((d - uRipple * 15.0) * 0.9, 2.0)) * (1.0 - uRipple);
-  p.z += wave * 3.0;
-  hot = max(hot, wave);
-
   // Everything falls into the caret ...
   float fall = stagger(uPull, aSeed.x, 0.9);
   vec2 spun = turn(p.xy - uCaret.xy, fall * 2.4) * (1.0 - fall);
@@ -214,7 +176,7 @@ void main() {
   size *= 1.0 - 0.85 * fall;
   // ... and bursts out as the name, or is gone.
   float burst = stagger(uBurst, aSeed.y, 0.7);
-  p = mix(p, aLetter.xyz, burst * aLetter.w);
+  p = mix(p, aLetter.xyz + vec3(0.0, uLift, 0.0), burst * aLetter.w);
   roll = mix(roll, (aSeed.z - 0.5) * 0.2, burst);
   size = mix(size, 0.3 + aSeed.x * 0.12, burst * aLetter.w);
   alpha *= mix(1.0, aLetter.w, step(0.001, uPull) * smoothstep(0.85, 1.0, fall));
@@ -244,30 +206,6 @@ void main() {
   #include <colorspace_fragment>
 }`
 
-/** A real page of Oubli's on rounded glass. */
-const PANE_FRAG = /* glsl */ `
-uniform sampler2D uMap;
-uniform float uOpacity, uAspect;
-varying vec2 vUv;
-void main() {
-  vec2 q = abs(vUv - 0.5) * vec2(uAspect, 1.0) - vec2(uAspect * 0.5 - 0.035, 0.5 - 0.035);
-  float edge = length(max(q, 0.0)) - 0.035;
-  float a = (1.0 - smoothstep(-0.002, 0.002, edge)) * uOpacity;
-  if (a < 0.01) discard;
-  gl_FragColor = vec4(texture2D(uMap, vUv).rgb, a);
-  #include <colorspace_fragment>
-}`
-const PANE_VERT = /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`
-/** The soft shadow under a pane. */
-const SHADE_FRAG = /* glsl */ `
-uniform float uOpacity, uAspect;
-varying vec2 vUv;
-void main() {
-  vec2 q = abs(vUv - 0.5) * vec2(uAspect, 1.0) - vec2(uAspect * 0.5 - 0.18, 0.5 - 0.18);
-  float d = length(max(q, 0.0)) - 0.06;
-  gl_FragColor = vec4(0.0, 0.0, 0.0, (1.0 - smoothstep(-0.05, 0.12, d)) * 0.26 * uOpacity);
-}`
-
 // ---- The show ----------------------------------------------------------------------------------------------------------
 
 function Typed({ id }: { id: string }) {
@@ -282,7 +220,6 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
   done.current = onDone
   const look = useRef(finish)
   look.current = finish
-  const approve = useRef<() => void>(() => undefined)
 
   useEffect(() => {
     const el = root.current, cv = canvas.current
@@ -302,11 +239,10 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
       const state: { node: HTMLElement | null; letters: HTMLElement[]; shown: number } = { node, letters: node ? [...node.querySelectorAll<HTMLElement>('b')] : [], shown: -1 }
       return [l, state] as const
     }))
-    const beats = [...el.querySelectorAll<HTMLElement>('.fr-beat')]
-    const hold = el.querySelector<HTMLElement>('.fr-hold')
-    const card = el.querySelector<HTMLElement>('.fr-card')
-    const ask = el.querySelector<HTMLElement>('.fr-ask')
     const burstRing = el.querySelector<HTMLElement>('.fr-burst')
+    const that = el.querySelector<HTMLElement>('.fr-that')
+    const verbs = [...el.querySelectorAll<HTMLElement>('.fr-does b')]
+    const logo = el.querySelector<HTMLElement>('.fr-logo')
 
     // The caret: the show's one solid thing.
     const caret = new Mesh(new BoxGeometry(CARET_RATIO, 1, 0.12), new MeshBasicMaterial({ color: ORANGE }))
@@ -341,7 +277,7 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
       seed.set([rand(), rand(), rand(), rand()], i * 4)
       const slot = i < slots.length ? slots[i] : undefined
       ring.set(slot ? [slot[0], slot[1], slot[2], 1] : [0, 0, 0, 0], i * 4)
-      kind.set([slot && rand() < 0.75 ? word[1] : -1, HOT.has(word[0]) ? 1 : 0], i * 2)
+      kind.set([word[1], HOT.has(word[0]) ? 1 : 0], i * 2)
     }
     const attach = (name: string, data: Float32Array, n: number) => geo.setAttribute(name, new InstancedBufferAttribute(data, n))
     attach('aRect', rect, 4); attach('aSize', sz, 2); attach('aSeed', seed, 4); attach('aRing', ring, 4); attach('aLetter', letter, 4); attach('aKind', kind, 2)
@@ -350,7 +286,7 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
     const u = {
       uMap: { value: wordsMap }, uInk: { value: INK[look.current].clone() }, uOrange: { value: ORANGE },
       uTime: { value: 0 }, uStorm: { value: 0 }, uOrder: { value: 0 }, uDim: { value: 0 }, uPull: { value: 0 }, uBurst: { value: 0 }, uAsh: { value: 0 },
-      uRipple: { value: 0 }, uFar: { value: DIST }, uTake: { value: [0, 0, 0, 0] }, uPane: { value: [new Vector3(), new Vector3(), new Vector3(), new Vector3()] }, uCaret: { value: new Vector3() },
+      uFar: { value: DIST }, uLift: { value: 0 }, uCaret: { value: new Vector3() },
     }
     const words = new Mesh(geo, new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: u, transparent: true, depthWrite: false }))
     words.frustumCulled = false
@@ -365,27 +301,11 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
       const order = points.map((_, i) => [i, rand()] as const).sort((a, b) => a[1] - b[1])
       let j = 0
       for (let i = 0; i < COUNT && j < order.length; i++) {
-        if ((kind[i * 2] ?? -1) >= 0) continue
         const p = points[order[j++]?.[0] ?? 0]
         if (p) letter.set([left + p.x * scale, p.y * scale - name.cap / 2, (rand() - 0.5) * 0.6, 1], i * 4)
       }
       geo.getAttribute('aLetter').needsUpdate = true
     }
-
-    // The pages.
-    const loader = new TextureLoader()
-    const panes = BEATS.map((b) => {
-      const map = loader.load(b.url)
-      map.colorSpace = SRGBColorSpace
-      map.anisotropy = 8
-      const pageMap: Texture = map
-      const aspect = 1.6, w = 13.2
-      const shade = new Mesh(new PlaneGeometry(w * 1.25, (w / aspect) * 1.4), new ShaderMaterial({ vertexShader: PANE_VERT, fragmentShader: SHADE_FRAG, uniforms: { uOpacity: { value: 0 }, uAspect: { value: aspect } }, transparent: true, depthWrite: false }))
-      const pane = new Mesh(new PlaneGeometry(w, w / aspect), new ShaderMaterial({ vertexShader: PANE_VERT, fragmentShader: PANE_FRAG, uniforms: { uMap: { value: pageMap }, uOpacity: { value: 0 }, uAspect: { value: aspect } }, transparent: true }))
-      shade.renderOrder = 1; pane.renderOrder = 2
-      scene.add(shade, pane)
-      return { pane, shade }
-    })
 
     const size = () => {
       W = el.clientWidth || innerWidth; H = el.clientHeight || innerHeight
@@ -405,15 +325,13 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
     const unitPx = () => ground(W / 2, H / 2 + 100).distanceTo(ground(W / 2, H / 2)) / 100
     const onPage = (x: number, y: number, z = 0) => { const v = new Vector3(x, y, z).project(camera); return { x: ((v.x + 1) / 2) * W, y: ((1 - v.y) / 2) * H } }
 
-    let t = calm ? A.welcome - 0.4 : 0, waited = 0, approved = calm, last = performance.now(), finished = false
-    approve.current = () => { approved = true }
+    let t = calm ? ASH : 0, last = performance.now(), finished = false
 
     const tick = (now: number) => {
       if (!live) return
       const dt = Math.min(0.1, (now - last) / 1000)
       last = now
       t += dt
-      if (!approved && t >= HOLD) { t = HOLD; waited += dt; if (waited > 3.4) approved = true }
 
       // The camera: a slow push in, a breath of drift, never more than a few degrees off square.
       const push = mix(DIST + 8, DIST, smooth(ramp(t, 0, 10)))
@@ -433,50 +351,34 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
         s.node.style.filter = fade < 1 ? `blur(${((1 - fade) * 14).toFixed(1)}px)` : ''
         if (t >= l.from - 0.6 && t < l.out) writer = l
       }
-      const beat = Math.floor((t - BEAT0) / BEAT), into = t - BEAT0 - beat * BEAT
-      beats.forEach((b, i) => { b.style.opacity = i === beat ? String(ramp(into, 1.0, 1.6) * (1 - ramp(into, 3.5, 4.1))) : '0' })
-      if (hold) { const e = ramp(t, 8.3, 9.3) * (1 - ramp(t, 11.0, 11.6)); hold.style.opacity = String(e); hold.style.transform = `translate(-50%, ${((1 - e) * 18).toFixed(1)}px)`; hold.style.filter = e < 1 ? `blur(${((1 - e) * 10).toFixed(1)}px)` : '' }
-      if (ask && card) {
-        const e = out3(ramp(t, ASK + 0.6, ASK + 1.5)) * (1 - ramp(t, A.out, A.out + 0.5))
-        ask.style.opacity = String(t >= ASK ? 1 - ramp(t, A.out, A.out + 0.5) : 0)
-        card.style.opacity = String(e)
-        card.style.transform = `translateY(${((1 - e) * 40).toFixed(1)}px) scale(${(0.94 + 0.06 * e).toFixed(4)})`
-        card.dataset['approved'] = String(approved && t > HOLD - 0.01)
-        ask.style.pointerEvents = t >= ASK + 0.6 && !approved ? 'auto' : 'none'
-      }
+      // Under the name: "The browser that..." and then what it does, one word at a time.
+      const under = 1 - ramp(t, ASH, ASH + 0.8)
+      if (that) { const e = out3(ramp(t, A.that, A.that + 0.9)) * under; that.style.opacity = String(e); that.style.filter = e < 1 ? `blur(${((1 - e) * 10).toFixed(1)}px)` : '' }
+      verbs.forEach((b, i) => {
+        const s = t - A.does - i * A.word, last = i === verbs.length - 1
+        const e = out3(ramp(s, 0, 0.22)) * (last ? under : 1 - ramp(s, A.word - 0.1, A.word + 0.08))
+        b.style.opacity = String(Math.max(0, e))
+        b.style.transform = `translateY(${((1 - out3(ramp(s, 0, 0.22))) * 0.35).toFixed(3)}em)`
+        b.style.filter = e < 1 ? `blur(${((1 - Math.max(0, e)) * 8).toFixed(1)}px)` : ''
+      })
+      if (logo) { const e = smooth(ramp(t, LOGO, LOGO + 1.1)); logo.style.opacity = String(e); logo.style.transform = `translate(-50%, -50%) scale(${(0.96 + 0.04 * e).toFixed(4)})` }
+      el.style.opacity = String(1 - smooth(ramp(t, END - 1.1, END)))
 
       // The words.
       u.uTime.value = t
       u.uStorm.value = ramp(t, 2.3, 7.2)
       u.uOrder.value = inOut(ramp(t, 6.8, 10.6))
-      u.uDim.value = smooth(ramp(t, BEAT0 - 0.6, BEAT0 + 0.6)) * (1 - smooth(ramp(t, A.out, A.pull)))
-      u.uRipple.value = ramp(t, A.ripple, A.ripple + 2.6)
+      u.uDim.value = smooth(ramp(t, A.need - 0.4, A.need + 0.8)) * (1 - smooth(ramp(t, A.out, A.pull))) * 0.6
+      u.uLift.value = 1.4
       u.uPull.value = ramp(t, A.pull, A.burst)
       u.uBurst.value = out3(ramp(t, A.burst, A.burst + 1.6))
-      u.uAsh.value = ramp(t, A.ash, A.ash + 2.2)
-
-      // The pages: in from the depths, square on while they are read, then back into them.
-      panes.forEach(({ pane, shade }, i) => {
-        const s = t - BEAT0 - i * BEAT, inE = out3(ramp(s, 0.3, 1.5)), outE = inOut(ramp(s, 3.5, 4.4))
-        const x = 6.2 + (1 - inE) * 5 + outE * 3, y = -0.2 + (1 - inE) * -1.5 + outE * 0.8, z = -36 * (1 - inE) - outE * 14
-        pane.position.set(x, y, z)
-        pane.rotation.set((1 - inE) * 6 * RAD, -(1 - inE) * 8 * RAD - outE * 7 * RAD, 0)
-        shade.position.set(x + 0.2, y - 0.6, z - 0.4)
-        shade.rotation.copy(pane.rotation)
-        const o = s < 0 || s > 4.4 ? 0 : inE * (1 - ramp(s, 3.9, 4.4))
-        const pu = pane.material.uniforms['uOpacity'], su = shade.material.uniforms['uOpacity']
-        if (pu) pu.value = o
-        if (su) su.value = o * (look.current === 'obsidian' ? 0.5 : 1)
-        pane.visible = shade.visible = o > 0
-        u.uPane.value[i]?.copy(pane.position)
-        u.uTake.value[i] = ramp(s, 0.9, 3.0)
-      })
+      u.uAsh.value = ramp(t, ASH, ASH + 2.2)
 
       // The caret: it writes whatever is being written, holds the middle otherwise, and becomes the I of the name.
       const px = unitPx()
       let goal = { x: 0, y: 0, h: 1.6 }, snap = 5
       const capPx = (node: HTMLElement) => parseFloat(getComputedStyle(node).fontSize) * 0.98
-      const written = writer && t < A.ash ? lines.get(writer) : undefined
+      const written = writer ? lines.get(writer) : undefined
       if (writer && written?.node) {
         const s = written, n = typed(writer, t), node = written.node
         const b = s.letters[Math.max(0, n - 1)], r = b?.getBoundingClientRect(), box = node?.getBoundingClientRect()
@@ -486,32 +388,26 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
           goal = { x: p.x + (CARET_RATIO * capPx(node) * px) / 2, y: p.y, h: capPx(node) * px }
           snap = t >= writer.from ? 22 : 6
         }
-      } else if (t >= A.burst && t < A.welcome - 0.6) {
-        goal = { x: name.right + name.cap * 0.32, y: 0, h: name.cap }
-        snap = t < A.ash ? 7 : 4
+      } else if (t >= A.burst) {
+        goal = { x: name.right + name.cap * 0.32, y: 1.4, h: name.cap }
+        snap = 7
       } else if (t >= A.pull && t < A.burst) {
         goal = { x: 0, y: 0, h: mix(1.6, 3.4, smooth(ramp(t, A.pull, A.burst))) }
         snap = 6
       }
-      if (t >= A.welcome - 0.6) { const s = lines.get(WELCOME), node = s?.node, n = typed(WELCOME, t), r = s?.letters[Math.max(0, n - 1)]?.getBoundingClientRect(); if (s && node && r) { const p = ground(n > 0 ? r.right + capPx(node) * 0.06 : s.letters[0]?.getBoundingClientRect().left ?? W / 2, r.top + r.height * 0.52); goal = { x: p.x + (CARET_RATIO * capPx(node) * px) / 2, y: p.y, h: capPx(node) * px }; snap = t >= A.welcome ? 22 : 5 } }
       const k = 1 - Math.exp(-dt * snap)
       at.x += (goal.x - at.x) * k; at.y += (goal.y - at.y) * k; at.h += (goal.h - at.h) * k
       const flash = Math.exp(-((t - A.burst) ** 2) * 30)
-      let { x, y, h } = at
-      const sweep = ramp(t, A.sweep, A.end)
-      if (sweep > 0) {
-        // The sweep: tall as the page, off the right, then across to the left.
-        const tall = ground(W / 2, -20).y - ground(W / 2, H + 20).y, right = ground(W + 40, H / 2).x, leftEdge = ground(-80, H / 2).x
-        const up = smooth(ramp(sweep, 0, 0.35))
-        h = mix(at.h, tall * 1.05, up); y = mix(at.y, (ground(W / 2, -20).y + ground(W / 2, H + 20).y) / 2, up)
-        x = sweep < 0.35 ? mix(at.x, right, up) : mix(right, leftEdge, inOut(ramp(sweep, 0.35, 1)))
-      }
+      const { x, y, h } = at
       caret.position.set(x, y, 0)
       caret.scale.set(h * (1 + flash * 0.6), h * (1 + flash * 0.25), h)
       u.uCaret.value.set(x, y, 0)
       const writing = writer !== undefined && t >= writer.from && typed(writer, t) < writer.text.length
-      const moving = Math.abs(goal.x - at.x) + Math.abs(goal.h - at.h) > 0.05 * Math.max(1, at.h) || sweep > 0 || (t >= A.pull && t < A.welcome)
-      caret.visible = writing || moving || (t % BLINK) < BLINK / 2
+      const moving = Math.abs(goal.x - at.x) + Math.abs(goal.h - at.h) > 0.05 * Math.max(1, at.h) || (t >= A.pull && t < ASH)
+      caret.visible = (writing || moving || (t % BLINK) < BLINK / 2) && t < ASH + 1.2
+      const caretOn = caret.material
+      caretOn.opacity = 1 - ramp(t, ASH + 0.4, ASH + 1.2)
+      caretOn.transparent = caretOn.opacity < 1
 
       // The name bursts out of the caret with a ring of orange.
       if (burstRing) {
@@ -520,9 +416,7 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
         burstRing.style.transform = `translate(${c.x.toFixed(1)}px, ${c.y.toFixed(1)}px) translate(-50%, -50%) scale(${(0.05 + out3(e) * 2.6).toFixed(3)})`
       }
 
-      // The sweep leaves the form behind it.
-      if (sweep > 0.35) { const edge = onPage(x + (CARET_RATIO * h) / 2, y).x; el.style.clipPath = `inset(0 ${Math.max(0, W - edge).toFixed(1)}px 0 0)` } else el.style.clipPath = ''
-      if (t >= A.end && !finished) { finished = true; done.current() }
+      if (t >= END && !finished) { finished = true; done.current() }
 
       u.uInk.value.copy(INK[look.current])
       renderer.render(scene, camera)
@@ -544,7 +438,6 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { e.preventDefault(); done.current() }
-      else if ((e.key === 'Enter' || e.key === ' ') && t >= ASK + 0.6 && !approved) { e.preventDefault(); approved = true }
     }
     addEventListener('keydown', onKey)
     return () => {
@@ -555,33 +448,22 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
       renderer.dispose()
       atlas.texture.dispose()
       geo.dispose()
-      panes.forEach(({ pane, shade }) => { pane.geometry.dispose(); shade.geometry.dispose() })
     }
   }, [])
 
   return (
-    <div ref={root} className="oubli-first-run" data-finish={finish} data-ready={ready} role="dialog" aria-label="Welcome to Oubli">
+    <div ref={root} className="oubli-first-run" data-finish={finish} data-ready={ready} role="dialog" aria-label="Oubli">
       <canvas ref={canvas} className="fr-stage" aria-hidden="true" />
       <div className="fr-wait" aria-hidden="true" />
-      <h1 className="fr-line fr-carry" data-line="carry"><Typed id="carry" /></h1>
-      <p className="fr-hold">Let Oubli hold it.</p>
-      {BEATS.map((b, i) => (
-        <div key={b.word} className="fr-beat">
-          <h2 className="fr-line" data-line={`beat${i}`}><Typed id={`beat${i}`} /></h2>
-          <p>{b.line}</p>
-        </div>
-      ))}
-      <div className="fr-ask">
-        <h2 className="fr-line" data-line="ask"><Typed id="ask" /></h2>
-        <div className="fr-card" data-approved="false">
-          <small>Oubli <i>asks first</i></small>
-          <strong>Move the pitch to 5:00 PM?</strong>
-          <span>Maya says five works. Ellie’s recital stays at four.</span>
-          <button type="button" className="fr-approve" onClick={() => approve.current()}><em>Approve</em><em>Approved</em></button>
-        </div>
-      </div>
+      <h1 className="fr-line fr-world" data-line="world"><Typed id="world" /></h1>
+      <h1 className="fr-line fr-need" data-line="need"><Typed id="need" /></h1>
+      <h1 className="fr-line fr-that-does" data-line="does"><Typed id="does" /></h1>
       <i className="fr-burst" aria-hidden="true" />
-      <h1 className="fr-line fr-welcome" data-line="welcome"><Typed id="welcome" /></h1>
+      <div className="fr-under">
+        <p className="fr-that">The browser that...</p>
+        <p className="fr-does">{DOES.map((w) => <b key={w}>{w}</b>)}</p>
+      </div>
+      <div className="fr-logo"><OubliWordmark variant="hairline" /></div>
       <button type="button" className="fr-skip" onClick={onDone}>Skip to account setup <span aria-hidden="true">→</span></button>
       <div className="fr-finish" role="radiogroup" aria-label="Finish">
         {(['paper', 'obsidian', 'glass'] as const).map((f, i) => (
