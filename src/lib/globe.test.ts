@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { globeAppLink, globeViewFromToolPart } from './globe.ts'
+import { globeAppLink, globeEmbedLink, globeViewFromToolPart } from './globe.ts'
 import type { ToolPart } from './panel-stream.ts'
 
 const url = 'http://localhost:4173/#v=2&lat=37.7140&lon=-122.3078'
@@ -47,4 +47,10 @@ test('globeAppLink: its loopback links open its whole app at the server, other l
   assert.equal(globeAppLink('http://127.0.0.1:4173/view', base), 'https://globe.216-225-199-26.sslip.io/view')
   assert.equal(globeAppLink('https://example.com/', base), null)
   assert.equal(globeAppLink('not a link', base), null)
+})
+
+test('globeEmbedLink: its embed page at the view, on the server', () => {
+  const base = 'https://216-225-199-26.sslip.io'
+  assert.equal(globeEmbedLink(url, base), 'https://globe.216-225-199-26.sslip.io/?embed=1#v=2&lat=37.7140&lon=-122.3078')
+  assert.equal(globeEmbedLink('https://example.com/', base), null)
 })
