@@ -236,7 +236,14 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
     if (!el || !cv) return
     let live = true, frame = 0
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
-    const renderer = new WebGLRenderer({ canvas: cv, antialias: true, alpha: true })
+    let renderer: WebGLRenderer
+    try {
+      renderer = new WebGLRenderer({ canvas: cv, antialias: true, alpha: true })
+    } catch {
+      // No WebGL on this machine: go straight to the sign-in page.
+      done.current()
+      return
+    }
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
     renderer.setClearColor(0x000000, 0)
     const scene = new Scene()
@@ -256,6 +263,7 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
     let widths: number[] = []
     const logo = el.querySelector<HTMLElement>('.fr-logo')
     const app = document.getElementById('root')
+    if (app) app.inert = true
 
     // The caret: the show's one solid thing.
     const caret = new Mesh(new BoxGeometry(CARET_RATIO, 1, 0.12), new MeshBasicMaterial({ color: ORANGE }))
@@ -338,7 +346,9 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
     const unitPx = () => ground(W / 2, H / 2 + 100).distanceTo(ground(W / 2, H / 2)) / 100
     const onPage = (x: number, y: number, z = 0) => { const v = new Vector3(x, y, z).project(camera); return { x: ((v.x + 1) / 2) * W, y: ((1 - v.y) / 2) * H } }
 
-    let t = calm ? ASH : 0, last = performance.now(), finished = false
+    // Reduced motion: no storm, only the logo.
+    words.visible = !calm
+    let t = calm ? LOGO : 0, last = performance.now(), finished = false
 
     const tick = (now: number) => {
       if (!live) return
@@ -466,7 +476,7 @@ export function FirstRunOpening({ finish, onFinish, onDone }: { finish: Finish; 
     addEventListener('keydown', onKey)
     return () => {
       live = false
-      if (app) app.style.visibility = ''
+      if (app) { app.style.visibility = ''; app.inert = false }
       cancelAnimationFrame(frame)
       removeEventListener('resize', size)
       removeEventListener('keydown', onKey)
