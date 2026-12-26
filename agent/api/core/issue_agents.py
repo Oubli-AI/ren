@@ -32,7 +32,7 @@ from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory, brain_memory
 from agent.api.core.failure_note import FailureNote
 from agent.api.core.issue_agent_storage import IssueA2ATaskStore, IssueAgentStorage
 from agent.api.core.media_understanding import CONTEXT_READING
-from agent.api.core.panel_agent import build_model, default_selection
+from agent.api.core.panel_agent import build_model, context_manager, default_selection
 from agent.api.core.projects import IssueScope, ProjectIdentity, ProjectService, ScopedIssueService, bind_identity, bound_identity
 
 logger = logging.getLogger(__name__)
@@ -304,9 +304,9 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
     ``agent_id``, ``session_manager`` and ``callback_handler``). The caller registers the runtime hooks afterwards.
 
     Each choice, against the installed strands_harness 0.1.2 source (``strands_harness/``):
-    - ``builtin_tools=[]``: a list pins exactly the names given (options.py ``_normalize_builtin_tools``); the
-      default set is shell/read/write/edit/web_fetch/web_search/programmatic_tool_caller/subagent (defaults.py:13-25),
-      host shell and file tools this agent must not have. ``web_search`` therefore stays off (agent.py:405-408).
+    - ``builtin_tools``: only ``programmatic_tool_caller``, whose code reaches this agent's own tools and nothing else,
+      and ``subagent``. The rest of the default set (defaults.py:13-25) is host shell, file and web tools this agent must
+      not have. ``web_search`` therefore stays off (agent.py:405-408).
     - ``builtin_plugins=["todos"]``: ``todo_write`` keeps the plan in ``agent.state``, which the session snapshots.
       ``environment`` is left out: it runs ``uname``/``pwd`` in the agent's sandbox and injects the API process's
       cwd ``AGENTS.md`` (plugins/environment.py:94-112), the host's, not the user's.
@@ -323,8 +323,9 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
     - ``plugins=[..., ContextOffloader(storage=<user session storage>)]``: a ``ContextOffloader`` among the consumer
       plugins replaces the harness's, which writes to a ``tempfile.mkdtemp`` dir when no session dir is known
       (agent.py:150-151, 493-499). ``storage=`` (``Agent`` kwarg) gives the SDK ``ContextManager`` the same storage.
-    - ``context_manager``: the ``context`` option, ``auto``/``agentic`` -> the SDK presets, ``sliding`` -> ``False``
-      (the SDK's default ``SlidingWindowConversationManager``); passed to ``Agent`` at agent.py:468-472.
+    - ``context_manager``: the ``context`` option, ``auto`` -> ``panel_agent.context_manager``, ``agentic`` -> the SDK
+      preset, ``sliding`` -> ``False`` (the SDK's default ``SlidingWindowConversationManager``); passed to ``Agent`` at
+      agent.py:468-472.
     - ``caching=False``: on a pre-built ``Model`` the harness ignores caching and only warns (models.py:431-437).
     - ``interventions``: only the runtime's steering handler, no approval gate (agent.py:548); a gate would park runs
       as interrupts.
@@ -378,9 +379,9 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
     from strands.vended_plugins.skills import AgentSkills
 
     from agent.api.core.teaching import agent_skills
-    from agent.api.core.use_skill import with_use_skill
+    from agent.api.core.use_skill import with_helpers
     skills = agent_skills(owner_id, agent_scope)
-    # What use_skill (core/use_skill.py) rebuilds a child from: these same create_harness arguments.
+    # What its helpers (core/use_skill.py) are rebuilt from: these same create_harness arguments.
     harness: dict[str, Any] = dict(
         model=model,
         caching=False,
@@ -397,16 +398,16 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
             *a2a_tools(),
         ],
         plugins=ensure_pacific_clock(consumer_plugins),
-        builtin_tools={"*": False, "subagent": True},
+        builtin_tools={"*": False, "programmatic_tool_caller": True, "subagent": True},
         builtin_plugins=[],
         background_tasks=_issue_chat_background(options),
-        context_manager={"auto": "auto", "agentic": "agentic", "sliding": False}[context],
+        context_manager={"auto": context_manager(model), "agentic": "agentic", "sliding": False}[context],
         session=False,
         skills=AgentSkills(skills=[*skills]),
         hooks=issue_hooks,
         interventions=agent_kwargs.pop("interventions", None),
     )
-    harness["tools"] = with_use_skill(create_harness, harness, skills)
+    harness["tools"], harness["builtin_tools"] = with_helpers(create_harness, harness, skills)
     agent = create_harness(
         **harness,
         instructions=instructions,
@@ -551,7 +552,7 @@ class IssueAgentRuntime:
                 from strands_harness import create_harness
                 from strands.vended_plugins.skills import AgentSkills
                 from agent.api.core.teaching import agent_skills
-                from agent.api.core.use_skill import with_use_skill
+                from agent.api.core.use_skill import with_helpers
                 from strands_harness.tools.programmatic_tool_caller import make_programmatic_tool_caller
 
                 from agent.api.core.a2a_tools import a2a_tools
@@ -569,7 +570,7 @@ class IssueAgentRuntime:
                 base_issue_tools = [*assigned, *intake, *web_tools(), *learned, make_programmatic_tool_caller()]
 
                 skills = agent_skills(service.identity.user_id, agent_scope)
-                # Built by the harness: its own subagent, and use_skill (core/use_skill.py) rebuilt from these arguments.
+                # What its helpers (core/use_skill.py) are rebuilt from: these same create_harness arguments.
                 harness: dict[str, Any] = dict(
                     model=model,
                     tools=[*base_issue_tools, *connected_mcp_clients(hosted_web_clients(wait=False)),
@@ -578,12 +579,12 @@ class IssueAgentRuntime:
                                                    *mcp_app_clients(wait=False)]), *a2a_tools()],
                     plugins=ensure_pacific_clock(plugins), hooks=[activity], skills=AgentSkills(skills=[*skills]),
                     builtin_tools={"*": False, "subagent": True}, builtin_plugins=[], caching=False,
-                    context_manager=False, session=False,
+                    context_manager=context_manager(model), session=False,
                     # The SDK's own manage-tool name (the harness renames it).
                     background_tasks={"agentic": ["*"], "always": ["research_agent"],
                                       "manage_tool_name": "strands_manage_background_task"},
                 )
-                harness["tools"] = with_use_skill(create_harness, harness, skills)
+                harness["tools"], harness["builtin_tools"] = with_helpers(create_harness, harness, skills)
                 agent = create_harness(**harness, name="Task Oubli", system_prompt=prompt + QUICKWIT_PROMPT + MEMORY_PROTOCOL,
                     description="Private canonical issue assistant",
                     memory_manager={"stores": [*agent_memory(service.identity.user_id, agent_scope),

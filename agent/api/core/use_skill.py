@@ -1,6 +1,9 @@
-"""The ``use_skill`` agent tool every Oubli agent carries.
+"""An Oubli agent's helpers: the harness's own ``subagent``, and the ``use_skill`` agent tool every agent carries.
 
-A copy of the harness's own ``subagent`` tool (``strands_harness/tools/subagent.py``, ``build_default_subagent``,
+A helper does one task in a conversation of its own, which Strands keeps short (``panel_agent.context_manager``), and
+starts no helpers itself.
+
+``use_skill`` is a copy of that ``subagent`` tool (``strands_harness/tools/subagent.py``, ``build_default_subagent``,
 harness 0.6.0) with the minimal edits for skills, marked ``# use_skill:``:
 
 * the tool is named ``use_skill`` and has one preset per skill (``agent_type``), Strands' Agent Skills
@@ -22,7 +25,6 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from strands.context_manager import ContextManager
 from strands.multiagent import AgentSpec, Choice, Fixed, Preset
 from strands.storage import LocalFileStorage
 from strands.tools.mcp import MCPClient
@@ -52,7 +54,7 @@ _DESCRIPTION = (
 _CONTEXT_MODES = ["none", "all", "no_tools"]
 #: The ``create_harness`` arguments the harness hands its own subagent (``parent_config`` in ``create_harness``).
 PARENT_CONFIG_KEYS: tuple[str, ...] = (
-    "model", "effort", "caching", "context_manager", "builtin_tools", "background_tasks", "builtin_plugins",
+    "model", "effort", "caching", "builtin_tools", "background_tasks", "builtin_plugins",
     "skills", "memory", "session", "interventions", "plugins", "hooks", "tools", "sandbox",
 )
 
@@ -85,7 +87,7 @@ def build_use_skill(
 
     ``parent_config`` is what the caller passes ``create_harness`` (``builtin_tools`` as a mapping). The child is
     rebuilt through ``build_agent`` from it, so it keeps the caller's built-in and consumer tools (narrowable), MCP
-    clients, plugins (skills), hooks and interventions; ``use_skill`` itself is in its tools.
+    clients, plugins (skills), hooks and interventions.
     """
     by_name = {skill.name: skill for skill in skills}  # use_skill
     if not by_name:  # use_skill
@@ -98,10 +100,6 @@ def build_use_skill(
 
     def builder(spec: AgentSpec) -> Agent:
         child_config = dict(parent_config)
-        if isinstance(child_config.get("context_manager"), ContextManager):
-            # A ContextManager instance carries per-agent state (archive, retrieval bookkeeping), so a
-            # delegate must not share the parent's. Fall back to the default strategy for children.
-            child_config["context_manager"] = defaults.DEFAULT_CONTEXT_MANAGER
         skill = by_name[spec.agent_type or ""]  # use_skill
         child_config["system_prompt"] = skill.instructions  # use_skill: SKILL.md is the system prompt
         if spec.tools is not None:
@@ -122,7 +120,7 @@ def build_use_skill(
         child_config["plugins"] = ensure_pacific_clock(child_config.get("plugins"))
         return build_agent(**child_config)
 
-    # web_search is resolved per model, not selectable; subagent stays in, bounded by the depth guard.
+    # web_search is resolved per model, not selectable.
     builtin_names = [
         name for name, setting in parent_builtin.items() if setting is not False and name not in ("web_search", "*")
     ]
@@ -141,58 +139,70 @@ def build_use_skill(
     )
 
 
-def with_use_skill(
+def with_helpers(
     build_agent: Callable[..., Agent], parent_config: Mapping[str, Any], skills: Iterable[Skill]
-) -> list[Any]:
-    """``parent_config``'s tools plus ``use_skill`` over ``skills``, which is in its own children's tools too."""
-    config = dict(parent_config)
-    tools: list[Any] = list(config.get("tools") or [])
-    config["tools"] = tools
-    use_skill = build_use_skill(build_agent, config, skills)
-    if use_skill is not None:
-        tools.append(use_skill)
-    return tools
+) -> tuple[list[Any], dict[str, Any]]:
+    """``parent_config``'s tools with the agent's helpers, ``use_skill`` over ``skills`` and, where the parent has it on,
+    the harness's ``subagent``; and its ``builtin_tools`` with that ``subagent`` off, as the harness asks of an agent that
+    brings its own (``create_harness``, ``builtin_tools``).
+
+    The harness gives its ``subagent``'s children the parent's ``context_manager`` and plugins. A saved thread keeps its
+    own conversation manager, so theirs would be none, and a goal set for the parent would have each of them work on
+    until the whole goal is met. Both helpers get their own ``context_manager`` instead, and not the goal."""
+    from strands.vended_plugins.context_offloader import ContextOffloader
+    from strands.vended_plugins.goal import GoalLoop
+    from strands_harness.tools.subagent import build_default_subagent
+
+    from agent.api.core.panel_agent import context_manager
+
+    def build_helper(**config: Any) -> Agent:
+        return build_agent(**config, context_manager=context_manager(config["model"]))
+
+    builtin: dict[str, Any] = {**parent_config["builtin_tools"], "subagent": False}
+    tools: list[Any] = list(parent_config.get("tools") or [])
+    plugins: list[Any] = list(parent_config.get("plugins") or [])
+    config: dict[str, Any] = {key: value for key, value in parent_config.items() if key != "context_manager"} | {
+        "builtin_tools": builtin, "tools": tools, "memory": False, "session": False,
+        "plugins": [plugin for plugin in plugins if not isinstance(plugin, (ContextOffloader, GoalLoop))]}
+    use_skill = build_use_skill(build_helper, config, skills)
+    helpers = [] if use_skill is None else [use_skill]
+    if parent_config["builtin_tools"].get("subagent"):
+        helpers.append(build_default_subagent(build_helper, config, memory=False))
+    return [*tools, *helpers], builtin
 
 
-def with_use_skill_from_kwargs(
+def with_helpers_from_kwargs(
     build_agent: Callable[..., Agent], kwargs: Mapping[str, Any], skills: Iterable[Skill]
-) -> list[Any]:
-    """``with_use_skill`` for ``create_harness`` keyword arguments made from a portable config
+) -> tuple[list[Any], dict[str, Any]]:
+    """``with_helpers`` for ``create_harness`` keyword arguments made from a portable config
     (``harness_agent_kwargs_from_config``): the keys the harness hands its subagent, with ``builtin_tools`` (a list,
-    a mapping or omitted) as the mapping the harness hands it."""
-    parent = {key: kwargs[key] for key in PARENT_CONFIG_KEYS if key in kwargs}
-    builtin = kwargs.get("builtin_tools")
-    if builtin is None:
-        parent["builtin_tools"] = {name: name in defaults.DEFAULT_BUILTIN_TOOLS for name in defaults.BUILTIN_TOOL_NAMES}
-    elif not isinstance(builtin, Mapping):
-        parent["builtin_tools"] = {"*": False, **{str(name): True for name in builtin}}
-    return with_use_skill(build_agent, {**parent, "memory": False, "session": False}, skills)
+    a mapping or omitted) as a mapping of the tools that are on."""
+    given: Mapping[str, Any] | list[str] | None = kwargs.get("builtin_tools", {})
+    builtin: dict[str, Any] = {"*": False, **dict.fromkeys(given, True)} if isinstance(given, list) else {**(given or {})}
+    if builtin.get("*", True):
+        # web_search stays the harness's own default, on where the model has search.
+        builtin = {**{name: True for name in defaults.DEFAULT_BUILTIN_TOOLS if name != "web_search"},
+                   **{name: setting for name, setting in builtin.items() if name != "*"}}
+    return with_helpers(build_agent, {
+        **{key: kwargs[key] for key in PARENT_CONFIG_KEYS if key in kwargs}, "builtin_tools": builtin}, skills)
 
 
 def for_tools(model_factory: Callable[[str], Any], tools: list[Any], skills: list[Skill]) -> list[AgentTool]:
     """The harness's own ``subagent`` and ``use_skill`` for an agent that is not itself a harness agent (Gemini Live's
-    ``BidiAgent``): each child is a harness agent with ``tools``, the skills, its own ``subagent`` and ``use_skill``, on
-    ``model_factory("subagent")`` or ``model_factory("use_skill")`` made when it runs. ``subagent`` is the harness's
-    ``build_default_subagent``, as ``create_harness`` builds it from its arguments."""
+    ``BidiAgent``): each child is a harness agent with ``tools`` and the skills, on ``model_factory("subagent")`` made
+    when it runs."""
     from strands.vended_plugins.skills import AgentSkills
     from strands_harness import create_harness
-    from strands_harness.tools.subagent import build_default_subagent
 
-    def builder(role: str) -> Callable[..., Agent]:
-        def build_agent(**config: Any) -> Agent:
-            return create_harness(**{**config, "model": config.get("model") or model_factory(role)})
-        return build_agent
+    from agent.api.core.panel_agent import context_manager
 
-    tools = list(tools)
-    config: dict[str, Any] = {
+    def build_agent(**config: Any) -> Agent:
+        config["model"] = config["model"] or model_factory("subagent")
+        config["context_manager"] = context_manager(config["model"])
+        return create_harness(**config)
+
+    helpers, _ = with_helpers(build_agent, {
         "model": None, "tools": tools, "skills": AgentSkills(skills=[*skills]), "plugins": ensure_pacific_clock(),
-        # The mapping the harness hands its subagent (``_normalize_builtin_tools``): only ``subagent`` on.
-        "builtin_tools": {name: name == "subagent" for name in defaults.BUILTIN_TOOL_NAMES},
-        "builtin_plugins": [], "caching": False, "memory": False, "session": False,
-    }
-    use_skill = build_use_skill(builder("use_skill"), config, skills)
-    if use_skill is None:
-        return [build_default_subagent(builder("subagent"), config, memory=False)]
-    # In ``tools``, so both kinds of child carry it, as ``with_use_skill`` does.
-    tools.append(use_skill)
-    return [build_default_subagent(builder("subagent"), config, memory=False), use_skill]
+        "builtin_tools": {"*": False, "subagent": True}, "builtin_plugins": [], "caching": False,
+    }, skills)
+    return helpers[len(tools):]

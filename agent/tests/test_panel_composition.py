@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from strands import Agent, tool
 from strands.agent.conversation_manager import SlidingWindowConversationManager, SummarizingConversationManager
+from strands.context_manager import ContextManager
 from strands.vended_plugins.context_offloader import ContextOffloader
 from strands.hooks.events import BeforeInvocationEvent
 from strands.models.model import Model
@@ -120,7 +121,8 @@ def test_real_constructor_defaults_stream_and_complete_cleanup(offline):
     # The model chooses background per call; Grok's web_search always runs there.
     assert agent._background_tasks is not None and agent._background_tasks._policy["research_agent"] == "always"
     assert agent._background_tasks._policy["*"] == "agentic"
-    assert kwargs["tools"][:-1] == catalogs and kwargs["tools"][-1].tool_name == "use_skill"
+    assert kwargs["tools"][:-2] == catalogs
+    assert [tool.tool_name for tool in kwargs["tools"][-2:]] == ["use_skill", "subagent"]
     assert isinstance(kwargs["session_manager"], SnapshotSessionManager)
     assert kwargs["storage"] is storage
     assert agent.memory_manager is not None
@@ -520,9 +522,9 @@ def test_document_agent_conversations_are_not_projected_as_threads(offline):
 
     build(agent_scope="document")
     assert not any(isinstance(hook, ThreadProjection) for hook in constructed[-1][1]["hooks"])
-    # Every built-in but the harness's subagent stays off; use_skill sits beside it.
-    assert constructed[-1][1]["builtin_tools"] == {"*": False, "subagent": True}
-    assert constructed[-1][1]["tools"][-1].tool_name == "use_skill"
+    # Every built-in stays off; its helpers come with its tools.
+    assert constructed[-1][1]["builtin_tools"] == {"*": False, "subagent": False}
+    assert [tool.tool_name for tool in constructed[-1][1]["tools"][-2:]] == ["use_skill", "subagent"]
     build(agent_scope="panel")
     assert any(isinstance(hook, ThreadProjection) for hook in constructed[-1][1]["hooks"])
 
@@ -671,20 +673,23 @@ def test_lifespan_mcp_clients_attach_directly_to_agent_across_sessions(offline, 
 
 def test_the_harness_subagent_builds_a_child_with_the_panels_tools_and_plugins(offline):
     """The main agent is a harness agent: its ``subagent`` is the harness's own, and the child it builds is a
-    harness agent carrying the panel's catalog tools (use_skill included), MCP clients and plugins."""
+    harness agent carrying the panel's catalog tools, MCP clients and plugins. It has no helpers of its own, keeps its
+    own conversation short, and doesn't work on until the panel's goal is met."""
     from strands.multiagent import AgentSpec
 
-    build, _, catalogs, _, _ = offline
-    agent = build()
+    build, _, catalogs, constructed, _ = offline
+    agent = build(options={"goal": "The page is live."})
+    assert any(isinstance(plugin, GoalLoop) for plugin in constructed[-1][1]["plugins"])
     tool = agent.tool_registry.registry["subagent"]
     child = tool._builder(AgentSpec(instructions="Child task"))
     try:
         names = set(child.tool_registry.registry)
-        assert {"use_skill", "ask_user", "subagent"} <= names
+        assert {"ask_user", "read", "shell", "retrieve_context"} <= names and not {"use_skill", "subagent"} & names
         assert child.system_prompt.endswith("Child task")
         assert asyncio.run(child.invoke_async("hello")).stop_reason == "end_turn"
-        assert {type(plugin) for plugin in agent._plugin_registry._plugins.values()} >= {
-            type(plugin) for plugin in child._plugin_registry._plugins.values()}
+        plugins = {type(plugin) for plugin in child._plugin_registry._plugins.values()}
+        assert ContextManager in plugins and not {GoalLoop, ContextOffloader} & plugins
+        assert {type(plugin) for plugin in agent._plugin_registry._plugins.values()} >= plugins - {ContextManager}
     finally:
         child.cleanup()
     # The parent keeps its catalog after the child is cleaned up.
@@ -693,7 +698,7 @@ def test_the_harness_subagent_builds_a_child_with_the_panels_tools_and_plugins(o
 
 def test_use_skill_is_an_agent_tool_with_one_preset_per_skill(offline):
     """``use_skill`` is Strands' vended subagent tool; each child is a harness agent following the skill, with the
-    panel's tools, every skill, its own subagent and use_skill."""
+    panel's tools and every skill, and no helpers of its own."""
     from strands.multiagent import AgentSpec
 
     build, *_ = offline
@@ -706,7 +711,8 @@ def test_use_skill_is_an_agent_tool_with_one_preset_per_skill(offline):
     assert "peer-review" in names
     child = use_skill._builder(AgentSpec(agent_type="peer-review"))
     try:
-        assert {"use_skill", "subagent", "skills", "read", "shell"} <= set(child.tool_registry.registry)
+        names = set(child.tool_registry.registry)
+        assert {"skills", "read", "shell", "retrieve_context"} <= names and not {"use_skill", "subagent"} & names
         from strands.vended_plugins.skills import Skill
         from agent.api.core.use_skill import LIBRARY_DIRS
         review = Skill.from_file(LIBRARY_DIRS[0] / "peer-review")
@@ -715,9 +721,3 @@ def test_use_skill_is_an_agent_tool_with_one_preset_per_skill(offline):
         assert asyncio.run(child.invoke_async("hello")).stop_reason == "end_turn"
     finally:
         child.cleanup()
-    # The harness subagent's child carries use_skill too.
-    sub = agent.tool_registry.registry["subagent"]._builder(AgentSpec())
-    try:
-        assert "use_skill" in sub.tool_registry.registry
-    finally:
-        sub.cleanup()

@@ -115,7 +115,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
     from agent.api.core.threads import ThreadProjection
     from agent.api.core.tool_observation import trace_attributes
     from agent.api.core.teaching import agent_skills
-    from agent.api.core.use_skill import with_use_skill
+    from agent.api.core.use_skill import with_helpers
     from strands.vended_plugins.skills import AgentSkills, Skill
 
     from agent.api.core.studio import VibeTools
@@ -166,7 +166,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
             *([] if "podcast" in missing else [record_podcast_tool(made_in, saved_podcast)]),
             *([] if "round_table" in missing else [prepare_round_table_tool(made_in, saved_table)]),
         ]
-    # What the harness subagent and use_skill (core/use_skill.py) rebuild a child from.
+    # What its helpers (core/use_skill.py) are rebuilt from.
     harness: dict[str, Any] = dict(
         model=model,
         caching=False,
@@ -197,7 +197,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
         interventions=agent_kwargs.pop("interventions", None),
         context_manager=context_kwargs.pop("context_manager"),
     )
-    harness["tools"] = with_use_skill(create_harness, harness, skills)
+    harness["tools"], harness["builtin_tools"] = with_helpers(create_harness, harness, skills)
     agent = create_harness(
         **harness,
         instructions=instructions,

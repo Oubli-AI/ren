@@ -56,7 +56,7 @@ from agent.api.core.harness_agents import (
     RESEARCH_SPECIALIST_DESCRIPTION, RESEARCH_SPECIALIST_NAME, SignInRequired, build_research_specialist, build_specialist,
     create_harness_tools, harness_table, owner_uuid)
 from agent.api.core.music_generation import music_generation_tools
-from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, build_model, xai_reasoning_efforts
+from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, build_model, context_manager, xai_reasoning_efforts
 from agent.api.core.panel_browser import default_browser, live_browser_client
 from agent.api.core.panel_storage import get_user_session_storage
 from agent.api.core.panel_tools import UNFUNDED_TOOL_NAMES, installed_http_request, load_library_tool, python_repl
@@ -99,7 +99,7 @@ The work is always done by a team you run with `workflow`, `graph` or `swarm`, w
 ## What an agent has
 
 Every agent you define has:
-- `subagent`, for research. It is Grok, which searches the web and X, reads pages, pictures and videos, and runs code by itself. It can also use the agent's own tools. Any agent can look up what it needs, and can send several lookups at once. A research step of its own helps when several agents need the same findings: it gathers them once and they all work from that.
+- `subagent`, for research. It is Grok, which searches the web and X, reads pages, pictures and videos, and runs code by itself. Any agent can look up what it needs, and can send several lookups at once. A research step of its own helps when several agents need the same findings: it gathers them once and they all work from that.
 - `use_skill`, which hands a task to a helper that follows one of the skills, and `skills`, which opens a skill for the agent itself.
 - `python_repl`, which runs Python in a sandbox that has the run's files, and no internet.
 - `programmatic_tool_caller`, which runs several of its tools in one step from a short program.
@@ -159,14 +159,15 @@ NOT_FOR_AGENTS: Final[frozenset[str]] = frozenset({
 #: Ai2's over Semantic Scholar, https://allenai.org/asta/resources/mcp), by the prefix ``hosted_web_clients`` gives their tools.
 SEARCH_ONLY: Final = (f"{QUICKWIT_PREFIX}_", f"{SEMANTIC_SCHOLAR_PREFIX}_")
 #: The tools that never ask the user first, beside the connected ones their servers mark read-only: files, an agent's own
-#: list, handoffs, and what starts agents that are asked about themselves or makes one of the run's outputs. And code in
-#: a sandbox: ``programmatic_tool_caller``'s runs isolated, and the tools it calls are asked about themselves
-#: (https://strandsagents.com/docs/user-guide/harness/tools/programmatic-tool-calling/), and ``python_repl``'s runs in
-#: Strands' ``SshSandbox`` (``panel_tools.python_repl``). The shell still asks (Tim, 2026-12-24).
+#: list and earlier results, handoffs, and what starts agents that are asked about themselves or makes one of the run's
+#: outputs. And code in a sandbox: ``programmatic_tool_caller``'s runs isolated, and the tools it calls are asked about
+#: themselves (https://strandsagents.com/docs/user-guide/harness/tools/programmatic-tool-calling/), and
+#: ``python_repl``'s runs in Strands' ``SshSandbox`` (``panel_tools.python_repl``). The shell still asks (Tim, 2026-12-24).
 #: And Crawl4AI's page reader, by its whole name, as its server's other tools do more than read (Tim, 2026-12-25).
 #: Strands' risk check decides on every other call (Tim, 2026-12-24).
 NEVER_ASK: Final[tuple[str, ...]] = (
-    "read", "write", "edit", "todo_write", "skills", "use_skill", "search_memory", "research_agent", "handoff_to_agent", "subagent",
+    "read", "write", "edit", "todo_write", "retrieve_context", "skills", "use_skill", "search_memory", "research_agent",
+    "handoff_to_agent", "subagent",
     "workflow", "graph", "swarm", "tool_catalog", "render_workflow", "record_podcast", "prepare_round_table",
     "register_application", "programmatic_tool_caller", "python_repl", f"{CRAWL4AI_PREFIX}_md")
 #: Where a user's saved teams and steps are kept.
@@ -287,14 +288,15 @@ def _grok(effort: str | None = None) -> Model:
     return model
 
 
-def grok_subagent(tools: Fixed | None = None) -> AgentTool:
-    """Strands' own ``subagent`` with only its model set. The harness's switch for this tool takes only a depth; its
-    documentation gives this way, with the switch off, to set the model (``create_harness``, ``builtin_tools``).
+def grok_subagent() -> AgentTool:
+    """Strands' own ``subagent`` with only its model and tools set. The harness's switch for this tool takes only a depth;
+    its documentation gives this way, with the switch off, to set them (``create_harness``, ``builtin_tools``).
     The agent chooses the reasoning effort with the tool's own ``agent_type``: the SDK's generalist, once as it is
-    (xAI's default effort) and once for each effort Grok takes. Without ``tools`` it can use the agent's own."""
+    (xAI's default effort) and once for each effort Grok takes. It works with xAI's own tools and none of the agent's, so
+    a look-up is one request to Grok."""
     efforts = {f"{effort}_effort": replace(GENERALIST, model=_grok(effort))
                for effort in xai_reasoning_efforts(GROK_MODEL)}
-    return make_subagent(model=Fixed(_grok()), tools=tools, presets={"generalist": GENERALIST, **efforts})
+    return make_subagent(model=Fixed(_grok()), tools=Fixed([]), presets={"generalist": GENERALIST, **efforts})
 
 
 def _summary(description: str) -> str:
@@ -570,19 +572,19 @@ class SquadCrew:
                 name.startswith(SEARCH_ONLY) or item.mcp_tool.annotations is not None and item.mcp_tool.annotations.readOnlyHint))])
 
     def lead_helpers(self) -> list[AgentTool]:
-        """The lead's own ``subagent``, ``research_agent`` and ``use_skill``. Grok takes none of the lead's tools, which run teams and ask the
-        user; a skill's helper has the files, Python and Grok, and is asked about like a team's agent."""
-        from agent.api.core.use_skill import with_use_skill
+        """The lead's own ``subagent``, ``research_agent`` and ``use_skill``. A skill's helper has the files, Python and Grok, and is
+        asked about like a team's agent."""
+        from agent.api.core.use_skill import with_helpers
 
         skills = [*self._skills.values()]
-        helpers = with_use_skill(self._create, {
+        helpers, _ = with_helpers(self._create, {
             "model": self._model, "tools": [python_repl, grok_subagent(), *web_tools()], "builtin_plugins": [], "caching": False,
             "background_tasks": {"always": [RESEARCH_AGENT]},
             "builtin_tools": {"*": False, **dict.fromkeys(sorted(FILE_TOOLS), True), "programmatic_tool_caller": {"timeout": None}},
             "skills": AgentSkills(skills=[*skills]) if skills else None, "plugins": ensure_pacific_clock([Todos()]),
             "interventions": [*self._interventions, self._asks()], "callback_handler": None,
         }, skills)
-        return [grok_subagent(tools=Fixed([])), *web_tools(), *(helper for helper in helpers if helper.tool_name == "use_skill")]
+        return [grok_subagent(), *web_tools(), *(helper for helper in helpers if helper.tool_name == "use_skill")]
 
     def _create(self, **config: Any) -> Agent:
         agent = create_harness(retry_strategy=AnyModelFailure(), **config)
@@ -672,8 +674,7 @@ class SquadCrew:
         return agent
 
     def _build(self, spec: AgentSpec) -> Agent:
-        from agent.api.core.build_agent import _context_kwargs
-        from agent.api.core.use_skill import knowledge_base, with_use_skill
+        from agent.api.core.use_skill import knowledge_base, with_helpers
 
         outcome: Outcome | None = next((name for name in VALID_OUTCOMES if name == spec.agent_type), None)
         skill = self._skills.get(spec.agent_type or "")
@@ -718,13 +719,13 @@ class SquadCrew:
                                  "never": [self.workflow, self.graph, self.swarm, "handoff_to_agent"]},
             "load_tools_from_directory": False, "sort_tools": True, "callback_handler": None,
         }
-        harness["tools"] = with_use_skill(self._create, harness, skills)
+        harness["tools"], harness["builtin_tools"] = with_helpers(self._create, harness, skills)
         references = knowledge_base(skill) if skill is not None else None
         return self._create(
             # A swarm's agents choose who to hand to by each other's descriptions.
             **harness, name=spec.name, description=_summary(self._goal(spec)), instructions=instructions, session=False,
             memory={"stores": [references]} if references is not None else False,
-            **_context_kwargs("auto", lambda _role: self._model, self._model),
+            context_manager=context_manager(self._model),
         )
 
     def _outcome_tools(self, outcome: Outcome, given: list[str]) -> list[AgentTool | MCPClient]:

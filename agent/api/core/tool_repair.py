@@ -1018,11 +1018,11 @@ def build_fixer(run: RepairRun, *, model_id: str, effort: str | None = None,
     from strands.vended_plugins.skills import AgentSkills
 
     from agent.api.core.teaching import agent_skills
-    from agent.api.core.use_skill import with_use_skill
+    from agent.api.core.use_skill import with_helpers
 
     skills = agent_skills(run.user_id, "tool-fixer")
-    # Like every Oubli agent: the harness's own subagent and the use_skill agent tool (core/use_skill.py), whose
-    # children are rebuilt from these same create_harness arguments, so they run in the same sandbox.
+    # Like every Oubli agent: its helpers (core/use_skill.py) are rebuilt from these same create_harness arguments, so
+    # they run in the same sandbox.
     harness: dict[str, Any] = {
         "model": model, "tools": tools,
         "plugins": ensure_pacific_clock([failure_note] if failure_note is not None else None),
@@ -1039,9 +1039,9 @@ def build_fixer(run: RepairRun, *, model_id: str, effort: str | None = None,
         "sandbox": environment, "skills": AgentSkills(skills=[*skills]), "caching": None,
         "interventions": [steering] if steering is not None else None,
     }
-    harness["tools"] = with_use_skill(create_harness, {**harness, "memory": False, "session": False}, skills)
+    harness["tools"], harness["builtin_tools"] = with_helpers(create_harness, harness, skills)
     return create_harness(
-        **harness, instructions=FIXER_PROMPT + MEMORY_PROTOCOL,
+        **harness, context_manager=panel_agent.context_manager(model), instructions=FIXER_PROMPT + MEMORY_PROTOCOL,
         memory=brain_memory(run.user_id, "tool-fixer"),
         session=SnapshotSessionManager(session_id=f"tool-fixer-{run.revision}", storage=get_user_session_storage(run.user_id)),
         callback_handler=None, load_tools_from_directory=False,
