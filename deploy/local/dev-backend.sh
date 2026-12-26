@@ -13,4 +13,6 @@ fi
 # Loopback by default, like electron:dev: /chat, /a2a, /build … run host shell tools.
 export API_HOST="${API_HOST:-127.0.0.1}"
 echo "Ron API listening on http://$API_HOST:$API_PORT" >&2
-exec ./venv/bin/python agent/api/main.py
+# Python's faulthandler (https://docs.python.org/3/library/faulthandler.html): `kill -ABRT <pid>` on a frozen
+# backend writes every thread's stack to the log before it exits.
+exec ./venv/bin/python -X faulthandler agent/api/main.py
