@@ -35,8 +35,8 @@ class FailureNote(ContextInjector):
 
     @hook
     def _model_failed(self, event: AfterModelCallEvent) -> None:
-        if event.exception is not None:
-            self.last_error = event.exception
+        # None once a call succeeds, so an older error is never taken for what stopped the run.
+        self.last_error = event.exception
 
     def arm(self, error: object, agent: Agent | None = None) -> None:
         """Tell ``agent``'s next model call why the last instance stopped.

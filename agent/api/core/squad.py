@@ -31,7 +31,7 @@ from uuid import uuid4
 from pydantic import BaseModel, Field
 from strands import Agent, tool
 from strands.hooks import AfterInvocationEvent, BeforeInvocationEvent, HookProvider, HookRegistry
-from strands.models import Model
+from strands.models import Model, ModelRouter
 from strands.multiagent import AgentSpec, Choice, Fixed, GraphBuilder, GraphResult, MultiAgentBase, Preset, Status, Swarm
 from strands.multiagent.graph import Graph, GraphState
 from strands.tools.decorator import DecoratedFunctionTool
@@ -56,6 +56,7 @@ from agent.api.core.harness_agents import (
     RESEARCH_SPECIALIST_DESCRIPTION, RESEARCH_SPECIALIST_NAME, SignInRequired, build_research_specialist, build_specialist,
     create_harness_tools, harness_table, owner_uuid)
 from agent.api.core.music_generation import music_generation_tools
+from agent.api.core.next_provider import routed
 from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, build_model, xai_reasoning_efforts
 from agent.api.core.panel_browser import default_browser, live_browser_client
 from agent.api.core.panel_storage import get_user_session_storage
@@ -509,7 +510,7 @@ class SquadCrew:
     _subagent: AgentTool
     _approval: HumanInTheLoop
 
-    def __init__(self, run: Run, model: Model, skills: list[Skill], saved: Saved, interventions: list[Any]) -> None:
+    def __init__(self, run: Run, model: Model | ModelRouter, skills: list[Skill], saved: Saved, interventions: list[Any]) -> None:
         self._run, self._model, self._interventions = run, model, interventions
         self.user_id = run.meta["user_id"]
         self._skills = {skill.name: skill for skill in skills}
@@ -775,7 +776,7 @@ def lead_instructions(run: Run) -> str:
     return "\n\n".join(parts) + MEMORY_PROTOCOL
 
 
-def create_squad_lead(run: Run, *, model: Model, saved: Saved, hooks: Sequence[HookProvider] = (),
+def create_squad_lead(run: Run, *, model: Model, provider: str | None = None, saved: Saved, hooks: Sequence[HookProvider] = (),
                       plugins: Sequence[Any] = (), interventions: Sequence[Any] = (), **agent_kwargs: Any) -> Agent:
     """The run's lead; callers offload this synchronous constructor. ``plugins``, ``interventions``, ``hooks`` and
     ``agent_kwargs`` are the panel runtime's."""
@@ -785,7 +786,8 @@ def create_squad_lead(run: Run, *, model: Model, saved: Saved, hooks: Sequence[H
     user_id, session_id = run.meta["user_id"], run.meta["session_id"]
     workspace = deep_research.artifacts_dir(session_id).resolve()
     workspace.mkdir(parents=True, exist_ok=True)
-    crew = SquadCrew(run, model, agent_skills(user_id, "deep-research"), saved, [*interventions])
+    # The runtime restarts the lead on the next provider; its team's agents run once, so they move on by themselves.
+    crew = SquadCrew(run, routed(model, provider or run.meta["selection"]["provider"], hosted_tools=False), agent_skills(user_id, "deep-research"), saved, [*interventions])
     instructions = lead_instructions(run)
     helpers = [crew.catalog, make_save_tool(crew), *crew.lead_helpers()]
     agent = create_harness(
