@@ -525,6 +525,37 @@ def test_a_failed_fixer_is_respawned_on_the_same_session(library):
     asyncio.run(scenario())
 
 
+def test_a_refused_fixer_goes_on_with_the_next_provider(library, monkeypatch):
+    from agent.api.core import panel_agent
+    from agent.tests.test_next_provider import no_credit
+
+    monkeypatch.setattr(panel_agent, "provider_api_key", lambda name: "key" if name in ("mistral", "xai") else None)
+
+    class RefusingModel(FixerModel):
+        async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+            raise no_credit()
+            yield  # pragma: no cover
+
+    async def scenario(answers):
+        asked, model = [], FixerModel(_fixer_script())
+
+        def build(provider, model_id, effort=None, *, hosted_tools=True):
+            if hosted_tools:
+                asked.append(provider)
+            return model if provider == answers else RefusingModel([])
+
+        service = _service([])
+        service.build_model = build
+        agent = _fail_twice(library, service=service)
+        await agent.invoke_async("go")
+        return asked, await service.wait("alice", "flaky")
+
+    asked, result = asyncio.run(scenario("xai"))
+    assert asked == ["mistral", "xai"] and result["status"] == "verified"
+    asked, result = asyncio.run(scenario(None))
+    assert asked == ["mistral", "xai"] and result["status"] == "failed" and "Every provider" in result["summary"]
+
+
 def test_verified_requires_five_passed_demonstrations_and_needs_maintainer_routes(library):
     async def scenario(service, expect_status):
         agent = _fail_twice(library, service=service)
