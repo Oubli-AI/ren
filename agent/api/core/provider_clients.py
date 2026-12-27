@@ -44,6 +44,9 @@ _mcp_replacements: dict[tuple[Any, ...], Any] = {}
 #: Each pooled client's first ``load_tools``, which opens its connection.
 _mcp_loads: WeakKeyDictionary[Any, futures.Future[Any]] = WeakKeyDictionary()
 _mcp_loader = futures.ThreadPoolExecutor(thread_name_prefix="mcp-load")
+#: Seconds before the first new try at a server that refused its connection, doubled after each: how Strands' own
+#: ``auto_reconnect`` starts (strandsagents.com/docs/user-guide/sdk/tools/mcp-tools/, "Reconnecting Dropped Sessions").
+_MCP_RECONNECT_DELAY = 0.5
 
 
 def _make_http_client(*, follow_redirects: bool = False, trust_env: bool = True) -> httpx.AsyncClient:
@@ -109,12 +112,35 @@ def shared_ssrf_http_client() -> httpx.AsyncClient:
         return _make_http_client(follow_redirects=False, trust_env=False)
 
 
-def _open_mcp_client(factory: Callable[[], Any]) -> Any:
+def _open_mcp_client(key: tuple[Any, ...], factory: Callable[[], Any], delay: float) -> Any:
     """A new pooled client, its connection and tool list loading on a thread of its own."""
     client = factory()
     client.add_consumer(LIFESPAN_MCP_CONSUMER)
-    _mcp_loads[client] = _mcp_loader.submit(lambda: asyncio.run(client.load_tools()))
+
+    def load() -> Any:
+        tools = asyncio.run(client.load_tools())
+        if client.connection_failed:
+            _ask_again(key, factory, client, delay)
+        return tools
+
+    _mcp_loads[client] = _mcp_loader.submit(load)
     return client
+
+
+def _ask_again(key: tuple[Any, ...], factory: Callable[[], Any], client: Any, delay: float) -> None:
+    """After ``delay``, ask again for a server that refused its connection. ``MCPClient`` doesn't: with
+    ``continue_on_error`` a failed start "is not retried on subsequent calls" (``MCPClient.load_tools``), and
+    ``auto_reconnect`` rebuilds only a session that was open. God's Eye View refuses every first connection after a
+    restart: it starts after this server and builds itself for minutes."""
+    def ask() -> None:
+        with _mcp_lock:
+            newest = _mcp_replacements.get(key, _mcp_clients.get(key))
+        if newest is client:
+            get_mcp_client(key, factory, wait=False, delay=delay * 2)
+
+    timer = threading.Timer(delay, ask)
+    timer.daemon = True
+    timer.start()
 
 
 def _release_mcp_client(client: Any) -> None:
@@ -131,7 +157,8 @@ def mcp_client_connected(client: Any) -> bool:
     return load is not None and load.done() and load.exception() is None and bool(load.result()) and not client.connection_failed
 
 
-def get_mcp_client(key: tuple[Any, ...], factory: Callable[[], Any], *, wait: bool = True, refresh: bool = False) -> Any:
+def get_mcp_client(key: tuple[Any, ...], factory: Callable[[], Any], *, wait: bool = True, refresh: bool = False,
+                   delay: float = _MCP_RECONNECT_DELAY) -> Any:
     """Return a lifespan-owned Strands ``MCPClient`` kept open via native ``ToolProvider.add_consumer``.
 
     Agents attach directly via ``Agent(tools=[..., client])`` so Strands manages per-agent consumer
@@ -140,13 +167,14 @@ def get_mcp_client(key: tuple[Any, ...], factory: Callable[[], Any], *, wait: bo
     waited for, and never with ``wait=False`` (voice), whose caller leaves out what isn't ``mcp_client_connected``.
 
     When the connection failed (``client.connection_failed``), or with ``refresh`` (a server whose tools come and go,
-    such as the hub's), a replacement connects in the background and takes over once its tools are loaded.
+    such as the hub's), a replacement connects in the background and takes over once its tools are loaded. A server that
+    refuses is tried again by itself, ``delay`` seconds later and then twice as long each time (``_ask_again``).
     """
     released = None
     with _mcp_lock:
         client = _mcp_clients.get(key)
         if client is None:
-            client = _mcp_clients[key] = _open_mcp_client(factory)
+            client = _mcp_clients[key] = _open_mcp_client(key, factory, delay)
         else:
             replacement = _mcp_replacements.get(key)
             if replacement is not None and _mcp_loads[replacement].done():
@@ -157,7 +185,7 @@ def get_mcp_client(key: tuple[Any, ...], factory: Callable[[], Any], *, wait: bo
                 else:
                     released = replacement
             if key not in _mcp_replacements and _mcp_loads[client].done() and (refresh or not mcp_client_connected(client)):
-                _mcp_replacements[key] = _open_mcp_client(factory)
+                _mcp_replacements[key] = _open_mcp_client(key, factory, delay)
         load = _mcp_loads[client]
     if released is not None:
         _mcp_loader.submit(_release_mcp_client, released)
