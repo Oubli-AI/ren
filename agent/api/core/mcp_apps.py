@@ -201,6 +201,13 @@ class McpAppRegistry:
         """Lifespan-owned native Strands ``MCPClient`` instances for every configured MCP App server."""
         return [self._client(cfg, wait=wait) for cfg in self._server_configs().values()]
 
+    def connected(self) -> list[str]:
+        """The configured servers that are connected now, asking again for the ones that aren't."""
+        from agent.api.core.provider_clients import mcp_client_connected
+
+        return sorted(cfg.server_id for cfg in self._server_configs().values()
+                      if mcp_client_connected(self._client(cfg, wait=False)))
+
     def globe_directive(self) -> str:
         """God's Eye View's section of every agent's prompt (owner, 2026-12-26), ending with its own server's
         instructions from the MCP handshake, which Strands keeps on ``MCPClient.server_instructions`` for the host and
@@ -384,6 +391,11 @@ def get_mcp_app_registry() -> McpAppRegistry:
 
 def mcp_app_clients(*, wait: bool = True) -> list[MCPClient]:
     return _registry.clients(wait=wait)
+
+
+def connected_mcp_apps() -> list[str]:
+    """The MCP App servers whose tools an agent built now would have."""
+    return _registry.connected()
 
 
 def mcp_apps_directive() -> str:
