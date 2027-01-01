@@ -79,7 +79,7 @@ test('a grid opens as a workbook: formulas, a bold, tinted, frozen header, colum
   assert.deepEqual(fleet?.cellData?.[1]?.[4], { v: true })
   assert.equal(fleet?.cellData?.[3]?.[0], undefined)
   assert.deepEqual(workbook.styles, { header: { bl: 1, bg: { rgb: '#F3F3F7' } }, 'format-$#,##0.00': { n: { pattern: '$#,##0.00' } } })
-  assert.deepEqual(fleet?.defaultStyle, { ff: 'Inter Variable', fs: 10, vt: 2 })
+  assert.deepEqual(fleet?.defaultStyle, { ff: 'Switzer', fs: 10, vt: 2 })
   assert.equal(fleet?.rowCount, 54)
   assert.equal(fleet?.columnCount, 11)
   // A column is as wide as its longest text: a formula's text before a spreadsheet has calculated it, its result after.
