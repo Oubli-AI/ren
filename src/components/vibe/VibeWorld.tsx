@@ -85,7 +85,9 @@ export function VibeWorld({ maker }: { maker: VibeMaker }) {
       const world = await client.world(model, prompt, picture)
       const ai = new GoogleGenAI({ apiKey: world.authToken, apiVersion: 'v1beta' })
       const connection = await ai.interactions.connect(world.interactionId, { transport: 'webrtc' })
-      if (wanted.current !== press) return await connection.cancel()
+      if (wanted.current !== press) {
+        return await connection.cancel().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)))
+      }
       session.current = connection
       if (video.current) connection.transport.setVideoElement(video.current)
       void (async () => {

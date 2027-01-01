@@ -114,6 +114,54 @@ def test_the_desktop_serves_itself_on_a_socket_it_dials_again_after_a_drop_with_
     asyncio.run(scenario())
 
 
+def test_the_desktop_dials_again_after_a_refusal_and_after_a_clean_close_during_a_call():
+    async def scenario():
+        server = FastMCP("desktop")
+        called, back = asyncio.Event(), asyncio.Event()
+
+        @server.tool
+        async def endless() -> None:
+            called.set()
+            await asyncio.Event().wait()
+
+        dials = 0
+
+        async def attach(websocket: WebSocket) -> None:
+            nonlocal dials
+            dials += 1
+            if dials == 1:
+                await websocket.close()  # before accepting: the dial is answered 403
+                return
+            async with websocket_server(websocket.scope, websocket.receive, websocket.send) as (read, write):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    if dials > 2:
+                        back.set()
+                        return
+                    call = asyncio.create_task(session.call_tool("endless", {}))
+                    await called.wait()
+                    await websocket.close(1001)
+                    call.cancel()
+
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        hub = uvicorn.Server(uvicorn.Config(Starlette(routes=[WebSocketRoute("/attach/desktop", attach)]),
+                                            host="127.0.0.1", port=port, log_level="warning"))
+        serving = asyncio.create_task(hub.serve())
+        while not hub.started:
+            await asyncio.sleep(0.02)
+        link = asyncio.create_task(ren_mcp.attach_to_hub(server, f"ws://127.0.0.1:{port}", "desk-token"))
+        try:
+            await asyncio.wait_for(back.wait(), 20)
+        finally:
+            link.cancel()
+            await asyncio.gather(link, return_exceptions=True)
+            hub.should_exit = True
+            await serving
+    asyncio.run(scenario())
+
+
 def test_the_phone_is_in_the_catalog_and_the_prompt_only_when_a_hub_is_set(monkeypatch):
     monkeypatch.delenv("REN_HUB_URL", raising=False)
     assert ren_mcp.hub_server_config() == {}
