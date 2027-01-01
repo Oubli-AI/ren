@@ -335,3 +335,25 @@ def test_builtin_research_specialist_is_read_only_and_requires_citations() -> No
         assert "official documentation" in (agent.system_prompt or "").lower()
     finally:
         agent.cleanup()
+
+
+def test_a_specialist_never_waits_for_its_browser(echo_config, monkeypatch):
+    import socket
+    import time
+
+    from agent.api.core import harness_agents, provider_clients
+
+    with socket.create_server(("127.0.0.1", 0)) as silent:  # A browser server that takes the connection and never answers.
+        stored = harness_agents.define_harness_agent_config(
+            {**echo_config, "mcpServers": {"user_browser": {"command": "electron-playwright-mcp"}}})
+        monkeypatch.setenv("RON_BROWSER_VIA_HUB", "1")
+        monkeypatch.setenv("REN_HUB_URL", f"http://127.0.0.1:{silent.getsockname()[1]}")
+        try:
+            started = time.monotonic()
+            agent = harness_agents.build_specialist(stored, OWNER)
+            assert time.monotonic() - started < 10
+            assert not any(name.startswith("user_browser_") for name in agent.tool_names)
+            agent.cleanup()
+        finally:
+            silent.close()
+            provider_clients.close_mcp_clients()

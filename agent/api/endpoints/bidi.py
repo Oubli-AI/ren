@@ -205,6 +205,8 @@ async def bidi(
         from agent.api.core.tool_repair import ensure_active_markers_restored
 
         await ensure_active_markers_restored(user_id or "default")
+        if thread_id:
+            await websocket.app.state.panel_runtime.spoken(user_id or "default", thread_id, ended=False)
         agent, prefix = await asyncio.to_thread(
             create_live_agent,
             live_model(model, voice), user_id or "default", agent_scope or "panel", target,
@@ -287,6 +289,8 @@ async def bidi(
                 agent.tool_registry.cleanup()
             except Exception:
                 logger.exception("Live tool cleanup failed")
+            if thread_id:
+                await websocket.app.state.panel_runtime.spoken(user_id or "default", thread_id, ended=True)
             await _maybe_take_over(websocket, agent, thread_id, user_id or "default", agent_scope or "panel", end_reason)
 
 
