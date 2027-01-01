@@ -182,8 +182,8 @@ def late_server(host: str, port: int) -> None:
     server.run(transport="http", host=host, port=port, path="/mcp", show_banner=False)
 
 
-def test_a_server_that_starts_after_this_one_joins_by_itself(monkeypatch: pytest.MonkeyPatch) -> None:
-    """God's Eye View refuses the first connection after every restart; nothing asks for it here once it is up."""
+def test_a_server_that_starts_after_this_one_joins_when_asked_for_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """God's Eye View refuses the first connection after every restart; each message asks for it again."""
     from agent.api.core import provider_clients
 
     with socket.create_server(("127.0.0.1", 0)) as free:
@@ -196,11 +196,9 @@ def test_a_server_that_starts_after_this_one_joins_by_itself(monkeypatch: pytest
         assert provider_clients.connected_mcp_clients(reg.clients()) == [] and reg.connected() == []
         with run_server_in_process(late_server, host="127.0.0.1", port=port):
             deadline = time.monotonic() + 60
-            while not any(map(provider_clients.mcp_client_connected, [
-                    *provider_clients._mcp_clients.values(), *provider_clients._mcp_replacements.values()])):
+            while reg.connected() != ["globe"]:
                 assert time.monotonic() < deadline, "never tried again"
                 time.sleep(0.1)
-            assert reg.connected() == ["globe"]
             agent = Agent(tools=provider_clients.connected_mcp_clients(reg.clients(wait=False)))
             assert agent.tool_names == ["globe_flights_near"]
             agent.cleanup()
