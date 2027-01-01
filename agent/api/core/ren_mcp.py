@@ -220,6 +220,8 @@ async def serve_on_socket(server: FastMCP, socket: ClientConnection) -> None:
                     await to_server.send(error)
                 else:
                     await to_server.send(SessionMessage(message))
+        # The socket closed: a call still running has nobody to answer, and waiting for it would hold up the next dial.
+        tasks.cancel_scope.cancel()
 
     async def writer() -> None:
         async with from_server:
@@ -232,14 +234,15 @@ async def serve_on_socket(server: FastMCP, socket: ClientConnection) -> None:
         # The low-level server over a pair of streams, as FastMCP's own stdio runner starts it.
         low_level = server._mcp_server
         await low_level.run(server_reads, server_writes, low_level.create_initialization_options())
-        tasks.cancel_scope.cancel()
 
 
 async def attach_to_hub(server: FastMCP, url: str, token: str) -> None:
     """Keep ``server`` attached to the hub at ``url``. ``connect`` as an iterator dials again after every drop, with its
-    own waits (websockets.readthedocs.io/en/stable/reference/asyncio/client.html)."""
+    own waits; ``process_exception`` returning None has it dial again after a refusal too
+    (websockets.readthedocs.io/en/stable/reference/asyncio/client.html)."""
     async for socket in ws_connect(url + ATTACH_PATH, subprotocols=[Subprotocol("mcp")],
-                                   additional_headers={"Authorization": f"Bearer {token}"}):
+                                   additional_headers={"Authorization": f"Bearer {token}"},
+                                   process_exception=lambda _error: None):
         logger.info("Oubli desktop is attached to the hub at %s", url)
         try:
             await serve_on_socket(server, socket)
