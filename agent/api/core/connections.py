@@ -24,8 +24,10 @@ app opens it, and the provider returns to ``/connections/callback``. A token typ
 Tokens stay in ``RON_CONNECTIONS_DIR`` on this server, one file per user and provider; no agent ever sees one.
 
 ``server`` is the user's connected accounts as one MCP server (``/connections/mcp``, the user in ``X-Ren-User``), each
-provider's tools under its name (``vercel_``, ``github_``, ...), so Oubli's agents (``connection_tools``), Oubli mobile's
-Strands agents and OpenCode reach them the same way. A tool its server doesn't mark read-only (``readOnlyHint``) first
+provider's tools under its name (``vercel_``, ``github_``, ...). Every Oubli agent discovers and calls them at run time
+with Strands' MCP router (``account_router``,
+https://strandsagents.com/docs/api/python/strands.vended_tools.mcp_router.mcp_router/), so the hundreds of tools the six
+have aren't sent with every request; OpenCode reaches the server as it is. A tool its server doesn't mark read-only (``readOnlyHint``) first
 asks the user on the phone (``request_approval`` through Oubli's hub, its name and arguments shown); without the phone it
 doesn't run.
 """
@@ -35,9 +37,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, Literal
+from functools import cache
+from typing import Literal, override
 from urllib.parse import parse_qs, urlparse
 
 import mcp.types as mt
@@ -51,9 +55,12 @@ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.server.providers.proxy import ProxyProvider
 from fastmcp.tools.base import ToolResult
 from mcp.client.auth import OAuthClientProvider, TokenStorage
-from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAuthToken
+from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAuthMetadata, OAuthToken, ProtectedResourceMetadata
+from mcp.shared.auth_utils import calculate_token_expiry
 from pydantic import AnyHttpUrl, AnyUrl, BaseModel
-from strands.tools.mcp import MCPClient
+from strands.types.tools import AgentTool
+from strands.vended_tools import make_mcp_router
+from strands.vended_tools.mcp_router.types import MCP_ROUTER_DESCRIPTION
 
 from agent.api.core import config as app_config
 from agent.api.core import ren_mcp
@@ -107,6 +114,11 @@ def provider(name: str) -> Provider:
 class Stored(BaseModel):
     tokens: OAuthToken | None = None
     client_info: OAuthClientInformationFull | None = None
+    # What the SDK renews the tokens with and doesn't hand to its ``TokenStorage``: when they end, and the provider's
+    # own account of where (its two metadata documents).
+    expires_at: float | None = None
+    resource_metadata: ProtectedResourceMetadata | None = None
+    oauth_metadata: OAuthMetadata | None = None
 
 
 class FileStorage(TokenStorage):
@@ -124,13 +136,13 @@ class FileStorage(TokenStorage):
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.path.touch(mode=0o600)
         self.path.write_text(stored.model_dump_json(exclude_none=True))
-        _evict_user_connection_clients(self._user_id)
+        signed_in.cache_clear()
 
     async def get_tokens(self) -> OAuthToken | None:
         return self.read().tokens
 
     async def set_tokens(self, tokens: OAuthToken) -> None:
-        self.write(self.read().model_copy(update={"tokens": tokens}))
+        self.write(self.read().model_copy(update={"tokens": tokens, "expires_at": calculate_token_expiry(tokens.expires_in)}))
 
     async def get_client_info(self) -> OAuthClientInformationFull | None:
         return self.read().client_info
@@ -163,14 +175,28 @@ def signs_in(account: Provider) -> bool:
     return account.oauth and app_config.PUBLIC_URL.startswith("https://")
 
 
+class SignIn(OAuthClientProvider):
+    """The SDK's OAuth, with what its storage leaves out loaded too, the way FastMCP's own ``OAuth`` loads the expiry
+    (fastmcp/client/auth/oauth.py, ``_initialize``). Without it the SDK never renews after a restart."""
+
+    @override
+    async def _initialize(self) -> None:
+        await super()._initialize()
+        if isinstance(storage := self.context.storage, FileStorage):
+            stored = storage.read()
+            self.context.token_expiry_time = stored.expires_at
+            self.context.protected_resource_metadata = stored.resource_metadata
+            self.context.oauth_metadata = stored.oauth_metadata
+
+
 def oauth(
     user_id: str,
     name: str,
     redirect: Callable[[str], Awaitable[None]] | None = None,
     callback: Callable[[], Awaitable[tuple[str, str | None]]] | None = None,
-) -> OAuthClientProvider:
+) -> SignIn:
     """The SDK's OAuth for the user's account at [name]; [redirect] and [callback] only while signing in."""
-    return OAuthClientProvider(
+    return SignIn(
         PROVIDERS[name].url,
         client_metadata(),
         FileStorage(user_id, name),
@@ -178,6 +204,12 @@ def oauth(
         callback_handler=callback,
         client_metadata_url=client_metadata_url() if signs_in(PROVIDERS[name]) else None,
     )
+
+
+@cache
+def signed_in(user_id: str, name: str) -> SignIn:
+    """The one ``SignIn`` every call to [name] shares, so the SDK's own lock lets a single one renew the tokens."""
+    return oauth(user_id, name)
 
 
 # --- the MCP server -----------------------------------------------------------------------------
@@ -203,7 +235,7 @@ def _client(name: str) -> Client[StreamableHttpTransport] | Client[FastMCPTransp
     user = _user()
     if FileStorage(user, name).read().tokens is None:
         return Client(NOTHING)
-    return Client(StreamableHttpTransport(PROVIDERS[name].url, auth=oauth(user, name)))
+    return Client(StreamableHttpTransport(PROVIDERS[name].url, auth=signed_in(user, name)))
 
 
 for _name in PROVIDERS:
@@ -246,40 +278,18 @@ async def approved(action: Approval, details: str) -> bool:
 
 # --- for Oubli's own agents -----------------------------------------------------------------------
 
-def _evict_user_connection_clients(user_id: str) -> None:
-    """Drop the user's client after a sign-in changed, and connect its successor in the background."""
-    from agent.api.core.provider_clients import evict_mcp_clients
 
-    evict_mcp_clients(lambda key: len(key) >= 4 and key[0] == "connections" and key[3] == user_id)
-    connection_clients(user_id, wait=False)
-
-
-def has_connections(user_id: str) -> bool:
-    """True when ``user_id`` has signed in to at least one connected provider."""
-    return any(FileStorage(user_id, name).read().tokens is not None for name in PROVIDERS)
-
-
-def connection_clients(user_id: str, left_out: Any = None, *, wait: bool = True) -> list[MCPClient]:
-    """Lifespan-owned native ``MCPClient`` for ``user_id``'s connected accounts, or ``[]`` when none are connected."""
-    if not has_connections(user_id):
-        return []
-    from agent.api.core.provider_clients import get_mcp_client
-
-    port = app_config.API_PORT
-    key = ("connections", port, str(app_config.CONNECTIONS_DIR), user_id, str(left_out))
-    return [
-        get_mcp_client(
-            key,
-            lambda: MCPClient(
-                url=f"http://127.0.0.1:{port}/connections/mcp/",
-                headers={"X-Ren-User": user_id},
-                continue_on_error=True,
-                auto_reconnect=True,
-                tool_filters=left_out,
-            ),
-            wait=wait,
-        )
-    ]
+def account_router(user_id: str) -> AgentTool:
+    """Strands' MCP router over ``user_id``'s accounts, one server for each provider, signed in or not, so an agent can
+    find out what there is."""
+    url = f"http://127.0.0.1:{app_config.API_PORT}/connections/mcp/"
+    return make_mcp_router(
+        name="account_router",
+        description=f"{MCP_ROUTER_DESCRIPTION} The permitted servers are the user's own accounts: {', '.join(PROVIDERS)}. One "
+                    "that lists no tools isn't signed in: the user signs in to it in Oubli on the phone, Settings, Connections.",
+        servers={name: {"url": url, "headers": {"X-Ren-User": user_id}, "tool_filters": {"allowed": [re.compile(f"{name}_")]}}
+                 for name in PROVIDERS},
+    )
 
 
 # --- signing in from the phone ------------------------------------------------------------------
@@ -327,8 +337,12 @@ async def start(name: str, user_id: str) -> dict[str, str]:
         return await code
 
     async def sign_in() -> None:
-        async with Client(StreamableHttpTransport(PROVIDERS[name].url, auth=oauth(user_id, name, redirect, callback))) as client:
+        auth = oauth(user_id, name, redirect, callback)
+        async with Client(StreamableHttpTransport(PROVIDERS[name].url, auth=auth)) as client:
             await client.ping()
+        storage = FileStorage(user_id, name)
+        storage.write(storage.read().model_copy(update={
+            "resource_metadata": auth.context.protected_resource_metadata, "oauth_metadata": auth.context.oauth_metadata}))
 
     def ended(task: asyncio.Task[None]) -> None:
         _sign_ins.discard(task)
@@ -378,4 +392,4 @@ async def save_token(name: str, user_id: str, body: TokenBody) -> Connection:
 async def disconnect(name: str, user_id: str) -> None:
     """Forgets the user's sign-in at [name] on this server."""
     FileStorage(user_id, provider(name).name).path.unlink(missing_ok=True)
-    _evict_user_connection_clients(user_id)
+    signed_in.cache_clear()

@@ -165,7 +165,7 @@ def isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(app_config, "RON_DEEP_RESEARCH_ENABLED", True)
     monkeypatch.setattr(deep_research, "_RUNS", {})
     # No tool server, and no browser window.
-    monkeypatch.setattr(squad, "_clients", lambda _user_id: [])
+    monkeypatch.setattr(squad, "_clients", lambda: [])
 
 
 def _use(monkeypatch: pytest.MonkeyPatch, model: Model) -> None:

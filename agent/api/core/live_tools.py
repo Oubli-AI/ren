@@ -135,7 +135,7 @@ def build_live_tools(
     from agent.api.core.harness_agents import create_harness_tools
     from agent.api.core.music_generation import music_generation_tools
     from agent.api.core.studio import VibeTools
-    from agent.api.core.connections import connection_clients
+    from agent.api.core.connections import account_router
     from agent.api.core.mcp_apps import mcp_app_clients
     from agent.api.core.ren_mcp import local_computer_servers
 
@@ -169,6 +169,7 @@ def build_live_tools(
         *user_memory_tools(user_id, agent_scope),
         *a2a_tools(),
         *create_harness_tools(user_id),
+        account_router(user_id),
         *music_generation_tools(user_id),
         *VibeTools(user_id).tools,
         *deep_research_tools(user_id=user_id),
@@ -179,7 +180,7 @@ def build_live_tools(
     # Desktop Commander on the user's computer through Strands' MCP router: Gemini Live refuses its tools' input
     # schemas when they are declared one by one (strands/bidi/models/google.py, Schema).
     routed = local_computer_servers()
-    return [*tools, *hosted_web_clients(wait=False), *connection_clients(user_id, wait=False), *mcp_app_clients(wait=False),
+    return [*tools, *hosted_web_clients(wait=False), *mcp_app_clients(wait=False),
             *([make_mcp_router(servers=routed)] if routed else [])]
 
 

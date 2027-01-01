@@ -369,7 +369,7 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
         consumer_plugins.append(GoalLoop(goal=goal, judge=JudgeConfig(model=side_model_factory("goal-judge")),
                                          preserve_context=True))
     from agent.api.core.deep_research_tools import deep_research_tools
-    from agent.api.core.connections import connection_clients
+    from agent.api.core.connections import account_router
     from agent.api.core.mcp_apps import mcp_app_clients
 
     issue_hooks: list[HookProvider] = [
@@ -392,7 +392,8 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
             *web_tools(),
             *connected_mcp_clients(hosted_web_clients(wait=False)),
             *deep_research_tools(user_id=user_id),
-            *connected_mcp_clients([*connection_clients(user_id, wait=False), *mcp_app_clients(wait=False)]),
+            account_router(user_id),
+            *connected_mcp_clients(mcp_app_clients(wait=False)),
             *render_ui_tools(),
             *learned,
             *a2a_tools(),
@@ -559,7 +560,7 @@ class IssueAgentRuntime:
                 from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, web_tools
                 from agent.api.core.provider_clients import connected_mcp_clients
                 from agent.api.core.deep_research_tools import DEEP_RESEARCH_TOOL_NAMES, deep_research_tools
-                from agent.api.core.connections import connection_clients
+                from agent.api.core.connections import account_router
                 from agent.api.core.mcp_apps import mcp_app_clients
                 from agent.api.core.media_understanding import media_tools
                 from agent.api.core.panel_tools import installed_http_request
@@ -575,8 +576,8 @@ class IssueAgentRuntime:
                     model=model,
                     tools=[*base_issue_tools, *connected_mcp_clients(hosted_web_clients(wait=False)),
                            *deep_research_tools(user_id=service.identity.user_id),
-                           *connected_mcp_clients([*connection_clients(service.identity.user_id, wait=False),
-                                                   *mcp_app_clients(wait=False)]), *a2a_tools()],
+                           account_router(service.identity.user_id),
+                           *connected_mcp_clients(mcp_app_clients(wait=False)), *a2a_tools()],
                     plugins=ensure_pacific_clock(plugins), hooks=[activity], skills=AgentSkills(skills=[*skills]),
                     builtin_tools={"*": False, "subagent": {"max_depth": 1}}, builtin_plugins=[], caching=False,
                     context_manager=context_manager(model), session=False,

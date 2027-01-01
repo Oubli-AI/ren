@@ -304,7 +304,7 @@ def run() -> None:
     from agent.api.core.config import API_HOST, API_PORT
 
     # Listening before the lifespan runs lets the tool connections it opens to this server's own MCP endpoints
-    # (/mcp, /connections/mcp) queue until it serves, instead of being refused.
+    # (/mcp) queue until it serves, instead of being refused.
     server = uvicorn.Server(uvicorn.Config(app, host=API_HOST, port=API_PORT))
     socket = server.config.bind_socket()
     socket.listen(server.config.backlog)
