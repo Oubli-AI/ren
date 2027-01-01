@@ -20,8 +20,8 @@
   every user).
 - Through ``create_harness(tools=...)``, the harness's documented seam for instances, Ron adds the
   native A2A client tools every Ron agent carries and, for ``mcpServers`` keys ``user_browser`` /
-  ``cloud_browser``, Ron's browser ``MCPClient`` from ``browser_client_factory``. NOT NATIVE:
-  ``MCPServerConfig`` has no elicitation callback, and electron-playwright-mcp's approval tools need one.
+  ``cloud_browser``, Oubli's browser ``MCPClient`` that the server connected when it started
+  (``panel_browser.live_browser_client``), once its tools are loaded, so a message never waits on it.
 - A2A: ``HarnessA2AHost`` (mounted at ``/a2a/agents``) serves every stored agent with a native
   ``A2AServer`` at ``<PANEL_A2A_URL>/agents/<id>``. NOT NATIVE: the SDK serves one agent per
   ``A2AServer``, so the host builds that server on first request and rebuilds it when the row changes.
@@ -180,7 +180,7 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, search_in_background, web_tools
     from agent.api.core.provider_clients import connected_mcp_clients
     from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, PROVIDERS, build_model, context_manager
-    from agent.api.core.panel_browser import BROWSERS, browser_client_factory, server_name
+    from agent.api.core.panel_browser import BROWSERS, live_browser_client, server_name
 
     browsers = {server_name(browser): browser for browser in BROWSERS}
     servers = config.get("mcpServers") or {}
@@ -197,7 +197,7 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
         kwargs["model"] = model
     elif provider in PROVIDERS and model_id and not config.get("modelModule"):
         kwargs["model"] = build_model(provider, model_id)  # type: ignore[arg-type]
-    clients = [browser_client_factory(browsers[name])() for name in servers if name in browsers] if connect_mcp else []
+    clients = connected_mcp_clients(live_browser_client(browsers[name]) for name in servers if name in browsers) if connect_mcp else []
     existing = list(kwargs.get("tools", []))
     seen_names = {getattr(t, "tool_name", None) for t in existing if getattr(t, "tool_name", None)}
     extra_web = [t for t in [*web_tools(), installed_http_request()] if t.tool_name not in seen_names]

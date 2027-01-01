@@ -23,6 +23,7 @@ from strands.types.exceptions import ContextWindowOverflowException, ModelThrott
 from strands.interrupt import Interrupt
 from strands.models.model import Model
 from strands.multiagent.base import MultiAgentResult, NodeResult
+from strands.session import SnapshotSessionManager
 from strands.storage import InMemoryStorage
 from strands.telemetry.metrics import EventLoopMetrics
 from strands.vended_plugins.goal import GoalLoop
@@ -33,6 +34,8 @@ from agent.api.core.panel_agent import TimeoutRetryStrategy
 from agent.api.core.panel_runtime import (
     REQUEST_CONTEXT_INJECTOR, STEERING_STATE_KEY, PanelRuntimeManager, ReplayOverflow, RuntimeConflict, _wire, is_model_timeout,
 )
+
+from agent.api.core.panel_storage import thread_agent_id
 
 
 class OfflineModel(Model):
@@ -999,6 +1002,34 @@ def test_opening_a_chat_builds_its_agent_before_the_first_message():
         await manager.start("u", "late", "first", selection={"model_id": "b"}, options={})
         await finished(late)
         assert len(agents) == 5 and late.agent is agents[4] and selections[-1] == {"model_id": "b"}
+        await manager.shutdown()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("typed_first", [True, False])
+@pytest.mark.parametrize("ended", [True, False])
+def test_a_typed_message_after_voice_knows_what_was_said(typed_first, ended):
+    async def scenario():
+        storage, model = InMemoryStorage(), OfflineModel()
+        manager = PanelRuntimeManager(factory=factory_for(model), storage_factory=lambda _: storage)
+        chosen = {"selection": {"model_id": "a"}, "options": {}}
+        if typed_first:
+            await finished(await manager.start("u", "chat", "typed first", **chosen))
+        else:
+            await manager.prepare("u", "chat", **chosen)
+            await (await manager.get("u", "chat"))._startup
+        await manager.spoken("u", "chat", ended=False)
+        # As create_live_agent: an agent on the chat's own id and Strands session, saving what is said.
+        voice = await asyncio.to_thread(Agent, model=OfflineModel(), agent_id=thread_agent_id("u"), callback_handler=None,
+                                        session_manager=SnapshotSessionManager("chat", storage=storage))
+        await voice.invoke_async("my dentist is on Friday")
+        if ended:  # Otherwise the message comes before the voice socket is done closing.
+            await manager.spoken("u", "chat", ended=True)
+        await finished(await manager.start("u", "chat", "when is my dentist?", **chosen))
+        heard = [block.get("text") for message in model.calls[-1] for block in message["content"]]
+        assert "my dentist is on Friday" in heard and heard[-1] == "when is my dentist?"
+        assert ("typed first" in heard) is typed_first
         await manager.shutdown()
 
     asyncio.run(scenario())

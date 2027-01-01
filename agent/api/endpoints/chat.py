@@ -872,7 +872,7 @@ async def chat(request: ChatRequest, http_request: Request) -> Response:
         # runtime (409). A chat started on the desktop drives the desktop's own window; any other uses the server's.
         if "browser" in request.model_fields_set or not existing:
             selection["browser"] = request.browser or ("user" if request.device == "desktop" else default_browser())
-        if not existing:
+        if not existing or existing.run_id is None:
             selection.update(device=request.device, work=request.work)
         options = request.options.model_dump() if request.options is not None else (
             existing.options if existing else RuntimeOptions().model_dump()

@@ -1115,12 +1115,16 @@ def create_panel_agent(
             value for value in deep_research_tools(user_id=user_id)
             if getattr(value, "tool_name", "") not in local_tool_names
         ]
+        # The user's own accounts (GitHub, Netlify, Vercel, ...), discovered through Strands' MCP router.
+        from agent.api.core.connections import account_router
+        catalog.add_tools([account_router(user_id)])
         if is_document:
-            # Document Agent writes Markdown directly for one document page: give it only research + workflow tools,
-            # with no host shell/editor, no MCP servers, no A2A/specialist/music tools, and no repo AGENTS.md injection.
+            # Document Agent writes Markdown directly for one document page: give it only the user's accounts, research
+            # and workflow tools, with no host shell/editor, no other MCP servers, no A2A/specialist/music tools, and no
+            # repo AGENTS.md injection.
             core = build_core_tools(tools_dir, names=DOCUMENT_TOOL_NAMES)
             catalog.add_tools([*core, *research_tools])
-            memory = {"stores": agent_memory(user_id, agent_scope)}
+            memory = {"stores": agent_memory(user_id, agent_scope), "injection": False}
             system_prompt += MEMORY_PROTOCOL
             plugins: list[Any] = []
             # Strands SDK's native Todos plugin (harness builtin_plugins=["todos"] emits a deprecation warning).
@@ -1165,9 +1169,6 @@ def create_panel_agent(
             # Native A2A client tools over Ron's agents (panel A2A server + RON_A2A_AGENTS).
             from agent.api.core.a2a_tools import a2a_tools
             catalog.add_tools(a2a_tools())
-            # The user's own accounts (GitHub, Netlify, Vercel, ...), discovered through Strands' MCP router.
-            from agent.api.core.connections import account_router
-            catalog.add_tools([account_router(user_id)])
             # Specialists built with strands_harness create_harness, stored in Supabase, served over A2A.
             from agent.api.core.harness_agents import create_harness_tools
             catalog.add_tools(create_harness_tools(user_id))

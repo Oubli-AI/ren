@@ -1290,6 +1290,7 @@ class PanelRuntimeManager:
         self.history_limit, self.history_bytes = history_limit, history_bytes
         self.shutdown_timeout = shutdown_timeout
         self._sessions: dict[tuple[str, str], SessionRun] = {}
+        self._unsaved: set[tuple[str, str]] = set()
         self._locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._closed = False
 
@@ -1307,9 +1308,12 @@ class PanelRuntimeManager:
         if session is None:
             session = SessionRun(*key, self.storage_factory(key[0]), history_limit=self.history_limit,
                                  history_bytes=self.history_bytes, factory=factory or self.factory)
-            exists = await session._load()
-            if not exists and not create:
+            # Storage is read once for a new chat: looked for first, then started.
+            if key not in self._unsaved and not await session._load():
+                self._unsaved.add(key)
+            if key in self._unsaved and not create:
                 return None
+            self._unsaved.discard(key)
             self._sessions[key] = session
             if session._interrupted and session.factory is not None:
                 await session._resume_interrupted()
@@ -1392,6 +1396,17 @@ class PanelRuntimeManager:
             if session.run_id is None:
                 session.selection, session.options = _config(selection), _config(options)
             await session.prepare()
+
+    async def spoken(self, user_id: str, session_id: str, *, ended: bool) -> None:
+        """A voice conversation in this chat began or ended. Voice saves what is said to the chat's Strands session, which
+        a waiting chat agent restored before that, so its next message gets one built again from that session."""
+        key = self._key(user_id, session_id)
+        async with self._locks.setdefault(key, asyncio.Lock()):
+            session = self._sessions.get(key)
+            if session is not None and not session.active:
+                session._built_for = session.snapshot_id = None
+                if ended:
+                    await session.prepare()
 
     async def steer(
         self, user_id: str, session_id: str, message: str, *, steering_id: str | None = None,

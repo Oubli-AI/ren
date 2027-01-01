@@ -134,8 +134,11 @@ class FileStorage(TokenStorage):
 
     def write(self, stored: Stored) -> None:
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.path.touch(mode=0o600)
-        self.path.write_text(stored.model_dump_json(exclude_none=True))
+        # In one step: an agent on another thread never reads a half-written file.
+        new = self.path.with_suffix(".new")
+        new.touch(mode=0o600)
+        new.write_text(stored.model_dump_json(exclude_none=True))
+        new.replace(self.path)
         signed_in.cache_clear()
 
     async def get_tokens(self) -> OAuthToken | None:
