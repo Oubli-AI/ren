@@ -75,7 +75,7 @@ def test_live_searches_with_the_research_agent(monkeypatch):
     tools = {value.tool_name: value for value in build_live_tools("live-test-user", "panel") if not isinstance(value, MCPClient)}
     assert "research_agent" in tools and "mcp_router" not in tools
     model = GoogleGeminiLiveModel(model_id="gemini-live-1", client_args={"api_key": "test"})
-    assert model._format_tools_for_live_api([tools["research_agent"].tool_spec])
+    assert model._format_tools_for_live_api([tools["research_agent"].tool_spec, tools["account_router"].tool_spec])
 
 
 def test_the_live_agents_helpers_read_the_web_themselves(monkeypatch):

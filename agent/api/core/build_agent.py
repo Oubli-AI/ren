@@ -108,7 +108,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
     from agent.api.endpoints.library import library_tools
     from agent.api.core.build_workspace import build_agent_prompt, ensure_workspace
     from agent.api.core.deep_research_tools import deep_research_tools
-    from agent.api.core.connections import connection_clients
+    from agent.api.core.connections import account_router
     from agent.api.core.mcp_apps import mcp_app_clients
     from agent.api.core.panel_storage import get_user_session_storage
     from agent.api.core.panel_tools import installed_http_request
@@ -176,7 +176,8 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
             *connected_mcp_clients(hosted_web_clients(wait=False)),
             *deep_research_tools(user_id=user_id),
             *library_tools(user_id, workspace_session_id=session_id),
-            *connected_mcp_clients([*connection_clients(user_id, wait=False), *mcp_app_clients(wait=False)]),
+            account_router(user_id),
+            *connected_mcp_clients(mcp_app_clients(wait=False)),
             *(VibeTools(user_id, Path(workspace)).tools if vibe else []),
             *made,
         ],

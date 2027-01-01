@@ -85,7 +85,7 @@ STORAGE_PREFIX = "tool-repairs"
 MAX_CONTEXT_EXAMPLES = 4
 MAX_CONTEXT_RECORDED = 12
 #: Tools whose demonstrations must be dry runs (they change the outside world).
-SIDE_EFFECT_TOOLS = frozenset({"shell", "write", "edit", "editor", "mcp_router", "http_request", "use_skill"})
+SIDE_EFFECT_TOOLS = frozenset({"shell", "write", "edit", "editor", "mcp_router", "account_router", "http_request", "use_skill"})
 #: Native evals fix types plus Ron's own classification layered on top.
 FIX_TYPES = ("SYSTEM_PROMPT_FIX", "TOOL_DESCRIPTION_FIX", "OTHERS", "WRAPPER_FIX")
 #: ``submit_repair`` statuses plus the lifecycle statuses the service/activation write.

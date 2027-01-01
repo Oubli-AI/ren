@@ -1036,15 +1036,14 @@ def create_panel_agent(
     local_server = {} if is_document else local_server_config()
     from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients
 
-    # Lifespan-owned native MCPClients (Quickwit, Semantic Scholar, Firecrawl, connected accounts, MCP Apps, workspace computer)
+    # Lifespan-owned native MCPClients (Quickwit, Semantic Scholar, Firecrawl, MCP Apps, workspace computer)
     # join directly in Agent(tools=[catalog, *shared_mcp_clients]) via Strands' native ToolProvider integration.
-    from agent.api.core.connections import connection_clients
     from agent.api.core.mcp_apps import mcp_app_clients
 
     shared_mcp_clients = connected_mcp_clients(dict.fromkeys([
         *extra_lifespan_mcp,
         *hosted_web_clients(wait=False),
-        *(() if is_document else (*connection_clients(user_id, wait=False), *mcp_app_clients(wait=False))),
+        *(() if is_document else mcp_app_clients(wait=False)),
         *((*phone_clients(wait=False), *workspace_clients(wait=False)) if phone and not is_document else ()),
     ]))
 
@@ -1166,6 +1165,9 @@ def create_panel_agent(
             # Native A2A client tools over Ron's agents (panel A2A server + RON_A2A_AGENTS).
             from agent.api.core.a2a_tools import a2a_tools
             catalog.add_tools(a2a_tools())
+            # The user's own accounts (GitHub, Netlify, Vercel, ...), discovered through Strands' MCP router.
+            from agent.api.core.connections import account_router
+            catalog.add_tools([account_router(user_id)])
             # Specialists built with strands_harness create_harness, stored in Supabase, served over A2A.
             from agent.api.core.harness_agents import create_harness_tools
             catalog.add_tools(create_harness_tools(user_id))
@@ -1256,7 +1258,7 @@ def create_panel_agent(
                 background["manage_tool_name"] = "strands_manage_background_task"
             never = list(dict.fromkeys([
                 *background.get("never", []),
-                "tool_catalog", "mcp_router", "ask_user", "todo_write",
+                "tool_catalog", "mcp_router", "account_router", "ask_user", "todo_write",
                 *sorted(DEEP_RESEARCH_TOOL_NAMES),
             ]))
             background["never"] = never

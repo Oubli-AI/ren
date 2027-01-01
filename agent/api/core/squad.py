@@ -199,12 +199,11 @@ OUTCOMES: Final[dict[Outcome, str]] = {
 }
 
 
-def _clients(user_id: str) -> list[MCPClient]:
-    from agent.api.core.connections import connection_clients
+def _clients() -> list[MCPClient]:
     from agent.api.core.mcp_apps import mcp_app_clients
 
     # Never waits on a tool server still connecting (Tim, 2026-12-23): what is connected now.
-    clients = [*hosted_web_clients(wait=False), *connection_clients(user_id, wait=False), *mcp_app_clients(wait=False),
+    clients = [*hosted_web_clients(wait=False), *mcp_app_clients(wait=False),
                *local_computer_clients(wait=False), live_browser_client(default_browser())]
     return [client for client in clients if mcp_client_connected(client)]
 
@@ -212,13 +211,14 @@ def _clients(user_id: str) -> list[MCPClient]:
 def _tools(user_id: str, clients: Sequence[MCPClient]) -> dict[str, AgentTool]:
     """The connected and built tools a lead can give an agent, by name. Each client keeps its own loaded
     (``ToolProvider.load_tools``)."""
+    from agent.api.core.connections import account_router
     from agent.api.endpoints.library import library_tools
 
     async def loaded() -> list[AgentTool]:
         return [tool for client in clients for tool in await client.load_tools()]
 
     named: list[AgentTool] = [
-        installed_http_request(), python_repl, render_workflow,
+        installed_http_request(), python_repl, render_workflow, account_router(user_id),
         *music_generation_tools(user_id), *VibeTools(user_id).tools, *library_tools(user_id), *asyncio.run(loaded()),
     ]
     return {tool.tool_name: tool for tool in named}
@@ -519,7 +519,7 @@ class SquadCrew:
         self._held: list[MCPClient] | None = None
         self._computer: list[MCPClient] = []
         self._holding = asyncio.Lock()
-        self.tools = _tools(self.user_id, _clients(self.user_id))
+        self.tools = _tools(self.user_id, _clients())
         self.library = _library(BUILTINS.keys() | self.tools.keys())
         self.catalog = make_tool_catalog(self)
         files = sorted(FILE_TOOLS)
@@ -551,7 +551,7 @@ class SquadCrew:
 
     def _hold(self) -> list[MCPClient]:
         self._subagent = grok_subagent()
-        clients = _clients(self.user_id)
+        clients = _clients()
         computer = computer_client(wait=False)
         self._computer = [computer] if computer is not None and mcp_client_connected(computer) else []
         # A pooled client can be replaced while a team works; it stays open for the agents that have its tools.

@@ -173,7 +173,7 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     """
     from agent.api.core.a2a_tools import a2a_tools
     from agent.api.core.deep_research_tools import deep_research_tools
-    from agent.api.core.connections import connection_clients
+    from agent.api.core.connections import account_router
     from agent.api.core.mcp_apps import mcp_app_clients
     from agent.api.core.ren_mcp import local_computer_clients
     from agent.api.core.panel_tools import installed_http_request
@@ -204,9 +204,8 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     seen_names.update(t.tool_name for t in extra_web)
     extra_research = [t for t in deep_research_tools(user_id=owner_id) if t.tool_name not in seen_names]
     kwargs["tools"] = [*existing, *clients, *extra_web, *connected_mcp_clients(hosted_web_clients(wait=False)),
-                       *extra_research, *a2a_tools(), *context_search_tools(owner_id),
-                       *connected_mcp_clients([*connection_clients(owner_id, wait=False), *mcp_app_clients(wait=False),
-                                               *local_computer_clients(wait=False)])]
+                       *extra_research, *a2a_tools(), *context_search_tools(owner_id), account_router(owner_id),
+                       *connected_mcp_clients([*mcp_app_clients(wait=False), *local_computer_clients(wait=False)])]
     # Never the harness's "environment" plugin: it reads `pwd` and AGENTS.md from this server's working directory.
     # Convert deprecated harness builtin_plugins=["todos"] to Strands' native Todos() plugin (avoids UserWarning).
     from strands.vended_plugins.todos import Todos

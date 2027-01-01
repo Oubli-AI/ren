@@ -223,7 +223,7 @@ def test_message_foreground_progress_results_and_reload(offline, background):
             assert script.executions == ["payload"]
             names = {spec["name"] for spec in agent.model.calls[0]["tools"]}
             assert {"offline_shell", "ask_user", "subagent", "graph", "swarm", "add_memory", "search_memory",
-                    "tool_catalog", "mcp_router", "read", "write", "edit", "shell", "http_request"} <= names
+                    "tool_catalog", "mcp_router", "account_router", "read", "write", "edit", "shell", "http_request"} <= names
             assert "think" not in names and "review" not in names
             assert "https://offline.invalid/first" in json.dumps(agent.model.calls[0]["messages"])
             inputs = of_type(events, "tool_input")

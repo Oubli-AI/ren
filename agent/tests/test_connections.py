@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 import socket
 import threading
 import time
@@ -21,6 +22,7 @@ from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.server.auth.providers.in_memory import InMemoryOAuthProvider
 from mcp.server.auth.settings import ClientRegistrationOptions
 from starlette.types import ASGIApp
+from strands import Agent
 
 from agent.api.core import config, connections
 
@@ -83,13 +85,23 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[tuple[str
     yield f"http://127.0.0.1:{api_port}", asked
 
 
+def found(user_id: str, account: str) -> list[str]:
+    """The tools an agent discovers on ``user_id``'s [account] with its ``account_router``."""
+    agent = Agent(tools=[connections.account_router(user_id)], callback_handler=None)
+    route = agent.tool.account_router
+    assert route(command="connect", server_name=account, connection_id="a")["status"] == "success"
+    listed = route(command="list_tools", connection_id="a")
+    assert listed["status"] == "success" and route(command="disconnect", connection_id="a")["status"] == "success"
+    return sorted(set(re.findall(rf"{account}_\w+", "".join(block.get("text", "") for block in listed["content"]))))
+
+
 def test_sign_in_proxy_and_approval(world: tuple[str, list[tuple[str, str]]]) -> None:
     base, asked = world
     with httpx.Client(timeout=30) as http:
         listed = {row["name"]: row for row in http.get(f"{base}/connections", params={"user_id": "u1"}).json()}
         assert listed["netlify"]["oauth"] and not listed["netlify"]["connected"]
         assert not listed["github"]["oauth"]
-        assert connections.connection_clients("u1") == []
+        assert found("u1", "netlify") == []
 
         page = http.post(f"{base}/connections/netlify/start", params={"user_id": "u1"}).json()["url"]
         assert parse_qs(urlparse(page).query)["redirect_uri"] == ["https://ren.example/connections/callback"]
@@ -98,13 +110,11 @@ def test_sign_in_proxy_and_approval(world: tuple[str, list[tuple[str, str]]]) ->
         done = http.get(f"{base}/connections/callback", params={"code": returned["code"][0], "state": returned["state"][0]})
         assert done.status_code == 200
         deadline = time.monotonic() + 10
-        while not (connections.FileStorage("u1", "netlify").read().tokens or time.monotonic() > deadline):
+        while not (connections.FileStorage("u1", "netlify").read().oauth_metadata or time.monotonic() > deadline):
             time.sleep(0.1)
 
-        clients = connections.connection_clients("u1")
-        assert len(clients) == 1
-        assert sorted(tool.tool_name for tool in clients[0].list_tools_sync()) == ["netlify_deploy", "netlify_list_sites"]
-        assert connections.connection_clients("u2") == []
+        assert found("u1", "netlify") == ["netlify_deploy", "netlify_list_sites"]
+        assert found("u1", "github") == found("u2", "netlify") == []
         assert http.get(f"{base}/connections/client.json").json()["client_id"] == "https://ren.example/connections/client.json"
 
     async def calls() -> None:
@@ -120,6 +130,23 @@ def test_sign_in_proxy_and_approval(world: tuple[str, list[tuple[str, str]]]) ->
     import asyncio
 
     asyncio.run(calls())
+
+    # Oubli started again after the sign-in ran out: several calls at once, and the SDK renews it once.
+    storage = connections.FileStorage("u1", "netlify")
+    before = storage.read()
+    assert before.tokens and before.expires_at and before.oauth_metadata and before.resource_metadata
+    storage.write(before.model_copy(update={"expires_at": 1.0}))
+
+    async def renewed() -> None:
+        transport = StreamableHttpTransport(f"{base}/connections/mcp/", headers={"X-Ren-User": "u1"})
+        async with Client(transport) as client:
+            results = await asyncio.gather(*(client.call_tool("netlify_list_sites", {}) for _ in range(4)))
+            assert [result.data for result in results] == [["site-a"]] * 4
+
+    asyncio.run(renewed())
+    after = storage.read()
+    assert after.tokens and after.tokens.access_token != before.tokens.access_token
+    assert after.expires_at and after.expires_at > time.time()
 
     with httpx.Client(timeout=30) as http:
         assert http.post(f"{base}/connections/github/token", params={"user_id": "u1"}, json={"token": "pat"}).json()["connected"]

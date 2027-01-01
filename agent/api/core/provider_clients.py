@@ -194,9 +194,7 @@ def evict_mcp_clients(predicate: Callable[[tuple[Any, ...]], bool]) -> list[futu
 
 def open_mcp_clients() -> None:
     """Connect every shared MCP server at once, without waiting, so agents find the tools loaded."""
-    from agent.api.core.connections import connection_clients
     from agent.api.core.context_agent import computer_client
-    from agent.api.core.config import CONNECTIONS_DIR
     from agent.api.core.mcp_apps import mcp_app_clients
     from agent.api.core.panel_browser import default_browser, live_browser_client
     from agent.api.core.ren_mcp import local_computer_clients, phone_clients, workspace_clients
@@ -211,8 +209,6 @@ def open_mcp_clients() -> None:
     workspace_clients(wait=False)
     local_computer_clients(wait=False)
     computer_client(wait=False)
-    for user in CONNECTIONS_DIR.iterdir() if CONNECTIONS_DIR.is_dir() else ():
-        connection_clients(user.name, wait=False)
 
 
 def close_mcp_clients() -> None:
