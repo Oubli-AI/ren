@@ -90,7 +90,6 @@ from strands.vended_plugins.context_injector import ContextInjector, InjectionCo
 from strands.session import SnapshotSessionManager
 
 from .failure_note import FailureNote
-from .mcp_apps import connected_mcp_apps
 from .panel_storage import get_user_session_storage, thread_agent_id
 from .panel_tools import serializable_event
 from .user_steering import FIXER_NAME, ROOT, SUBAGENT, Steer, UserSteering, node_changes
@@ -220,7 +219,7 @@ class SessionRun:
         self.agent: Agent | None = None
         #: The agent's build under way: started when the chat opens (``prepare``) or by its first run, which joins it.
         self._startup: asyncio.Task[None] | None = None
-        #: What ``agent`` was built with (``_config``).
+        #: The selection and options ``agent`` was built with.
         self._built_for: str | None = None
         self.task: asyncio.Task[None] | None = None
         self.run_id: str | None = None
@@ -381,16 +380,13 @@ class SessionRun:
         self._reserve(self.input, restart=True)
 
     def _config(self) -> str:
-        """What this session's agent is built from: its model, its options and the MCP App servers connected now. An agent
-        takes its tools when it is built, so one built before God's Eye View was up is built again, from the same
-        Strands session, at the next message or when the chat is opened again."""
-        return json.dumps([self.selection, self.options, connected_mcp_apps()], sort_keys=True, default=str)
+        return json.dumps([self.selection, self.options], sort_keys=True, default=str)
 
     async def ensure_agent(self, *, restore_checkpoint: bool = True) -> None:
         """Have this session's agent, joining the build already under way when the chat's opening started it."""
         while True:
             if self.agent is not None and self._built_for != self._config():
-                # Opened with another model or options than the chat was then sent with, or before a server it lacks was up.
+                # Opened with another model or options than the chat was then sent with.
                 agent, self.agent = self.agent, None
                 await self._dispose(agent)
             if self.agent is not None:

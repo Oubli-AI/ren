@@ -25,7 +25,6 @@ from strands.storage import InMemoryStorage
 from strands.telemetry.metrics import EventLoopMetrics
 from strands.vended_plugins.goal import GoalLoop
 
-from agent.api.core import panel_runtime
 from agent.api.core.failure_note import FAILURE_NOTE_INJECTOR, describe
 from agent.api.core.panel_agent import TimeoutRetryStrategy
 from agent.api.core.panel_runtime import (
@@ -997,32 +996,6 @@ def test_opening_a_chat_builds_its_agent_before_the_first_message():
         await manager.start("u", "late", "first", selection={"model_id": "b"}, options={})
         await finished(late)
         assert len(agents) == 5 and late.agent is agents[4] and selections[-1] == {"model_id": "b"}
-        await manager.shutdown()
-
-    asyncio.run(scenario())
-
-
-def test_a_chat_built_before_a_server_was_up_gets_its_tools_at_the_next_message(monkeypatch):
-    async def scenario():
-        servers, agents = [], []
-        monkeypatch.setattr(panel_runtime, "connected_mcp_apps", lambda: list(servers))
-        manager = manager_for(factory_for(OfflineModel(), constructed=agents))
-        session = await manager.start("u", "s", "first", selection={"model_id": "a"}, options={})
-        await finished(session)
-        await manager.start("u", "s", "second", selection={"model_id": "a"}, options={})
-        await finished(session)
-        assert len(agents) == 1
-        before = [message["role"] for message in session.agent.messages]
-        # God's Eye View is up now: a new agent on the same Strands session, with the conversation so far.
-        servers.append("globe")
-        await manager.start("u", "s", "third", selection={"model_id": "a"}, options={})
-        await finished(session)
-        assert len(agents) == 2 and session.agent is agents[1]
-        assert [message["role"] for message in session.agent.messages][:len(before)] == before
-        assert len(session.agent.messages) > len(before)
-        await manager.start("u", "s", "fourth", selection={"model_id": "a"}, options={})
-        await finished(session)
-        assert len(agents) == 2
         await manager.shutdown()
 
     asyncio.run(scenario())
