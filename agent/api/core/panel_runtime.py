@@ -53,10 +53,7 @@ run, every time, until the run finishes or is cancelled: the old instance is sav
 session's latest snapshot, the factory builds a fresh agent on the same SnapshotSessionManager
 (which restores it), and the run continues with [] and no error event. Nothing is added to the
 conversation or the model input; after an overflow the request context is shortened to
-RECOVERY_CONTEXT_SHARE of the model's window. A provider that refused the request (``next_provider.refused``)
-is not asked again in that run: the fresh agent is built on the next provider from A to Z with an API key, a
-visible ``retry`` says so, and the run fails with every provider's reason once all of them have refused. The
-session keeps its own selection, which the next message tries first.
+RECOVERY_CONTEXT_SHARE of the model's window.
 Finishing-phase arrivals are admitted after the native stream exits. Root model
 deltas/retries carry cycle (native cycle ID) and model_attempt (1-based per cycle).
 Retry identifies the discarded attempt; attempt is the next attempt number.
@@ -94,7 +91,6 @@ from strands.session import SnapshotSessionManager
 
 from .failure_note import FailureNote
 from .mcp_apps import connected_mcp_apps
-from .next_provider import LABELS, EveryProviderRefused, drop_private_state, next_selection, reason, refused
 from .panel_storage import get_user_session_storage, thread_agent_id
 from .panel_tools import serializable_event
 from .user_steering import FIXER_NAME, ROOT, SUBAGENT, Steer, UserSteering, node_changes
@@ -220,9 +216,6 @@ class SessionRun:
         self.key = f"panel-runtime/{hashlib.sha256(session_id.encode()).hexdigest()}.json"
         self.factory = factory
         self.selection: dict[str, Any] = {}
-        #: Why each provider that refused this run did, and what goes on in place of the selection's own.
-        self.refusals: dict[str, str] = {}
-        self.takeover: dict[str, Any] = {}
         self.options: dict[str, Any] = {}
         self.agent: Agent | None = None
         #: The agent's build under way: started when the chat opens (``prepare``) or by its first run, which joins it.
@@ -320,7 +313,7 @@ class SessionRun:
         return {name: getattr(self, name) for name in (
             "selection", "options", "run_id", "status", "sequence", "replay_after",
             "messages", "input", "checkpoint", "interrupts", "result", "snapshot_id",
-            "steering", "recovery_required", "error", "recoveries", "refusals", "takeover",
+            "steering", "recovery_required", "error", "recoveries",
         )} | {"version": 1, "events": list(self._history)}
 
     def _schedule_persist_locked(self) -> None:
@@ -391,7 +384,7 @@ class SessionRun:
         """What this session's agent is built from: its model, its options and the MCP App servers connected now. An agent
         takes its tools when it is built, so one built before God's Eye View was up is built again, from the same
         Strands session, at the next message or when the chat is opened again."""
-        return json.dumps([self.selection | self.takeover, self.options, connected_mcp_apps()], sort_keys=True, default=str)
+        return json.dumps([self.selection, self.options, connected_mcp_apps()], sort_keys=True, default=str)
 
     async def ensure_agent(self, *, restore_checkpoint: bool = True) -> None:
         """Have this session's agent, joining the build already under way when the chat's opening started it."""
@@ -412,7 +405,6 @@ class SessionRun:
         the model. A failed build is only logged here: the first message builds again and shows its reason."""
         if self.active:
             return
-        self.refusals, self.takeover = {}, {}
         if self.agent is not None and self._built_for != self._config():
             agent, self.agent = self.agent, None
             await self._dispose(agent)
@@ -431,7 +423,7 @@ class SessionRun:
         config = self._config()
         agent = await self.factory(
             user_id=self.user_id, session_id=self.session_id,
-            selection=copy.deepcopy(self.selection | self.takeover), options=copy.deepcopy(self.options),
+            selection=copy.deepcopy(self.selection), options=copy.deepcopy(self.options),
             runtime_options=self._runtime_options(),
         )
         if not isinstance(agent, Agent):
@@ -462,14 +454,8 @@ class SessionRun:
             self.recoveries += 1
         _LOGGER.warning("session_id=<%s>, kind=<%s>, recovery=<%d>, error=<%s> | respawning the agent on "
                         "the same session", self.session_id, kind, self.recoveries, error)
-        if kind == "refused":
-            # Shown: another provider answers from here, and may charge for it.
-            gone, now = [*self.refusals][-1], self.takeover
-            await self._model_retry(f"{LABELS.get(gone, gone)} refused the request ({self.refusals[gone]}). "
-                                    f"{LABELS[now['provider']]} goes on with {now['model_id']}.")
-        else:
-            # Silent: the renderer drops the failed attempt's partial text without showing a retry.
-            await self._model_retry(kind, silent=True)
+        # Silent: the renderer drops the failed attempt's partial text without showing a retry.
+        await self._model_retry(kind, silent=True)
         for tool_id in sorted(self._tools_in_flight):
             await self._tool_result({"toolUseId": tool_id, "status": "error",
                                      "content": [{"text": "Tool was interrupted."}]}, ())
@@ -492,8 +478,6 @@ class SessionRun:
         if self.messages != pre_run:
             self._run_input = []
         self.messages = pre_run
-        if kind == "refused":
-            drop_private_state(self.agent)
         if kind == "overflow" and self.request_context:
             self.request_context = await self._fit_request_context(self.agent.model, self.request_context)
             self._drop_injected_request_context(self.agent)
@@ -1038,15 +1022,6 @@ class SessionRun:
                 await self._translate(event)
         return final
 
-    def _next_provider(self, error: Exception) -> None:
-        """Go on with the next provider after this one refused, or stop once every one has."""
-        provider = str((self.selection | self.takeover).get("provider"))
-        self.refusals[provider] = reason(error)
-        following = next_selection(provider, self.refusals)
-        if following is None:
-            raise EveryProviderRefused(self.refusals) from error
-        self.takeover = following
-
     def _can_recover(self) -> bool:
         return not self._cancel.is_set() and self.factory is not None
 
@@ -1096,11 +1071,7 @@ class SessionRun:
                     # Any model or provider failure, after the native retry strategy's attempts, gets a fresh agent.
                     if not self._can_recover():
                         raise
-                    if refused(failure):
-                        self._next_provider(failure)
-                        recovery = ("refused", failure)
-                    else:
-                        recovery = ("timeout" if is_model_timeout(failure) else "error", failure)
+                    recovery = ("timeout" if is_model_timeout(failure) else "error", failure)
             async with self._lock:
                 self.status = "finishing"
             await self._announce_repair_proposal()
@@ -1164,7 +1135,6 @@ class SessionRun:
             self.input = _wire(prompt)
             self.replay_after = self.sequence
             self.recoveries = 0
-            self.refusals, self.takeover = {}, {}
         self.status = "starting"
         self.error = None
         self.request_context = request_context or None
