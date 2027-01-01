@@ -229,7 +229,7 @@ def _slices(value: object) -> list[GridSlice]:
     slices: list[GridSlice] = []
     taken: set[str] = set()
     for raw in _items(value):
-        name = _text(raw.get("name"))[:60].strip() if _is_record(raw) else ""
+        name = _text(raw.get("name")) if _is_record(raw) else ""
         if not _is_record(raw) or not name or name.lower() in taken:
             continue
         taken.add(name.lower())
@@ -291,7 +291,7 @@ def _bots(value: object) -> list[GridBot]:
     for raw in _items(value):
         if not _is_record(raw):
             continue
-        name, ask, on = _text(raw.get("name"))[:60].strip(), _text(raw.get("ask"))[:2000], raw.get("on")
+        name, ask, on = _text(raw.get("name")), _text(raw.get("ask")), raw.get("on")
         schedule = _schedule(raw.get("schedule"))
         if not name or not ask or name.lower() in taken or (schedule is None and (not isinstance(on, str) or on not in _EVENTS)):
             continue
@@ -333,7 +333,7 @@ def _actions(value: object) -> list[GridAction]:
     for raw in _items(value):
         if not _is_record(raw):
             continue
-        action: GridAction = {"name": _text(raw.get("name"))[:60].strip()}
+        action: GridAction = {"name": _text(raw.get("name"))}
         cells = raw.get("set")
         if _is_record(cells) and cells:
             action["set"] = {column: _cell(cell) for column, cell in cells.items()}
@@ -344,7 +344,7 @@ def _actions(value: object) -> list[GridAction]:
         if _text(raw.get("link")):
             action["link"] = _text(raw.get("link"))
         if _text(raw.get("ask")):
-            action["ask"] = _text(raw.get("ask"))[:2000]
+            action["ask"] = _text(raw.get("ask"))
         if action["name"] and len(action) > 1:
             actions.append(action)
     return actions
@@ -397,7 +397,7 @@ def normalize_grid(value: object) -> Grid | None:
         sheets.append(sheet)
     if not sheets:
         return None
-    return {"title": _text(value.get("title"))[:120] or "Spreadsheet", "sheets": sheets}
+    return {"title": _text(value.get("title")) or "Spreadsheet", "sheets": sheets}
 
 
 def grid_from_json(text: str) -> Grid | None:

@@ -19,7 +19,7 @@ import time
 from livekit import rtc
 from livekit.agents import (
     NOT_GIVEN, Agent, AgentServer, AgentSession, ChatContext, ChatMessage, ConversationItemAddedEvent, JobContext,
-    NotGivenOr, RunContext, SpeechCreatedEvent, StopResponse, ToolError, TurnHandlingOptions, cli, function_tool, room_io,
+    RunContext, SpeechCreatedEvent, StopResponse, ToolError, TurnHandlingOptions, cli, function_tool, room_io,
 )
 from livekit.agents.utils.audio import audio_frames_from_file
 from livekit.agents.voice.transcription.text_transforms import replace

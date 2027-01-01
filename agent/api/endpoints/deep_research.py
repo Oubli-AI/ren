@@ -199,10 +199,10 @@ async def stream_deep_research_events(
     after: Annotated[int | None, Query(ge=0)] = None,
     last_event_id: Annotated[str | None, Header()] = None,
 ) -> StreamingResponse:
-    """The run's events as SSE, from position ``after`` (or ``Last-Event-ID``), then ``event: run``."""
+    """The run's events as SSE, from ``Last-Event-ID`` (a browser that reconnects) or ``after``, then ``event: run``."""
     if await deep_research.get_run(user_id=user_id, session_id=session_id) is None:
         raise HTTPException(status_code=404, detail="Deep Research run not found")
-    cursor = after if after is not None else int(last_event_id) if last_event_id and last_event_id.isdigit() else 0
+    cursor = int(last_event_id) if last_event_id and last_event_id.isdigit() else after or 0
     return StreamingResponse(
         deep_research.stream_events(user_id=user_id, session_id=session_id, after=cursor),
         media_type="text/event-stream",

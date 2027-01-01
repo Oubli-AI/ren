@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import socket
+import time
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from fastmcp import FastMCP
+from fastmcp.utilities.tests import run_server_in_process
+from strands import Agent
 
 from agent.api.core import config as app_config
 from agent.api.core.mcp_apps import (
@@ -165,3 +170,37 @@ def test_globe_directive_names_the_app_and_carries_its_server_instructions(monke
 
     monkeypatch.setattr(McpAppRegistry, "_client", lambda self, cfg, *, wait: SimpleNamespace(server_instructions=None))
     assert "Its own notes" not in reg.globe_directive()
+
+
+def late_server(host: str, port: int) -> None:
+    server = FastMCP("late")
+
+    @server.tool
+    def flights_near(place: str) -> str:
+        return f"flights near {place}"
+
+    server.run(transport="http", host=host, port=port, path="/mcp", show_banner=False)
+
+
+def test_a_server_that_starts_after_this_one_joins_when_asked_for_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """God's Eye View refuses the first connection after every restart; each message asks for it again."""
+    from agent.api.core import provider_clients
+
+    with socket.create_server(("127.0.0.1", 0)) as free:
+        port = free.getsockname()[1]
+    monkeypatch.setattr(app_config, "TELNYX_MCP_AUTHORIZATION", "")
+    monkeypatch.setattr(app_config, "STRANDS_TOOLS_MCP_URL", "")
+    monkeypatch.setattr(app_config, "GLOBE_MCP_URL", f"http://127.0.0.1:{port}/mcp")
+    reg = McpAppRegistry()
+    try:
+        assert provider_clients.connected_mcp_clients(reg.clients()) == [] and reg.connected() == []
+        with run_server_in_process(late_server, host="127.0.0.1", port=port):
+            deadline = time.monotonic() + 60
+            while reg.connected() != ["globe"]:
+                assert time.monotonic() < deadline, "never tried again"
+                time.sleep(0.1)
+            agent = Agent(tools=provider_clients.connected_mcp_clients(reg.clients(wait=False)))
+            assert agent.tool_names == ["globe_flights_near"]
+            agent.cleanup()
+    finally:
+        provider_clients.close_mcp_clients()

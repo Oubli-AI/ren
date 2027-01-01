@@ -5,7 +5,7 @@ from here instead of ``BraveClient``, in the same ``FeedSection`` / ``DiscoverIt
 
 - ``videos``: Exa ``POST /search`` on YouTube and Vimeo (``includeDomains``);
 - ``places``: Apify's Google Maps Scraper (``compass~crawler-google-places``) through
-  ``run-sync-get-dataset-items``, without reviews, images or detail pages, its cost capped by ``maxTotalChargeUsd``;
+  ``run-sync-get-dataset-items``, without reviews, images or detail pages;
 - ``web``: the official site ``q`` names, from Quickwit's ``sites`` index (Wikidata), then its best pages of the web (Common
   Crawl); ``news``: the news stories among those pages. Whether Brave is on or off, the Search page takes both from here;
 - ``scholarly``: Semantic Scholar's relevance search (``GET /graph/v1/paper/search``), then the rest of what Quickwit finds;

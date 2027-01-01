@@ -559,7 +559,7 @@ def test_a_review_teaches_every_later_dream(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_a_subagent_inherits_its_parents_search_and_memory_tool() -> None:
-    tools = {tool.tool_name: tool for tool in dreaming.agent_memory_tools("u1", "panel")}
+    tools = {tool.tool_name: tool for tool in dreaming.brain_memory("u1", "panel").tools}
     assert set(tools) == {"search_memory", "memory", "journal"}
     assert dreaming.inherited_memory({**tools, "shell": tools["memory"]}) == [tools[name] for name in ("search_memory", "memory", "journal")]
 
