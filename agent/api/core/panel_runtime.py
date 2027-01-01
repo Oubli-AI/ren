@@ -862,11 +862,6 @@ class SessionRun:
         for kind, node_id in node_changes(event):
             await self._track_node(kind, node_id)
 
-    async def _announce_repair_proposal(self) -> None:
-        """Investigations start from the native tool hook (``ToolRepairTrigger`` -> ``RepairService``);
-        there is no proposal to announce and nothing to approve before investigating."""
-        return
-
     def _repair_fields(self, result: Mapping[str, Any]) -> dict[str, Any]:
         return {"tool": result.get("tool_name"), "rev": result.get("revision"), "repair_kind": result.get("repair_kind"),
                 "status": result.get("status"), "summary": result.get("summary", ""), "diff": result.get("diff", ""),
@@ -1081,6 +1076,7 @@ class SessionRun:
                     self.status = "running"
                     await self._emit_locked("run_started", model_id=self.selection.get("model_id"), provider=self.selection.get("provider"))
             final = None
+            # A kept failure carries no traceback: its frames hold the agent it stopped, and the failure before that one.
             while not self._cancel.is_set():
                 try:
                     # Its own task: steering callbacks the stream schedules settle only then
@@ -1091,20 +1087,20 @@ class SessionRun:
                     # The SDK already ran the conversation manager's reduce_context and retried.
                     if not self._can_recover():
                         raise
-                    recovery = ("overflow", overflow)
+                    recovery = ("overflow", overflow.with_traceback(None))
                 except Exception as failure:
                     # Any model or provider failure, after the native retry strategy's attempts, gets a fresh agent.
                     if not self._can_recover():
                         raise
                     if refused(failure):
                         self._next_provider(failure)
-                        recovery = ("refused", failure)
+                        recovery = ("refused", failure.with_traceback(None))
                     else:
-                        recovery = ("timeout" if is_model_timeout(failure) else "error", failure)
+                        recovery = ("timeout" if is_model_timeout(failure) else "error", failure.with_traceback(None))
             async with self._lock:
                 self.status = "finishing"
-            await self._announce_repair_proposal()
-            assert self.agent is not None
+            if self.agent is None:  # stopped before its agent was built
+                raise asyncio.CancelledError
             answered = final is None and not self._cancel.is_set() and self._answered()
             if final is None and not self._cancel.is_set() and not answered:
                 raise RuntimeError("Native stream ended without an AgentResult")
