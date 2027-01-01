@@ -11,9 +11,10 @@ Gemini, on the Gemini API key (`GEMINI_API_KEY`) with google-genai as its docs s
 Pictures (Nano Banana), clips (Gemini Omni, Google's gemini-omni-flash-api skill) and songs (Lyria) from Google are one
 direct `interactions.create` call each, as Google's docs and skills write it. A change to something made is the same call
 with `previous_interaction_id`, so the model keeps working on its own result. Every picture, clip or sound the model
-returns is kept (a layered picture comes back as several pictures); `delivery: "uri"` results come down with
-`files.download`, as Google's skill does. Genie worlds (Google's genie-4-live-world skill) are made here and played in
-the browser: `world()` makes the interaction and its short-lived token, and the page connects to it itself.
+returns is kept (a layered picture comes back as several pictures). A clip goes in and comes out through Google's Files
+API, and is waited for until it is ready (https://aistudio.google.com/docs/omni#retrieving-videos-with-an-uri). Genie
+worlds (Google's genie-4-live-world skill) are made here and played in the browser: `world()` makes the interaction and
+its short-lived token, and the page connects to it itself.
 
 ElevenLabs, on `ELEVENLABS_TOOLS_API_KEY` (its tools only; the ElevenLabs agents aren't involved): voice design
 (`text_to_voice.design`, then `text_to_voice.create` from its first preview), speech (`text_to_speech`), music
@@ -25,13 +26,14 @@ ElevenLabs, on `ELEVENLABS_TOOLS_API_KEY` (its tools only; the ElevenLabs agents
 Grok, on `XAI_API_KEY`: pictures and clips with xAI's SDK (`image.sample`, `video.generate`, which waits for the clip
 itself; https://docs.grok.com/developers/model-capabilities/imagine).
 
-NVIDIA, on `NVIDIA_NIM_API_KEY`: pictures from the models it hosts, one request each
+NVIDIA, on `NVIDIA_NIM_API_KEY`: pictures from the models it serves, one request each
 (https://docs.api.nvidia.com/nim/reference/visual-models-apis).
 
 What is made is kept under `<SESSION_STORAGE_DIR>/vibe/<user>/`: the audio and a JSON record beside it. The agents get the same
 studio as tools (`VibeTools`), so what they make shows in Vibe too.
 """
 
+import asyncio
 import base64
 import json
 import mimetypes
@@ -47,6 +49,7 @@ from elevenlabs import DialogueInput
 from elevenlabs.types.image_generation_request import ImageGenerationRequest
 from elevenlabs.types.video_generation_request import VideoGenerationRequest
 from google.genai.interactions import Interaction
+from google.genai.types import FileState
 from pydantic import BaseModel, TypeAdapter
 from strands import tool
 from strands.types.tools import AgentTool
@@ -197,6 +200,31 @@ async def _download(url: str) -> bytes:
     return (await shared_http_client().get(url)).raise_for_status().content
 
 
+#: What Google's answer holds when it names no type (https://aistudio.google.com/docs/image-generation#output-format,
+#: https://aistudio.google.com/docs/omni#rest-response-schema, https://aistudio.google.com/docs/music-generation#parse-response).
+GOOGLE_TYPES: dict[Kind, str] = {"image": "image/jpeg", "video": "video/mp4", "song": "audio/mpeg"}
+
+
+async def _ready(file: str) -> None:
+    """Waits for a clip in Google's Files API, asking as often as Google's page does
+    (https://aistudio.google.com/docs/omni#retrieving-videos-with-an-uri)."""
+    while (found := await gemini().aio.files.get(name=file)).state != FileState.ACTIVE:
+        if found.state == FileState.FAILED:
+            raise RuntimeError("Google couldn't get the clip ready.")
+        await asyncio.sleep(5)
+
+
+async def _for_google(user: str, item: str) -> dict[str, str]:
+    """A library item for one of Google's models: a clip by its address in the Files API
+    (https://aistudio.google.com/docs/omni#edit-your-own-videos), a picture or a recording inline."""
+    path, record = audio(user, item)
+    if not record.mime.startswith("video/"):
+        return _part(user, item, "image", "audio")
+    clip = await gemini().aio.files.upload(file=path, config={"mime_type": record.mime})
+    await _ready(clip.name or "")
+    return {"type": "video", "uri": clip.uri or "", "mime_type": record.mime}
+
+
 async def _google(user: str, kind: Kind, model: str, prompt: str, title: str, references: Sequence[str], source: str,
                   options: dict[str, Any]) -> list[Item]:
     """One `interactions.create` call; changing a Google-made item continues its interaction."""
@@ -208,14 +236,14 @@ async def _google(user: str, kind: Kind, model: str, prompt: str, title: str, re
             previous = made.interaction
         else:
             inputs.insert(0, source)
-    content: list[dict[str, str]] = [_part(user, item, "image", "video", "audio") for item in inputs]
+    content = [await _for_google(user, item) for item in inputs]
     content.append({"type": "text", "text": prompt})
     asked: dict[str, Any] = {"model": model, "input": content, "stream": False}
     if previous:
         asked["previous_interaction_id"] = previous
     # A song asks for no format, so Lyria also writes its lyrics (an audio-only format leaves them out).
     if kind != "song":
-        # Google's gemini-omni-flash-api skill asks for a clip by uri and downloads it with files.download.
+        # A clip over 4 MB is only handed over by its address.
         asked["response_format"] = {"type": kind, **({"delivery": "uri"} if kind == "video" else {}), **options}
     interaction = await gemini().aio.interactions.create(**asked)
     if not isinstance(interaction, Interaction):
@@ -224,15 +252,19 @@ async def _google(user: str, kind: Kind, model: str, prompt: str, title: str, re
         item
         for step in interaction.steps or []
         if step.type == "model_output"
-        for item in getattr(step, "content", None) or []
-        if item.type in ("image", "video", "audio")
+        for item in step.content or []
+        if item.type == "image" or item.type == "video" or item.type == "audio"
     ]
     if not outputs:
-        raise RuntimeError(f"{model} made nothing ({interaction.status}): {interaction.output_text or 'the prompt may have been filtered'}")
+        raise RuntimeError(f"{model} made nothing ({interaction.status}). {interaction.output_text or ''}".strip())
     kept = []
     for output in outputs:
-        data = base64.b64decode(output.data) if output.data else await gemini().aio.files.download(file=output.uri)
-        kept.append(keep(user, kind, "gemini", prompt, title, data, output.mime_type or mimetypes.guess_type(output.uri or "")[0] or "",
+        if output.uri:
+            await _ready(output.uri)
+            data = await gemini().aio.files.download(file=output.uri)
+        else:
+            data = base64.b64decode(output.data or "")
+        kept.append(keep(user, kind, "gemini", prompt, title, data, output.mime_type or GOOGLE_TYPES[kind],
                          model=model, interaction=interaction.id, source=source or None, text=interaction.output_text or ""))
     return kept
 
@@ -287,8 +319,9 @@ async def _grok(user: str, kind: Kind, model: str, prompt: str, title: str, refe
     async with AsyncClient(api_key=config.XAI_API_KEY) as client:
         if kind == "image":
             picture = await client.image.sample(prompt, model, image_format="base64", **options)
-            mime, _, data = picture.base64.removeprefix("data:").partition(";base64,")
-            made = base64.b64decode(data)
+            if not picture.respect_moderation:
+                raise RuntimeError("Grok's filter stopped this picture.")
+            made, mime = await picture.image, "image/jpeg"
         else:
             clip = await client.video.generate(prompt, model, **options)
             made, mime = await _download(clip.url), "video/mp4"
@@ -339,7 +372,7 @@ async def make(user: str, kind: Kind, provider: Provider, prompt: str, title: st
     to the model as its own fields (Google's `response_format`, the others' request), and for a dialogue carry its `lines`
     of voice and text."""
     if provider == "gemini" and (kind in ("sound", "dialogue", "stems", "isolated") or (kind == "speech" and source)):
-        provider = "elevenlabs"  # Only ElevenLabs makes these.
+        provider = "elevenlabs"  # Only ElevenLabs makes these; the agents' tool says gemini unless told otherwise.
     model = model or DEFAULTS[provider].get(kind, "")
     options = dict(options or {})
     maker = MAKERS.get((provider, kind))

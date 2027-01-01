@@ -5,15 +5,13 @@ asks for them (``GET /vibe/models``), and the providers' clients.
   (https://aistudio.google.com/api-reference/models/list-models), so the name tells (``GOOGLE_NAMES``).
 - ElevenLabs: ``GET /v1/models`` for the models that speak (https://elevenlabs.io/docs/api-reference/models/list). The API has no
   list of its picture, clip, music, sound and voice design models: those are the ones the requests in its SDK take.
-- NVIDIA: ``/v1/models`` leaves its picture models out, so they come from the public catalogue build.nvidia.com shows. That
-  says what a model makes but not whether NVIDIA still serves it: an address that asks for a key (401) is served, a
-  retired one answers 410 and one NVIDIA never hosted 404.
+- NVIDIA: ``/v1/models`` leaves its picture models out. Its API reference names them
+  (https://docs.api.nvidia.com/nim/reference/visual-models-apis), so they are named here too (``NVIDIA_MODELS``).
 - Grok: ``GET /v1/image-generation-models`` and ``/v1/video-generation-models``
   (https://docs.grok.com/developers/rest-api-reference/inference/models); xAI's SDK has no call for the second.
 """
 
 import asyncio
-import json
 import logging
 import os
 import re
@@ -67,10 +65,12 @@ GOOGLE_NAMES: dict[ModelKind, str] = {
 #: The models that speak a dialogue (https://elevenlabs.io/docs/overview/capabilities/text-to-dialogue).
 DIALOGUE_MODELS = ("eleven_v4", "eleven_v3")
 
-NVIDIA_CATALOGUE = "https://api.ngc.nvidia.com/v2"
-#: Where NVIDIA serves a picture model, by its name (https://docs.api.nvidia.com/nim/reference/visual-models-apis).
+#: Where NVIDIA serves a picture model, by its name, and the ones its API reference lists that it hasn't retired, as each
+#: one's page writes it (https://build.nvidia.com/black-forest-labs/flux-3-image-klein,
+#: https://build.nvidia.com/black-forest-labs/flux_2-klein-4b).
 NVIDIA_IMAGES = "https://ai.api.nvidia.com/v1/genai/"
-XAI_API = "https://api.x.ai/v1"
+NVIDIA_MODELS = ("black-forest-labs/flux-3-image-klein", "black-forest-labs/flux.2-klein-4b")
+XAI_API = "https://api.grok.com/v1"
 
 
 class Model(BaseModel):
@@ -144,42 +144,8 @@ async def _elevenlabs_speech() -> Listed:
     return {"speech": speech, "dialogue": [model for model in speech if model.id in DIALOGUE_MODELS]}
 
 
-class _Entry(BaseModel):
-    resourceId: str
-
-
-class _Group(BaseModel):
-    resources: list[_Entry] = []
-
-
-class _Catalogue(BaseModel):
-    results: list[_Group] = []
-
-
-class _Spec(BaseModel):
-    #: The model's API, as JSON text; empty when NVIDIA doesn't host it.
-    openAPISpec: str = ""
-
-
-class _Api(BaseModel):
-    paths: dict[str, object] = {}
-
-
 async def _nvidia() -> Listed:
-    http = shared_http_client()
-
-    async def served(entry: str) -> list[str]:
-        spec = await http.get(f"{NVIDIA_CATALOGUE}/endpoints/{entry}/spec")
-        api = _Api.model_validate_json(_Spec.model_validate_json(spec.raise_for_status().content).openAPISpec or "{}")
-        names = [path.removeprefix("/genai/") for path in api.paths if path.startswith("/genai/")]
-        return [name for name in names if (await http.post(NVIDIA_IMAGES + name, json={})).status_code == 401]
-
-    pictures = {"query": "*:*", "filters": [{"field": "label", "value": "usecase_image_gen"}]}
-    found = await http.get(f"{NVIDIA_CATALOGUE}/search/catalog/resources/ENDPOINT", params={"q": json.dumps(pictures)})
-    groups = _Catalogue.model_validate_json(found.raise_for_status().content).results
-    entries = dict.fromkeys(entry.resourceId for group in groups for entry in group.resources)
-    names = dict.fromkeys(name for served_names in await asyncio.gather(*map(served, entries)) for name in served_names)
-    return {"image": [Model(provider="nim", id=name) for name in names]}
+    return {"image": [Model(provider="nim", id=model) for model in NVIDIA_MODELS]}
 
 
 class _GrokModel(BaseModel):

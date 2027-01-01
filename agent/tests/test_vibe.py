@@ -14,8 +14,10 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from google.genai.types import File, FileState
 from xai_sdk.aio import image as xai_image
 from xai_sdk.aio import video as xai_video
+from xai_sdk.proto import image_pb2
 
 from agent.api.core import config, studio, studio_models
 from agent.api.endpoints import vibe
@@ -44,11 +46,14 @@ class _Step:
 
 
 class _Google:
-    """Google's client as studio uses it: one interactions.create per make, files.download for a uri."""
+    """Google's client as studio uses it: one interactions.create per make, and its Files API for clips."""
 
     def __init__(self, *outputs: _Media) -> None:
         self.calls: list[dict] = []
         self.outputs = outputs
+        #: What the Files API says of a file each time it is asked, then ACTIVE.
+        self.states: list[FileState] = []
+        self.files_asked: list[str] = []
         self.aio = self
         self.interactions = self
         self.files = self
@@ -60,7 +65,16 @@ class _Google:
         interaction = Interaction.model_construct(id=f"v1_{len(self.calls)}", status="completed", steps=[_Step(*self.outputs)], output_text="la la")
         return interaction
 
+    async def upload(self, *, file: Path, config: dict[str, str]) -> File:
+        self.files_asked.append(f"upload {file.read_bytes().decode()} {config['mime_type']}")
+        return File(name="files/up", uri="https://google.test/v1beta/files/up")
+
+    async def get(self, *, name: str) -> File:
+        self.files_asked.append(f"get {name}")
+        return File(name=name, state=self.states.pop(0) if self.states else FileState.ACTIVE)
+
     async def download(self, *, file: str) -> bytes:
+        assert not self.states, "downloaded before it was ready"
         return f"downloaded {file}".encode()
 
 
@@ -84,11 +98,23 @@ def test_google_makes_every_picture_and_a_change_continues_its_interaction(tmp_p
     assert changed[0].source == first[0].id
 
 
-def test_a_picture_made_elsewhere_goes_to_google_as_input_and_a_clip_comes_down_by_uri(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import asyncio
+@pytest.fixture
+def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The waits between two looks at a clip, which take no time here."""
+    waited: list[float] = []
 
+    async def sleep(seconds: float) -> None:
+        waited.append(seconds)
+
+    monkeypatch.setattr(studio, "asyncio", SimpleNamespace(sleep=sleep))
+    return waited
+
+
+def test_a_picture_made_elsewhere_goes_to_google_as_input_and_a_clip_comes_down_by_uri(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, waits: list[float]) -> None:
     monkeypatch.setattr(studio, "LIBRARY", tmp_path)
     google = _Google(_Media("video", uri="files/abc", mime="video/mp4"))
+    google.states = [FileState.PROCESSING, FileState.PROCESSING]
     monkeypatch.setattr(studio, "gemini", lambda: google)
     photo = studio.upload("user-1", "dog.png", b"PNG", "image/png")
     assert photo.kind == "image"
@@ -97,6 +123,32 @@ def test_a_picture_made_elsewhere_goes_to_google_as_input_and_a_clip_comes_down_
     assert google.calls[0]["input"][0] == {"type": "image", "data": "UE5H", "mime_type": "image/png"}
     assert google.calls[0]["response_format"] == {"type": "video", "delivery": "uri", "duration": "8s"}
     assert studio.audio("user-1", clip.id)[0].read_bytes() == b"downloaded files/abc"
+    # It is only brought down once Google says it is ready, asked every 5 seconds as Google's page does.
+    assert google.files_asked == ["get files/abc"] * 3 and waits == [5, 5]
+
+
+def test_a_clip_goes_to_google_through_its_files_once_it_is_ready(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, waits: list[float]) -> None:
+    monkeypatch.setattr(studio, "LIBRARY", tmp_path)
+    google = _Google(_Media("image", base64.b64encode(b"poster").decode()))
+    google.states = [FileState.PROCESSING]
+    monkeypatch.setattr(studio, "gemini", lambda: google)
+    clip = studio.upload("user-1", "run.mp4", b"MP4", "video/mp4")
+    poster = asyncio.run(studio.make("user-1", "image", "gemini", "a poster of this", references=[clip.id]))[0]
+    assert google.files_asked == ["upload MP4 video/mp4", "get files/up", "get files/up"] and waits == [5]
+    assert google.calls[0]["input"][0] == {"type": "video", "uri": "https://google.test/v1beta/files/up", "mime_type": "video/mp4"}
+    # An answer that names no type is the one Google's page gives.
+    assert poster.mime == "image/jpeg"
+    google.states = [FileState.FAILED]
+    with pytest.raises(RuntimeError, match="couldn't get the clip ready"):
+        asyncio.run(studio.make("user-1", "image", "gemini", "a poster of this", references=[clip.id]))
+    assert len(google.calls) == 1
+
+
+def test_google_making_nothing_says_what_google_said(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(studio, "LIBRARY", tmp_path)
+    monkeypatch.setattr(studio, "gemini", lambda: _Google())
+    with pytest.raises(RuntimeError, match=r"^gemini-nano-banana-3 made nothing \(completed\)\. la la$"):
+        asyncio.run(studio.make("user-1", "image", "gemini", "a dog"))
 
 
 def test_a_lyria_song_keeps_its_lyrics_and_asks_for_no_format(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -169,22 +221,11 @@ GOOGLE = [("models/gemini-3.8-flash", "Gemini 3.8 Flash"), ("models/gemini-2.5-f
           ("models/genie-4", "Genie 4"), ("models/gemini-live-duplex-1", "Gemini Live 1 Duplex")]
 
 
-def _catalogue(request: httpx.Request) -> httpx.Response:
-    """NVIDIA's public catalogue with a served, a retired and a never hosted picture model, and xAI's two lists."""
-    path = request.url.path
-    if path.endswith("/resources/ENDPOINT"):
-        assert json.loads(request.url.params["q"])["filters"] == [{"field": "label", "value": "usecase_image_gen"}]
-        entries = [{"resourceId": f"org/{name}"} for name in ("klein", "dev", "qwen")]
-        return httpx.Response(200, json={"results": [{"resources": entries}, {"resources": entries[:1]}]})
-    if path.endswith("/spec"):
-        name = path.split("/")[-2]
-        api = json.dumps({"paths": {f"/genai/labs/{name}": {"post": {}}}})
-        return httpx.Response(200, json={"openAPISpec": "" if name == "qwen" else api})
-    if path.startswith("/v1/genai/"):
-        assert "Authorization" not in request.headers
-        return httpx.Response(401 if path.endswith("klein") else 410)
-    assert request.headers["Authorization"] == "Bearer grok-key"
-    ids = ["grok-imagine-image-2.0"] if "image" in path else ["grok-imagine-video-1.5", "grok-imagine-video"]
+def _grok_lists(request: httpx.Request) -> httpx.Response:
+    """xAI's two lists, the only ones asked for by plain HTTP."""
+    assert (request.method, request.url.host, request.headers["Authorization"]) == ("GET", "api.grok.com", "Bearer grok-key")
+    ids = {"/v1/image-generation-models": ["grok-imagine-image-2.0"],
+           "/v1/video-generation-models": ["grok-imagine-video-1.5", "grok-imagine-video"]}[request.url.path]
     return httpx.Response(200, json={"models": [{"id": model} for model in ids]})
 
 
@@ -205,7 +246,7 @@ def _models() -> dict[str, Any]:
 
 def test_every_kind_offers_the_models_its_providers_list(monkeypatch: pytest.MonkeyPatch) -> None:
     _keys(monkeypatch, _Lists(GOOGLE, [("eleven_v4", True), ("eleven_v3", True), ("eleven_flash_v2_5", True), ("scribe_v3", False)]))
-    _http(monkeypatch, _catalogue)
+    _http(monkeypatch, _grok_lists)
     found = _models()
     ids = {kind: [(model["provider"], model["id"]) for model in found[kind]["models"]] for kind in
            ("world", "image", "video", "song", "sound", "speech", "voice", "dialogue", "play")}
@@ -221,8 +262,9 @@ def test_every_kind_offers_the_models_its_providers_list(monkeypatch: pytest.Mon
     assert ids["sound"] == [("elevenlabs", "eleven_text_to_sound_v3"), ("elevenlabs", "eleven_text_to_sound_v2")]
     assert ("elevenlabs", "music_v2_5") in ids["song"] and ("elevenlabs", "eleven_ttv_v3") in ids["voice"]
     assert ("elevenlabs", "veo-3.1-generate-001") in ids["video"] and ("elevenlabs", "gpt-image-2") in ids["image"]
-    # Only what NVIDIA still serves, once; Grok's in xAI's order.
-    assert [pair for pair in ids["image"] if pair[0] == "nim"] == [("nim", "labs/klein")]
+    # The ones NVIDIA's pages name; Grok's in xAI's order.
+    assert [pair for pair in ids["image"] if pair[0] == "nim"] == [
+        ("nim", "black-forest-labs/flux-3-image-klein"), ("nim", "black-forest-labs/flux.2-klein-4b")]
     assert [pair for pair in ids["image"] + ids["video"] if pair[0] == "xai"] == [
         ("xai", "grok-imagine-image-2.0"), ("xai", "grok-imagine-video-1.5"), ("xai", "grok-imagine-video")]
     # As the apps installed before the picker read them.
@@ -232,11 +274,11 @@ def test_every_kind_offers_the_models_its_providers_list(monkeypatch: pytest.Mon
 
 def test_a_provider_that_doesnt_answer_says_so_and_hides_no_other(monkeypatch: pytest.MonkeyPatch) -> None:
     _keys(monkeypatch, _Lists(RuntimeError("quota"), [("eleven_v3", True)]))
-    monkeypatch.setattr(config, "XAI_API_KEY", None)
+    monkeypatch.setattr(config, "NVIDIA_NIM_API_KEY", None)
     _http(monkeypatch, lambda request: httpx.Response(503))
     found = _models()
-    assert found["image"]["errors"] == {"gemini": "Model list failed: quota", "nim": found["image"]["errors"]["nim"]}
-    assert "503" in found["image"]["errors"]["nim"]
+    assert found["image"]["errors"] == {"gemini": "Model list failed: quota", "xai": found["image"]["errors"]["xai"]}
+    assert "503" in found["image"]["errors"]["xai"]
     assert {model["provider"] for model in found["image"]["models"]} == {"elevenlabs"}
     assert found["sound"]["errors"] == {} and found["speech"]["models"][0]["id"] == "eleven_v3"
 
@@ -338,10 +380,13 @@ class _Grok:
     async def __aexit__(self, *_: object) -> None: ...
 
     asked: dict[str, Any] = {}
+    allowed = True
 
-    async def sample(self, *args: Any, **asked: Any) -> SimpleNamespace:
+    async def sample(self, *args: Any, **asked: Any) -> xai_image.ImageResponse:
         _Grok.asked = inspect.signature(xai_image.Client.sample).bind(self, *args, **asked).arguments
-        return SimpleNamespace(base64="data:image/jpeg;base64," + base64.b64encode(b"JPG").decode())
+        encoded = "data:image/jpeg;base64," + base64.b64encode(b"JPG").decode() if _Grok.allowed else ""
+        picture = image_pb2.GeneratedImage(base64=encoded, respect_moderation=_Grok.allowed)
+        return xai_image.ImageResponse(image_pb2.ImageResponse(images=[picture]), 0)
 
     async def generate(self, *args: Any, **asked: Any) -> SimpleNamespace:
         _Grok.asked = inspect.signature(xai_video.Client.generate).bind(self, *args, **asked).arguments
@@ -371,6 +416,9 @@ def test_grok_makes_pictures_and_clips_from_words_pictures_and_a_clip(tmp_path: 
     assert asked("video", clip.id) == {"video_url": "data:video/mp4;base64,TVA0"}
     with pytest.raises(ValueError, match="run.mp4 can't be given"):
         asked("image", clip.id)
+    monkeypatch.setattr(_Grok, "allowed", False)
+    with pytest.raises(RuntimeError, match="filter stopped"):
+        asked("image")
     with pytest.raises(ValueError, match="doesn't make that"):
         asked("song")
 
