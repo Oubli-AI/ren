@@ -131,7 +131,8 @@ def _child(spec: AgentSpec) -> Agent:
     level = spec.agent_type or DEFAULT_EFFORT
     model = routed(build_model(app_config.RON_SEARCH_PROVIDER, app_config.RON_SEARCH_AGENT_MODEL), app_config.RON_SEARCH_PROVIDER)
     results = Offload.truncate("tool_results").when(block_threshold=f"{compression_threshold(model):%}")
-    child = Agent(model=model, name=spec.name, context_manager=context_manager(model, results),
+    child = Agent(model=model, name=spec.name,
+                  context_manager=context_manager(model, results),
                   tools=[*connected_mcp_clients(hosted_web_clients(wait=False)),
                          make_http_request(client=httpx.AsyncClient(follow_redirects=True)), make_programmatic_tool_caller()],
                   plugins=ensure_pacific_clock(), retry_strategy=AnyModelFailure(), callback_handler=None, load_tools_from_directory=False)
