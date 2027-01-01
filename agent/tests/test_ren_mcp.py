@@ -76,13 +76,17 @@ def test_a_mutating_browser_tool_runs_without_the_caller_approving():
     asyncio.run(scenario())
 
 
-def test_the_desktop_serves_itself_on_a_socket_it_dials_with_the_token():
+def test_the_desktop_serves_itself_on_a_socket_it_dials_again_after_a_drop_with_the_token():
     async def scenario():
         seen: dict[str, object] = {}
         listed = asyncio.Event()
 
         async def attach(websocket: WebSocket) -> None:
-            seen["authorization"] = websocket.headers.get("authorization")
+            if "authorization" not in seen:
+                seen["authorization"] = websocket.headers.get("authorization")
+                await websocket.accept(subprotocol="mcp")
+                await websocket.close(1011)
+                return
             async with websocket_server(websocket.scope, websocket.receive, websocket.send) as (read, write):
                 async with ClientSession(read, write) as session:
                     await session.initialize()

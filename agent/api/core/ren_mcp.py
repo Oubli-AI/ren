@@ -45,7 +45,8 @@ from fastmcp.server.providers.proxy import ProxyProvider
 from mcp.shared.message import SessionMessage
 from pydantic import ValidationError
 from starlette.types import ASGIApp
-from websockets.asyncio.client import connect as ws_connect
+from websockets.asyncio.client import ClientConnection, connect as ws_connect
+from websockets.exceptions import ConnectionClosed
 from websockets.typing import Subprotocol
 
 from strands.tools.mcp import MCPClient, MCPServerConfig
@@ -68,8 +69,6 @@ _LOCAL_TOOLS: Final[re.Pattern[str]] = re.compile(r"^local_")
 _PHONE_SEARCHES: Final[tuple[str, ...]] = (
     "web_search", "news_search", "image_search", "video_search", "place_search", "answers", "llm_context",
 )
-_FIRST_RETRY_SECONDS: Final[float] = 2.0
-_LAST_RETRY_SECONDS: Final[float] = 60.0
 
 
 def hub_url() -> str | None:
@@ -203,61 +202,49 @@ def create_ren_mcp(app: ASGIApp | str, *, browser: FastMCP | None = None, header
 # --- attachment to the hub -----------------------------------------------------------------------
 
 
-async def serve_on_socket(server: FastMCP, url: str, token: str, *, attached: Callable[[], None] | None = None) -> None:
-    """Dial ``url`` and serve ``server`` on that WebSocket until it closes: the dialed end is the MCP server.
+async def serve_on_socket(server: FastMCP, socket: ClientConnection) -> None:
+    """Serve ``server`` on ``socket`` until it closes: the dialed end is the MCP server.
 
-    The MCP SDK's own WebSocket client transport can't send the bearer token, so this is that transport with the
-    header: JSON-RPC messages as text frames under the ``mcp`` subprotocol.
+    The MCP SDK's own WebSocket client transport (``mcp.client.websocket``) takes no headers, so it can't send the
+    bearer token; this is that transport on a socket that did: JSON-RPC messages as text frames.
     """
-    async with ws_connect(url, subprotocols=[Subprotocol("mcp")], additional_headers={"Authorization": f"Bearer {token}"}) as socket:
-        to_server, server_reads = anyio.create_memory_object_stream[SessionMessage | Exception](0)
-        server_writes, from_server = anyio.create_memory_object_stream[SessionMessage](0)
+    to_server, server_reads = anyio.create_memory_object_stream[SessionMessage | Exception](0)
+    server_writes, from_server = anyio.create_memory_object_stream[SessionMessage](0)
 
-        async def reader() -> None:
-            async with to_server:
-                async for raw in socket:
-                    try:
-                        message = types.JSONRPCMessage.model_validate_json(raw)
-                    except ValidationError as error:
-                        await to_server.send(error)
-                    else:
-                        await to_server.send(SessionMessage(message))
+    async def reader() -> None:
+        async with to_server:
+            async for raw in socket:
+                try:
+                    message = types.JSONRPCMessage.model_validate_json(raw)
+                except ValidationError as error:
+                    await to_server.send(error)
+                else:
+                    await to_server.send(SessionMessage(message))
 
-        async def writer() -> None:
-            async with from_server:
-                async for outgoing in from_server:
-                    await socket.send(json.dumps(outgoing.message.model_dump(by_alias=True, mode="json", exclude_none=True)))
+    async def writer() -> None:
+        async with from_server:
+            async for outgoing in from_server:
+                await socket.send(json.dumps(outgoing.message.model_dump(by_alias=True, mode="json", exclude_none=True)))
 
-        async with anyio.create_task_group() as tasks:
-            tasks.start_soon(reader)
-            tasks.start_soon(writer)
-            if attached is not None:
-                attached()
-            # The low-level server over a pair of streams, as FastMCP's own stdio runner starts it.
-            low_level = server._mcp_server
-            await low_level.run(server_reads, server_writes, low_level.create_initialization_options())
-            tasks.cancel_scope.cancel()
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(reader)
+        tasks.start_soon(writer)
+        # The low-level server over a pair of streams, as FastMCP's own stdio runner starts it.
+        low_level = server._mcp_server
+        await low_level.run(server_reads, server_writes, low_level.create_initialization_options())
+        tasks.cancel_scope.cancel()
 
 
 async def attach_to_hub(server: FastMCP, url: str, token: str) -> None:
-    """Keep ``server`` attached to the hub at ``url``: dial again after every drop, waiting longer after each failure."""
-    wait = _FIRST_RETRY_SECONDS
-
-    def attached() -> None:
-        nonlocal wait
-        wait = _FIRST_RETRY_SECONDS
+    """Keep ``server`` attached to the hub at ``url``. ``connect`` as an iterator dials again after every drop, with its
+    own waits (websockets.readthedocs.io/en/stable/reference/asyncio/client.html)."""
+    async for socket in ws_connect(url + ATTACH_PATH, subprotocols=[Subprotocol("mcp")],
+                                   additional_headers={"Authorization": f"Bearer {token}"}):
         logger.info("Oubli desktop is attached to the hub at %s", url)
-
-    while True:
         try:
-            await serve_on_socket(server, url + ATTACH_PATH, token, attached=attached)
-            logger.info("the hub closed the link; dialing again")
-        except asyncio.CancelledError:
-            raise
-        except Exception as error:  # noqa: BLE001 - every failure to reach the hub is retried
-            logger.warning("Oubli desktop could not attach to the hub (%s: %s); retrying in %.0fs", type(error).__name__, error, wait)
-        await asyncio.sleep(wait)
-        wait = min(wait * 2, _LAST_RETRY_SECONDS)
+            await serve_on_socket(server, socket)
+        except* ConnectionClosed:
+            pass
 
 
 # --- the phone, for Oubli's own agents -------------------------------------------------------------
@@ -419,8 +406,7 @@ and the phone's own browser (`{PHONE_SERVER}_browser_tabs`, `{PHONE_SERVER}_brow
 answers it on the phone."""
 
 
-#: Oubli's phone line: Telnyx's MCP server for texts and calls on Oubli's number (OubliTelnyxMCP).
-LINE_URL: Final = "https://oubli-catolabs.fastmcp.app/mcp"
+#: Oubli's phone number.
 NUMBER: Final = "+17608769757"
 
 

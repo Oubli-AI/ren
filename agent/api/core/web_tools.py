@@ -102,12 +102,15 @@ class AnyModelFailure(ModelRetryStrategy):
     """Strands' own waits and tries for any failed model call, not only a throttled one: the retry-strategies page's
     "subclass ``ModelRetryStrategy`` and override ``is_retryable``"
     (https://strandsagents.com/docs/user-guide/sdk/agents/retry-strategies/). The agent tries again with its whole
-    conversation. A full context window is the conversation manager's to reduce. Each agent gets its own instance, as
+    conversation. A full context window is the conversation manager's to reduce, and a provider that refused hands over to
+    the next one (``next_provider``), a rate limit after these tries. Each agent gets its own instance, as
     the page asks."""
 
     @override
     def is_retryable(self, exception: Exception) -> bool:
-        return not isinstance(exception, ContextWindowOverflowException)
+        from agent.api.core.next_provider import refused
+
+        return super().is_retryable(exception) or not (isinstance(exception, ContextWindowOverflowException) or refused(exception))
 
 
 def _child(spec: AgentSpec) -> Agent:
@@ -119,11 +122,13 @@ def _child(spec: AgentSpec) -> Agent:
     from strands.vended_tools import make_http_request
     from strands_harness.tools.programmatic_tool_caller import make_programmatic_tool_caller
 
+    from agent.api.core.next_provider import routed
     from agent.api.core.panel_agent import build_model
     from agent.api.core.provider_clients import connected_mcp_clients
 
     level = spec.agent_type or DEFAULT_EFFORT
-    child = Agent(model=build_model(app_config.RON_SEARCH_PROVIDER, app_config.RON_SEARCH_AGENT_MODEL), name=spec.name,
+    model = routed(build_model(app_config.RON_SEARCH_PROVIDER, app_config.RON_SEARCH_AGENT_MODEL), app_config.RON_SEARCH_PROVIDER)
+    child = Agent(model=model, name=spec.name,
                   tools=[*connected_mcp_clients(hosted_web_clients(wait=False)),
                          make_http_request(client=httpx.AsyncClient(follow_redirects=True)), make_programmatic_tool_caller()],
                   plugins=ensure_pacific_clock(), retry_strategy=AnyModelFailure(), callback_handler=None, load_tools_from_directory=False)

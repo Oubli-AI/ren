@@ -2,9 +2,11 @@
 
 import asyncio
 import copy
+import gc
 import json
 import threading
 import time
+import weakref
 from unittest.mock import AsyncMock, Mock
 
 import grpc
@@ -25,6 +27,7 @@ from strands.storage import InMemoryStorage
 from strands.telemetry.metrics import EventLoopMetrics
 from strands.vended_plugins.goal import GoalLoop
 
+from agent.api.core import panel_runtime
 from agent.api.core.failure_note import FAILURE_NOTE_INJECTOR, describe
 from agent.api.core.panel_agent import TimeoutRetryStrategy
 from agent.api.core.panel_runtime import (
@@ -1001,6 +1004,32 @@ def test_opening_a_chat_builds_its_agent_before_the_first_message():
     asyncio.run(scenario())
 
 
+def test_a_chat_built_before_a_server_was_up_gets_its_tools_at_the_next_message(monkeypatch):
+    async def scenario():
+        servers, agents = [], []
+        monkeypatch.setattr(panel_runtime, "connected_mcp_apps", lambda: list(servers))
+        manager = manager_for(factory_for(OfflineModel(), constructed=agents))
+        session = await manager.start("u", "s", "first", selection={"model_id": "a"}, options={})
+        await finished(session)
+        await manager.start("u", "s", "second", selection={"model_id": "a"}, options={})
+        await finished(session)
+        assert len(agents) == 1
+        before = [message["role"] for message in session.agent.messages]
+        # God's Eye View is up now: a new agent on the same Strands session, with the conversation so far.
+        servers.append("globe")
+        await manager.start("u", "s", "third", selection={"model_id": "a"}, options={})
+        await finished(session)
+        assert len(agents) == 2 and session.agent is agents[1]
+        assert [message["role"] for message in session.agent.messages][:len(before)] == before
+        assert len(session.agent.messages) > len(before)
+        await manager.start("u", "s", "fourth", selection={"model_id": "a"}, options={})
+        await finished(session)
+        assert len(agents) == 2
+        await manager.shutdown()
+
+    asyncio.run(scenario())
+
+
 def test_token_stream_never_writes_storage_and_baseline_precedes_model():
     async def scenario():
         entered, release = asyncio.Event(), asyncio.Event()
@@ -1443,6 +1472,46 @@ def test_takeovers_continue_until_the_run_finishes():
         assert not [e for e in events if e["type"] == "error"]
         assert session.recoveries == 4
         await manager.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_replaced_agents_leave_memory():
+    """Each failure's traceback once held its agent and the failure before it, so a chat that kept starting over filled the server."""
+    async def scenario():
+        agents = []
+        models = [*(OfflineModel(on_call=_fail) for _ in range(6)), OfflineModel()]
+
+        async def factory(*, user_id, session_id, selection, options, runtime_options):
+            agent = await asyncio.to_thread(Agent, model=models[len(agents)], **runtime_options)
+            agents.append(weakref.ref(agent))
+            return agent
+
+        manager = manager_for(factory)
+        session = await manager.start("u", "s", "keep going", selection={"model_id": "offline"})
+        await finished(session)
+        gc.collect()
+        assert len(agents) == 7 and not any(agent() for agent in agents[:4])
+        await manager.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_an_interrupted_run_stopped_before_its_agent_is_built_is_cancelled():
+    async def scenario():
+        storage = InMemoryStorage()
+        first = PanelRuntimeManager(factory=factory_for(OfflineModel(release=asyncio.Event())), storage_factory=lambda user: storage,
+                                    shutdown_timeout=0.05)
+        session = await first.start("u", "s", "hi", selection={"model_id": "offline"})
+        await _until(lambda: session.status == "running")
+        await first.shutdown()
+        built = []
+        second = PanelRuntimeManager(factory=factory_for(OfflineModel(), constructed=built), storage_factory=lambda user: storage)
+        await second.cancel("u", "s")
+        session = await second.get("u", "s")
+        await session.wait()
+        assert session.status == "cancelled" and not built
+        await second.shutdown()
 
     asyncio.run(scenario())
 

@@ -82,7 +82,7 @@ def deep_research_tools(*, user_id: str = "default") -> list[AgentTool]:
 
     @tool
     async def deep_research_status(session_id: str = "") -> dict[str, object]:
-        """How a Deep Research run stands and its workspace files; without ``session_id``, the 20 latest runs.
+        """How a Deep Research run stands and its workspace files; without ``session_id``, every run, newest first.
 
         Args:
             session_id: The run's id from ``deep_research_start``.
@@ -90,7 +90,7 @@ def deep_research_tools(*, user_id: str = "default") -> list[AgentTool]:
         from agent.api.core import deep_research
 
         if not session_id.strip():
-            return {"runs": (await deep_research.list_runs(user_id=owner))[:20]}
+            return {"runs": await deep_research.list_runs(user_id=owner)}
         run = await deep_research.get_run(user_id=owner, session_id=session_id.strip())
         if run is None:
             return {"status": "not_found", "session_id": session_id}

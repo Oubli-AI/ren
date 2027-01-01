@@ -354,7 +354,7 @@ async def recommend_agent(name: str, description: str, interest: str, rationale:
         raise ValueError("A recommendation needs a name (1-80 characters), a description and an interest.")
     recommendation = {"id": "rec-" + secrets.token_hex(5), **clean,
                       "tools": [value for value in (tools or []) if isinstance(value, str)][:20],
-                      "skills": [value for value in (skills or []) if isinstance(value, str)][:10],
+                      "skills": [value for value in (skills or []) if isinstance(value, str)],
                       "cadence": Cadence(every=every, hours=hours, time=time, weekday=weekday,
                                          timezone=timezone).model_dump()}
     return {"status": "success", "content": [

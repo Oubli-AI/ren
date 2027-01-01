@@ -611,10 +611,10 @@ after the debrief in `questions`.""" + MEMORY_PROTOCOL)
                     phase="demonstrate", objective=session["objective"], context=session.get("context", "")), ensure_ascii=False))
             result = (outcome.get("results") or [outcome])[0]
             session["demonstration"].update(status=outcome.get("status", "blocked"),
-                evidence=str(result.get("evidence", ""))[:20000], result=str(result.get("result", ""))[:40000])
+                evidence=str(result.get("evidence", "")), result=str(result.get("result", "")))
         except Exception as error:
             logger.exception("lesson=<%s> | demonstration failed", session["id"])
-            session["demonstration"].update(status="failed", result=f"{type(error).__name__}: {str(error)[:1500]}")
+            session["demonstration"].update(status="failed", result=f"{type(error).__name__}: {error}")
         finally:
             session["demonstration"]["finished_at"] = _now()
             await self._write(key, session)
@@ -903,7 +903,7 @@ verify it with list_harness_agents, and assign a2a_client or call_specialist to 
             agent_id=session["agent_id"], created_at=_now(), files=[*assets, "manifest.json"],
             steps=[step.model_dump() for step in steps], source_session_id=session["id"],
             approval_revision=review["revision"], approval=approval, tool_group=group.model_dump(),
-            compiler_model=[candidate.model.get_config().get("model_id") for candidate in compiler.candidates], script_verification="not executed during compilation",
+            compiler_model=[compiler.get_config().get("model_id")], script_verification="not executed during compilation",
             memory_registered=False)
         destination = self.root / prefix
         destination.parent.mkdir(parents=True, exist_ok=True)

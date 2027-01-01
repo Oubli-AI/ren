@@ -630,7 +630,7 @@ async def _create_squad_lead(*, user_id, session_id, selection, runtime_options)
     try:
         model = await asyncio.to_thread(build_model, selection["provider"], selection["model_id"],
                                         selection.get("reasoning_effort"), session_id=session_id, hosted_tools=False)
-        return await asyncio.to_thread(create_squad_lead, run, model=model,
+        return await asyncio.to_thread(create_squad_lead, run, model=model, provider=selection["provider"],
                                        saved=await load_saved(user_id), **runtime_options)
     except Exception as error:
         await deep_research.finish(run, "failed", str(error) or type(error).__name__)
