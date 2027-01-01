@@ -140,7 +140,7 @@ function bots(value: unknown): GridBot[] {
   return (Array.isArray(value) ? value : []).flatMap((bot): GridBot[] => {
     if (!isRecord(bot)) return []
     const name = (names([bot["name"]])[0] ?? '').slice(0, 60).trim()
-    const ask = text(bot["ask"]).trim().slice(0, 2000)
+    const ask = text(bot["ask"]).trim()
     const when = schedule(bot["schedule"])
     const on = bot["on"]
     const [slice] = names([bot["slice"]])
@@ -158,7 +158,7 @@ function actions(value: unknown): GridAction[] {
     const set = Object.entries(isRecord(action["set"]) ? action["set"] : {}).map(([column, value]): [string, GridCell] => [column, cell(value)])
     const [to] = names([action["to"]])
     const link = text(action["link"]).trim()
-    const ask = text(action["ask"]).trim().slice(0, 2000)
+    const ask = text(action["ask"]).trim()
     const does = {
       ...(set.length > 0 ? { set: Object.fromEntries(set) } : {}), ...(to ? { to, ...(action["move"] === true ? { move: true as const } : {}) } : {}),
       ...(link ? { link } : {}), ...(ask ? { ask } : {}),

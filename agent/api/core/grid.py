@@ -291,7 +291,7 @@ def _bots(value: object) -> list[GridBot]:
     for raw in _items(value):
         if not _is_record(raw):
             continue
-        name, ask, on = _text(raw.get("name"))[:60].strip(), _text(raw.get("ask"))[:2000], raw.get("on")
+        name, ask, on = _text(raw.get("name"))[:60].strip(), _text(raw.get("ask")), raw.get("on")
         schedule = _schedule(raw.get("schedule"))
         if not name or not ask or name.lower() in taken or (schedule is None and (not isinstance(on, str) or on not in _EVENTS)):
             continue
@@ -344,7 +344,7 @@ def _actions(value: object) -> list[GridAction]:
         if _text(raw.get("link")):
             action["link"] = _text(raw.get("link"))
         if _text(raw.get("ask")):
-            action["ask"] = _text(raw.get("ask"))[:2000]
+            action["ask"] = _text(raw.get("ask"))
         if action["name"] and len(action) > 1:
             actions.append(action)
     return actions

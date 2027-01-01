@@ -591,11 +591,6 @@ def brain_memory(user_id: str, agent: str, stores: list[MemoryStore] | None = No
     return MemoryManager(stores=[*agent_memory(user_id, agent), *(stores or [])], injection=False)
 
 
-def agent_memory_tools(user_id: str, agent: str) -> list[AgentTool]:
-    """``search_memory``, ``memory`` and ``journal`` over :func:`agent_memory`, for an agent that takes no plugins."""
-    return MemoryManager(stores=agent_memory(user_id, agent), injection=False).tools
-
-
 async def index_block(user_id: str) -> str:
     """The ``<memory_index>`` block for the prompt of an agent that takes no plugins and so gets no injection: the
     wiki's index, or the list of every page until the first dream writes one; an empty string for an empty brain."""
@@ -767,7 +762,7 @@ async def dream(user_id: str) -> str | None:
             try:
                 for index, key in enumerate(keys):
                     text = (await storage.read(key) or b"").decode("utf-8", "replace")
-                    batch[key] = f"[{key.rsplit('/', 1)[-1].removesuffix('.md')}]\n{text[:DREAM_BATCH_CHARS]}"
+                    batch[key] = f"[{key.rsplit('/', 1)[-1].removesuffix('.md')}]\n{text}"
                     following = keys[index + 1:index + 2]
                     if not following or sum(map(len, batch.values())) >= DREAM_BATCH_CHARS:
                         await _file(user_id, f"Agent: {agent}\nIts own store: {own.name}\n",
