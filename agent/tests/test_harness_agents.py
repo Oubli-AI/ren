@@ -282,6 +282,30 @@ def test_panel_session_talks_to_a_stored_specialist_directly(table, echo_config,
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize(("own", "depth"), [({}, 1), ({"builtinTools": {"subagent": {"maxDepth": 3}}, "contextManager": "agentic"}, 3)])
+def test_a_specialists_helpers_start_no_helpers_unless_its_config_says_so(echo_config, monkeypatch, own, depth) -> None:
+    from agent.api.core.use_skill import library_skills
+
+    built: list[dict[str, Any]] = []
+    create = harness_agents.harness_factory
+    monkeypatch.setattr(harness_agents, "harness_factory", lambda **kwargs: built.append(kwargs) or create(**kwargs))
+    del echo_config["builtinTools"]
+    stored = harness_agents.define_harness_agent_config({**echo_config, **own})
+    agent = harness_agents.build_specialist(stored, OWNER, connect_mcp=False)
+    own_tools = {"shell", "read", "write", "edit", "web_fetch", "programmatic_tool_caller", "subagent", "retrieve_context"}
+    try:
+        assert own_tools <= set(agent.tool_registry.registry)
+        assert built[0]["context_manager"] == "agentic" if own else isinstance(built[0]["context_manager"], dict)
+        for name, asked in (("subagent", {"task": "x"}), ("use_skill", {"task": "x", "agent_type": library_skills()[0].name})):
+            tool = agent.tool_registry.registry[name]
+            assert tool._max_depth == depth
+            helper = tool._builder(tool._resolve(asked))
+            assert own_tools <= set(helper.tool_registry.registry)
+            helper.cleanup()
+    finally:
+        agent.cleanup()
+
+
 def test_builtin_research_specialist_is_read_only_and_requires_citations() -> None:
     from strands.models import Model
 

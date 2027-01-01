@@ -55,6 +55,7 @@ from typing import Any, Literal
 
 from strands import ModelRetryStrategy
 from strands.agent.agent import Agent
+from strands.context_manager import ContextManagerConfig, ContextStrategy, Offload
 from strands_harness import create_harness
 from strands.session import SnapshotSessionManager
 from strands.hooks import HookProvider
@@ -937,6 +938,16 @@ def compression_threshold(model: Any) -> float:
     return min(PANEL_CONTEXT_COMPRESSION_THRESHOLD, PANEL_CONTEXT_BUDGET_TOKENS / window)
 
 
+def context_manager(model: Any, results: ContextStrategy | str = "large_tool_offloading") -> ContextManagerConfig:
+    """Strands' own context management for an agent on ``model`` that has no thread of the panel's: a large tool result
+    leaves a preview, which ``retrieve_context`` reads back, and the conversation is summarized at ``compression_threshold``,
+    as a thread's is (https://strandsagents.com/docs/user-guide/sdk/context-management/presets/, "Mixing presets and custom
+    strategies"). ``results`` is the strategy for tool results. It is a config and not a ``ContextManager``, so the harness
+    hands it on to the agent's helpers as it is and each builds its own manager from it (``build_default_subagent``)."""
+    return {"strategies": [results, Offload.summarize("*").when(
+        context_utilization=compression_threshold(model), preserve_recent=4)]}
+
+
 def create_panel_agent(
     *,
     provider: ProviderName,
@@ -1084,9 +1095,11 @@ def create_panel_agent(
                 child_tools = list(pool.values())
             else:
                 child_tools = [pool[name] for name in spec.tools if name in pool]
+            model = spec.model or model_factory(spec.name)
             return Agent(
                 name=spec.name,
-                model=spec.model or model_factory(spec.name),
+                model=model,
+                context_manager=context_manager(model),
                 system_prompt=(spec.instructions or "") + QUICKWIT_PROMPT + MEMORY_PROTOCOL,
                 tools=child_tools,
                 plugins=ensure_pacific_clock(),
@@ -1255,10 +1268,12 @@ def create_panel_agent(
         # programmatic_tool_caller and subagent come directly from the harness (never EnvironmentContext,
         # which reads Oubli's own repo cwd/AGENTS.md; Todos passes via plugins=[Todos()] as the harness
         # deprecates builtin_plugins=["todos"]). Document agents keep every built-in off but subagent.
+        # A helper starts no helpers of its own: https://strandsagents.com/docs/user-guide/harness/configure/subagents/
+        # ("Limit delegation depth").
         harness: dict[str, Any] = {
-            "builtin_tools": {"*": False, "subagent": True} if is_document else {
+            "builtin_tools": {"*": False, "subagent": {"max_depth": 1}} if is_document else {
                 "*": False, "shell": True, "read": True, "write": True, "edit": True,
-                "programmatic_tool_caller": True, "subagent": True,
+                "programmatic_tool_caller": True, "subagent": {"max_depth": 1},
             },
             "builtin_plugins": [],
             "skills": False,

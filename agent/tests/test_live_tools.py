@@ -78,6 +78,33 @@ def test_live_searches_with_the_research_agent(monkeypatch):
     assert model._format_tools_for_live_api([tools["research_agent"].tool_spec])
 
 
+def test_the_live_agents_helpers_read_the_web_themselves(monkeypatch):
+    """A helper starts no helpers, the research agent included, so it has the web's own servers as the text agent's have."""
+    from unittest.mock import AsyncMock
+
+    from strands.vended_tools import read
+
+    from agent.api.core import live_tools, provider_clients, teaching, web_tools
+    from agent.api.core.use_skill import library_skills
+    from agent.tests.test_panel_composition import OfflineModel
+
+    web = MCPClient(lambda: None)
+    monkeypatch.setattr(web, "load_tools", AsyncMock(return_value=[read]))
+    monkeypatch.setattr(web_tools, "hosted_web_clients", lambda *, wait=True: [web])
+    monkeypatch.setattr(provider_clients, "mcp_client_connected", lambda client: client is web)
+    monkeypatch.setattr(live_tools, "child_model", lambda name: OfflineModel())
+    monkeypatch.setattr(teaching, "agent_skills", lambda *args: library_skills()[:1])
+    tools = {value.tool_name: value for value in build_live_tools("live-test-user", "panel") if not isinstance(value, MCPClient)}
+    for name, asked in (("subagent", {"task": "x"}), ("use_skill", {"task": "x", "agent_type": library_skills()[0].name})):
+        helper = tools[name]._builder(tools[name]._resolve(asked))
+        try:
+            assert tools[name]._max_depth == 1
+            assert helper.tool_registry._tool_providers == [web]
+            assert "retrieve_context" in helper.tool_registry.registry
+        finally:
+            helper.cleanup()
+
+
 def test_no_tool_server_holds_up_the_live_agent(monkeypatch):
     """A voice agent is built with the MCP servers that are connected; one that hangs is left out, not waited for."""
     import threading
