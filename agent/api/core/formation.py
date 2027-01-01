@@ -13,7 +13,6 @@ from strands import Agent
 from strands.middleware import ExecuteToolContext, ExecuteToolStage
 from strands.middleware.types import MiddlewareNext
 from strands.multiagent.base import MultiAgentResult, NodeResult
-from strands.types._events import ToolStreamEvent
 from strands.types.events import TypedEvent
 from strands.types.session import encode_bytes_values
 
@@ -122,7 +121,7 @@ def keep_teams(agent: Agent, record: Callable[[JsonDict], None]) -> None:
     ) -> AsyncGenerator[TypedEvent, None]:
         tool_use: JsonDict = {**context.tool_use}
         async for event in call(context):
-            if context.tool_use["name"] not in TEAM_TOOLS or not isinstance(event, ToolStreamEvent):
+            if context.tool_use["name"] not in TEAM_TOOLS or "tool_stream_event" not in event:
                 yield event
                 continue
             data = event["tool_stream_event"]["data"]
@@ -132,6 +131,6 @@ def keep_teams(agent: Agent, record: Callable[[JsonDict], None]) -> None:
             record({"tool_stream_event": {"tool_use": tool_use, "data": kept}})
             tool_use = {"toolUseId": tool_use["toolUseId"], "name": tool_use["name"]}
             if is_step_event(kept):
-                yield ToolStreamEvent(context.tool_use, kept)
+                yield TypedEvent({**event, "tool_stream_event": {**event["tool_stream_event"], "data": kept}})
 
     agent.add_middleware(ExecuteToolStage, keep)
