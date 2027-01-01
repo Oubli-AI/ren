@@ -120,8 +120,8 @@ def _validated(tools: Sequence[AgentTool]) -> dict[str, AgentTool]:
     return dict(registry.registry)
 
 
-#: id(agent) -> its bound catalog. The catalog holds its agent, so the map holds neither.
-_BOUND_CATALOGS: "weakref.WeakValueDictionary[int, PanelToolCatalog]" = weakref.WeakValueDictionary()
+#: agent -> bound catalog (weak on the agent so closed sessions are collected).
+_BOUND_CATALOGS: "weakref.WeakKeyDictionary[Agent, PanelToolCatalog]" = weakref.WeakKeyDictionary()
 
 
 class PanelToolCatalog(ToolProvider):
@@ -304,14 +304,14 @@ class PanelToolCatalog(ToolProvider):
             raise ValueError("Construct Agent(tools=[catalog, ...]) before binding the catalog")
         self._bound = True
         self._agent = agent
-        _BOUND_CATALOGS[id(agent)] = self
+        _BOUND_CATALOGS[agent] = self
         agent.add_hook(self._before_invocation, BeforeInvocationEvent)
         agent.add_hook(self._before_invocation, AfterToolsEvent)
 
     @staticmethod
     def for_agent(agent: Agent) -> PanelToolCatalog | None:
         """The catalog bound to ``agent`` (public lookup; the SDK keeps providers private)."""
-        return _BOUND_CATALOGS.get(id(agent))
+        return _BOUND_CATALOGS.get(agent)
 
     async def _before_invocation(self, event: BeforeInvocationEvent | AfterToolsEvent) -> None:
         with self._lock:

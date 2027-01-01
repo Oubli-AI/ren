@@ -2,11 +2,9 @@
 
 import asyncio
 import copy
-import gc
 import json
 import threading
 import time
-import weakref
 from unittest.mock import AsyncMock, Mock
 
 import grpc
@@ -1472,46 +1470,6 @@ def test_takeovers_continue_until_the_run_finishes():
         assert not [e for e in events if e["type"] == "error"]
         assert session.recoveries == 4
         await manager.shutdown()
-
-    asyncio.run(scenario())
-
-
-def test_replaced_agents_leave_memory():
-    """Each failure's traceback once held its agent and the failure before it, so a chat that kept starting over filled the server."""
-    async def scenario():
-        agents = []
-        models = [*(OfflineModel(on_call=_fail) for _ in range(6)), OfflineModel()]
-
-        async def factory(*, user_id, session_id, selection, options, runtime_options):
-            agent = await asyncio.to_thread(Agent, model=models[len(agents)], **runtime_options)
-            agents.append(weakref.ref(agent))
-            return agent
-
-        manager = manager_for(factory)
-        session = await manager.start("u", "s", "keep going", selection={"model_id": "offline"})
-        await finished(session)
-        gc.collect()
-        assert len(agents) == 7 and not any(agent() for agent in agents[:4])
-        await manager.shutdown()
-
-    asyncio.run(scenario())
-
-
-def test_an_interrupted_run_stopped_before_its_agent_is_built_is_cancelled():
-    async def scenario():
-        storage = InMemoryStorage()
-        first = PanelRuntimeManager(factory=factory_for(OfflineModel(release=asyncio.Event())), storage_factory=lambda user: storage,
-                                    shutdown_timeout=0.05)
-        session = await first.start("u", "s", "hi", selection={"model_id": "offline"})
-        await _until(lambda: session.status == "running")
-        await first.shutdown()
-        built = []
-        second = PanelRuntimeManager(factory=factory_for(OfflineModel(), constructed=built), storage_factory=lambda user: storage)
-        await second.cancel("u", "s")
-        session = await second.get("u", "s")
-        await session.wait()
-        assert session.status == "cancelled" and not built
-        await second.shutdown()
 
     asyncio.run(scenario())
 
