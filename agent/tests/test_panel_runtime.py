@@ -695,6 +695,33 @@ def test_restart_continues_the_interrupted_run_from_the_latest_snapshot():
     asyncio.run(scenario())
 
 
+def test_an_answer_under_way_at_a_restart_is_asked_for_again():
+    async def scenario():
+        entered, release, storage = asyncio.Event(), asyncio.Event(), InMemoryStorage()
+        first = PanelRuntimeManager(factory=factory_for(OfflineModel(entered=entered, release=release)),
+                                    storage_factory=lambda _: storage)
+        session = await first.start("u", "chat", "go", selection={"model_id": "a"}, options={})
+        await entered.wait()
+        stopping = asyncio.create_task(first.shutdown())
+        while not session.agent._cancel_signal.is_set():
+            await asyncio.sleep(0)
+        release.set()
+        await stopping
+
+        model = OfflineModel()
+        second = PanelRuntimeManager(factory=factory_for(model), storage_factory=lambda _: storage)
+        restored = await second.get("u", "chat")
+        assert (await finished(restored))[-1]["status"] == "completed"
+        assert len(model.calls) == 1 and "Cancelled by user" not in json.dumps(restored.messages)
+        again = await second.start("u", "chat", "next", selection={"model_id": "a"}, options={})
+        await finished(again, again.replay_after)
+        assert [message["role"] for message in again.messages] == ["user", "assistant"] * 2
+        assert "Cancelled by user" not in json.dumps(again.messages)
+        await second.shutdown()
+
+    asyncio.run(scenario())
+
+
 def test_a_session_locked_by_an_older_runtime_opens_again():
     async def scenario():
         manager = manager_for(factory_for(OfflineModel()))
