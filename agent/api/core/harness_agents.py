@@ -87,7 +87,6 @@ def build_research_specialist(
 ) -> Any:
     """Native ``create_harness`` read-only SDK & Codebase Research Specialist."""
     from strands.vended_plugins.todos import Todos
-    from agent.api.core.next_provider import routed
     from agent.api.core.panel_agent import build_model, default_selection
     from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, search_in_background, web_tools
     from agent.api.core.provider_clients import connected_mcp_clients
@@ -96,7 +95,7 @@ def build_research_specialist(
         selection = default_selection()
         if selection is None:
             raise RuntimeError("No AI model provider is configured for SDK & Codebase Research Specialist")
-        model = routed(build_model(selection[0], selection[1]), selection[0])
+        model = build_model(selection[0], selection[1])
     tools: list[Any] = [*web_tools(), *(connected_mcp_clients(hosted_web_clients(wait=False)) if connect_mcp else [])]
     extra_tools = list(agent_kwargs.pop("tools", ()))
     merged_plugins = ensure_pacific_clock([Todos(), *(plugins or ())])
@@ -178,7 +177,6 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     from agent.api.core.panel_tools import installed_http_request
     from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, search_in_background, web_tools
     from agent.api.core.provider_clients import connected_mcp_clients
-    from agent.api.core.next_provider import routed
     from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, PROVIDERS, build_model
     from agent.api.core.panel_browser import BROWSERS, browser_client_factory, server_name
 
@@ -196,7 +194,7 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     if model is not None:
         kwargs["model"] = model
     elif provider in PROVIDERS and model_id and not config.get("modelModule"):
-        kwargs["model"] = routed(build_model(provider, model_id), provider)  # type: ignore[arg-type]
+        kwargs["model"] = build_model(provider, model_id)  # type: ignore[arg-type]
     clients = [browser_client_factory(browsers[name])() for name in servers if name in browsers] if connect_mcp else []
     existing = list(kwargs.get("tools", []))
     seen_names = {getattr(t, "tool_name", None) for t in existing if getattr(t, "tool_name", None)}

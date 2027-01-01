@@ -253,42 +253,6 @@ def test_a_model_failure_respawns_the_task_agent_on_the_same_session(monkeypatch
     asyncio.run(scenario())
 
 
-def test_a_refusal_hands_the_task_to_the_next_provider_until_every_one_has_refused(monkeypatch):
-    from agent.api.core import panel_agent
-    from agent.tests.test_next_provider import no_credit
-
-    configured(monkeypatch)
-    monkeypatch.setattr(panel_agent, "provider_api_key", lambda name: "key" if name in ("gemini", "mistral", "xai") else None)
-
-    class RefusingModel(OfflineModel):
-        async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
-            raise no_credit()
-            yield  # pragma: no cover
-
-    async def scenario(answers):
-        db = Database()
-        owner, issue = db.service()
-        asked = []
-
-        def model_factory(provider, model_id, **kwargs):
-            if provider not in asked:
-                asked.append(provider)
-            return OfflineModel('task reply') if provider == answers else RefusingModel()
-
-        runtime = IssueAgentRuntime(model_factory)
-        monkeypatch.setattr(issue_agents, "default_selection", lambda: ("mistral", "mistral-5-flash"))
-        record = await runtime.start(owner, issue, 'finish the task')
-        await asyncio.gather(*(run.task for run in runtime.active.values()))
-        await runtime.shutdown()
-        return asked, db.runs[record['run']['id']]
-
-    asked, run = asyncio.run(scenario("gemini"))
-    assert asked == ["mistral", "xai", "gemini"] and run['status'] == 'completed' and run['output'] == 'task reply'
-    asked, run = asyncio.run(scenario(None))
-    assert asked == ["mistral", "xai", "gemini"] and run['status'] == 'failed'
-    assert all(name in run['error'] for name in ("Mistral", "xAI", "Gemini", "credits"))
-
-
 def test_concurrency_cancel_and_interrupted_recovery(monkeypatch):
     configured(monkeypatch)
 
