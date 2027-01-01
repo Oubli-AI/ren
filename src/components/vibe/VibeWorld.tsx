@@ -39,6 +39,7 @@ export function VibeWorld({ maker }: { maker: VibeMaker }) {
   /** The press of Start that is still wanted: Stop, or leaving the tab, ends a world that is still opening too. */
   const wanted = useRef<symbol | null>(null)
   const held = useRef(new Set<string>())
+  const repeating = useRef<ReturnType<typeof setInterval>>(undefined)
   const [prompt, setPrompt] = useState('')
   const [picture, setPicture] = useState('')
   const [steer, setSteer] = useState('')
@@ -48,7 +49,18 @@ export function VibeWorld({ maker }: { maker: VibeMaker }) {
   const send = (event: Parameters<InteractionWebRTCConnection['send']>[0]) => {
     session.current?.send(event).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)))
   }
+  /** Typed text, sent 10 times 150 ms apart so the world's next step picks it up
+   * (https://aistudio.google.com/docs/genie#mid-session-input). */
+  const change = (text: string) => {
+    clearInterval(repeating.current)
+    let sent = 0
+    repeating.current = setInterval(() => {
+      send(text)
+      if (++sent >= 10) clearInterval(repeating.current)
+    }, 150)
+  }
   const stop = async () => {
+    clearInterval(repeating.current)
     const current = session.current
     session.current = null
     wanted.current = null
@@ -144,7 +156,7 @@ export function VibeWorld({ maker }: { maker: VibeMaker }) {
       <form className="flex shrink-0 items-end gap-2 border-t border-surface-200/80 p-2.5 dark:border-surface-800"
         onSubmit={(event) => {
           event.preventDefault()
-          if (state === 'playing' && steer.trim()) { send(steer); setSteer('') }
+          if (state === 'playing' && steer.trim()) { change(steer); setSteer('') }
           else if (state === 'idle' && prompt.trim()) void start({ prompt, model: model?.id ?? '', picture })
         }}>
         {state === 'playing' ? (
