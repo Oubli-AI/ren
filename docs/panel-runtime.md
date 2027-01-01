@@ -137,16 +137,6 @@ block, never shown in the chat). After an overflow the request's
 browser context is shortened to `RECOVERY_CONTEXT_SHARE` (25%) of the model's real window
 (`count_tokens` + `estimate_utilization`).
 
-**Refusal** (Tim, 2026-12-27; `core/next_provider.py`). A provider that answers and refuses (HTTP 4xx except 408, or
-xAI's gRPC equivalent; a rate limit after Strands' own retries) is not asked again in that run. The fresh agent is built
-on the next provider from A to Z that has an API key and is offered for chat (`configured_providers`), after Z from A
-again, on that provider's own default model and reasoning. The `retry` event is visible and names both providers and the
-reason. When every one has refused, the run fails with each provider's reason. `selection` stays the user's own; the
-next message tries it first. `refusals` and `takeover` are journaled, so a restart continues on the same provider. Task
-runs and the tool fixer follow the same rule in their own loops. The research agent, Squad's team and specialists, which
-nothing restarts, take Strands' `ModelRouter` (`next_provider.routed`). Voice, the Search page and one-off jobs (dreams,
-lessons, media reading) don't switch.
-
 **Restart.** A run that was active when the process stopped (crash, or a shutdown that cancelled
 it) keeps its journal entry active. The first access to the session in the next process
 (`GET /sessions/{id}` or `/chat`) continues it under the same `run_id`: a fresh agent restores
@@ -156,7 +146,10 @@ answer was already saved is committed without another model call.
 
 **Context threshold.** `SummarizingConversationManager` compresses before a model call once the
 projected input reaches `PANEL_CONTEXT_COMPRESSION_THRESHOLD` (default `0.87`) of the model's
-real window (the SDK's `proactive_compression={"compression_threshold": …}`).
+real window (the SDK's `proactive_compression={"compression_threshold": …}`), at most
+`PANEL_CONTEXT_BUDGET_TOKENS` (128,000) input tokens. Agents without a thread of the panel's (Squad's, specialists, task
+agents, the research agent) and the helpers the harness makes for them are kept to the same threshold by Strands'
+`ContextManager` (`panel_agent.context_manager`), which also sets large tool results aside for `retrieve_context`.
 
 Model context windows are real: `build_model` sets `context_window_limit` from the provider's
 own metadata (`core/context_windows.py`: xAI `GET /v1/models` `context_length`, Mistral

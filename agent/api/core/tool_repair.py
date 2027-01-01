@@ -63,7 +63,6 @@ from agent.api.core.clock import ensure_pacific_clock
 from agent.api.core.dreaming import MEMORY_PROTOCOL, brain_memory
 from agent.api.core.failure_note import FailureNote
 from agent.api.core.native_sop import native_sop_prompt
-from agent.api.core.next_provider import EveryProviderRefused, drop_private_state, next_selection, reason, refused
 from agent.api.core.panel_storage import _user_scope, get_user_session_storage
 from agent.api.core.user_steering import FIXER_NAME
 from agent.api.core.tool_observation import (
@@ -1034,9 +1033,10 @@ def build_fixer(run: RepairRun, *, model_id: str, effort: str | None = None,
             "write": True,
             "edit": True,
             "programmatic_tool_caller": True,
-            "subagent": True,
+            "subagent": {"max_depth": 1},
         },
         "builtin_plugins": ["environment"] if run.sandbox == "docker" else [],
+        "context_manager": panel_agent.context_manager(model),
         "sandbox": environment, "skills": AgentSkills(skills=[*skills]), "caching": None,
         "interventions": [steering] if steering is not None else None,
     }
@@ -1401,9 +1401,8 @@ class RepairService:
                 # not reduce included, gets a fresh fixer on the same session, which the SnapshotSessionManager
                 # restores on construction, and [] continues it, told why the last one stopped, every time,
                 # until the fixer submits, ends or is cancelled (as the panel's runtime does, SessionRun._respawn).
-                nonlocal fixer, fixer_provider, fixer_model_id, fixer_effort
+                nonlocal fixer
                 prompt = task_text
-                refusals: dict[str, str] = {}
                 recoveries = 0
                 while True:
                     try:
@@ -1414,22 +1413,12 @@ class RepairService:
                     except Exception as error:
                         if run.submitted:
                             return  # the fixer's work is in; a failure after submit_repair changes nothing
-                        if refused(error):
-                            # The next provider goes on, until every one has refused.
-                            refusals[fixer_provider] = reason(error)
-                            following = next_selection(fixer_provider, refusals)
-                            if following is None:
-                                raise EveryProviderRefused(refusals) from error
-                            fixer_provider, fixer_model_id = following["provider"], following["model_id"]
-                            fixer_effort = following["reasoning_effort"]
                         recoveries += 1
                         logger.warning("tool_name=<%s>, revision=<%s>, recovery=<%d>, error=<%s> | respawning the fixer on the same session",
                                        run.tool_name, run.revision, recoveries, error)
                         fixer.cancel(cancel_background_tasks=True)
                         await asyncio.to_thread(fixer.cleanup)
                         fixer = await asyncio.to_thread(new_fixer)
-                        if refusals:
-                            drop_private_state(fixer)
                         investigation.fixer, prompt = fixer, []
                         note.arm(error, fixer)
 

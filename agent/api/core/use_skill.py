@@ -11,6 +11,10 @@ harness 0.6.0) with the minimal edits for skills, marked ``# use_skill:``:
 * the skill's code (``scripts/``) runs with the child's shell; the ``AgentSkills`` plugin it inherits lists each
   skill's location.
 
+It goes as deep as the agent's ``subagent`` is set to (``builtin_tools``, ``{"subagent": {"max_depth": 1}}``). Strands counts
+the depth on the helper, for every tool made with ``make_subagent``: at its limit a helper can start none of them,
+``research_agent`` included.
+
 Agents as tools: https://strandsagents.com/docs/user-guide/sdk/multi-agent/agents-as-tools/ ; the vended subagent
 tool: https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/subagent/ ; the harness subagent:
 https://strandsagents.com/docs/user-guide/harness/configure/subagents/ .
@@ -30,7 +34,7 @@ from strands.types.tools import AgentTool
 from strands.vended_memory_stores.file_memory_store import FileMemoryStore
 from strands.vended_plugins.skills import Skill
 from strands.vended_tools.subagent import make_subagent
-from strands_harness import defaults
+from strands_harness import SubagentConfig, defaults
 
 from agent.api.core.clock import ensure_pacific_clock
 
@@ -144,11 +148,13 @@ def build_use_skill(
 def with_use_skill(
     build_agent: Callable[..., Agent], parent_config: Mapping[str, Any], skills: Iterable[Skill]
 ) -> list[Any]:
-    """``parent_config``'s tools plus ``use_skill`` over ``skills``, which is in its own children's tools too."""
+    """``parent_config``'s tools plus ``use_skill`` over ``skills``, which is in its own children's tools too. The agent's own
+    setting for the harness's ``subagent`` is its setting as well."""
     config = dict(parent_config)
     tools: list[Any] = list(config.get("tools") or [])
     config["tools"] = tools
-    use_skill = build_use_skill(build_agent, config, skills)
+    subagent: bool | SubagentConfig = config["builtin_tools"].get("subagent", False)
+    use_skill = build_use_skill(build_agent, config, skills, **(subagent if isinstance(subagent, dict) else SubagentConfig()))
     if use_skill is not None:
         tools.append(use_skill)
     return tools
@@ -178,21 +184,25 @@ def for_tools(model_factory: Callable[[str], Any], tools: list[Any], skills: lis
     from strands_harness import create_harness
     from strands_harness.tools.subagent import build_default_subagent
 
+    from agent.api.core.panel_agent import context_manager
+
     def builder(role: str) -> Callable[..., Agent]:
         def build_agent(**config: Any) -> Agent:
-            return create_harness(**{**config, "model": config.get("model") or model_factory(role)})
+            model = config.get("model") or model_factory(role)
+            config |= {"model": model, "context_manager": context_manager(model)}
+            return create_harness(**config)
         return build_agent
 
     tools = list(tools)
     config: dict[str, Any] = {
         "model": None, "tools": tools, "skills": AgentSkills(skills=[*skills]), "plugins": ensure_pacific_clock(),
         # The mapping the harness hands its subagent (``_normalize_builtin_tools``): only ``subagent`` on.
-        "builtin_tools": {name: name == "subagent" for name in defaults.BUILTIN_TOOL_NAMES},
+        "builtin_tools": {**dict.fromkeys(defaults.BUILTIN_TOOL_NAMES, False), "subagent": {"max_depth": 1}},
         "builtin_plugins": [], "caching": False, "memory": False, "session": False,
     }
-    use_skill = build_use_skill(builder("use_skill"), config, skills)
+    use_skill = build_use_skill(builder("use_skill"), config, skills, max_depth=1)
     if use_skill is None:
-        return [build_default_subagent(builder("subagent"), config, memory=False)]
+        return [build_default_subagent(builder("subagent"), config, memory=False, max_depth=1)]
     # In ``tools``, so both kinds of child carry it, as ``with_use_skill`` does.
     tools.append(use_skill)
-    return [build_default_subagent(builder("subagent"), config, memory=False), use_skill]
+    return [build_default_subagent(builder("subagent"), config, memory=False, max_depth=1), use_skill]

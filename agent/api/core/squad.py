@@ -31,7 +31,7 @@ from uuid import uuid4
 from pydantic import BaseModel, Field
 from strands import Agent, tool
 from strands.hooks import AfterInvocationEvent, BeforeInvocationEvent, HookProvider, HookRegistry
-from strands.models import Model, ModelRouter
+from strands.models import Model
 from strands.multiagent import AgentSpec, Choice, Fixed, GraphBuilder, GraphResult, MultiAgentBase, Preset, Status, Swarm
 from strands.multiagent.graph import Graph, GraphState
 from strands.tools.decorator import DecoratedFunctionTool
@@ -56,8 +56,7 @@ from agent.api.core.harness_agents import (
     RESEARCH_SPECIALIST_DESCRIPTION, RESEARCH_SPECIALIST_NAME, SignInRequired, build_research_specialist, build_specialist,
     create_harness_tools, harness_table, owner_uuid)
 from agent.api.core.music_generation import music_generation_tools
-from agent.api.core.next_provider import routed
-from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, build_model, xai_reasoning_efforts
+from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, build_model, context_manager, xai_reasoning_efforts
 from agent.api.core.panel_browser import default_browser, live_browser_client
 from agent.api.core.panel_storage import get_user_session_storage
 from agent.api.core.panel_tools import UNFUNDED_TOOL_NAMES, installed_http_request, load_library_tool, python_repl
@@ -292,10 +291,11 @@ def grok_subagent(tools: Fixed | None = None) -> AgentTool:
     """Strands' own ``subagent`` with only its model set. The harness's switch for this tool takes only a depth; its
     documentation gives this way, with the switch off, to set the model (``create_harness``, ``builtin_tools``).
     The agent chooses the reasoning effort with the tool's own ``agent_type``: the SDK's generalist, once as it is
-    (xAI's default effort) and once for each effort Grok takes. Without ``tools`` it can use the agent's own."""
+    (xAI's default effort) and once for each effort Grok takes. Without ``tools`` it can use the agent's own, but starts no
+    helpers of its own (``max_depth``, https://strandsagents.com/docs/user-guide/sdk/tools/vended-tools/subagent/)."""
     efforts = {f"{effort}_effort": replace(GENERALIST, model=_grok(effort))
                for effort in xai_reasoning_efforts(GROK_MODEL)}
-    return make_subagent(model=Fixed(_grok()), tools=tools, presets={"generalist": GENERALIST, **efforts})
+    return make_subagent(model=Fixed(_grok()), tools=tools, presets={"generalist": GENERALIST, **efforts}, max_depth=1)
 
 
 def _summary(description: str) -> str:
@@ -510,7 +510,7 @@ class SquadCrew:
     _subagent: AgentTool
     _approval: HumanInTheLoop
 
-    def __init__(self, run: Run, model: Model | ModelRouter, skills: list[Skill], saved: Saved, interventions: list[Any]) -> None:
+    def __init__(self, run: Run, model: Model, skills: list[Skill], saved: Saved, interventions: list[Any]) -> None:
         self._run, self._model, self._interventions = run, model, interventions
         self.user_id = run.meta["user_id"]
         self._skills = {skill.name: skill for skill in skills}
@@ -580,6 +580,7 @@ class SquadCrew:
             "model": self._model, "tools": [python_repl, grok_subagent(), *web_tools()], "builtin_plugins": [], "caching": False,
             "background_tasks": {"always": [RESEARCH_AGENT]},
             "builtin_tools": {"*": False, **dict.fromkeys(sorted(FILE_TOOLS), True), "programmatic_tool_caller": {"timeout": None}},
+            "context_manager": context_manager(self._model),
             "skills": AgentSkills(skills=[*skills]) if skills else None, "plugins": ensure_pacific_clock([Todos()]),
             "interventions": [*self._interventions, self._asks()], "callback_handler": None,
         }, skills)
@@ -673,7 +674,6 @@ class SquadCrew:
         return agent
 
     def _build(self, spec: AgentSpec) -> Agent:
-        from agent.api.core.build_agent import _context_kwargs
         from agent.api.core.use_skill import knowledge_base, with_use_skill
 
         outcome: Outcome | None = next((name for name in VALID_OUTCOMES if name == spec.agent_type), None)
@@ -708,7 +708,7 @@ class SquadCrew:
         harness: dict[str, Any] = {
             "model": self._model, "tools": tools, "builtin_tools": builtin, "builtin_plugins": [],
             "skills": AgentSkills(skills=[*skills]) if skills else None, "plugins": ensure_pacific_clock([Todos()]),
-            "caching": False,
+            "caching": False, "context_manager": context_manager(self._model),
             # The team's agents share the lead's handlers, so the user can message any of them.
             "interventions": [*self._interventions, self._approval],
             # Strands' agentic policy: the model chooses foreground or background per call, and the research agent always
@@ -719,13 +719,14 @@ class SquadCrew:
                                  "never": [self.workflow, self.graph, self.swarm, "handoff_to_agent"]},
             "load_tools_from_directory": False, "sort_tools": True, "callback_handler": None,
         }
+        # A skill's helper keeps Strands' default depth: Grok and the research agent count as helpers too, and it has no
+        # other way to look something up.
         harness["tools"] = with_use_skill(self._create, harness, skills)
         references = knowledge_base(skill) if skill is not None else None
         return self._create(
             # A swarm's agents choose who to hand to by each other's descriptions.
             **harness, name=spec.name, description=_summary(self._goal(spec)), instructions=instructions, session=False,
             memory={"stores": [references]} if references is not None else False,
-            **_context_kwargs("auto", lambda _role: self._model, self._model),
         )
 
     def _outcome_tools(self, outcome: Outcome, given: list[str]) -> list[AgentTool | MCPClient]:
@@ -776,7 +777,7 @@ def lead_instructions(run: Run) -> str:
     return "\n\n".join(parts) + MEMORY_PROTOCOL
 
 
-def create_squad_lead(run: Run, *, model: Model, provider: str | None = None, saved: Saved, hooks: Sequence[HookProvider] = (),
+def create_squad_lead(run: Run, *, model: Model, saved: Saved, hooks: Sequence[HookProvider] = (),
                       plugins: Sequence[Any] = (), interventions: Sequence[Any] = (), **agent_kwargs: Any) -> Agent:
     """The run's lead; callers offload this synchronous constructor. ``plugins``, ``interventions``, ``hooks`` and
     ``agent_kwargs`` are the panel runtime's."""
@@ -786,8 +787,7 @@ def create_squad_lead(run: Run, *, model: Model, provider: str | None = None, sa
     user_id, session_id = run.meta["user_id"], run.meta["session_id"]
     workspace = deep_research.artifacts_dir(session_id).resolve()
     workspace.mkdir(parents=True, exist_ok=True)
-    # The runtime restarts the lead on the next provider; its team's agents run once, so they move on by themselves.
-    crew = SquadCrew(run, routed(model, provider or run.meta["selection"]["provider"], hosted_tools=False), agent_skills(user_id, "deep-research"), saved, [*interventions])
+    crew = SquadCrew(run, model, agent_skills(user_id, "deep-research"), saved, [*interventions])
     instructions = lead_instructions(run)
     helpers = [crew.catalog, make_save_tool(crew), *crew.lead_helpers()]
     agent = create_harness(

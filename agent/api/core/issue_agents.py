@@ -32,8 +32,7 @@ from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory, brain_memory
 from agent.api.core.failure_note import FailureNote
 from agent.api.core.issue_agent_storage import IssueA2ATaskStore, IssueAgentStorage
 from agent.api.core.media_understanding import CONTEXT_READING
-from agent.api.core.next_provider import EveryProviderRefused, drop_private_state, next_selection, reason, refused
-from agent.api.core.panel_agent import build_model, default_selection
+from agent.api.core.panel_agent import build_model, context_manager, default_selection
 from agent.api.core.projects import IssueScope, ProjectIdentity, ProjectService, ScopedIssueService, bind_identity, bound_identity
 
 logger = logging.getLogger(__name__)
@@ -305,9 +304,9 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
     ``agent_id``, ``session_manager`` and ``callback_handler``). The caller registers the runtime hooks afterwards.
 
     Each choice, against the installed strands_harness 0.1.2 source (``strands_harness/``):
-    - ``builtin_tools=[]``: a list pins exactly the names given (options.py ``_normalize_builtin_tools``); the
-      default set is shell/read/write/edit/web_fetch/web_search/programmatic_tool_caller/subagent (defaults.py:13-25),
-      host shell and file tools this agent must not have. ``web_search`` therefore stays off (agent.py:405-408).
+    - ``builtin_tools``: only ``programmatic_tool_caller``, whose code reaches this agent's own tools and nothing else,
+      and ``subagent``. The rest of the default set (defaults.py:13-25) is host shell, file and web tools this agent must
+      not have. ``web_search`` therefore stays off (agent.py:405-408).
     - ``builtin_plugins=["todos"]``: ``todo_write`` keeps the plan in ``agent.state``, which the session snapshots.
       ``environment`` is left out: it runs ``uname``/``pwd`` in the agent's sandbox and injects the API process's
       cwd ``AGENTS.md`` (plugins/environment.py:94-112), the host's, not the user's.
@@ -324,8 +323,9 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
     - ``plugins=[..., ContextOffloader(storage=<user session storage>)]``: a ``ContextOffloader`` among the consumer
       plugins replaces the harness's, which writes to a ``tempfile.mkdtemp`` dir when no session dir is known
       (agent.py:150-151, 493-499). ``storage=`` (``Agent`` kwarg) gives the SDK ``ContextManager`` the same storage.
-    - ``context_manager``: the ``context`` option, ``auto``/``agentic`` -> the SDK presets, ``sliding`` -> ``False``
-      (the SDK's default ``SlidingWindowConversationManager``); passed to ``Agent`` at agent.py:468-472.
+    - ``context_manager``: the ``context`` option, ``auto`` -> ``panel_agent.context_manager``, ``agentic`` -> the SDK
+      preset, ``sliding`` -> ``False`` (the SDK's default ``SlidingWindowConversationManager``); passed to ``Agent`` at
+      agent.py:468-472.
     - ``caching=False``: on a pre-built ``Model`` the harness ignores caching and only warns (models.py:431-437).
     - ``interventions``: only the runtime's steering handler, no approval gate (agent.py:548); a gate would park runs
       as interrupts.
@@ -398,10 +398,10 @@ def create_issue_chat_agent(*, user_id: str, session_id: str, issue_id: str, pro
             *a2a_tools(),
         ],
         plugins=ensure_pacific_clock(consumer_plugins),
-        builtin_tools={"*": False, "subagent": True},
+        builtin_tools={"*": False, "programmatic_tool_caller": True, "subagent": {"max_depth": 1}},
         builtin_plugins=[],
         background_tasks=_issue_chat_background(options),
-        context_manager={"auto": "auto", "agentic": "agentic", "sliding": False}[context],
+        context_manager={"auto": context_manager(model), "agentic": "agentic", "sliding": False}[context],
         session=False,
         skills=AgentSkills(skills=[*skills]),
         hooks=issue_hooks,
@@ -531,17 +531,14 @@ class IssueAgentRuntime:
             goal_plugin = None
             # Every agent of this run reports its model errors to it; a fresh one is told why the last one stopped.
             note = FailureNote()
-            # The provider that works on this run, and why any before it refused.
-            chosen = {"provider": agent_record["provider"], "model_id": agent_record["model_id"]}
-            refusals: dict[str, str] = {}
 
             def build() -> A2AServer:
                 nonlocal goal_plugin
-                model = self.model_factory(chosen["provider"], chosen["model_id"], hosted_tools=True)
+                model = self.model_factory(agent_record["provider"], agent_record["model_id"], hosted_tools=True)
                 plugins: list[Any] = [note]
                 if run["message"].startswith("/goal "):
                     goal_plugin = GoalLoop(goal=run["message"][6:].strip(), preserve_context=True,
-                        judge=JudgeConfig(model=self.model_factory(chosen["provider"], chosen["model_id"], hosted_tools=False)))
+                        judge=JudgeConfig(model=self.model_factory(agent_record["provider"], agent_record["model_id"], hosted_tools=False)))
                     plugins.append(goal_plugin)
                 prompt = issue_agent_prompt(issue)
                 if run["message"].startswith("Write the description for this issue.") or run["message"].startswith("/goal Write the description for this issue."):
@@ -550,7 +547,7 @@ class IssueAgentRuntime:
                 assigned = issue_tools(service, issue)
                 agent_scope = f"issue:{issue['id']}"
                 learned = create_learned_skill_tools(service.identity.user_id, agent_scope,
-                    lambda _: self.model_factory(chosen["provider"], chosen["model_id"], hosted_tools=False),
+                    lambda _: self.model_factory(agent_record["provider"], agent_record["model_id"], hosted_tools=False),
                     additional_tools=assigned)
                 from strands_harness import create_harness
                 from strands.vended_plugins.skills import AgentSkills
@@ -569,7 +566,7 @@ class IssueAgentRuntime:
                 # Context intake as the caller (their JWT, refreshed by polling): links with http_request; media seen
                 # natively by a multimodal lead (view_media), else described by RON_MEDIA_MODEL (understand_media).
                 intake = [installed_http_request(), *media_tools(lambda: service.identity,
-                    provider=chosen["provider"], model_id=chosen["model_id"])]
+                    provider=agent_record["provider"], model_id=agent_record["model_id"])]
                 base_issue_tools = [*assigned, *intake, *web_tools(), *learned, make_programmatic_tool_caller()]
 
                 skills = agent_skills(service.identity.user_id, agent_scope)
@@ -581,8 +578,8 @@ class IssueAgentRuntime:
                            *connected_mcp_clients([*connection_clients(service.identity.user_id, wait=False),
                                                    *mcp_app_clients(wait=False)]), *a2a_tools()],
                     plugins=ensure_pacific_clock(plugins), hooks=[activity], skills=AgentSkills(skills=[*skills]),
-                    builtin_tools={"*": False, "subagent": True}, builtin_plugins=[], caching=False,
-                    context_manager=False, session=False,
+                    builtin_tools={"*": False, "subagent": {"max_depth": 1}}, builtin_plugins=[], caching=False,
+                    context_manager=context_manager(model), session=False,
                     # The SDK's own manage-tool name (the harness renames it).
                     background_tasks={"agentic": ["*"], "always": ["research_agent"],
                                       "manage_tool_name": "strands_manage_background_task"},
@@ -595,8 +592,6 @@ class IssueAgentRuntime:
                                     "injection": False},
                     agent_id=agent_record["id"], session_manager=session, callback_handler=None,
                     checkpointing=False, load_tools_from_directory=False, sort_tools=True)
-                if refusals:
-                    drop_private_state(agent)
                 agents.append(agent)
 
                 def factory(context_id: str) -> Agent:
@@ -663,14 +658,6 @@ class IssueAgentRuntime:
                         await asyncio.gather(flush_task, return_exceptions=True)
                 if state != "failed" or active.cancel_requested:
                     break
-                if note.last_error is not None and refused(note.last_error):
-                    # The next provider goes on (``core/next_provider.py``), until every one has refused.
-                    refusals[chosen["provider"]] = reason(note.last_error)
-                    following = next_selection(chosen["provider"], refusals)
-                    if following is None:
-                        error = str(EveryProviderRefused(refusals))
-                        break
-                    chosen = following
                 recovery += 1
                 logger.warning("run=<%s>, recovery=<%d> | respawning the task agent on the same session",
                                run["id"], recovery)

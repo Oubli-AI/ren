@@ -87,8 +87,7 @@ def build_research_specialist(
 ) -> Any:
     """Native ``create_harness`` read-only SDK & Codebase Research Specialist."""
     from strands.vended_plugins.todos import Todos
-    from agent.api.core.next_provider import routed
-    from agent.api.core.panel_agent import build_model, default_selection
+    from agent.api.core.panel_agent import build_model, context_manager, default_selection
     from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, search_in_background, web_tools
     from agent.api.core.provider_clients import connected_mcp_clients
 
@@ -96,7 +95,7 @@ def build_research_specialist(
         selection = default_selection()
         if selection is None:
             raise RuntimeError("No AI model provider is configured for SDK & Codebase Research Specialist")
-        model = routed(build_model(selection[0], selection[1]), selection[0])
+        model = build_model(selection[0], selection[1])
     tools: list[Any] = [*web_tools(), *(connected_mcp_clients(hosted_web_clients(wait=False)) if connect_mcp else [])]
     extra_tools = list(agent_kwargs.pop("tools", ()))
     merged_plugins = ensure_pacific_clock([Todos(), *(plugins or ())])
@@ -112,7 +111,8 @@ def build_research_specialist(
             "read": True,
             "shell": True,
             "web_fetch": True,
-            "subagent": True,
+            "programmatic_tool_caller": True,
+            "subagent": {"max_depth": 1},
             "write": False,
             "edit": False,
         },
@@ -120,6 +120,7 @@ def build_research_specialist(
         "memory": brain_memory(user_id, "research-specialist") if user_id else False,
         "session": False,
         "caching": False,
+        "context_manager": context_manager(model),
         "callback_handler": None,
         "load_tools_from_directory": False,
         "sort_tools": True,
@@ -178,8 +179,7 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     from agent.api.core.panel_tools import installed_http_request
     from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients, search_in_background, web_tools
     from agent.api.core.provider_clients import connected_mcp_clients
-    from agent.api.core.next_provider import routed
-    from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, PROVIDERS, build_model
+    from agent.api.core.panel_agent import PROJECT_TOOLS_DIR, PROVIDERS, build_model, context_manager
     from agent.api.core.panel_browser import BROWSERS, browser_client_factory, server_name
 
     browsers = {server_name(browser): browser for browser in BROWSERS}
@@ -196,7 +196,7 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
     if model is not None:
         kwargs["model"] = model
     elif provider in PROVIDERS and model_id and not config.get("modelModule"):
-        kwargs["model"] = routed(build_model(provider, model_id), provider)  # type: ignore[arg-type]
+        kwargs["model"] = build_model(provider, model_id)  # type: ignore[arg-type]
     clients = [browser_client_factory(browsers[name])() for name in servers if name in browsers] if connect_mcp else []
     existing = list(kwargs.get("tools", []))
     seen_names = {getattr(t, "tool_name", None) for t in existing if getattr(t, "tool_name", None)}
@@ -228,8 +228,14 @@ def build_specialist(config: dict[str, Any], owner_id: str, *, connect_mcp: bool
         configured = kwargs.get("interventions")
         own = [] if configured is None else configured if isinstance(configured, list) else [configured]
         agent_kwargs = {**agent_kwargs, "interventions": [*own, *agent_kwargs["interventions"]]}
-    merged = {"callback_handler": None, **kwargs, **agent_kwargs}
+    # Where its config leaves the harness's default: a helper starts no helpers, and the context is managed as every agent's is.
+    # ``web_search`` isn't named, as naming it raises on a model without its own (``create_harness``, ``builtin_tools``).
+    builtin = {name: {"max_depth": 1} if name == "subagent" else True
+               for name in harness_defaults.DEFAULT_BUILTIN_TOOLS if name != "web_search"}
+    merged: dict[str, Any] = {"callback_handler": None, "builtin_tools": builtin, **kwargs, **agent_kwargs}
     merged["background_tasks"] = search_in_background(merged.get("background_tasks"))
+    if merged["context_manager"] == harness_defaults.DEFAULT_CONTEXT_MANAGER:
+        merged["context_manager"] = context_manager(merged["model"])
     # use_skill (core/use_skill.py): the harness subagent's copy, rebuilt from the specialist's own arguments.
     from agent.api.core.teaching import agent_skills
     from agent.api.core.use_skill import with_use_skill_from_kwargs

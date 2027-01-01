@@ -102,7 +102,7 @@ def build_live_tools(
     """Host, learned-skill and memory tools and the hosted servers' clients; the browser ``MCPClient`` is added by
     ``create_live_agent``."""
     from agent.api.core.deep_research_tools import deep_research_tools, is_deep_research_tool
-    from agent.api.core.panel_agent import user_memory_tools
+    from agent.api.core.panel_agent import context_manager, user_memory_tools
     from agent.api.core.teaching import create_learned_skill_tools
 
     host = live_host_tools(PROJECT_TOOLS_DIR)
@@ -121,10 +121,14 @@ def build_live_tools(
     learned = create_learned_skill_tools(
         user_id, agent_scope, child_model, additional_tools=skill_tools(), tool_supplier=skill_tools,
     )
-    # The harness's subagent and use_skill (core/use_skill.py): harness agents with the host tools.
+    # The harness's subagent and use_skill (core/use_skill.py): harness agents with the host tools and, as they start no
+    # research agent, the web's own servers, as the text agent's have them.
+    from agent.api.core.provider_clients import connected_mcp_clients
     from agent.api.core.teaching import agent_skills
     from agent.api.core.use_skill import for_tools
-    learned = [*learned, *for_tools(child_model, skill_tools(), agent_skills(user_id, agent_scope))]
+    from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients
+    learned = [*learned, *for_tools(child_model, [*skill_tools(), *connected_mcp_clients(hosted_web_clients(wait=False))],
+                                    agent_skills(user_id, agent_scope))]
     # BidiAgent takes no plugins: the native manager's search_memory/add_memory over the same stores
     # as Chat are registered directly (no injection, no extraction on Live).
     from agent.api.core.a2a_tools import a2a_tools
@@ -134,7 +138,6 @@ def build_live_tools(
     from agent.api.core.connections import connection_clients
     from agent.api.core.mcp_apps import mcp_app_clients
     from agent.api.core.ren_mcp import local_computer_servers
-    from agent.api.core.web_tools import QUICKWIT_PROMPT, hosted_web_clients
 
     def _live_member(spec: AgentSpec) -> Agent:
         excluded = {
@@ -146,9 +149,11 @@ def build_live_tools(
             child_tools = list(pool.values())
         else:
             child_tools = [pool[name] for name in spec.tools if name in pool]
+        model = spec.model or child_model(spec.name)
         return Agent(
             name=spec.name,
-            model=spec.model or child_model(spec.name),
+            model=model,
+            context_manager=context_manager(model),
             system_prompt=(spec.instructions or "") + QUICKWIT_PROMPT + MEMORY_PROTOCOL,
             tools=child_tools,
             plugins=ensure_pacific_clock(),
