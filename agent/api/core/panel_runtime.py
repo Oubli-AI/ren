@@ -222,6 +222,8 @@ class SessionRun:
         self._startup: asyncio.Task[None] | None = None
         #: What ``agent`` was built with (``_config``).
         self._built_for: str | None = None
+        #: Voice conversations begun and ended in this chat (``PanelRuntimeManager.spoken``).
+        self._spoken = 0
         self.task: asyncio.Task[None] | None = None
         self.run_id: str | None = None
         self.status = "idle"
@@ -381,10 +383,11 @@ class SessionRun:
         self._reserve(self.input, restart=True)
 
     def _config(self) -> str:
-        """What this session's agent is built from: its model, its options and the MCP App servers connected now. An agent
-        takes its tools when it is built, so one built before God's Eye View was up is built again, from the same
-        Strands session, at the next message or when the chat is opened again."""
-        return json.dumps([self.selection, self.options, connected_mcp_apps()], sort_keys=True, default=str)
+        """What this session's agent is built from: its model, its options, the MCP App servers connected now and the voice
+        conversations so far. An agent takes its tools and its history when it is built, so one built before God's Eye
+        View was up, or before voice saved what was said, is built again, from the same Strands session, at the next
+        message or when the chat is opened again."""
+        return json.dumps([self.selection, self.options, connected_mcp_apps(), self._spoken], sort_keys=True, default=str)
 
     async def ensure_agent(self, *, restore_checkpoint: bool = True) -> None:
         """Have this session's agent, joining the build already under way when the chat's opening started it."""
@@ -1404,7 +1407,7 @@ class PanelRuntimeManager:
         async with self._locks.setdefault(key, asyncio.Lock()):
             session = self._sessions.get(key)
             if session is not None and not session.active:
-                session._built_for = session.snapshot_id = None
+                session._spoken, session.snapshot_id = session._spoken + 1, None
                 if ended:
                     await session.prepare()
 

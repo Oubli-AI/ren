@@ -1035,6 +1035,35 @@ def test_a_typed_message_after_voice_knows_what_was_said(typed_first, ended):
     asyncio.run(scenario())
 
 
+def test_an_agent_being_built_as_voice_ends_is_built_again_for_the_next_message():
+    async def scenario():
+        storage, model, agents = InMemoryStorage(), OfflineModel(), []
+        restored, release = asyncio.Event(), asyncio.Event()
+        build = factory_for(model, constructed=agents)
+
+        async def factory(**kwargs):
+            agent = await build(**kwargs)
+            restored.set()
+            await release.wait()
+            return agent
+
+        manager = PanelRuntimeManager(factory=factory, storage_factory=lambda _: storage)
+        chosen = {"selection": {"model_id": "a"}, "options": {}}
+        await manager.prepare("u", "chat", **chosen)
+        await restored.wait()
+        voice = await asyncio.to_thread(Agent, model=OfflineModel(), agent_id=thread_agent_id("u"), callback_handler=None,
+                                        session_manager=SnapshotSessionManager("chat", storage=storage))
+        await voice.invoke_async("my dentist is on Friday")
+        await manager.spoken("u", "chat", ended=True)
+        release.set()
+        await finished(await manager.start("u", "chat", "when is my dentist?", **chosen))
+        heard = [block.get("text") for message in model.calls[-1] for block in message["content"]]
+        assert "my dentist is on Friday" in heard and len(agents) == 2
+        await manager.shutdown()
+
+    asyncio.run(scenario())
+
+
 def test_a_chat_built_before_a_server_was_up_gets_its_tools_at_the_next_message(monkeypatch):
     async def scenario():
         servers, agents = [], []
