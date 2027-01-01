@@ -1,8 +1,7 @@
 """Oubli's Build Agent: one strands_harness ``create_harness`` agent per build session (contract: docs/build-agent.md).
 
 **Model.** The session's chosen model at the chosen reasoning level (``panel_agent.build_model``), with no
-fallback of its own: a failed call reaches the runtime's respawn, and a refused one its next provider (``next_provider``),
-as on every other destination.
+fallback: a failed call reaches the runtime's respawn, as on every other destination.
 
 **Agent.** ``create_harness`` with the choices ``create_issue_chat_agent`` documents for a multi-tenant host:
 the harness's own ``shell``/``read``/``write``/``edit`` (Strands' sandbox-routed file system tools, which take

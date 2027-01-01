@@ -32,7 +32,6 @@ from agent.api.core.dreaming import MEMORY_PROTOCOL, agent_memory, brain_memory
 from agent.api.core.failure_note import FailureNote
 from agent.api.core.issue_agent_storage import IssueA2ATaskStore, IssueAgentStorage
 from agent.api.core.media_understanding import CONTEXT_READING
-from agent.api.core.next_provider import EveryProviderRefused, drop_private_state, next_selection, reason, refused
 from agent.api.core.panel_agent import build_model, default_selection
 from agent.api.core.projects import IssueScope, ProjectIdentity, ProjectService, ScopedIssueService, bind_identity, bound_identity
 
@@ -531,17 +530,14 @@ class IssueAgentRuntime:
             goal_plugin = None
             # Every agent of this run reports its model errors to it; a fresh one is told why the last one stopped.
             note = FailureNote()
-            # The provider that works on this run, and why any before it refused.
-            chosen = {"provider": agent_record["provider"], "model_id": agent_record["model_id"]}
-            refusals: dict[str, str] = {}
 
             def build() -> A2AServer:
                 nonlocal goal_plugin
-                model = self.model_factory(chosen["provider"], chosen["model_id"], hosted_tools=True)
+                model = self.model_factory(agent_record["provider"], agent_record["model_id"], hosted_tools=True)
                 plugins: list[Any] = [note]
                 if run["message"].startswith("/goal "):
                     goal_plugin = GoalLoop(goal=run["message"][6:].strip(), preserve_context=True,
-                        judge=JudgeConfig(model=self.model_factory(chosen["provider"], chosen["model_id"], hosted_tools=False)))
+                        judge=JudgeConfig(model=self.model_factory(agent_record["provider"], agent_record["model_id"], hosted_tools=False)))
                     plugins.append(goal_plugin)
                 prompt = issue_agent_prompt(issue)
                 if run["message"].startswith("Write the description for this issue.") or run["message"].startswith("/goal Write the description for this issue."):
@@ -550,7 +546,7 @@ class IssueAgentRuntime:
                 assigned = issue_tools(service, issue)
                 agent_scope = f"issue:{issue['id']}"
                 learned = create_learned_skill_tools(service.identity.user_id, agent_scope,
-                    lambda _: self.model_factory(chosen["provider"], chosen["model_id"], hosted_tools=False),
+                    lambda _: self.model_factory(agent_record["provider"], agent_record["model_id"], hosted_tools=False),
                     additional_tools=assigned)
                 from strands_harness import create_harness
                 from strands.vended_plugins.skills import AgentSkills
@@ -569,7 +565,7 @@ class IssueAgentRuntime:
                 # Context intake as the caller (their JWT, refreshed by polling): links with http_request; media seen
                 # natively by a multimodal lead (view_media), else described by RON_MEDIA_MODEL (understand_media).
                 intake = [installed_http_request(), *media_tools(lambda: service.identity,
-                    provider=chosen["provider"], model_id=chosen["model_id"])]
+                    provider=agent_record["provider"], model_id=agent_record["model_id"])]
                 base_issue_tools = [*assigned, *intake, *web_tools(), *learned, make_programmatic_tool_caller()]
 
                 skills = agent_skills(service.identity.user_id, agent_scope)
@@ -595,8 +591,6 @@ class IssueAgentRuntime:
                                     "injection": False},
                     agent_id=agent_record["id"], session_manager=session, callback_handler=None,
                     checkpointing=False, load_tools_from_directory=False, sort_tools=True)
-                if refusals:
-                    drop_private_state(agent)
                 agents.append(agent)
 
                 def factory(context_id: str) -> Agent:
@@ -663,14 +657,6 @@ class IssueAgentRuntime:
                         await asyncio.gather(flush_task, return_exceptions=True)
                 if state != "failed" or active.cancel_requested:
                     break
-                if note.last_error is not None and refused(note.last_error):
-                    # The next provider goes on (``core/next_provider.py``), until every one has refused.
-                    refusals[chosen["provider"]] = reason(note.last_error)
-                    following = next_selection(chosen["provider"], refusals)
-                    if following is None:
-                        error = str(EveryProviderRefused(refusals))
-                        break
-                    chosen = following
                 recovery += 1
                 logger.warning("run=<%s>, recovery=<%d> | respawning the task agent on the same session",
                                run["id"], recovery)
