@@ -427,7 +427,7 @@ export function BotForm({ slices, bots, index, onSave, onCancel }: {
     if (!named) return setError('Give the bot a name.')
     if (bots.some((each, i) => i !== index && each.name.toLowerCase() === named.toLowerCase())) return setError('Another bot has that name.')
     if (!ask.trim()) return setError('Say what Oubli does with the rows.')
-    onSave({ name: named, ask: ask.trim().slice(0, 2000), ...(isEvent(when) ? { on: when } : { schedule: { ...cadence, every: when } }), ...(slice ? { slice } : {}) })
+    onSave({ name: named, ask: ask.trim(), ...(isEvent(when) ? { on: when } : { schedule: { ...cadence, every: when } }), ...(slice ? { slice } : {}) })
   }
   const label = 'mb-1 block text-[12px] font-medium text-muted-foreground'
 
@@ -471,7 +471,7 @@ export function BotForm({ slices, bots, index, onSave, onCancel }: {
     </div>
     <div>
       <label htmlFor={`${id}-ask`} className={label}>What Oubli does with them</label>
-      <Textarea id={`${id}-ask`} rows={4} maxLength={2000} value={ask} placeholder="Find tickets for each new plan, with prices and links."
+      <Textarea id={`${id}-ask`} rows={4} value={ask} placeholder="Find tickets for each new plan, with prices and links."
         onChange={(event) => setAsk(event.target.value)} />
     </div>
   </Form>
@@ -529,7 +529,7 @@ export function ActionForm({ columns, sheets, actions, index, onSave, onCancel }
     if (set.length === 0 && !to && !link.trim() && !ask.trim()) return setError('Say what the button does.')
     onSave({
       name: named, ...(set.length > 0 ? { set: Object.fromEntries(set.map((each) => [each.column, each.value ?? null])) } : {}),
-      ...(to ? { to, ...(move ? { move: true as const } : {}) } : {}), ...(link.trim() ? { link: link.trim() } : {}), ...(ask.trim() ? { ask: ask.trim().slice(0, 2000) } : {}),
+      ...(to ? { to, ...(move ? { move: true as const } : {}) } : {}), ...(link.trim() ? { link: link.trim() } : {}), ...(ask.trim() ? { ask: ask.trim() } : {}),
     })
   }
   const label = 'mb-1 block text-[12px] font-medium text-muted-foreground'
@@ -556,7 +556,7 @@ export function ActionForm({ columns, sheets, actions, index, onSave, onCancel }
     </div>
     <div>
       <label htmlFor={`${id}-ask`} className={label}>Ask Oubli</label>
-      <Textarea id={`${id}-ask`} rows={3} maxLength={2000} value={ask} placeholder="Find the best price for {Name}." onChange={(event) => setAsk(event.target.value)} />
+      <Textarea id={`${id}-ask`} rows={3} value={ask} placeholder="Find the best price for {Name}." onChange={(event) => setAsk(event.target.value)} />
       <p className="mt-1 text-[12px] text-muted-foreground">Oubli gets this with the row, in the agent panel.</p>
     </div>
   </Form>
