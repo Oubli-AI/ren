@@ -6,7 +6,7 @@
  * Panel (`window.electron.quickAgent.send`, `QuickAgentRequest`), which starts a new chat with that agent on that model
  * and answers there. Enter sends, Shift+Enter is a new line, Escape hides the window.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type SubmitEvent, type KeyboardEvent } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
 import { ArrowUp, Check, ChevronDown, Loader2 } from 'lucide-react'
 import { useTheme } from '@/hooks/useTheme'
@@ -131,7 +131,7 @@ function QuickPrompt() {
     }
   }
 
-  const onSubmit = (event: FormEvent) => { event.preventDefault(); void send() }
+  const onSubmit = (event: SubmitEvent) => { event.preventDefault(); void send() }
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() }
   }
