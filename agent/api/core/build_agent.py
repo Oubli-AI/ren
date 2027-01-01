@@ -188,7 +188,7 @@ def create_build_agent(*, user_id: str, session_id: str, model: Any, side_model_
             "write": True,
             "edit": True,
             "programmatic_tool_caller": True,
-            "subagent": True,
+            "subagent": {"max_depth": 1},
         },
         builtin_plugins=[],
         background_tasks=_background(options),

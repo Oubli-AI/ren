@@ -521,7 +521,7 @@ def test_document_agent_conversations_are_not_projected_as_threads(offline):
     build(agent_scope="document")
     assert not any(isinstance(hook, ThreadProjection) for hook in constructed[-1][1]["hooks"])
     # Every built-in but the harness's subagent stays off; use_skill sits beside it.
-    assert constructed[-1][1]["builtin_tools"] == {"*": False, "subagent": True}
+    assert constructed[-1][1]["builtin_tools"] == {"*": False, "subagent": {"max_depth": 1}}
     assert constructed[-1][1]["tools"][-1].tool_name == "use_skill"
     build(agent_scope="panel")
     assert any(isinstance(hook, ThreadProjection) for hook in constructed[-1][1]["hooks"])
@@ -689,6 +689,26 @@ def test_the_harness_subagent_builds_a_child_with_the_panels_tools_and_plugins(o
         child.cleanup()
     # The parent keeps its catalog after the child is cleaned up.
     assert not catalogs[0]._closed
+
+
+def test_a_chats_helper_sets_big_results_aside(offline):
+    """The harness hands a helper the chat's plugins, its ``ContextOffloader`` too."""
+    from strands.multiagent import AgentSpec
+
+    @tool
+    def tide_table() -> str:
+        """A long page."""
+        return "high tide " * 20_000
+
+    build, *_ = offline
+    child = build(extra_tools=[tide_table]).tool_registry.registry["subagent"]._builder(AgentSpec())
+    try:
+        child.model = model = OfflineModel(uses=[("tide_table", {})])
+        asyncio.run(child.invoke_async("Look it up"))
+        seen = json.dumps(model.calls[-1][-1]["content"])
+        assert "retrieve_offloaded_content" in seen and len(seen) < 10_000
+    finally:
+        child.cleanup()
 
 
 def test_use_skill_is_an_agent_tool_with_one_preset_per_skill(offline):

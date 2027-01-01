@@ -289,10 +289,11 @@ async def test_the_lead_can_only_design_and_its_agents_are_harness_agents(
     # Every agent has both helpers and the skills, the tools it was given and no others.
     assert scripted.tools["researcher"] == {
         "subagent", "use_skill", "skills", "python_repl", "todo_write", "http_request", "manage_background_task",
-        "programmatic_tool_caller"}
+        "programmatic_tool_caller", "retrieve_context"}
     # The one that makes the report has the files, its format and its drawing tool.
     assert scripted.tools["writer"] == {"subagent", "use_skill", "skills", "python_repl", "todo_write", "shell", "read", "write",
-                                        "edit", "render_workflow", "manage_background_task", "programmatic_tool_caller"}
+                                        "edit", "render_workflow", "manage_background_task", "programmatic_tool_caller",
+                                        "retrieve_context"}
     assert deep_research.OUTCOME_FILES["report"] in scripted.prompts["writer"]
     # Each agent is told to run a row of look-ups as one code-tool program, under Strands' own harness contract.
     assert all(squad.ONE_STEP in scripted.prompts[name] for name in ("researcher", "writer"))
@@ -319,7 +320,21 @@ async def test_every_agents_subagent_is_strands_own_on_grok(
                 yield event
 
     class Grok(ScriptedModel):
-        """What the subagent runs on."""
+        """What the subagent runs on. It first asks for a helper of its own, which Strands refuses at ``max_depth``."""
+
+        asked_helper = ""
+
+        @override
+        async def stream(self, messages: Any, tool_specs: list[Any] | None = None, system_prompt: str | None = None,
+                         **kwargs: Any) -> AsyncIterator[StreamEvent]:
+            if self.judge(system_prompt or "", "") is None:
+                if "toolResult" not in json.dumps(messages):
+                    for event in _tool_use("own-1", "subagent", {"task": "Ask someone else."}):
+                        yield event
+                    return
+                self.asked_helper = json.dumps(messages[-1])
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                yield event
 
     model, grok, asked = Researches(), Grok(), list[tuple[Any, ...]]()
     _use(monkeypatch, model)
@@ -338,6 +353,7 @@ async def test_every_agents_subagent_is_strands_own_on_grok(
     assert all(call[-1]["hosted_web_search"] for call in asked)
     assert {call[:-1] for call in asked} == {("xai", "grok-4.7")}
     assert {"http_request", "subagent", "python_repl"} <= grok.tools["agent"] and not {"graph", "swarm", "web_search"} & grok.tools["agent"]
+    assert "Delegation depth limit reached (1 levels)" in grok.asked_helper
     assert model.subagent["description"] == subagent.tool_spec["description"]
     properties = model.subagent["inputSchema"]["json"]["properties"]
     assert set(properties) == {"task", "agent_type", "instructions"}
@@ -391,9 +407,9 @@ async def test_a_library_tool_comes_only_when_the_lead_gives_it_and_the_skills_c
     assert run["status"] == "completed", run["error"]
     assert model.tools["counter"] == {
         "subagent", "use_skill", "skills", "python_repl", "todo_write", "current_time", "manage_background_task",
-        "programmatic_tool_caller"}
+        "programmatic_tool_caller", "retrieve_context"}
     assert model.tools["designer"] == {"subagent", "use_skill", "skills", "python_repl", "todo_write", "manage_background_task",
-                                       "programmatic_tool_caller"}
+                                       "programmatic_tool_caller", "retrieve_context"}
     # The skills an agent sees are Oubli's library, not the lead's own on swarms.
     assert "<name>swarm</name>" not in model.prompts["designer"]
 
