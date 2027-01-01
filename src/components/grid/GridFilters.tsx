@@ -6,7 +6,7 @@
  * one tap (`GridAction`). A test names a column, a comparison its type allows and a value, which the form takes with the
  * input of the column's type.
  */
-import { useId, useState, type FormEvent, type ReactNode } from 'react'
+import { useId, useState, type SubmitEvent, type ReactNode } from 'react'
 import { ArrowLeft, ListFilter, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { projectInputClass } from '@/components/projects/ProjectFieldInput'
 import { Button } from '@/components/ui/button'
@@ -305,7 +305,7 @@ function Tests({ columns, where, sets, onChange }: {
 function Form({ title, error, onSave, onCancel, children }: {
   title: string; error: string; onSave: () => void; onCancel?: (() => void) | undefined; children: ReactNode
 }) {
-  const save = (event: FormEvent) => {
+  const save = (event: SubmitEvent) => {
     event.preventDefault()
     onSave()
   }
