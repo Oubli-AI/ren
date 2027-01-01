@@ -20,7 +20,7 @@ supabase==2.31.0
 telnyx==4.193.0
 
 # Vibe's studio (core/studio.py): ElevenLabs' voice design, speech, music and sound effects (not the ElevenLabs agents)
-elevenlabs==2.75.0
+elevenlabs==2.86.0
 audioop-lts==0.2.2; python_version >= "3.13"
 
 # Squad's podcast: Deepgram Flux TTS (core/podcast.py)
