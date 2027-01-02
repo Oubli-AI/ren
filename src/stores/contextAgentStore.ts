@@ -3,8 +3,9 @@
  * the browsing it watches, the context the user collects (`/context/*`), its agent recommendations and
  * the specialists it saved (`harness_agents`).
  *
- * Every Context Agent turn goes out through `runRon` at once. While the agent is answering (this window's turn, another
- * device's or the server's hourly look), the message is handed to that run, as the chat panel does;
+ * Every Context Agent turn goes out through `runRon` at once. While the agent is on another run (this window's, another
+ * device's or the server's hourly look), what the user did is handed to that run, as the chat panel does, and what the
+ * user asked for waits for its end;
  * the graph and recommendations are read from the run's own tool results (`contextResults`).
  */
 import { create } from 'zustand'
@@ -135,6 +136,8 @@ const messageOf = (error: unknown) => error instanceof Error ? error.message : S
 
 /** What the turns under way are doing, oldest first. */
 const turns: string[] = []
+/** The user's own questions the server does not have yet: they wait for the run under way. */
+const waiting = new Set<AbortController>()
 let recording: ScreenRecording | null = null
 
 export const useContextAgentStore = create<ContextAgentState>()(persist((set, get) => {
@@ -163,16 +166,16 @@ export const useContextAgentStore = create<ContextAgentState>()(persist((set, ge
   /**
    * One Context Agent turn. Resolves with the reply text. What the user did (`handOver`) is only handed to a run that is
    * already going: its reply and results arrive with the conversation (`refreshConversation`). What the user asked for
-   * (`follow`) waits for that run's answer.
+   * (`wait`) gets a run of its own after that one, so its reply answers it and nothing else.
    */
-  const run = async (message: string, activity: string, whenBusy: 'follow' | 'handOver' = 'follow', onAccepted?: () => void): Promise<string> => {
+  const run = async (message: string, activity: string, whenBusy: 'wait' | 'handOver' = 'wait', onAccepted?: () => void, signal?: AbortSignal): Promise<string> => {
     const userId = get().userId
     turns.push(activity)
     set({ error: '' })
     showTurns()
     try {
       const headers = await projectAuthHeaders()
-      const state = await runRon({ apiBase: API_BASE_URL, destination: 'context', sessionId: sessionFor(userId), userId, message, headers, whenBusy, onAccepted })
+      const state = await runRon({ apiBase: API_BASE_URL, destination: 'context', sessionId: sessionFor(userId), userId, message, headers, whenBusy, onAccepted, signal })
       if (get().userId !== userId) return ''
       const results = take(state.messages)
       if (results.created.length) void get().refreshAgents()
@@ -623,15 +626,21 @@ export const useContextAgentStore = create<ContextAgentState>()(persist((set, ge
       const id = `ask-${Date.now().toString(36)}`
       set({ asks: [...get().asks, { id, question: text, answer: '' }].slice(-20) })
       const update = (patch: Partial<AskTurn>) => set({ asks: get().asks.map((turn) => turn.id === id ? { ...turn, ...patch } : turn) })
+      const unread = new AbortController()
+      waiting.add(unread)
       try {
-        update({ answer: await run(text, ASK_ACTIVITY) || 'Done.' })
+        update({ answer: await run(text, ASK_ACTIVITY, 'wait', () => waiting.delete(unread), unread.signal) || 'Done.' })
       } catch (error) {
-        update({ error: messageOf(error) })
+        update({ error: unread.signal.aborted ? 'Stopped.' : messageOf(error) })
+      } finally {
+        waiting.delete(unread)
       }
     },
 
     cancel: async () => {
       if (get().status !== 'running') return
+      // A question that still waits is taken back; the run it waits for goes on.
+      if (waiting.size) { for (const question of waiting) question.abort(); return }
       await cancelRon(API_BASE_URL, sessionFor(get().userId), get().userId).catch((error) => set({ error: messageOf(error) }))
     },
   }

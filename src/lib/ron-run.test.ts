@@ -85,22 +85,54 @@ test('a message for a busy agent is handed to the run under way', async () => {
   assert.deepEqual(calls[1]?.[1], { user_id: 'user-1', message: 'A text came in.' })
 })
 
-test('a question for a busy agent waits for the run that reads it', async () => {
-  const frame = (sequence: number, run_id: string, type: string, rest: object = {}) =>
-    `data: ${JSON.stringify({ version: 1, sequence, session_id: 'context-1', run_id, node_path: [], type, ...rest })}\n\n`
-  const streams = [
-    frame(5, 'r1', 'run_finished', { status: 'completed' }), // finished before it read the question
-    frame(6, 'r2', 'run_started') + frame(7, 'r2', 'steering_applied', { id: 's1', agent: 'main', message: 'A text came in.' })
-      + frame(8, 'r2', 'text_delta', { data: 'Read it.' }) + frame(9, 'r2', 'run_finished', { status: 'completed' }),
-  ]
-  const state = await runRon({ ...busy, whenBusy: 'follow', fetcher: async (input) => {
+const frame = (sequence: number, run_id: string, type: string, rest: object = {}) =>
+  `data: ${JSON.stringify({ version: 1, sequence, session_id: 'context-1', run_id, node_path: [], type, ...rest })}\n\n`
+const stream = (...frames: string[]) => new Response(frames.join(''), { headers: { 'Content-Type': 'text/event-stream' } })
+
+test('a question for a busy agent gets a run of its own after the one under way', async () => {
+  const urls: string[] = []
+  const chats = [turnedAway(), turnedAway(), stream(frame(8, 'r3', 'run_started'), frame(9, 'r3', 'text_delta', { data: 'The answer.' }), frame(10, 'r3', 'run_finished', { status: 'completed' }))]
+  // The run under way ends, and what it had not read yet is the next run's input.
+  const sessions = [{}, { run_id: 'r2', sequence: 6, replay_after: 6 }]
+  const runs = [stream(frame(5, 'r1', 'text_delta', { data: 'About the text.' }), frame(6, 'r1', 'run_finished', { status: 'completed' })), stream(frame(7, 'r2', 'run_finished', { status: 'completed' }))]
+  let accepted = 0
+  const state = await runRon({ ...busy, whenBusy: 'wait', onAccepted: () => { accepted += 1 }, fetcher: async (input) => {
     const url = String(input)
-    if (url.endsWith('/chat')) return turnedAway()
-    if (url.endsWith('/steer')) return reply({ id: 's1', status: 'queued' })
-    return url.includes('/events') ? new Response(streams.shift(), { headers: { 'Content-Type': 'text/event-stream' } }) : reply(answering)
+    urls.push(url.replace('http://localhost:8765', ''))
+    if (url.endsWith('/chat')) return chats.shift() ?? turnedAway()
+    return url.includes('/events') ? runs.shift() ?? turnedAway() : reply({ ...answering, ...sessions.shift() })
   } })
-  assert.equal(state.sequence, 9)
-  assert.equal(state.messages.at(-1)?.parts.some((part) => part.kind === 'text' && part.text === 'Read it.'), true)
+  assert.deepEqual(urls, ['/chat', '/sessions/context-1?user_id=user-1', '/sessions/context-1/events?user_id=user-1&after=4',
+    '/chat', '/sessions/context-1?user_id=user-1', '/sessions/context-1/events?user_id=user-1&after=6', '/chat'])
+  assert.deepEqual(state.messages.flatMap((message) => message.parts.map((part) => part.kind === 'text' && part.text)), ['The answer.'])
+  assert.equal(accepted, 1)
+})
+
+test('a question is asked again at once when the run ended meanwhile', async () => {
+  const urls: string[] = []
+  await runRon({ ...busy, whenBusy: 'wait', fetcher: async (input) => {
+    urls.push(String(input))
+    if (!String(input).endsWith('/chat')) return reply({ ...answering, status: 'completed', active: false })
+    return urls.length === 1 ? turnedAway() : sseResponse('context-1')
+  } })
+  assert.equal(urls.length, 3)
+})
+
+test('a question for a paused agent is refused with the server’s reason', async () => {
+  await assert.rejects(runRon({ ...busy, whenBusy: 'wait', fetcher: async (input) => String(input).endsWith('/chat')
+    ? reply({ detail: 'Resume the paused session before sending a new message.' }, 409) : reply({ ...answering, status: 'interrupted', active: false }) }), /Resume the paused session/)
+})
+
+test('a question that waits can be taken back', async () => {
+  const question = new AbortController()
+  let chats = 0
+  await assert.rejects(runRon({ ...busy, whenBusy: 'wait', signal: question.signal, onAccepted: () => assert.fail('the server never got it'), fetcher: async (input, init) => {
+    init?.signal?.throwIfAborted()
+    if (String(input).endsWith('/chat')) { chats += 1; return turnedAway() }
+    if (!String(input).includes('/events')) return reply(answering)
+    return new Response(new ReadableStream({ start: (run) => init?.signal?.addEventListener('abort', () => run.error(init.signal?.reason)), pull: () => question.abort() }))
+  } }), { name: 'AbortError' })
+  assert.equal(chats, 1)
 })
 
 test('a busy agent the message cannot be handed to still says why', async () => {
@@ -117,4 +149,15 @@ test('the sender knows whether the server has the message', async () => {
   await runRon({ ...sent, fetcher: async () => sseResponse('context-1') })
   await runRon({ ...sent, fetcher: async (input) => String(input).endsWith('/chat') ? turnedAway() : reply({ id: 's1', status: 'queued' }) })
   assert.equal(accepted, 2)
+})
+
+test('a question refused for another reason than a run is not asked again and again', async () => {
+  let chats = 0
+  await assert.rejects(runRon({ ...busy, whenBusy: 'wait', fetcher: async (input) => {
+    if (!String(input).endsWith('/chat')) return reply({ ...answering, status: 'completed', active: false })
+    chats += 1
+    if (chats > 5) assert.fail('asked again and again')
+    return reply({ detail: 'Session selection cannot change; use a new session.' }, 409)
+  } }), /selection cannot change/)
+  assert.equal(chats, 2)
 })
