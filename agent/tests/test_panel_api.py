@@ -696,3 +696,14 @@ def test_ren_panel_binds_the_callers_project_access_for_its_workspace_tools(monk
             # One agent served every turn; the tools read the newest binding when they run.
             assert len(builds) == 1
     asyncio.run(scenario())
+
+
+def test_an_opened_chat_keeps_its_model_open_until_the_first_message(monkeypatch):
+    async def scenario():
+        async with offline_api(monkeypatch) as (client, *_):
+            turn = {"session_id": "opened", "message": "", "provider": "openai", "action": "prepare"}
+            assert (await client.post("/chat", json=turn)).status_code == 202
+            assert (await client.get("/sessions/opened")).json()["configuration_locked"] is False
+            await client.post("/chat", json={**turn, "message": "hi", "action": "message"})
+            assert (await client.get("/sessions/opened")).json()["configuration_locked"] is True
+    asyncio.run(scenario())

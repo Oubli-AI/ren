@@ -3,7 +3,8 @@
  * the browsing it watches, the context the user collects (`/context/*`), its agent recommendations and
  * the specialists it saved (`harness_agents`).
  *
- * Every Context Agent turn runs through `runRon` one at a time (the runtime owns one run per session);
+ * Every Context Agent turn goes out through `runRon` at once. While the agent is answering (this window's turn, another
+ * device's or the server's hourly look), the message is handed to that run, as the chat panel does;
  * the graph and recommendations are read from the run's own tool results (`contextResults`).
  */
 import { create } from 'zustand'
@@ -132,7 +133,8 @@ const sessionFor = (userId: string) => ronSessionId('context', userId)
 const graph = () => useInterestsStore.getState().nodes.map(({ label, weight }) => ({ label, weight }))
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error)
 
-let chain: Promise<unknown> = Promise.resolve()
+/** What the turns under way are doing, oldest first. */
+const turns: string[] = []
 let recording: ScreenRecording | null = null
 
 export const useContextAgentStore = create<ContextAgentState>()(persist((set, get) => {
@@ -153,33 +155,41 @@ export const useContextAgentStore = create<ContextAgentState>()(persist((set, ge
     return results
   }
 
-  /** One Context Agent turn, queued behind any running one. Resolves with the reply text. */
-  const run = (message: string, activity: string): Promise<string> => {
-    const next = chain.catch(() => undefined).then(async () => {
-      const userId = get().userId
-      set({ status: 'running', activity, error: '' })
-      try {
-        const headers = await projectAuthHeaders()
-        const state = await runRon({ apiBase: API_BASE_URL, destination: 'context', sessionId: sessionFor(userId), userId, message, headers })
-        if (get().userId !== userId) return ''
-        const results = take(state.messages)
-        if (results.created.length) void get().refreshAgents()
-        if (state.error) throw new Error(state.error)
-        const reply = latestReply(state)
-        if (activity !== ASK_ACTIVITY) set({ life: [{ id: crypto.randomUUID(), at: Date.now(), activity, reply }, ...get().life].slice(0, 200) })
-        return reply
-      } finally {
-        set({ status: 'idle', activity: '' })
-      }
-    })
-    chain = next
-    return next
+  /** The user's own question is what the widget shows while it is open, whatever else is being read. */
+  const showTurns = () => set({
+    status: turns.length ? 'running' : 'idle', activity: turns.includes(ASK_ACTIVITY) ? ASK_ACTIVITY : turns[turns.length - 1] ?? '',
+  })
+
+  /**
+   * One Context Agent turn. Resolves with the reply text. What the user did (`handOver`) is only handed to a run that is
+   * already going: its reply and results arrive with the conversation (`refreshConversation`). What the user asked for
+   * (`follow`) waits for that run's answer.
+   */
+  const run = async (message: string, activity: string, whenBusy: 'follow' | 'handOver' = 'follow'): Promise<string> => {
+    const userId = get().userId
+    turns.push(activity)
+    set({ error: '' })
+    showTurns()
+    try {
+      const headers = await projectAuthHeaders()
+      const state = await runRon({ apiBase: API_BASE_URL, destination: 'context', sessionId: sessionFor(userId), userId, message, headers, whenBusy })
+      if (get().userId !== userId) return ''
+      const results = take(state.messages)
+      if (results.created.length) void get().refreshAgents()
+      if (state.error) throw new Error(state.error)
+      const reply = latestReply(state)
+      if (activity !== ASK_ACTIVITY) set({ life: [{ id: crypto.randomUUID(), at: Date.now(), activity, reply }, ...get().life].slice(0, 200) })
+      return reply
+    } finally {
+      turns.splice(turns.indexOf(activity), 1)
+      showTurns()
+    }
   }
 
   const collected = (item: ContextItem) => {
     useInterestsStore.getState().setExpanded(true)
     set({ tab: 'context', items: [item, ...get().items.filter((entry) => entry.id !== item.id)], hasNewNotes: true, notice: `Added “${item.title || item.kind}” to your context.` })
-    run(contextAddedTurn(item, graph()), 'Reading what you added').catch((error) => set({ error: messageOf(error) }))
+    run(contextAddedTurn(item, graph()), 'Reading what you added', 'handOver').catch((error) => set({ error: messageOf(error) }))
     return item
   }
 
@@ -314,12 +324,12 @@ export const useContextAgentStore = create<ContextAgentState>()(persist((set, ge
     },
 
     flushBrowsing: async (force = false) => {
-      const { visits, searches, chats, status } = get()
+      const { visits, searches, chats } = get()
       const count = visits.length + searches.length + chats.length
-      if (!count || status === 'running' || (!force && !browsingDue(visits, Date.now(), 5, 3 * 60_000, searches, chats))) return
+      if (!count || (!force && !browsingDue(visits, Date.now(), 5, 3 * 60_000, searches, chats))) return
       set({ visits: [], searches: [], chats: [], hasNewNotes: true })
       try {
-        await run(browsingTurn(visits, graph(), searches, chats), `Noting ${count} recent activit${count === 1 ? 'y' : 'ies'}`)
+        await run(browsingTurn(visits, graph(), searches, chats), `Noting ${count} recent activit${count === 1 ? 'y' : 'ies'}`, 'handOver')
       } catch (error) {
         set({ error: `Context Agent could not read your activity: ${messageOf(error)}` })
       }
@@ -331,7 +341,7 @@ export const useContextAgentStore = create<ContextAgentState>()(persist((set, ge
       if (status === 'running' || (!force && !reviewDue(lastReviewAt, hasNewNotes, now))) return
       set({ lastReviewAt: now, hasNewNotes: false })
       try {
-        await run(reviewTurn(graph(), recommendations.map((item) => item.name)), 'Reviewing your journal')
+        await run(reviewTurn(graph(), recommendations.map((item) => item.name)), 'Reviewing your journal', 'handOver')
       } catch (error) {
         set({ hasNewNotes: true, error: `Twice-daily review failed: ${messageOf(error)}` })
       }
@@ -341,7 +351,7 @@ export const useContextAgentStore = create<ContextAgentState>()(persist((set, ge
       if (!hasPhoneActivity(activity)) return
       set({ hasNewNotes: true })
       try {
-        await run(phoneTurn(activity, graph()), 'Reading what you did on your phone')
+        await run(phoneTurn(activity, graph()), 'Reading what you did on your phone', 'handOver')
       } catch (error) {
         set({ error: `Context Agent could not read your phone activity: ${messageOf(error)}` })
       }
@@ -351,7 +361,7 @@ export const useContextAgentStore = create<ContextAgentState>()(persist((set, ge
       if (!notification.title.trim() && !notification.text.trim()) return
       set({ hasNewNotes: true })
       try {
-        await run(notificationTurn(notification, graph()), `Reading ${notification.app} notification`)
+        await run(notificationTurn(notification, graph()), `Reading ${notification.app} notification`, 'handOver')
       } catch (error) {
         set({ error: `Context Agent could not read notification: ${messageOf(error)}` })
       }

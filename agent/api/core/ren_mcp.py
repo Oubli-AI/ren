@@ -486,6 +486,6 @@ async def install_phone_app(app_id: str, user_id: str, title: str) -> dict[str, 
         available = {item.name for item in await client.list_tools()}
         tool_name = next((name for name in ("phone_app_install", "app_install") if name in available), "")
         if not tool_name:
-            raise HTTPException(503, "Phone is not attached to ren-hub")
+            raise HTTPException(503, "Your phone is not connected to Oubli")
         result = await client.call_tool(tool_name, {"app_id": app_id, "user_id": user_id, "title": title})
         return {"sent": True, "tool": tool_name, "result": str(result)}
