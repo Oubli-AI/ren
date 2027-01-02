@@ -172,3 +172,12 @@ def test_a_refusal_keeps_the_pick_and_reaches_the_person_in_elevenlabs_words(app
     assert api.versions[TEXT][version] == MINE
     api.refuse["/llm/list"] = httpx.Response(503, text="upstream is down")
     assert app.get("/elevenlabs/voice", params={"user_id": "u1"}).json() == {"detail": "ElevenLabs: 503 upstream is down"}
+
+
+def test_without_the_agents_key_the_picker_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ELEVENLABS_AGENTS_API_KEY", raising=False)
+    app = FastAPI()
+    app.include_router(elevenlabs_agents.router)
+    refused = TestClient(app).get("/elevenlabs/text", params={"user_id": "u1"})
+    assert (refused.status_code, refused.json()) == (
+        503, {"detail": "ElevenLabs isn't set up on the server: ELEVENLABS_AGENTS_API_KEY is missing."})

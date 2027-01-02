@@ -6,17 +6,19 @@ between the app and ElevenLabs. Only these calls are made here, because they tak
 (https://elevenlabs.io/docs/api-reference/authentication)."""
 
 import asyncio
+import os
 from collections import defaultdict
 from collections.abc import AsyncIterator
+from functools import cache
 from itertools import count
 from typing import Literal, get_args
 
+from elevenlabs import AsyncElevenLabs
 from elevenlabs.core.api_error import ApiError
 from elevenlabs.types import ConversationalConfig, LlmInfoModel, PromptAgentApiModelOutputBackupLlmConfig, RealtimeModel
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ValidationError
 
-from agent.api.core.studio_models import elevenlabs
 from agent.api.endpoints.chat import Identifier
 
 Kind = Literal["text", "voice"]
@@ -72,6 +74,15 @@ async def _in_their_words() -> AsyncIterator[None]:
         except ValidationError:
             reason = f"{error.status_code} {error.body}"
         raise HTTPException(502, f"ElevenLabs: {reason}") from error
+
+
+@cache
+def elevenlabs() -> AsyncElevenLabs:
+    """ElevenLabs on a key of the workspace the agents are in, which isn't the one Vibe makes things in."""
+    key = os.environ.get("ELEVENLABS_AGENTS_API_KEY")
+    if not key:
+        raise HTTPException(503, "ElevenLabs isn't set up on the server: ELEVENLABS_AGENTS_API_KEY is missing.")
+    return AsyncElevenLabs(api_key=key)
 
 
 router = APIRouter(prefix="/elevenlabs", dependencies=[Depends(_in_their_words)])
