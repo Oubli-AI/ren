@@ -309,6 +309,26 @@ def test_live_snapshot_busy_steer_and_cancel(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_an_event_stream_client_goes_on_from_its_last_event_and_is_told_when_nothing_more_is_coming(monkeypatch):
+    async def scenario():
+        async with offline_api(monkeypatch) as (client, *_):
+            body = {"session_id": "chat", "message": "first", "provider": "openai"}
+            first = events(await client.post("/chat", json=body))
+            second = events(await client.post("/chat", json={**body, "message": "second"}))
+
+            async def reconnect(last_event, accept="text/event-stream"):
+                return await client.get("/sessions/chat/events?after=0", headers={"Accept": accept, "Last-Event-ID": str(last_event)})
+
+            assert events(await reconnect(first[-1]["sequence"])) == second
+            over = await reconnect(second[-1]["sequence"])
+            assert over.status_code == 204 and not over.content
+            assert (await reconnect(second[-1]["sequence"] + 1)).status_code == 409
+            # Oubli desktop reads the events with fetch, which needs a stream to read.
+            assert events(await reconnect(second[-1]["sequence"], accept="*/*")) == []
+
+    asyncio.run(scenario())
+
+
 def test_overflow_before_headers_and_native_failure_status(monkeypatch):
     async def scenario():
         async with offline_api(monkeypatch, history_limit=2) as (client, *_):
