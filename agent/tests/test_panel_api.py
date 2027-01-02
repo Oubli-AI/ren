@@ -9,6 +9,7 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
+from sse_starlette import EventSourceResponse
 from strands import Agent, tool
 from strands.hooks.events import BeforeToolCallEvent
 from strands.models.model import Model
@@ -345,6 +346,22 @@ def test_an_event_stream_client_goes_on_from_its_last_event_and_is_told_when_not
             assert (await reconnect(second[-1]["sequence"] + 1)).status_code == 409
             # Oubli desktop reads the events with fetch, which needs a stream to read.
             assert events(await reconnect(second[-1]["sequence"], accept="*/*")) == []
+
+    asyncio.run(scenario())
+
+
+def test_a_quiet_answer_sends_pings(monkeypatch):
+    async def scenario():
+        entered, release = asyncio.Event(), asyncio.Event()
+        monkeypatch.setattr(EventSourceResponse, "DEFAULT_PING_INTERVAL", 0.01)
+        async with offline_api(monkeypatch, model=OfflineModel(entered=entered, release=release)) as (client, *_):
+            going = asyncio.create_task(client.post("/chat", json={"session_id": "quiet", "message": "go", "provider": "openai"}))
+            await entered.wait()
+            await asyncio.sleep(0.05)
+            release.set()
+            response = await going
+            assert "\n: ping" in response.text
+            assert events(response)[-1]["status"] == "completed"
 
     asyncio.run(scenario())
 

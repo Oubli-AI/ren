@@ -180,6 +180,7 @@ HTTP entrypoints:
 * `GET /sessions/{session_id}/events`: replay/reconnect stream, as Strands'
   [streaming guide](https://strandsagents.com/docs/user-guide/sdk/streaming/streaming-to-the-browser-guide/) has it: a client
   that reconnects sends `Last-Event-ID`, a new connection `?after`, and an event stream client gets 204 once nothing more is coming.
+  A quiet stream sends a ping comment every 15 seconds.
 * `POST /sessions/{session_id}/steer`: queued user steering. After a stop, the message waits for the stopped run to
   return and then starts the next one.
 * `POST /sessions/{session_id}/cancel`: cancellation request.
