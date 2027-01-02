@@ -548,6 +548,35 @@ def test_native_cancel_during_model_and_restart_sequence():
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_message_sent_while_the_run_is_stopping_starts_the_next_run(fails):
+    async def scenario():
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        class Stopping(OfflineModel):
+            async def stream(self, *args, **kwargs):
+                async for event in super().stream(*args, **kwargs):
+                    if fails and len(self.calls) == 1:
+                        raise RuntimeError("refused")
+                    yield event
+
+        model = Stopping(entered=entered, release=release)
+        manager = manager_for(factory_for(model))
+        session = await manager.start("u", "stopped", "go")
+        await entered.wait()
+        await manager.cancel("u", "stopped")
+        sending = asyncio.create_task(manager.steer("u", "stopped", "after the stop", steering_id="late"))
+        await asyncio.sleep(0.05)
+        release.set()
+        await sending
+        await session.wait()
+        assert session.status == "completed" and len(model.calls) == 2 and session.steering[0]["status"] == "applied"
+        assert model.calls[-1][-1]["content"][-1]["text"] == "after the stop"
+        await manager.shutdown()
+
+    asyncio.run(scenario())
+
+
 def test_native_tool_retry_discards_first_result_and_emits_final_once():
     async def scenario():
         attempts = []
@@ -690,6 +719,68 @@ def test_restart_continues_the_interrupted_run_from_the_latest_snapshot():
         assert len(agents) == 1 and restored.messages[-1]["role"] == "assistant"
         again = await second.start("u", "crash", "next")
         assert (await finished(again, again.replay_after))[-1]["status"] == "completed"
+        await second.shutdown()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("killed", [False, True])
+def test_an_answer_under_way_at_a_restart_is_finished_or_asked_for_again(killed):
+    async def scenario():
+        entered, release, storage = asyncio.Event(), asyncio.Event(), InMemoryStorage()
+        first = PanelRuntimeManager(factory=factory_for(OfflineModel(entered=entered, release=release)),
+                                    storage_factory=lambda _: storage)
+        session = await first.start("u", "chat", "go", selection={"model_id": "a"}, options={})
+        await entered.wait()
+        stopping = asyncio.create_task(first.shutdown())
+        await asyncio.sleep(0.1)
+        if not killed:  # Otherwise the process is killed before the model has answered.
+            release.set()
+            await stopping
+
+        model = OfflineModel()
+        second = PanelRuntimeManager(factory=factory_for(model), storage_factory=lambda _: storage)
+        restored = await second.get("u", "chat")
+        if killed:
+            assert (await finished(restored))[-1]["status"] == "completed"
+        assert restored.status == "completed" and len(model.calls) == (1 if killed else 0)
+        again = await second.start("u", "chat", "next", selection={"model_id": "a"}, options={})
+        await finished(again, again.replay_after)
+        assert [message["role"] for message in again.messages] == ["user", "assistant"] * 2
+        assert "Cancelled by user" not in json.dumps(again.messages)
+        await second.shutdown()
+        release.set()
+        await stopping
+
+    asyncio.run(scenario())
+
+
+def test_a_tool_under_way_at_a_restart_finishes_and_the_answer_is_asked_for():
+    async def scenario():
+        entered, release, storage, runs = asyncio.Event(), asyncio.Event(), InMemoryStorage(), []
+
+        @tool
+        async def probe() -> str:
+            """A tool that is running when the process stops."""
+            runs.append(1)
+            entered.set()
+            await release.wait()
+            return "found"
+
+        first = PanelRuntimeManager(factory=factory_for(OfflineModel(tools=("probe",)), tools=[probe]),
+                                    storage_factory=lambda _: storage)
+        await first.start("u", "chat", "go", selection={"model_id": "a"}, options={})
+        await entered.wait()
+        stopping = asyncio.create_task(first.shutdown())
+        await asyncio.sleep(0.1)
+        release.set()
+        await stopping
+
+        model = OfflineModel()
+        second = PanelRuntimeManager(factory=factory_for(model, tools=[probe]), storage_factory=lambda _: storage)
+        restored = await second.get("u", "chat")
+        assert (await finished(restored))[-1]["status"] == "completed"
+        assert len(model.calls) == 1 and len(runs) == 1 and "found" in json.dumps(model.calls[0])
         await second.shutdown()
 
     asyncio.run(scenario())

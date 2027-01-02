@@ -1228,7 +1228,6 @@ class SessionRun:
         if self._closed:
             return
         self._closed = True
-        self._cancel.set()
         errors: list[Exception] = []
         if self._startup is not None:
             # A build the chat's opening started: its agent is cleaned up below with the rest.
@@ -1240,7 +1239,8 @@ class SessionRun:
                     with suppress(Exception):
                         await self.session_manager.save_snapshot(self.agent, is_latest=True)
                 try:
-                    await asyncio.to_thread(self.agent.cancel, cancel_background_tasks=True)
+                    # A plain cancel ends the answer with "Cancelled by user", which the next process would take for it.
+                    await asyncio.to_thread(self.agent.cancel, after_current_tools=True, cancel_background_tasks=True)
                 except Exception as error:
                     errors.append(error)
             if self.task is not None and not self.task.done():
@@ -1427,6 +1427,9 @@ class PanelRuntimeManager:
         session = await self.get(user_id, session_id)
         if session is None:
             raise KeyError("Unknown session")
+        if target == ROOT and session.task is not None and session._cancel.is_set():
+            # As Strands' Agent.cancel documents: the cancelled invocation returns first, then the next one starts.
+            await asyncio.wait([session.task])
         async with session._lock:
             if session._closed or session.recovery_required:
                 raise RuntimeConflict("Session is closed or requires recovery")
@@ -1445,7 +1448,7 @@ class PanelRuntimeManager:
                 session.agent.state.set(STEERING_STATE_KEY, session.steering)
             await session._emit_locked("steering_accepted", id=record_id, message=message, agent=target)
             steer = Steer(record_id, target, message)
-            if target == ROOT and not session.active and session.status in ("idle", "completed", "cancelled"):
+            if target == ROOT and not session.active and session.status in ("idle", "completed", "cancelled", "failed"):
                 await session._start_steering_run([steer])
             else:
                 session._user_steering.send(steer)

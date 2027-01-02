@@ -137,8 +137,8 @@ block, never shown in the chat). After an overflow the request's
 browser context is shortened to `RECOVERY_CONTEXT_SHARE` (25%) of the model's real window
 (`count_tokens` + `estimate_utilization`).
 
-**Restart.** A run that was active when the process stopped (crash, or a shutdown that cancelled
-it) keeps its journal entry active. The first access to the session in the next process
+**Restart.** A shutdown stops the agent with Strands' `cancel(after_current_tools=True)`: tools under way finish, and so
+does the answer if the process lives that long. A run that was still active when the process stopped keeps its journal entry active. The first access to the session in the next process
 (`GET /sessions/{id}` or `/chat`) continues it under the same `run_id`: a fresh agent restores
 `snapshot_latest`, the run goes on with `[]` (or with its input when that had not been saved
 yet), an unanswered `toolUse` gets the SDK's "Tool was interrupted." result, and a run whose
@@ -177,7 +177,8 @@ HTTP entrypoints:
 * `POST /chat`: message, checkpoint resume or interrupt response.
 * `GET /sessions/{session_id}`: canonical snapshot and replay cursor.
 * `GET /sessions/{session_id}/events`: replay/reconnect stream.
-* `POST /sessions/{session_id}/steer`: queued user steering.
+* `POST /sessions/{session_id}/steer`: queued user steering. After a stop, the message waits for the stopped run to
+  return and then starts the next one.
 * `POST /sessions/{session_id}/cancel`: cancellation request.
 
 Selection and options are immutable for an existing session. Use a new session to
