@@ -68,3 +68,42 @@ test('runRon omits prompt_attachments and screen_frame when empty', async () => 
   assert.equal('prompt_attachments' in postedBody, false)
   assert.equal('screen_frame' in postedBody, false)
 })
+
+const reply = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status })
+const turnedAway = () => reply({ detail: 'Session already has a reserved invocation.' }, 409)
+const answering = { version: 1, session_id: 'context-1', run_id: 'r1', status: 'running', active: true, sequence: 4, replay_after: 4, messages: [],
+  steering: [{ id: 's1', message: 'A text came in.', status: 'queued', agent: 'main' }] }
+const busy = { apiBase: 'http://localhost:8765', destination: 'context' as const, sessionId: 'context-1', userId: 'user-1', message: 'A text came in.' }
+
+test('a message for a busy agent is handed to the run under way', async () => {
+  const calls: [string, unknown][] = []
+  await runRon({ ...busy, whenBusy: 'handOver', fetcher: async (input, init) => {
+    calls.push([String(input), init?.body && JSON.parse(String(init.body))])
+    return String(input).endsWith('/chat') ? turnedAway() : reply({ id: 's1', status: 'queued' })
+  } })
+  assert.deepEqual(calls.map(([url]) => url), ['http://localhost:8765/chat', 'http://localhost:8765/sessions/context-1/steer'])
+  assert.deepEqual(calls[1]?.[1], { user_id: 'user-1', message: 'A text came in.' })
+})
+
+test('a question for a busy agent waits for the run that reads it', async () => {
+  const frame = (sequence: number, run_id: string, type: string, rest: object = {}) =>
+    `data: ${JSON.stringify({ version: 1, sequence, session_id: 'context-1', run_id, node_path: [], type, ...rest })}\n\n`
+  const streams = [
+    frame(5, 'r1', 'run_finished', { status: 'completed' }), // finished before it read the question
+    frame(6, 'r2', 'run_started') + frame(7, 'r2', 'steering_applied', { id: 's1', agent: 'main', message: 'A text came in.' })
+      + frame(8, 'r2', 'text_delta', { data: 'Read it.' }) + frame(9, 'r2', 'run_finished', { status: 'completed' }),
+  ]
+  const state = await runRon({ ...busy, whenBusy: 'follow', fetcher: async (input) => {
+    const url = String(input)
+    if (url.endsWith('/chat')) return turnedAway()
+    if (url.endsWith('/steer')) return reply({ id: 's1', status: 'queued' })
+    return url.includes('/events') ? new Response(streams.shift(), { headers: { 'Content-Type': 'text/event-stream' } }) : reply(answering)
+  } })
+  assert.equal(state.sequence, 9)
+  assert.equal(state.messages.at(-1)?.parts.some((part) => part.kind === 'text' && part.text === 'Read it.'), true)
+})
+
+test('a busy agent the message cannot be handed to still says why', async () => {
+  await assert.rejects(runRon({ ...busy, whenBusy: 'handOver', fetcher: async () => turnedAway() }), /409/)
+  await assert.rejects(runRon({ ...busy, fetcher: async () => turnedAway() }), /reserved invocation/)
+})

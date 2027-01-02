@@ -8,7 +8,7 @@
  * does, the run is followed through `GET /sessions/{id}/events?after=` (replay then follow).
  * Pure (fetch + relative imports, no React) so node:test can run it.
  */
-import { emptyPanelState, readPanelStream, reducePanelEvent, responseError, type PanelEvent, type PanelMessage, type PanelState, type ToolPart } from './panel-stream.ts'
+import { emptyPanelState, hydratePanelSession, readPanelStream, reducePanelEvent, responseError, shouldFollowPanel, type PanelEvent, type PanelMessage, type PanelState, type ToolPart } from './panel-stream.ts'
 import type { PromptAttachment } from './prompt-attachments.ts'
 import { normalizeWorkflow, type WorkflowGraph } from './workflow.ts'
 
@@ -29,6 +29,9 @@ export interface RonRunRequest {
   screenFrame?: string | undefined
   /** Optional request headers (e.g. Supabase bearer or guest workspace capability for workspace tools). */
   headers?: Record<string, string> | undefined
+  /** When the session's agent is already answering: hand it the message (`POST /sessions/{id}/steer`, which it reads at
+   *  its next model call) instead of failing, and then `follow` the run to its end or return at once (`handOver`). */
+  whenBusy?: 'follow' | 'handOver' | undefined
   signal?: AbortSignal | undefined
   onState?: ((state: PanelState) => void) | undefined
   fetcher?: typeof fetch | undefined
@@ -42,7 +45,7 @@ export function ronSessionId(prefix: string, key: string): string {
 }
 
 export async function runRon({
-  apiBase, destination, sessionId, userId, message, goal, promptAttachments, screenFrame, headers, signal, onState, fetcher = fetch,
+  apiBase, destination, sessionId, userId, message, goal, promptAttachments, screenFrame, headers, whenBusy, signal, onState, fetcher = fetch,
 }: RonRunRequest): Promise<PanelState> {
   let state = emptyPanelState(sessionId)
   const accept = (event: PanelEvent): boolean | undefined => {
@@ -64,11 +67,28 @@ export async function runRon({
       ...(screenFrame ? { screen_frame: screenFrame } : {}),
     }),
   })
-  if (!response.ok) throw await responseError(response)
-  let terminal = await readPanelStream(response, accept)
+  let terminal = false
+  if (response.status === 409 && whenBusy) {
+    const session = `${apiBase}/sessions/${encodeURIComponent(sessionId)}`
+    const steered = await fetcher(`${session}/steer`, {
+      credentials: 'include',
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, ...(signal ? { signal } : {}),
+      body: JSON.stringify({ user_id: userId, message }),
+    })
+    if (!steered.ok) throw await responseError(steered)
+    if (whenBusy === 'handOver') return state
+    const loaded = await fetcher(`${session}?user_id=${encodeURIComponent(userId)}`, { credentials: 'include', ...(headers ? { headers } : {}), ...(signal ? { signal } : {}) })
+    if (!loaded.ok) throw await responseError(loaded)
+    state = hydratePanelSession(sessionId, await loaded.json())
+    terminal = !shouldFollowPanel(state)
+  } else {
+    if (!response.ok) throw await responseError(response)
+    terminal = await readPanelStream(response, accept)
+  }
   for (let attempt = 0; !terminal && attempt < FOLLOW_ATTEMPTS && !signal?.aborted; attempt += 1) {
     const follow = await fetcher(`${apiBase}/sessions/${encodeURIComponent(sessionId)}/events?user_id=${encodeURIComponent(userId)}&after=${state.sequence}`, { credentials: 'include', ...(signal ? { signal } : {}) })
-    terminal = await readPanelStream(follow, accept)
+    // A message the finished run did not get to read is the next run's input: that run is followed too.
+    terminal = await readPanelStream(follow, accept) && !(whenBusy && state.steering?.some((item) => item.status === 'queued'))
   }
   if (!terminal && !signal?.aborted) throw new Error('Oubli’s answer was interrupted. Try again.')
   return state

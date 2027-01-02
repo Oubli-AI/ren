@@ -704,6 +704,7 @@ class SessionRun:
                 enriched = copy.deepcopy(messages)
 
             return {"version": 1, "session_id": self.session_id, "run_id": self.run_id,
+                    "configuration_locked": self.run_id is not None,
                     "status": self.status, "active": self.active, "sequence": self.sequence,
                     "replay_after": cursor, "messages": enriched,
                     "history_incomplete": incomplete, "replay_status": "gap" if incomplete else "complete",
