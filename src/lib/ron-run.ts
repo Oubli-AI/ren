@@ -32,6 +32,8 @@ export interface RonRunRequest {
   /** When the session's agent is already answering: hand it the message (`POST /sessions/{id}/steer`, which it reads at
    *  its next model call) instead of failing, and then `follow` the run to its end or return at once (`handOver`). */
   whenBusy?: 'follow' | 'handOver' | undefined
+  /** The server has the message: whatever happens to the run now, it is not to be sent again. */
+  onAccepted?: (() => void) | undefined
   signal?: AbortSignal | undefined
   onState?: ((state: PanelState) => void) | undefined
   fetcher?: typeof fetch | undefined
@@ -45,7 +47,7 @@ export function ronSessionId(prefix: string, key: string): string {
 }
 
 export async function runRon({
-  apiBase, destination, sessionId, userId, message, goal, promptAttachments, screenFrame, headers, whenBusy, signal, onState, fetcher = fetch,
+  apiBase, destination, sessionId, userId, message, goal, promptAttachments, screenFrame, headers, whenBusy, onAccepted, signal, onState, fetcher = fetch,
 }: RonRunRequest): Promise<PanelState> {
   let state = emptyPanelState(sessionId)
   const accept = (event: PanelEvent): boolean | undefined => {
@@ -76,6 +78,7 @@ export async function runRon({
       body: JSON.stringify({ user_id: userId, message }),
     })
     if (!steered.ok) throw await responseError(steered)
+    onAccepted?.()
     if (whenBusy === 'handOver') return state
     const loaded = await fetcher(`${session}?user_id=${encodeURIComponent(userId)}`, { credentials: 'include', ...(headers ? { headers } : {}), ...(signal ? { signal } : {}) })
     if (!loaded.ok) throw await responseError(loaded)
@@ -83,6 +86,7 @@ export async function runRon({
     terminal = !shouldFollowPanel(state)
   } else {
     if (!response.ok) throw await responseError(response)
+    onAccepted?.()
     terminal = await readPanelStream(response, accept)
   }
   for (let attempt = 0; !terminal && attempt < FOLLOW_ATTEMPTS && !signal?.aborted; attempt += 1) {

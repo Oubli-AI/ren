@@ -165,14 +165,14 @@ export const useContextAgentStore = create<ContextAgentState>()(persist((set, ge
    * already going: its reply and results arrive with the conversation (`refreshConversation`). What the user asked for
    * (`follow`) waits for that run's answer.
    */
-  const run = async (message: string, activity: string, whenBusy: 'follow' | 'handOver' = 'follow'): Promise<string> => {
+  const run = async (message: string, activity: string, whenBusy: 'follow' | 'handOver' = 'follow', onAccepted?: () => void): Promise<string> => {
     const userId = get().userId
     turns.push(activity)
     set({ error: '' })
     showTurns()
     try {
       const headers = await projectAuthHeaders()
-      const state = await runRon({ apiBase: API_BASE_URL, destination: 'context', sessionId: sessionFor(userId), userId, message, headers, whenBusy })
+      const state = await runRon({ apiBase: API_BASE_URL, destination: 'context', sessionId: sessionFor(userId), userId, message, headers, whenBusy, onAccepted })
       if (get().userId !== userId) return ''
       const results = take(state.messages)
       if (results.created.length) void get().refreshAgents()
@@ -324,13 +324,19 @@ export const useContextAgentStore = create<ContextAgentState>()(persist((set, ge
     },
 
     flushBrowsing: async (force = false) => {
-      const { visits, searches, chats } = get()
+      const { visits, searches, chats, userId } = get()
       const count = visits.length + searches.length + chats.length
       if (!count || (!force && !browsingDue(visits, Date.now(), 5, 3 * 60_000, searches, chats))) return
       set({ visits: [], searches: [], chats: [], hasNewNotes: true })
+      let accepted = false
       try {
-        await run(browsingTurn(visits, graph(), searches, chats), `Noting ${count} recent activit${count === 1 ? 'y' : 'ies'}`, 'handOver')
+        await run(browsingTurn(visits, graph(), searches, chats), `Noting ${count} recent activit${count === 1 ? 'y' : 'ies'}`, 'handOver', () => { accepted = true })
       } catch (error) {
+        // Without a connection they wait here and go out with the next ones.
+        if (!accepted && get().userId === userId) set({
+          chats: [...chats, ...get().chats],
+          ...(get().watchBrowsing ? { visits: [...visits, ...get().visits], searches: [...searches, ...get().searches] } : {}),
+        })
         set({ error: `Context Agent could not read your activity: ${messageOf(error)}` })
       }
     },
