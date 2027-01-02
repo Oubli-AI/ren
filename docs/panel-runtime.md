@@ -174,7 +174,8 @@ interrupts and snapshots are unchanged.
 
 HTTP entrypoints:
 
-* `POST /chat`: message, checkpoint resume or interrupt response.
+* `POST /chat`: message, checkpoint resume or interrupt response. After a stop, as with `steer`, it waits for the stopped run
+  to return and then starts the next one.
 * `GET /sessions/{session_id}`: canonical snapshot and replay cursor.
 * `GET /sessions/{session_id}/events`: replay/reconnect stream, as Strands'
   [streaming guide](https://strandsagents.com/docs/user-guide/sdk/streaming/streaming-to-the-browser-guide/) has it: a client

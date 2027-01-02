@@ -1344,6 +1344,10 @@ class PanelRuntimeManager:
         key = self._key(user_id, session_id)
         if action not in ("message", "resume", "interrupt"):
             raise ValueError("action must be message, resume, or interrupt")
+        stopping = self._sessions.get(key)
+        if stopping is not None and stopping.task is not None and stopping._cancel.is_set():
+            # As in steer(): the cancelled invocation returns first, then the next one starts.
+            await asyncio.wait([stopping.task])
         async with self._locks.setdefault(key, asyncio.Lock()):
             session = await self._get_locked(key, factory, create=True)
             assert session is not None
