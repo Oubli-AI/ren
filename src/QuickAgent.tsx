@@ -11,6 +11,7 @@ import { motion, useReducedMotion } from 'framer-motion'
 import { ArrowUp, Check, ChevronDown, Loader2 } from 'lucide-react'
 import { useTheme } from '@/hooks/useTheme'
 import { useAuthStore } from '@/stores/authStore'
+import { useElevenLabsStore } from '@/stores/elevenLabsStore'
 import { useProjectsStore } from '@/stores/projectsStore'
 import { articleDraftKey } from '@/stores/articleDraftStore'
 import { OubliMark } from '@/components/brand'
@@ -24,6 +25,7 @@ import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@
 import { PROPERTY_ITEM, PROPERTY_POPOVER, PROPERTY_SEARCH } from '@/components/projects/IssueProperties'
 import { projectChoices, RON_AGENT, sameAgent, specialistChoices, type AgentChoice } from '@/lib/panel-agents'
 import { createContextClient } from '@/lib/context-api'
+import { ELEVENLABS_PROVIDER } from '@/lib/elevenlabs-agents'
 import { API_BASE_URL } from '@/lib/api-base'
 import { cn } from '@/utils/cn'
 
@@ -120,6 +122,8 @@ function QuickPrompt() {
     setError('')
     try {
       const picked = await attachments.forSend()
+      // The main window opens the chat on the model picked here.
+      if (selection.provider === ELEVENLABS_PROVIDER) await useElevenLabsStore.getState().saved('text')
       await window.electron?.quickAgent?.send({ text: message, attachments: picked, agent, selection })
       for (const pasted of attachments.pasted) attachments.removePasted(pasted.id)
       attachments.clearContexts()
