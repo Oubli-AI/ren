@@ -548,6 +548,35 @@ def test_native_cancel_during_model_and_restart_sequence():
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_message_sent_while_the_run_is_stopping_starts_the_next_run(fails):
+    async def scenario():
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        class Stopping(OfflineModel):
+            async def stream(self, *args, **kwargs):
+                async for event in super().stream(*args, **kwargs):
+                    if fails and len(self.calls) == 1:
+                        raise RuntimeError("refused")
+                    yield event
+
+        model = Stopping(entered=entered, release=release)
+        manager = manager_for(factory_for(model))
+        session = await manager.start("u", "stopped", "go")
+        await entered.wait()
+        await manager.cancel("u", "stopped")
+        sending = asyncio.create_task(manager.steer("u", "stopped", "after the stop", steering_id="late"))
+        await asyncio.sleep(0.05)
+        release.set()
+        await sending
+        await session.wait()
+        assert session.status == "completed" and len(model.calls) == 2 and session.steering[0]["status"] == "applied"
+        assert model.calls[-1][-1]["content"][-1]["text"] == "after the stop"
+        await manager.shutdown()
+
+    asyncio.run(scenario())
+
+
 def test_native_tool_retry_discards_first_result_and_emits_final_once():
     async def scenario():
         attempts = []
