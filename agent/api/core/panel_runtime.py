@@ -1228,12 +1228,10 @@ class SessionRun:
         if self._closed:
             return
         self._closed = True
-        self._cancel.set()
         errors: list[Exception] = []
         if self._startup is not None:
             # A build the chat's opening started: its agent is cleaned up below with the rest.
             await asyncio.gather(self._startup, return_exceptions=True)
-        under_way = self.agent.take_snapshot(preset="session") if self.agent is not None and self.status in _ACTIVE else None
         try:
             if self.agent is not None:
                 if self.status in _ACTIVE:
@@ -1241,7 +1239,8 @@ class SessionRun:
                     with suppress(Exception):
                         await self.session_manager.save_snapshot(self.agent, is_latest=True)
                 try:
-                    await asyncio.to_thread(self.agent.cancel, cancel_background_tasks=True)
+                    # A plain cancel ends the answer with "Cancelled by user", which the next process would take for it.
+                    await asyncio.to_thread(self.agent.cancel, after_current_tools=True, cancel_background_tasks=True)
                 except Exception as error:
                     errors.append(error)
             if self.task is not None and not self.task.done():
@@ -1258,11 +1257,6 @@ class SessionRun:
                     await asyncio.to_thread(self.agent.cancel, cancel_background_tasks=True)
                 except Exception as error:
                     errors.append(error)
-                last = self.agent.messages[-1] if self.agent.messages else None
-                if under_way is not None and self.status in _ACTIVE and last is not None and last["role"] == "assistant":
-                    # Strands ends a canceled answer with "Cancelled by user"; the next process is to ask for it again.
-                    self.agent.load_snapshot(under_way)
-                    await self.session_manager.save_snapshot(self.agent, is_latest=True)
                 if self.agent.memory_manager is not None:
                     await self.agent.memory_manager.flush()
         finally:
