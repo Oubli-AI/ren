@@ -1454,7 +1454,8 @@ def list_provider_models(provider: ProviderName) -> list[dict[str, str]]:
         models = []
         for item in items:
             model_id = getattr(item, "id", None) or getattr(item, "name", None)
-            if not model_id:
+            # The list also holds Mistral's embedding, moderation, OCR and speech models; each says whether it can chat.
+            if not model_id or not getattr(getattr(item, "capabilities", None), "completion_chat", False):
                 continue
             owned_by = getattr(item, "owned_by", None) or "mistral"
             models.append({"id": str(model_id), "owned_by": str(owned_by), "provider": "mistral"})
