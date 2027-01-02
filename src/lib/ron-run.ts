@@ -72,13 +72,18 @@ export async function runRon({
     ...(screenFrame ? { screen_frame: screenFrame } : {}),
   })
   let response = await chat()
+  let ended = false
   while (response.status === 409 && whenBusy === 'wait') {
     const loaded = await fetcher(`${session}?user_id=${encodeURIComponent(userId)}`, { credentials: 'include', ...(headers ? { headers } : {}), ...(signal ? { signal } : {}) })
     if (!loaded.ok) throw await responseError(loaded)
     const other = hydratePanelSession(sessionId, await loaded.json())
     // A paused run has no end to wait for; the server's refusal says so.
     if (other.status === 'interrupted' || other.status === 'checkpointed' || other.recoveryRequired) break
-    if (shouldFollowPanel(other)) await readPanelStream(await events(other.latestSequence ?? other.sequence), () => undefined)
+    const going = shouldFollowPanel(other)
+    // Refused a second time with no run under way: the refusal is about something else, and asking again won't change it.
+    if (!going && ended) break
+    if (going) await readPanelStream(await events(other.latestSequence ?? other.sequence), () => undefined)
+    ended = !going
     response = await chat()
   }
   if (response.status === 409 && whenBusy === 'handOver') {

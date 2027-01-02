@@ -150,3 +150,14 @@ test('the sender knows whether the server has the message', async () => {
   await runRon({ ...sent, fetcher: async (input) => String(input).endsWith('/chat') ? turnedAway() : reply({ id: 's1', status: 'queued' }) })
   assert.equal(accepted, 2)
 })
+
+test('a question refused for another reason than a run is not asked again and again', async () => {
+  let chats = 0
+  await assert.rejects(runRon({ ...busy, whenBusy: 'wait', fetcher: async (input) => {
+    if (!String(input).endsWith('/chat')) return reply({ ...answering, status: 'completed', active: false })
+    chats += 1
+    if (chats > 5) assert.fail('asked again and again')
+    return reply({ detail: 'Session selection cannot change; use a new session.' }, 409)
+  } }), /selection cannot change/)
+  assert.equal(chats, 2)
+})
