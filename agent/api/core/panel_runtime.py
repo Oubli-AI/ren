@@ -986,6 +986,9 @@ class SessionRun:
         raw = event.get("event")
         if isinstance(raw, Mapping) and isinstance(raw.get("metadata"), Mapping):
             await self._emit("metadata", node_path=path, metadata=raw["metadata"])
+        # Why a model call failed for good (ForceStopEvent), in the exception's words: the runtime starts over, and the apps say why.
+        if event.get("force_stop"):
+            await self._emit("force_stop", node_path=path, force_stop_reason=event["force_stop_reason"])
         # Raw provider chunks under 'event' duplicate SDK data/reasoningText.
         if "data" in event:
             await self._emit("text_delta", node_path=path, data=event["data"], **(self._model_scope() if not path else {}))
