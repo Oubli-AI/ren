@@ -1,11 +1,13 @@
-"""The owner's two ElevenLabs agents in the model picker: every model they can run on, as ElevenLabs lists it, and what each
-person picked. ElevenLabs keeps a person's pick on their own version of the agent, which follows the owner's changes
-(https://elevenlabs.io/docs/eleven-agents/operate/versioning), and opens a conversation on that version with a signed link
+"""The owner's two ElevenLabs agents in the model picker: every model they can run on, as ElevenLabs lists it, xAI's through
+ElevenLabs' own setting for a model at another address, and what each person picked. ElevenLabs keeps a person's pick on
+their own version of the agent, which follows the owner's changes (https://elevenlabs.io/docs/eleven-agents/operate/versioning),
+and opens a conversation on that version with a signed link
 (https://elevenlabs.io/docs/eleven-agents/customization/authentication#using-signed-urls). The conversation itself runs
 between the app and ElevenLabs. Only these calls are made here, because they take the API key, which no app may hold
 (https://elevenlabs.io/docs/api-reference/authentication)."""
 
 import asyncio
+import logging
 import os
 from collections import defaultdict
 from collections.abc import AsyncIterator
@@ -15,11 +17,17 @@ from typing import Literal, get_args
 
 from elevenlabs import AsyncElevenLabs
 from elevenlabs.core.api_error import ApiError
-from elevenlabs.types import ConversationalConfig, LlmInfoModel, PromptAgentApiModelOutputBackupLlmConfig, RealtimeModel
+from elevenlabs.types import (
+    ConvAiSecretLocator, ConversationalConfig, CustomLlm, LlmInfoModel, PromptAgentApiModelOutputBackupLlmConfig, RealtimeModel,
+)
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ValidationError
 
+from agent.api.core.context_windows import provider_context_window
+from agent.api.core.panel_agent import list_provider_models, xai_reasoning_efforts
 from agent.api.endpoints.chat import Identifier
+
+logger = logging.getLogger(__name__)
 
 Kind = Literal["text", "voice"]
 
@@ -27,6 +35,10 @@ Kind = Literal["text", "voice"]
 AGENTS: dict[Kind, str] = {"text": "agent_9601m623qa72ffs9cyy3ezc0p6tb", "voice": "agent_2901m620nzwrev2r7ekqpydcxe25"}
 #: The realtime models a voice agent can run on, newest first. ElevenLabs has no call that lists them: its SDK's type does.
 REALTIME: list[str] = list(reversed(get_args(get_args(RealtimeModel)[0])))
+#: What ElevenLabs calls a model at another address (https://elevenlabs.io/docs/eleven-agents/customization/llm/custom-llm).
+OUTSIDE = "custom-llm"
+#: xAI's address, with the owner's xAI key among the secrets of the agents' workspace.
+XAI = CustomLlm(url="https://api.x.ai/v1", api_type="responses", api_key=ConvAiSecretLocator(secret_id="PSA0TvW8StsFz4IB62fo"))
 
 
 class Settings(BaseModel):
@@ -93,13 +105,27 @@ _updating: defaultdict[tuple[Kind, str], asyncio.Lock] = defaultdict(asyncio.Loc
 async def _settings(kind: Kind, version: str | None = None) -> Settings:
     """The settings of a person's version, or the owner's own."""
     config = (await elevenlabs().conversational_ai.agents.get(AGENTS[kind], branch_id=version)).conversation_config.model_dump()
-    return Settings.model_validate({**config["agent"]["prompt"], "realtime_model": config.get("realtime_model")})
+    prompt = config["agent"]["prompt"]
+    if prompt["llm"] == OUTSIDE:
+        prompt["llm"] = prompt["custom_llm"]["model_id"]
+    return Settings.model_validate({**prompt, "realtime_model": config.get("realtime_model")})
 
 
 async def _save(kind: Kind, version: str, settings: Settings) -> None:
-    prompt = settings.model_dump(exclude={"realtime_model"})
+    """Keeps settings on a person's version. Where ElevenLabs goes by the model instead, the owner's stand: it runs the LLM
+    under a realtime model itself, and takes none at another address there
+    (https://elevenlabs.io/docs/eleven-agents/customization/realtime-models); and it turns tools at the same time off with a
+    model at another address, which would stay off after the next pick."""
+    agents = elevenlabs().conversational_ai.agents
+    owners = (await agents.get(AGENTS[kind])).conversation_config.model_dump()["agent"]["prompt"]
+    prompt = {**settings.model_dump(exclude={"realtime_model"}), "custom_llm": None,
+              "enable_parallel_tool_calls": owners["enable_parallel_tool_calls"]}
+    if settings.realtime_model:
+        prompt |= {name: owners[name] for name in ("llm", "reasoning_effort", "service_tier")}
+    elif settings.llm.startswith("grok"):
+        prompt |= {"llm": OUTSIDE, "custom_llm": XAI.model_copy(update={"model_id": settings.llm})}
     config = ConversationalConfig.model_validate({"realtime_model": settings.realtime_model, "agent": {"prompt": prompt}})
-    _ = await elevenlabs().conversational_ai.agents.update(AGENTS[kind], branch_id=version, conversation_config=config)
+    _ = await agents.update(AGENTS[kind], branch_id=version, conversation_config=config)
 
 
 async def _version(kind: Kind, user_id: str) -> str | None:
@@ -127,14 +153,30 @@ async def _version(kind: Kind, user_id: str) -> str | None:
                 return None
 
 
+def _grok() -> list[dict[str, object]]:
+    """xAI's models, by what sets each apart from any other model at another address. Its multi-agent one isn't among them:
+    it takes no tools (https://docs.x.ai/developers/model-capabilities/text/multi-agent#limitations)."""
+    try:
+        listed = [model["id"] for model in list_provider_models("xai")]
+    except Exception as error:  # xAI's outage hides none of ElevenLabs' models.
+        logger.warning("xai model list failed: %s", error)
+        return []
+    return [{"llm": llm, "max_context_limit": window, "available_reasoning_efforts": list(xai_reasoning_efforts(llm)), "billed_by": "xAI"}
+            for llm in listed if "multi-agent" not in llm and (window := provider_context_window("xai", llm))]
+
+
 @router.get("/{kind}")
 async def agent(kind: Kind, user_id: Identifier) -> Agent:
-    listed, default, version = await asyncio.gather(
-        elevenlabs().conversational_ai.llm.list(), _settings(kind), _version(kind, user_id))
-    return Agent(
-        models=[model for model in listed.llms
-                if model.llm != "custom-llm" and not (model.deprecation_info and model.deprecation_info.is_deprecated)],
-        realtime=REALTIME if kind == "voice" else [], default=default, mine=await _settings(kind, version) if version else default)
+    listed, grok, default, version = await asyncio.gather(
+        elevenlabs().conversational_ai.llm.list(), asyncio.to_thread(_grok), _settings(kind), _version(kind, user_id))
+    models: list[LlmInfoModel] = []
+    for model in listed.llms:
+        if model.llm == OUTSIDE:
+            models += [model.model_copy(update=one) for one in grok]
+        elif not (model.deprecation_info and model.deprecation_info.is_deprecated):
+            models.append(model)
+    return Agent(models=models, realtime=REALTIME if kind == "voice" else [], default=default,
+                 mine=await _settings(kind, version) if version else default)
 
 
 @router.put("/{kind}", status_code=204)
