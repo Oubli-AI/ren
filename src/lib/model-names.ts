@@ -5,23 +5,22 @@
  * Pure (no `@/` imports), so `node --experimental-strip-types --test` runs the colocated test.
  */
 
-const SPECIAL_WORDS: Record<string, string> = {
-  deepseek: 'DeepSeek',
-  gpt: 'GPT',
-  glm: 'GLM',
-  minimax: 'MiniMax',
-  ttv: 'TTV',
-  vl: 'VL',
-  nvfp4: 'NVFP4',
-}
+const SPECIAL_WORDS: Record<string, string> = { deepseek: 'DeepSeek', minimax: 'MiniMax', stepfun: 'StepFun' }
+/** Written in capitals: abbreviations, and sizes ("35b" of parameters, "a3b" of them active). */
+const CAPITALS = /^(?:cli|fim|glm|gpt|it|nvfp4|ocr|oss|tts|ttv|vl|xs|[ae]?\d+[bt])$/i
+/** A model somebody tuned at Mistral: the model it comes from, whose it is, the day, and its job. */
+const TUNED = /^ft:([^:]+):[^:]*:(\d{8}):.*$/
 /** A fixed release's day at the end of an id: `-2026-04-23`, `@20251001`. */
 const RELEASED = /[-@](\d{4})-?(\d{2})-?(\d{2})$/
 /** Families ElevenLabs writes without the dot of their version ("qwen36-35b-a3b" is Qwen3.6 35B A3B). */
 const DOTLESS = /^((?:qwen|glm-|deepseek-v|nemotron-)\d)(\d)(?=-|$)/
 
-export function readableModelName(id: string): string {
+export function readableModelName(listed: string): string {
+  const id = listed.replace(TUNED, '$1-tuned-$2')
   const released = RELEASED.exec(id)
-  const rawName = (id.includes('/') ? id.split('/').slice(1).join('/') : id).replace(RELEASED, '').replace(DOTLESS, '$1.$2')
+  // Mistral lists Z.ai's models as "zai-glm-5-3", and DeepSeek's V4.1 as "deepseek-v4-1".
+  const rawName = (id.includes('/') ? id.split('/').slice(1).join('/') : id).replace(RELEASED, '').replace(/^zai-/, '')
+    .replace(DOTLESS, '$1.$2').replace(/(v\d)-(?=\d(?:-|$))/, '$1.')
   // ElevenLabs writes its ids with underscores ("music_v2_5").
   const words = rawName.replace(/(\d)_(?=\d)/g, '$1.').split(/[-_]/)
   const formatted: string[] = []
@@ -33,8 +32,7 @@ export function readableModelName(id: string): string {
       while (/^\d+$/.test(words[index + 1] ?? '')) numericParts.push(words[++index] ?? '')
       formatted.push(numericParts.join('.'))
     } else if (special) formatted.push(special)
-    // A size: 35b of parameters, 3b of them active.
-    else if (/^a?\d+b$/.test(word)) formatted.push(word.toUpperCase())
+    else if (CAPITALS.test(word)) formatted.push(word.toUpperCase())
     else formatted.push(word.charAt(0).toUpperCase() + word.slice(1))
   }
   if (released) formatted.push(released.slice(1).join('-'))
@@ -64,7 +62,7 @@ const MAKERS: readonly (readonly [RegExp, ModelMaker])[] = [
 /** The maker of a model: whoever its id names ("z-ai/glm-5.3-flash", "zai-glm-5-3-flash"), else the company it is listed under. */
 export function makerOf(id: string, listedUnder = ''): ModelMaker {
   const owner = id.includes('/') ? id.slice(0, id.indexOf('/')) : ''
-  for (const name of [owner || id, listedUnder]) {
+  for (const name of [owner || id.replace(/^ft:/, ''), listedUnder]) {
     const maker = MAKERS.find(([pattern]) => pattern.test(name.toLowerCase()))
     if (maker) return maker[1]
   }

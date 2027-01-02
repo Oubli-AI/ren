@@ -223,6 +223,18 @@ def test_native_catalogue_uses_own_client_and_closes(monkeypatch, provider, sdk_
     client.__exit__.assert_called_once()
 
 
+def test_mistral_lists_the_models_that_can_chat(monkeypatch):
+    from mistralai.client.models import BaseModelCard, ModelCapabilities, ModelList
+    from mistralai.client.models_ import Models
+
+    monkeypatch.setattr(app_config, "MISTRAL_API_KEY", "test-key")
+    monkeypatch.setattr(Models, "list", lambda self: ModelList(data=[
+        BaseModelCard(id="mistral-5-flash", capabilities=ModelCapabilities(completion_chat=True), owned_by="mistralai"),
+        BaseModelCard(id="mistral-embed", capabilities=ModelCapabilities(embedding=True), owned_by="mistralai"),
+    ]))
+    assert panel_agent.list_provider_models("mistral") == [{"id": "mistral-5-flash", "owned_by": "mistralai", "provider": "mistral"}]
+
+
 def test_native_catalogue_propagates_failure_and_closes(monkeypatch):
     import openai
     from unittest.mock import MagicMock
