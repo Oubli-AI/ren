@@ -22,8 +22,9 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sse_starlette import EventSourceResponse, ServerSentEvent
 
 from agent.api.core import deep_research
 from agent.api.core.articles import ArticleAttachment, article_message
@@ -680,7 +681,7 @@ def _status(status: str) -> str:
     return {"failed": "error", "starting": "running", "finishing": "running"}.get(status, status)
 
 
-async def _event_response(session: SessionRun, after: int, run_id: str | None) -> StreamingResponse:
+async def _event_response(session: SessionRun, after: int, run_id: str | None) -> EventSourceResponse:
     # Validate cursor synchronously before headers so expired/out-of-range cursors still return HTTP 409/422,
     # without blocking HTTP 200 headers on agent construction or first-event emission.
     try:
@@ -692,18 +693,18 @@ async def _event_response(session: SessionRun, after: int, run_id: str | None) -
         stream = session.sse(after, run_id=run_id)
         try:
             async for frame in stream:
-                yield frame
+                yield frame.encode()
         except ReplayOverflow as error:
             # A slow consumer may overflow after headers; explicitly signal resync.
-            yield "event: replay_overflow\ndata: " + json.dumps({
+            yield ServerSentEvent(event="replay_overflow", data=json.dumps({
                 "code": "replay_overflow", "earliest": error.earliest,
                 "latest": error.latest, "resync_required": True,
-            }) + "\n\n"
+            }))
         finally:
             await stream.aclose()
 
-    return StreamingResponse(generate(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+    # It sends a ping comment every 15 seconds, as Strands' streaming guide has it, so nothing between the two drops a quiet stream.
+    return EventSourceResponse(generate(), headers={"Cache-Control": "no-cache"})
 
 
 def _resolve_provider(request: ChatRequest) -> ProviderName:

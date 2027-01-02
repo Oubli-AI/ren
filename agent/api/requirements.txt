@@ -4,6 +4,8 @@
 fastapi>=0.133.0
 uvicorn[standard]==0.40.0
 wsproto==1.3.2
+# The chat's and Squad's event streams, with the ping of Strands' streaming guide (endpoints/chat.py)
+sse-starlette==4.0.1
 
 # HTTP Client (with HTTP/2 support for lifespan-pooled provider clients)
 httpx[http2]==0.28.1

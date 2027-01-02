@@ -15,8 +15,9 @@ from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, field_validator
+from sse_starlette import EventSourceResponse
 
 from agent.api.core import config as app_config
 from agent.api.core import deep_research, podcast, rooms
@@ -198,16 +199,13 @@ async def stream_deep_research_events(
     user_id: str = "default",
     after: Annotated[int | None, Query(ge=0)] = None,
     last_event_id: Annotated[str | None, Header()] = None,
-) -> StreamingResponse:
+) -> EventSourceResponse:
     """The run's events as SSE, from ``Last-Event-ID`` (a browser that reconnects) or ``after``, then ``event: run``."""
     if await deep_research.get_run(user_id=user_id, session_id=session_id) is None:
         raise HTTPException(status_code=404, detail="Deep Research run not found")
     cursor = int(last_event_id) if last_event_id and last_event_id.isdigit() else after or 0
-    return StreamingResponse(
-        deep_research.stream_events(user_id=user_id, session_id=session_id, after=cursor),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    frames = deep_research.stream_events(user_id=user_id, session_id=session_id, after=cursor)
+    return EventSourceResponse((frame.encode() async for frame in frames), headers={"Cache-Control": "no-cache"})
 
 
 @router.get("/runs/{session_id}/document")
