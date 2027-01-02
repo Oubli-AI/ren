@@ -175,6 +175,26 @@ test('a silent retry (in-run agent respawn) discards the attempt without a visib
   assert.equal(state.error, undefined)
 })
 
+test('why a model call failed shows while the run starts over, until it goes on', () => {
+  const refused = (sequence: number, reason: string) => [
+    event(sequence, 'force_stop', { force_stop_reason: reason }),
+    event(sequence + 1, 'retry', { attempt: 2, model_attempt: 1, cycle: sequence, reason: 'error', silent: true }),
+  ]
+  const mistral = 'API error occurred: Status 402. Body: {"detail":"Payment required: your last payment failed."}'
+  const xai = '<AioRpcError of RPC that terminated with:\n\tstatus = StatusCode.PERMISSION_DENIED\n\tdetails = "Your team has used all available credits."\n>'
+  let state = [event(1, 'run_started'), ...refused(2, mistral)].reduce(reducePanelEvent, emptyPanelState('session'))
+  assert.equal(state.forceStopReason, mistral)
+  assert.deepEqual([state.status, state.error, state.messages[0]?.parts.length], ['running', undefined, 0])
+  state = refused(4, xai).reduce(reducePanelEvent, state)
+  assert.equal(state.forceStopReason, 'Your team has used all available credits.')
+  state = reducePanelEvent(state, event(6, 'text_delta', { data: 'Here you go.', model_attempt: 1, cycle: 6 }))
+  assert.equal(state.forceStopReason, undefined)
+  state = reducePanelEvent(state, event(7, 'run_finished', { status: 'completed', stop_reason: 'end_turn' }))
+  assert.deepEqual([state.status, state.error, state.forceStopReason], ['completed', undefined, undefined])
+  // An agent working for this one stopped: that is not this run's failure.
+  assert.equal(reducePanelEvent(emptyPanelState('session'), { ...event(1, 'force_stop', { force_stop_reason: mistral }), node_path: ['tool-1'] }).forceStopReason, undefined)
+})
+
 const previousHistory = [
   { role: 'user', content: [{ text: 'First question' }] },
   { role: 'assistant', content: [{ text: 'First answer' }] },

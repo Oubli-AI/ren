@@ -131,7 +131,10 @@ The run continues with `[]` once its input is in the saved conversation; the SDK
 a `toolUse` the old instance never finished with its own "Tool was interrupted." result
 (`Agent._convert_prompt_to_messages`), and the runtime emits that `tool_result` so the live
 tool card closes. The runtime emits one `retry` with `silent: true`, which the renderer uses
-to discard the failed attempt's partial text without drawing a retry line. The fresh instance's
+to discard the failed attempt's partial text without drawing a retry line. Why the model call failed is
+Strands' own stream event (`force_stop` with `force_stop_reason`,
+https://strandsagents.com/docs/user-guide/sdk/streaming/events/), passed on as it is: the apps show it until the
+model writes again, so a provider that refuses every attempt is seen to refuse. The fresh instance's
 next model call is told why the last one stopped (`core/failure_note.py`: a Strands `ContextInjector`
 block, never shown in the chat). After an overflow the request's
 browser context is shortened to `RECOVERY_CONTEXT_SHARE` (25%) of the model's real window

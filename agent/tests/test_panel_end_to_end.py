@@ -512,6 +512,8 @@ def test_native_failures_are_json_events_and_terminal_snapshots(offline, tool_er
                 # A failed model call gets a fresh agent on the same session, with no error and no note.
                 assert not of_type(events, "error") and before["status"] == "completed"
                 assert [e["silent"] for e in of_type(events, "retry")] == [True]
+                # Why it failed is Strands' own event, for the apps to show until the model writes again.
+                assert [e["force_stop_reason"] for e in of_type(events, "force_stop")] == ["offline model failed"]
                 assert "[recovery]" not in json.dumps(before["messages"])
 
         async with connect() as (client, _):
