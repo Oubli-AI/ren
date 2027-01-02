@@ -1039,7 +1039,11 @@ async def get_session_events(
         session = await _manager(request).get(user_id, session_id)
         if session is None:
             raise KeyError(session_id)
-        cursor = after if after is not None else int(last_event_id or 0)
+        # As Strands' streaming guide has it: a client that reconnects sends Last-Event-ID, a new connection sends ?after,
+        # and 204 tells an event stream client that nothing more is coming.
+        cursor = int(last_event_id or after or 0)
+        if not session.active and cursor == session.sequence and "text/event-stream" in request.headers.get("accept", ""):
+            return Response(status_code=204)
         return await _event_response(session, cursor, session.run_id)
     except (RuntimeConflict, ReplayOverflow, KeyError, ValueError) as error:
         raise _runtime_error(error) from error

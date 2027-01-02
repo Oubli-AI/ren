@@ -309,6 +309,46 @@ def test_live_snapshot_busy_steer_and_cancel(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_a_chat_message_after_a_stop_waits_for_the_stopped_run_and_streams_only_its_own(monkeypatch):
+    async def scenario():
+        entered, release = asyncio.Event(), asyncio.Event()
+        async with offline_api(monkeypatch, model=OfflineModel(entered=entered, release=release)) as (client, *_):
+            body = {"session_id": "stopped", "message": "go", "provider": "openai"}
+            going = asyncio.create_task(client.post("/chat", json=body))
+            await entered.wait()
+            assert (await client.post("/sessions/stopped/cancel", json={})).json()["cancel_requested"]
+            after = asyncio.create_task(client.post("/chat", json={**body, "message": "after the stop"}))
+            await asyncio.sleep(0.05)
+            assert not after.done()
+            release.set()
+            assert events(await going)[-1]["status"] == "cancelled"
+            own = events(await after)
+            assert own[0]["type"] == "run_started" and own[-1]["status"] == "completed"
+            assert len({event["run_id"] for event in own}) == 1
+
+    asyncio.run(scenario())
+
+
+def test_an_event_stream_client_goes_on_from_its_last_event_and_is_told_when_nothing_more_is_coming(monkeypatch):
+    async def scenario():
+        async with offline_api(monkeypatch) as (client, *_):
+            body = {"session_id": "chat", "message": "first", "provider": "openai"}
+            first = events(await client.post("/chat", json=body))
+            second = events(await client.post("/chat", json={**body, "message": "second"}))
+
+            async def reconnect(last_event, accept="text/event-stream"):
+                return await client.get("/sessions/chat/events?after=0", headers={"Accept": accept, "Last-Event-ID": str(last_event)})
+
+            assert events(await reconnect(first[-1]["sequence"])) == second
+            over = await reconnect(second[-1]["sequence"])
+            assert over.status_code == 204 and not over.content
+            assert (await reconnect(second[-1]["sequence"] + 1)).status_code == 409
+            # Oubli desktop reads the events with fetch, which needs a stream to read.
+            assert events(await reconnect(second[-1]["sequence"], accept="*/*")) == []
+
+    asyncio.run(scenario())
+
+
 def test_overflow_before_headers_and_native_failure_status(monkeypatch):
     async def scenario():
         async with offline_api(monkeypatch, history_limit=2) as (client, *_):
