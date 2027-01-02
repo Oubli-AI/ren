@@ -74,6 +74,15 @@ test('an issue snapshot hydrates like any other session (destination and issue_i
   assert.equal(state.error, undefined)
 })
 
+test('a chat that was opened but never written in follows the model the app shows', () => {
+  const state = hydratePanelSession('agent-1', {
+    run_id: null, sequence: 0, status: 'idle', configuration_locked: false, messages: [], options: {},
+    selection: { provider: 'mistral', model_id: 'mistral-5-flash', reasoning_effort: 'high', agent: { kind: 'ron', id: '' } },
+  })
+  assert.equal(state.configurationLocked, false)
+  assert.equal(state.configuration, undefined)
+})
+
 test('issue is a chat destination, not an "Attach to" target for articles', () => {
   assert.equal(AGENT_LABELS.issue, 'Issue agent')
   assert.ok(!ARTICLE_DESTINATIONS.includes('issue'))
