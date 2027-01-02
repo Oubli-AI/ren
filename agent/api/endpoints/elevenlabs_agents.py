@@ -34,7 +34,7 @@ class Settings(BaseModel):
 
     llm: str
     reasoning_effort: str | None = None
-    service_tier: str | None = None
+    service_tier: str = "standard"
     backup_llm_config: PromptAgentApiModelOutputBackupLlmConfig
     cascade_timeout_seconds: float
     #: The realtime model a voice agent runs on; without one it runs on `llm`.
