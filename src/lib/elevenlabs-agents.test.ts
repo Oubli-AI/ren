@@ -60,6 +60,18 @@ test('a voice runs on a realtime model or on an LLM of its own', () => {
   assert.ok(sameSettings(withModel({ ...voice, mine: own }, 'voice', 'eleven_realtime_v1_max'), voice.default))
 })
 
+test('the owner\'s backups step in for a model ElevenLabs picks none for', () => {
+  const grok = (mine: Partial<ElevenLabsSettings>) => {
+    const { models, ...rest } = agent(mine)
+    return withModel({ ...rest, models: [...models, { ...model('grok-4.7', ['low', 'medium', 'high', 'xhigh']), billed_by: 'xAI' }] }, 'text', 'grok-4.7')
+  }
+  assert.deepEqual(grok({ backup_llm_config: { preference: 'default' } }), { ...owners, llm: 'grok-4.7', reasoning_effort: 'xhigh' })
+  // A person's own order stays, and so does none at all.
+  const own = { preference: 'override' as const, order: ['claude-haiku-4-5'] }
+  assert.deepEqual(grok({ backup_llm_config: own }).backup_llm_config, own)
+  assert.deepEqual(grok({ backup_llm_config: { preference: 'disabled' } }).backup_llm_config, { preference: 'disabled' })
+})
+
 test('backups step in in the order they were tapped, and none left is off', () => {
   let mine = withBackup({ ...owners, backup_llm_config: { preference: 'default' } }, 'gpt-5.5')
   mine = withBackup(mine, 'claude-haiku-4-5')

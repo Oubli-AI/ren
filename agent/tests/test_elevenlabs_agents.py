@@ -1,6 +1,6 @@
-"""The ElevenLabs agents in the model picker: the models as ElevenLabs lists them, each person's pick on their own version of
-the agent, and the link a conversation opens with. Offline: the real SDK client over a transport that answers as ElevenLabs'
-API does and keeps what it was asked."""
+"""The ElevenLabs agents in the model picker: the models as ElevenLabs lists them and xAI's beside them, each person's pick on
+their own version of the agent, and the link a conversation opens with. Offline: the real SDK client over a transport that
+answers as ElevenLabs' API does and keeps what it was asked, and a stand-in for xAI's two lists."""
 
 import asyncio
 import json
@@ -20,6 +20,9 @@ OWNERS: dict[str, Any] = {"llm": "gpt-6.2-sol", "reasoning_effort": "max", "serv
                           "backup_llm_config": {"preference": "override", "order": ["gemini-4-neon", "gemini-4-hydrogen"]}}
 MINE: dict[str, Any] = {"llm": "claude-haiku-4-5", "reasoning_effort": None, "service_tier": "standard", "cascade_timeout_seconds": 6.0,
                         "backup_llm_config": {"preference": "default"}, "realtime_model": None}
+#: What every save carries besides the pick: no model at another address, and the owner's tools at the same time.
+KEPT: dict[str, Any] = {"custom_llm": None, "enable_parallel_tool_calls": True}
+GROK: dict[str, Any] = {**MINE, "llm": "grok-4.7", "reasoning_effort": "xhigh"}
 
 
 def _model(llm: str, retired: bool | None = None) -> dict[str, Any]:
@@ -35,7 +38,8 @@ class _ElevenLabs:
     def __init__(self) -> None:
         self.asked: list[tuple[str, str, Any]] = []
         self.versions: dict[str, dict[str | None, dict[str, Any]]] = {
-            TEXT: {None: dict(OWNERS)}, VOICE: {None: {**OWNERS, "reasoning_effort": None, "realtime_model": "eleven_realtime_v1_max"}}}
+            TEXT: {None: {**OWNERS, **KEPT}},
+            VOICE: {None: {**OWNERS, **KEPT, "reasoning_effort": None, "realtime_model": "eleven_realtime_v1_max"}}}
         self.branches: dict[str, list[dict[str, Any]]] = {TEXT: [], VOICE: []}
         self.refuse: dict[str, httpx.Response] = {}
 
@@ -93,6 +97,16 @@ def api(monkeypatch: pytest.MonkeyPatch) -> _ElevenLabs:
     client = AsyncElevenLabs(api_key="key", httpx_client=httpx.AsyncClient(transport=httpx.MockTransport(api)))
     monkeypatch.setattr(elevenlabs_agents, "elevenlabs", lambda: client)
     monkeypatch.setattr(elevenlabs_agents, "_updating", defaultdict(asyncio.Lock))
+    windows = {"grok-4.7": 500_000, "grok-4.20-multi-agent-0309": 1_000_000, "grok-4.20-0309-reasoning": 1_000_000}
+
+    def listed(provider: str) -> list[dict[str, str]]:
+        return [{"id": llm, "provider": provider} for llm in (*windows, "grok-unpublished")]
+
+    def window(provider: str, llm: str) -> int | None:
+        return windows.get(llm) if provider == "xai" else None
+
+    monkeypatch.setattr(elevenlabs_agents, "list_provider_models", listed)
+    monkeypatch.setattr(elevenlabs_agents, "provider_context_window", window)
     return api
 
 
@@ -105,8 +119,8 @@ def app(api: _ElevenLabs) -> TestClient:
 
 def test_the_picker_gets_elevenlabs_own_list_and_the_owners_settings(app: TestClient, api: _ElevenLabs) -> None:
     text = app.get("/elevenlabs/text", params={"user_id": "u1"}).json()
-    # What ElevenLabs switched off and the slot for an address of one's own aren't models to pick.
-    assert [model["llm"] for model in text["models"]] == ["gpt-5.1", "gpt-6.2-sol"]
+    # Without what ElevenLabs switched off, and with xAI's in the place of its slot for a model at another address.
+    assert [model["llm"] for model in text["models"]] == ["gpt-5.1", "gpt-6.2-sol", "grok-4.7", "grok-4.20-0309-reasoning"]
     assert text["models"][0] == _model("gpt-5.1", False)
     assert text["realtime"] == []
     assert text["default"] == text["mine"] == {**OWNERS, "realtime_model": None}
@@ -124,7 +138,7 @@ def test_a_pick_is_kept_on_the_persons_own_version_which_follows_the_owners(app:
         ("PATCH", version, {"auto_rebase": True}),
         # A model without reasoning levels has its level cleared, and only what the person picks is sent.
         ("PATCH", f"/agents/{TEXT}", {"branch_id": "branch-0", "conversation_config": {
-            "realtime_model": None, "agent": {"prompt": {name: value for name, value in MINE.items() if name != "realtime_model"}}}}),
+            "realtime_model": None, "agent": {"prompt": {**{name: value for name, value in MINE.items() if name != "realtime_model"}, **KEPT}}}}),
     ]
     picked = app.get("/elevenlabs/text", params={"user_id": "u1"}).json()
     assert (picked["mine"], picked["default"]) == (MINE, {**OWNERS, "realtime_model": None})
@@ -134,6 +148,38 @@ def test_a_pick_is_kept_on_the_persons_own_version_which_follows_the_owners(app:
     assert api.changes() == [("PATCH", f"/agents/{TEXT}")]
     assert app.get("/elevenlabs/text", params={"user_id": "u1"}).json()["mine"]["llm"] == "qwen3-4b"
     assert app.get("/elevenlabs/text", params={"user_id": "u2"}).json()["mine"]["llm"] == "gpt-6.2-sol"
+
+
+def test_grok_runs_through_elevenlabs_setting_for_a_model_at_another_address(app: TestClient, api: _ElevenLabs) -> None:
+    grok, older = app.get("/elevenlabs/text", params={"user_id": "u1"}).json()["models"][2:]
+    # As ElevenLabs describes any such model, with xAI's own context window and levels, and who bills it.
+    assert grok == {**_model("custom-llm"), "llm": "grok-4.7", "max_context_limit": 500_000, "billed_by": "xAI",
+                    "available_reasoning_efforts": ["low", "medium", "high", "xhigh"]}
+    assert older["available_reasoning_efforts"] == []
+    assert app.put("/elevenlabs/text", json={"user_id": "u1", "settings": GROK}).status_code == 204
+    saved = api.versions[TEXT]["branch-0"]
+    assert saved["llm"] == "custom-llm"
+    assert saved["custom_llm"] == {"url": "https://api.x.ai/v1", "model_id": "grok-4.7", "api_type": "responses",
+                                   "api_key": {"secret_id": "SECRET_ID"}}
+    assert app.get("/elevenlabs/text", params={"user_id": "u1"}).json()["mine"] == GROK
+    # ElevenLabs turns tools at the same time off with it. The next pick turns them on again, and leaves xAI's address.
+    saved["enable_parallel_tool_calls"] = False
+    assert app.put("/elevenlabs/text", json={"user_id": "u1", "settings": MINE}).status_code == 204
+    assert api.versions[TEXT]["branch-0"] == {**MINE, **KEPT}
+
+
+def test_a_live_voice_after_grok_stands_on_the_owners_model(app: TestClient, api: _ElevenLabs) -> None:
+    assert app.put("/elevenlabs/voice", json={"user_id": "u1", "settings": {**GROK, "realtime_model": "eleven_realtime_v1_mini"}}).status_code == 204
+    assert api.versions[VOICE]["branch-0"] == {
+        **GROK, **KEPT, "llm": "gpt-6.2-sol", "reasoning_effort": None, "realtime_model": "eleven_realtime_v1_mini"}
+
+
+def test_xais_outage_hides_none_of_elevenlabs_models(app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    def down(provider: str) -> list[dict[str, str]]:
+        raise RuntimeError("xAI is down")
+
+    monkeypatch.setattr(elevenlabs_agents, "list_provider_models", down)
+    assert [model["llm"] for model in app.get("/elevenlabs/text", params={"user_id": "u1"}).json()["models"]] == ["gpt-5.1", "gpt-6.2-sol"]
 
 
 def test_a_conversation_opens_on_the_persons_version(app: TestClient, api: _ElevenLabs) -> None:
@@ -160,7 +206,7 @@ def test_a_pick_outlives_the_owners_change_of_the_same_setting(api: _ElevenLabs,
     assert api.changes() == [("PATCH", f"/agents/{TEXT}"), ("POST", f"/agents/{TEXT}/branches/{version}/rebase"), ("PATCH", f"/agents/{TEXT}")]
     saved = [body["conversation_config"]["agent"]["prompt"]["llm"] for method, _, body in api.asked if method == "PATCH"]
     assert saved == ["gpt-6.2-sol", "claude-haiku-4-5"]
-    assert api.versions[TEXT][version] == MINE
+    assert api.versions[TEXT][version] == {**MINE, **KEPT}
 
 
 def test_a_refusal_keeps_the_pick_and_reaches_the_person_in_elevenlabs_words(app: TestClient, api: _ElevenLabs) -> None:
@@ -169,7 +215,7 @@ def test_a_refusal_keeps_the_pick_and_reaches_the_person_in_elevenlabs_words(app
     api.refuse[f"/agents/{TEXT}/branches/{version}/rebase"] = httpx.Response(409, json={"detail": {"code": "conflict", "message": "The branch moved."}})
     refused = app.get("/elevenlabs/text/session", params={"user_id": "u1"})
     assert (refused.status_code, refused.json()) == (502, {"detail": "ElevenLabs: The branch moved."})
-    assert api.versions[TEXT][version] == MINE
+    assert api.versions[TEXT][version] == {**MINE, **KEPT}
     api.refuse["/llm/list"] = httpx.Response(503, text="upstream is down")
     assert app.get("/elevenlabs/voice", params={"user_id": "u1"}).json() == {"detail": "ElevenLabs: 503 upstream is down"}
 
