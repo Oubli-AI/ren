@@ -107,3 +107,14 @@ test('a busy agent the message cannot be handed to still says why', async () => 
   await assert.rejects(runRon({ ...busy, whenBusy: 'handOver', fetcher: async () => turnedAway() }), /409/)
   await assert.rejects(runRon({ ...busy, fetcher: async () => turnedAway() }), /reserved invocation/)
 })
+
+test('the sender knows whether the server has the message', async () => {
+  let accepted = 0
+  const sent = { ...busy, whenBusy: 'handOver' as const, onAccepted: () => { accepted += 1 } }
+  await assert.rejects(runRon({ ...sent, fetcher: async () => { throw new TypeError('Failed to fetch') } }), /Failed to fetch/)
+  await assert.rejects(runRon({ ...sent, fetcher: async () => turnedAway() }), /409/)
+  assert.equal(accepted, 0)
+  await runRon({ ...sent, fetcher: async () => sseResponse('context-1') })
+  await runRon({ ...sent, fetcher: async (input) => String(input).endsWith('/chat') ? turnedAway() : reply({ id: 's1', status: 'queued' }) })
+  assert.equal(accepted, 2)
+})
