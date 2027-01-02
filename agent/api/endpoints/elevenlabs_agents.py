@@ -38,7 +38,7 @@ REALTIME: list[str] = list(reversed(get_args(get_args(RealtimeModel)[0])))
 #: What ElevenLabs calls a model at another address (https://elevenlabs.io/docs/eleven-agents/customization/llm/custom-llm).
 OUTSIDE = "custom-llm"
 #: xAI's address, with the owner's xAI key among the secrets of the agents' workspace.
-XAI = CustomLlm(url="https://api.x.ai/v1", api_type="responses", api_key=ConvAiSecretLocator(secret_id="SECRET_ID"))
+XAI = CustomLlm(url="https://api.x.ai/v1", api_type="responses", api_key=ConvAiSecretLocator(secret_id="PSA0TvW8StsFz4IB62fo"))
 
 
 class Settings(BaseModel):

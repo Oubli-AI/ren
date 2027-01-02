@@ -160,7 +160,7 @@ def test_grok_runs_through_elevenlabs_setting_for_a_model_at_another_address(app
     saved = api.versions[TEXT]["branch-0"]
     assert saved["llm"] == "custom-llm"
     assert saved["custom_llm"] == {"url": "https://api.x.ai/v1", "model_id": "grok-4.7", "api_type": "responses",
-                                   "api_key": {"secret_id": "SECRET_ID"}}
+                                   "api_key": {"secret_id": "PSA0TvW8StsFz4IB62fo"}}
     assert app.get("/elevenlabs/text", params={"user_id": "u1"}).json()["mine"] == GROK
     # ElevenLabs turns tools at the same time off with it. The next pick turns them on again, and leaves xAI's address.
     saved["enable_parallel_tool_calls"] = False
